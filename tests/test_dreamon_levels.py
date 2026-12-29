@@ -92,6 +92,54 @@ class Levels(_LoopTest):
             self.call("run", "--helpers", "0")
         self.assertEqual(seen, ["gamma", "alpha", "beta"])
 
+    def test_a_run_takes_only_the_findings_of_its_focus_in_the_present_order(self):
+        (self.root / "load.py").write_text("x = 1\n")
+        (self.root / "parts").mkdir()
+        (self.root / "parts" / "save.py").write_text("y = 1\n")
+        self.supply("small", text="[low] The label is wrong. It has two lines.", component="load.py")
+        self.supply("sum", text="[high] The sum is wrong", component="load.py", evidence=["401:7"])
+        self.supply("named", cause="A fault of the call in parts/save.py.", component="other.py")
+        self.supply("other", text="The page is slow", component="other.py", evidence=["401:76"])
+        self.supply("twin one", "twin two", cause="The same fault", component="other.py")
+        self.call("consolidate")
+        named = {row["id"]: row["item"] for row in self.call("review")["pending"]}
+        listed = lambda *texts: [named[row["id"]] for row in self.call(
+            "review", *(word for text in texts for word in ("--focus", text)))["findings"]]
+        self.assertEqual(listed("load.py"), ["sum", "small"])
+        self.assertEqual(listed("small label", "401:7", "HIGH"), ["sum", "small"])
+        self.assertEqual((listed("parts"), listed("./parts/save.py"), listed("401:76")), (["named"], ["named"], ["other"]))
+        self.assertEqual(len(listed("twin")), 1)
+        first = self.call("review", "--focus", "low")["findings"][0]
+        self.assertEqual((first["level"], first["file"], first["text"]), ("low", "load.py", "[low] The label is wrong."))
+        seen = self.count_proposals()
+        reply = self.call("run", "--focus", "load.py", "--focus", "absent words", "--helpers", "5")
+        self.assertEqual(seen, ["sum", "small"])
+        self.assertEqual((reply["examined"], reply["total"]), (2, 2))
+        focus = reply["focus"]
+        self.assertEqual((focus["total"], focus["corrected"], focus["open_total"], focus["without_finding"]),
+                         (2, [], 2, ["absent words"]))
+        self.assertTrue(all(row["reason"] == "assistance_pending" and row["action"] for row in focus["open"]), focus)
+        self.assertIn("Its focus `load.py`, `absent words` holds 2 findings: 0 corrected, 0 closed, 2 open.",
+                      self.call("status")["text"])
+
+    def test_a_run_starts_no_helper_for_a_waiting_finding_outside_its_focus(self):
+        self.supply("inside", text="[low] The label is wrong", component="load.py")
+        self.supply("outside", text="[high] The sum is wrong", component="other.py")
+        self.call("run", "--helpers", "0")
+        reply = self.call("run", "--focus", "label", "--helpers", "5")
+        self.assertEqual([packet["finding_id"] for packet in reply["pending_assignments"]], [self.rows()["inside"]["id"]])
+
+    def test_a_focus_without_a_finding_starts_nothing(self):
+        self.supply("one", text="[high] The sum is wrong", component="load.py")
+        seen = self.count_proposals()
+        reply = self.call("run", "--focus", "kb/absent.py")
+        self.assertEqual((reply["status"], reply["ended_by"], reply["examined"], seen), ("IDLE", "focus_without_finding", 0, []))
+        self.assertNotIn("pending_assignments", reply)
+        self.assertIn("No open finding matches the focus `kb/absent.py`", reply["text"])
+        self.assertIn("review --focus TEXT", reply["text"])
+        self.assertEqual(self.call("review", "--focus", "kb/absent.py")["total"], 0)
+        self.assertEqual(self.call("run", "--helpers", "0")["examined"], 1)
+
     def test_without_a_level_the_order_stays(self):
         rows = [dict(id=name, risk=risk, occurrences=count) for name, risk, count in
                 (("a", [], 9), ("b", ["safety"], 1), ("c", [], 20))]

@@ -136,9 +136,15 @@ class HookTest(BASE):
         for line, args in (("run --helpers 3", ("run", "--helpers", "3")),
                            ("run --iterations 2 --helpers 3", ("run", "--helpers", "3", "--iterations", "2")),
                            ("run --fixes 2 --helpers 3", ("run", "--helpers", "3", "--fixes", "2")),
+                           ("run --focus high", ("run", "--focus", "high")),
+                           ("run --fixes 2 --focus kb/a.py --area memory --focus 'two words'",
+                            ("run", "--focus", "kb/a.py", "--focus", "two words", "--fixes", "2", "memory")),
+                           ("review --focus memory", ("review", "--focus", "memory")),
                            ("run --helpers 3 --area engine", ("run", "--helpers", "3", "engine")),
                            ("off automatic-full", ("off", "automatic-full"))):
             self.assertEqual(commands.parse("/eng_sk_dreamon " + line).dreamon_args, args)
-        for line in ("run --helpers", "run --helpers x", "run --helpers 1 --helpers 2", "run --fixes", "run --fixes x", "on automatic-full engine"):
+        for line in ("run --helpers", "run --helpers x", "run --helpers 1 --helpers 2", "run --fixes", "run --fixes x", "on automatic-full engine",
+                     "run --focus", "run --focus --fixes 2", "review --focus high engine --documented", "status --focus high",
+                     "run --focus high --finding 0123"):
             with self.subTest(line=line), self.assertRaises(ValueError):
                 commands.parse("/eng_sk_dreamon " + line)

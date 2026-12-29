@@ -12,6 +12,7 @@ A bound project without the program `eng_sk` has the same command in this form: 
 ## Complete process of a run
 
 1. When the context already names the run ID of this prompt, the run works in its own process. Start no second run. Read its progress with `eng_sk /eng_sk_dreamon status`. The user stops it with `/eng_sk_dreamon stop`. Otherwise run `eng_sk /eng_sk_dreamon run` with the options of the user.
+When the user names a file, a folder, a level, a log reference or words, add `--focus TEXT` for each one. `eng_sk /eng_sk_dreamon review --focus TEXT` lists the findings of a focus without a run.
 2. Read the assignment IDs under `helper_assignments` in the status or under `pending_assignments` in the result. `--helpers N` is the number of helpers that work at one time. The default is 10. The run waits for the answers, takes each one and saves the next assignment. Read the status again after each answer.
 3. For each assignment, up to the limit, start one helper: the plugin agent `engineering-skills:dreamon-helper`, or a subagent when the client has no such agent. When you can start no subagent, do the work of the helper yourself. Give it the assignment ID and the exact commands of the result, with their `--session` words.
 4. The helper reads the packet with `eng_sk /eng_sk_dreamon review --assignment ID` and returns a typed answer with `eng_sk record` in the `dreamon_advice` envelope. Each field needs one source and one quoted text. A field without a source stays out. When `correction_format` is present, the helper also writes the smallest correction with one failing test as the patch `tmp/ID.patch`. It changes no other file.
@@ -33,6 +34,8 @@ Use `/eng_sk_dreamon` for project stages and reports. Use `area` for earlier wor
 - `/eng_sk_dreamon run --iterations 2` — Run at most the specified number of iterations after interactive user confirmation. Terminal: `eng_sk /eng_sk_dreamon run --iterations 2`.
 - `/eng_sk_dreamon run --helpers 3` — Let the specified number of helpers work at one time. The default is 10. Terminal: `eng_sk /eng_sk_dreamon run --helpers 3`.
 - `/eng_sk_dreamon run --fixes 3` — Commit at most the specified number of tested corrections. The default is 5. With 0 the run changes no code. Terminal: `eng_sk /eng_sk_dreamon run --fixes 3`.
+- `/eng_sk_dreamon run --focus harness/state.py` — Take only the open findings that match the text: a file, a folder, a level, a log reference, an ID or words. The option can stand several times. The reply names each corrected finding and each open one with its reason. Terminal: `eng_sk /eng_sk_dreamon run --focus harness/state.py`.
+- `/eng_sk_dreamon run --focus high --focus 401:76` — Take only the open findings that match the text: a file, a folder, a level, a log reference, an ID or words. The option can stand several times. The reply names each corrected finding and each open one with its reason. Terminal: `eng_sk /eng_sk_dreamon run --focus high --focus 401:76`.
 - `/eng_sk_dreamon run --until-idle` — Run distinct eligible iterations until idle or another stop condition after interactive user confirmation. Terminal: `eng_sk /eng_sk_dreamon run --until-idle`.
 - `/eng_sk_dreamon run --area engine` — Run the code steps for one area or one exact finding. Terminal: `eng_sk /eng_sk_dreamon run --area engine`.
 - `/eng_sk_dreamon run --finding 0123456789abcdef0123456789abcdef` — Run the code steps for one area or one exact finding. Terminal: `eng_sk /eng_sk_dreamon run --finding 0123456789abcdef0123456789abcdef`.
@@ -65,6 +68,7 @@ Use `/eng_sk_dreamon` for project stages and reports. Use `area` for earlier wor
 - `/eng_sk_dreamon fix engine` — Use the same implementation path and checks as implement. Terminal: `eng_sk /eng_sk_dreamon fix engine`.
 - `/eng_sk_dreamon status engine` — Show saved and effective settings, sources, stage, remaining resources, reader positions, unresolved work and stop reasons. Terminal: `eng_sk /eng_sk_dreamon status engine`.
 - `/eng_sk_dreamon review engine` — Inspect private observations, remedies, missing evidence and decisions. Use --assignment ID to read one current task and its return fields. Terminal: `eng_sk /eng_sk_dreamon review engine`.
+- `/eng_sk_dreamon review --focus harness/state.py` — List the findings that a run with the same focus takes: ID, level, file and one sentence. The command starts no run. Terminal: `eng_sk /eng_sk_dreamon review --focus harness/state.py`.
 - `/eng_sk_dreamon stats engine` — Read measurements, coverage, expenditure and changes without exporting a file. Terminal: `eng_sk /eng_sk_dreamon stats engine`.
 - `/eng_sk_dreamon report` — Render cumulative evidence in Markdown and JSON. Terminal: `eng_sk /eng_sk_dreamon report`.
 - `/eng_sk_dreamon report engine` — Render existing evidence for an area, named stage or recorded iteration ID in Markdown and JSON. Terminal: `eng_sk /eng_sk_dreamon report engine`.

@@ -158,6 +158,21 @@ sequenceDiagram
 
 Use `/eng_sk_dreamon memory-decision ITERATION accept` or `reject` in the trusted terminal after the original manual memory iteration has reached review. The terminal checks the original receiver, current proposal revision, decision and authority. The approved operation records the decision in the existing proposal journal. It does not activate a memory rule. A repeated request returns the same record. A different existing decision remains in the journal and blocks the write.
 
+## Choose a focus for a run
+
+`eng_sk /eng_sk_dreamon run --focus TEXT` takes only the open findings that match TEXT. The order stays: the level first, then the number of findings of the same cause. The option can stand several times, and a finding that matches one TEXT belongs to the focus.
+
+- A level: `critical`, `high`, `medium` or `low`.
+- A log reference, an ID of a finding or another reference of its evidence, for example `401:76` or `bug-log-36`.
+- A file or a folder of the project, for example `kb/model_worker.py`. The finding names it as its component or in its text.
+- Other words. Each word stands in the ID, the item, the component, the check, the knowledge base or the text of the finding.
+
+`eng_sk /eng_sk_dreamon review --focus TEXT` lists the same findings with ID, level, file and one sentence. It writes nothing. Both commands use the function `focused` in `harness/dreamon_levels.py`.
+
+DreamOn consolidate reads the project log at the start of the run, so a new log entry can belong to the focus. When no open finding matches, the run examines nothing, starts no helper and names the next step. A focus stays with its run. DreamOn saves no setting.
+
+The field `focus` of the reply and of `last_run` in the status holds the result: `corrected` with each commit, `closed`, and `open` with the reason and the action for each finding. `open` holds at most 100 findings, `open_total` counts all, and `rest` names the command for the complete list. `without_finding` names each TEXT without a finding.
+
 ## Stop and reconcile an iteration
 
 The original receiver can record `event: "stop_iteration"` and `iteration` in the `dreamon_advice` envelope. DreamOn blocks further launches and effects for that finding revision and returns any pending host worker handles to the original receiver. The receiver uses its host to cancel those workers when the host supports cancellation. Use `event: "recover_stop"` with the same iteration to inspect the saved effect state. This readback can report an existing verified commit or memory decision, a missing effect receipt, or an interrupted effect that needs reconciliation. It never repeats an effect. Independent findings can continue.

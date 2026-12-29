@@ -25,6 +25,7 @@ BUG_LOG = str(Path(EVENTS).with_name("bugs.md"))     # The file stands beside th
 ENTRY = re.compile(r"([1-9][0-9]*)\. \*\*(.+?)\*\*\s*")
 # A reviewer often writes the level at the start of the text: "[high] The report gives a wrong number". A range is no level.
 RECORDED = re.compile(r"\s*\[(critical|high|important|medium|minor|low|nit)\b(?! to )", re.IGNORECASE)
+LOG_PLACE = re.compile(r"[0-9]+:[0-9]+")
 SAME = dict(important="high", minor="low", nit="low")
 # A later entry of the append-only file states the end of an earlier one: "entries 5 and 7 corrected, entry 9 open".
 CHANGE = re.compile(r"\bentr(?:y|ies) ((?:[0-9]+(?:, and |, | and ))*[0-9]+) (corrected|open)\b")
@@ -121,6 +122,65 @@ def bugs(store, areas):
                                         {"level": level} if (level := level_of(state, key, row)) else {})))
         result[key]["findings"] += 1 + len(joined.get((row["area"], row["id"]), ()))
     return sorted(result.values(), key=lambda bug: -bug["findings"])
+
+
+def _focus_test(store, text):
+    """Return a function that says if one bug belongs to the text of a focus. Its arguments are the finding of the bug and
+    all findings of the bug."""
+    if text.lower() in LEVELS:
+        return lambda row, members: row.get("bug_level") == text.lower()
+
+    def named(member):
+        return text in (member["id"], *(member.get("refs") or ()), *sources_of(member))
+
+    if LOG_PLACE.fullmatch(text):
+        return lambda row, members: any(map(named, members))
+
+    def words_of(member):
+        said = (entry.get("statement") for entry in member.get("observations") or ())
+        return "\n".join(value for value in (*(member.get(name) for name in ("id", "item", "component", "check", "kb", "cause", "text")),
+                                             *said) if isinstance(value, str))
+
+    path = (store.project / text).resolve()
+    if path != store.project and path.is_relative_to(store.project) and path.exists():
+        name = path.relative_to(store.project).as_posix()
+        return lambda row, members: any(named(member) or any(
+            found.rstrip(".") == name or found.startswith(name + "/") for found, _ in NAMED_FILE.findall(words_of(member)))
+            for member in members)
+    words = text.casefold().split()
+    return lambda row, members: any(named(member) or all(word in words_of(member).casefold() for word in words)
+                                    for member in members)
+
+
+def focused(store, db, areas, focus):
+    """Return the open findings that match one text of `focus` in the order of a run, and each text without a finding.
+
+    A text is a level, a log reference, an ID, a file, a folder or words. A finding names a file as its component or in its
+    text. Each word of a text stands in the finding. A match in another finding of the same cause counts for its bug.
+    """
+    from . import dreamon_run
+    from kb.dreamon_analysis import rank_inputs
+
+    joined, others = dreamon_run.occurrences(db, areas), {}
+    if joined:
+        for body, in db.execute("SELECT body FROM work WHERE position=?", (dreamon_run.OCCURRENCE,)):
+            row = json.loads(body)
+            others[row["area"], row["id"]] = row
+    tests, found, used = {text: _focus_test(store, text) for text in focus}, [], set()
+    for row in rank(store.snapshot(), dreamon_run.pending(db, areas), joined):
+        members = [row, *(others[row["area"], ident] for ident in joined.get((row["area"], row["id"]), ()))]
+        if hits := {text for text, test in tests.items() if test(row, members)}:
+            used |= hits
+            found.append(row)
+    return rank_inputs(found), [text for text in focus if text not in used]
+
+
+def listed(row):
+    """Show a finding of a focus: its ID, its level, its file and one sentence."""
+    said = next((entry["statement"] for entry in row.get("observations") or () if entry.get("statement")), None)
+    text = said or (row.get("text") if row.get("cause") in (None, "builder", "content", "test", "tool") else row["cause"])
+    return dict(id=row["id"], level=row.get("bug_level"), file=row.get("component"), findings=row["bug_findings"],
+                text=re.split(r"(?<=[.!?])\s", " ".join(str(text or "").split()), maxsplit=1)[0])
 
 
 def sources_of(row):

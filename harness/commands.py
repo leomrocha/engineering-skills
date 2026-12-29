@@ -131,12 +131,36 @@ def argument_for(line, form, kind, flag=None):
     return value
 
 
+def focus_texts(options):
+    """Return the text of each option `--focus` and the other words. A text ends at the next option."""
+    texts, rest = [], []
+    words = iter(options)
+    word = next(words, None)
+    while word is not None:
+        if word != "--focus":
+            rest.append(word)
+            word = next(words, None)
+            continue
+        text = []
+        while (word := next(words, None)) is not None and not word.startswith("--"):
+            text.append(word)
+        require("".join(text).strip(), "Use --focus TEXT. TEXT is a file, a folder, a level, a log reference, an ID or words")
+        texts.append(" ".join(text).strip())
+    return list(dict.fromkeys(texts)), rest
+
+
 def stage_arguments(line):
     """Reject ambiguous old area writes before preview, confirmation or dispatch."""
     args = shlex.split(line.removeprefix(DREAMON_SLASH))
     if not args:
         return ()
     verb, *options = args
+    if verb in ("run", "review") and "--focus" in options:
+        texts, options = focus_texts(options)
+        require(verb == "run" or not options, "Use review --focus TEXT without another option")
+        require("--finding" not in options, "Use --focus or --finding, not both")
+        rest = stage_arguments(shlex.join([DREAMON_SLASH, verb, *options]))
+        return (rest[0], *(word for text in texts for word in ("--focus", text)), *rest[1:])
     if verb == "review" and options[:1] == ["--assignment"]:
         require(len(options) == 2 and re.fullmatch(r"[a-f0-9]{64}", options[1]),
                 "Use review --assignment ASSIGNMENT_ID")

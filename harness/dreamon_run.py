@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import resource
+import shlex
 import stat
 import sqlite3
 import sys
@@ -71,6 +72,7 @@ ACTIONS = dict(
     reconcile_interruption=f"type `{COMMAND} run`. The finding changed after the interruption",
     reconcile_effect=f"type `{COMMAND} run` to reconcile the interrupted correction",
     unexamined=f"type `{COMMAND} run` to examine the next findings",
+    focus_without_finding=f"type `{COMMAND} review --focus TEXT` with another file, folder, level, log reference or word",
 )
 
 
@@ -344,22 +346,23 @@ def stop_run(store):
         f"Type `{COMMAND} run` to continue later."))
 
 
-def own_assignments(store, db, state, *, held=False):
+def own_assignments(store, db, state, *, held=False, items=None):
     """The IDs of the started helper assignments that this session can read and answer. `held` leaves out those that the
-    end of their run gave back, because no helper works on them."""
+    end of their run gave back, because no helper works on them. `items` keeps only the assignments of these findings."""
     from .commands import waiting_helpers
 
     if not _table(db, "runs"):
         return []
     receiver, stops = digest([store.key, store.actor, store.session]), state.get("dreamon_stops", {})
     waiting = set(waiting_helpers(store))
-    return list(dict.fromkeys(ident for run, ident in db.execute("""
-        SELECT r.id, json_extract(packet.value,'$.assignment')
+    return list(dict.fromkeys(ident for run, ident, item in db.execute("""
+        SELECT r.id, json_extract(packet.value,'$.assignment'), json_extract(r.body,'$.item')
         FROM (SELECT rowid, id, CASE WHEN json_valid(body) THEN body ELSE '{}' END AS body FROM runs) r,
              json_each(r.body,'$.pending_assignments') packet
         WHERE json_extract(r.body,'$.stop')='assistance_pending' AND json_extract(r.body,'$.receiver')=?
           AND (? OR json_extract(r.body,'$.given_back') IS NULL)
-        ORDER BY r.rowid DESC""", (receiver, not held)) if ident in waiting and not stops.get(run)))
+        ORDER BY r.rowid DESC""", (receiver, not held))
+        if ident in waiting and not stops.get(run) and (items is None or item in items)))
 
 
 def answer_arrived(store, db, summary, result, seconds):
@@ -477,6 +480,32 @@ def queue_counts(db, areas):
     return result
 
 
+def focus_result(db, focus, rows, missing, stops, fixes):
+    """State what a run did with the findings of its focus: the corrected, the closed and the open ones with each reason."""
+    from .dreamon_levels import listed
+
+    corrected, closed, still = {fix["finding"]: fix["commit"] for fix in fixes}, [], []
+    for row in rows:
+        saved = db.execute("SELECT position,body FROM work WHERE area=? AND id=?", (row["area"], row["id"])).fetchone()
+        if row["id"] in corrected:
+            continue
+        if saved is None or saved[0] == 4:
+            closed.append(row["id"])
+            continue
+        body = json.loads(saved[1])
+        reason = stops.get(row["id"]) or next((name for outcome, name in (
+            ("awaiting_agent", "helper_waiting"), ("shared_assignment", "shared_assignment"), ("answer_limit", "answer_limit"))
+            if _request_of(body, outcome)), "unexamined")
+        refused = [entry["reason"] for entry in (body.get("corrections") or {}).values() if entry.get("status") == "REFUSED"]
+        still.append(dict(listed(row), reason=reason, **({"action": ACTIONS[reason]} if reason in ACTIONS else {}),
+                          **({"refused": refused} if refused else {})))
+    named = " ".join(f"--focus {shlex.quote(text)}" for text in focus)
+    return dict(texts=list(focus), total=len(rows), without_finding=missing,
+                corrected=[dict(finding=ident, commit=commit) for ident, commit in corrected.items()], closed=closed,
+                open=still[:STATUS_ROWS], open_total=len(still),
+                rest=f"{COMMAND} review {named}" if len(still) > STATUS_ROWS else None)
+
+
 def pending(db, areas):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='work'").fetchone():
         return []
@@ -534,6 +563,7 @@ def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, ac
         else:
             reason = {"no_distinct_work": "no eligible finding was left", "selected_finding_unavailable": "the queue holds no such open finding",
                       "iteration_limit": "it reached the limit of the caller",
+                      "focus_without_finding": "no open finding matches its focus",
                       "user_stop": "the user stopped it", "fix_limit": "it committed the permitted number of corrections",
                       "helpers_silent": "no helper answered within the wait time", "harness_off": "the harness was off",
                       "failed": f"it failed: {last.get('reason')}",
@@ -545,6 +575,9 @@ def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, ac
         if last.get("fixes"):
             ended += f" It committed {_plural(len(last['fixes']), 'correction')}: " + ", ".join(
                 fix["commit"][:8] for fix in last["fixes"]) + "."
+        if (chosen := last.get("focus")) and "open_total" in chosen:
+            ended += (f" Its focus {', '.join(f'`{text}`' for text in chosen['texts'])} holds {_plural(chosen['total'], 'finding')}: "
+                      f"{len(chosen['corrected'])} corrected, {len(chosen['closed'])} closed, {chosen['open_total']} open.")
     others = [f"{name} {_plural(used['uses'], 'time')}, the last at {_moment(used['finished_at'])} with "
               f"{_plural(used['inputs'], 'input')} and {_plural(used['outputs'], 'result')}"
               for name, used in (tools or {}).items() if name != "DreamOn run" and used["finished_at"]]
@@ -584,6 +617,17 @@ def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, ac
         action = "No action waits. A new event adds the next finding."
     return dict(state="running" if current else "waiting", text=" ".join((now, ended, queue, helpers, action)), now=now,
                 last_run=last, last_automatic=automatic, tools=tools or {}, next_action=action)
+
+
+def review_focus(store, areas, focus):
+    """List the findings that a run with the same focus takes. The command writes nothing."""
+    from .dreamon_levels import focused, listed
+
+    with closing(database(store, False)) as db:
+        rows, missing = focused(store, db, areas, focus)
+    return dict(status="OK", focus=focus, total=len(rows), findings=[listed(row) for row in rows], without_finding=missing,
+                next_action=f"type `{COMMAND} run {shlex.join(word for text in focus for word in ('--focus', text))}`"
+                if rows else ACTIONS["focus_without_finding"])
 
 
 def inspect(store, action, area, selector):
@@ -1530,7 +1574,7 @@ def prior_receipt(db, action, areas, claim, auto, budget, store=None, selected=N
     settings = store.snapshot() if store else {}
     return next((row for row in _open_runs(db, "interrupted", "effect_ready", "assistance_pending")
                  if _resumable(row, settings, receiver, action, areas)
-                 and (selected is None or selected == row.get("item"))), None)
+                 and (selected is None or row.get("item") in selected)), None)
 
 
 def _resumable(run, state, receiver, action, areas):
@@ -1544,7 +1588,7 @@ def _resumable(run, state, receiver, action, areas):
 
 
 def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, captured, claim=None, ticket=None,
-            selected=None, host_available=False, helpers=HELPERS, summary=None, fixes=0, wait_seconds=0):
+            selected=None, host_available=False, helpers=HELPERS, summary=None, fixes=0, wait_seconds=0, focus=()):
     from kb.dreamon_analysis import analyse, propose
     from kb.dreamon_report import render
     from .dreamon_evidence import documented_kind
@@ -1562,6 +1606,11 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     stop_counts, started, live, reconnect, early = summary["stops"], 0, {}, [], []
     from . import dreamon_effect
     from .dreamon_evidence import local_search
+    from .dreamon_levels import focused
+
+    # The findings that this run can take. None permits each one.
+    focus_rows, unmatched, focus_stops = [], [], {}
+    wanted = {selected} if selected else {row["id"] for row in focused(store, db, areas, focus)[0]} if focus else None
 
     # The start of a DreamOn run permits its corrections. A process after an event and a controlled round have no such permission.
     permitted_fixes = fixes if action == "run" and not auto and not claim else 0
@@ -1664,7 +1713,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         for row in _waiting_rows(db, state) if room > 0 else ():
             if room <= 0:
                 break
-            if (row["area"] not in areas or (row["area"], row["id"]) in skip
+            if (row["area"] not in areas or (row["area"], row["id"]) in skip or wanted is not None and row["id"] not in wanted
                     or (row["area"], row["id"], row["revision"]) in active
                     or digest([row["area"], row["id"], row["revision"]]) in stopped
                     or not assistance._matches_finding(row, live.get((row["area"], row["id"])))):
@@ -1734,7 +1783,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         for prior in list(_open_runs(db, "assistance_pending")):
             if prior["id"] in known or prior["item"] is None or not _resumable(prior, state, receiver, action, areas):
                 continue
-            if not selected or prior["item"] == selected:
+            if wanted is None or prior["item"] in wanted:
                 row = pinned_work(db, prior)
                 if not assistance._matches_finding(row, live.get((row["area"], row["id"]))):
                     deactivate(prior, "stale_assistance_input")
@@ -1753,7 +1802,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             take_answers()
             if candidates:
                 return None
-            open_now = len(own_assignments(store, db, store.snapshot(), held=True)) if wait_seconds and helpers else 0
+            open_now = len(own_assignments(store, db, store.snapshot(), held=True, items=wanted)) if wait_seconds and helpers else 0
             if not open_now:
                 return "no_distinct_work"
             if denial := permission():
@@ -1788,6 +1837,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             if reply["stop"] == "idle":
                 reply["stop"] = "assistance_pending"
         counts = assignments(store, db, areas)
+        if focus:
+            summary["focus"] = focus_result(db, focus, focus_rows, unmatched, focus_stops, summary.get("fixes", ()))
+            reply["focus"] = summary["focus"]
         summary.update(finished_at=time.time(), ended_by=ended, helpers_started=started)
         summary.pop("waits_for", None)
         with db:
@@ -1833,7 +1885,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             pinned = db.execute("SELECT body FROM run_work WHERE runner=? AND active=1 AND position<4", (prior["id"],)).fetchone()
             if pinned and not prior.get("reservation") and documented_kind(store, json.loads(pinned[0])):
                 deactivate(prior, "documented")
-    previous = prior_receipt(db, action, areas, claim, auto, budget, store, selected)
+    previous = prior_receipt(db, action, areas, claim, auto, budget, store, wanted)
     if previous:
         active_run = previous["id"]
     blocked = permission()
@@ -1922,6 +1974,18 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             stages.append(observe("consolidate", list(live.values()), start, clock, store, errors, new))
             note_tool(tools, stages[-1])
     receiver = digest([store.key, store.actor, store.session])
+    if focus:
+        # DreamOn consolidate can add a finding of the focus or join two findings.
+        focus_rows, unmatched = focused(store, db, areas, focus)
+        wanted = {row["id"] for row in focus_rows}
+        if not wanted:
+            if db.in_transaction:
+                db.commit()
+            named = ", ".join(f"`{text}`" for text in focus)
+            return conclude("focus_without_finding", dict(
+                status="PARTIAL" if errors else "IDLE", stop="focus_without_finding", iterations=[], missing=errors, stages=stages,
+                text=f"No open finding matches the focus {named}, and the run started nothing. "
+                     f"Next step: {ACTIONS['focus_without_finding']}."))
     if resumed and original is not None:
         revived[key_of(original)] = resumed
     snapshot = store.snapshot()
@@ -1931,6 +1995,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         # Continue each unfinished iteration of this session, not only the newest one.
         for prior in _open_runs(db, "interrupted", "effect_ready", "assistance_pending"):
             if (prior["id"] in {run["id"] for run in revived.values()} or prior.get("item") is None
+                    or wanted is not None and prior["item"] not in wanted
                     or not _resumable(prior, snapshot, receiver, action, areas)):
                 continue
             try:
@@ -1967,11 +2032,12 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                                                          or clock - prior.get("finished_at", 0) > HOLD_SECONDS):
                     deactivate(prior, "assignment_released")
             elif ((previous is None or complete) and prior.get("action") == action
-                  and (not selected or selected == prior["item"]) and current is not None):
+                  and (wanted is None or prior["item"] in wanted) and current is not None):
                 reconnect.append(prior)
     if selected:
         # The work on one occurrence is the work on its bug.
         selected = next((bug for (_, bug), others in occurrences(db, areas).items() if selected in others), selected)
+        wanted = {selected}
     saved_rows = pending(db, areas)
     protected = set(db.execute("SELECT area,id,revision FROM run_work WHERE active=1"))
     queue = [row for row in saved_rows if key_of(row) not in protected]
@@ -2005,7 +2071,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         prior = revived.get(key_of(row))
         if digest([row["area"], row["id"], row["revision"]]) in stops:
             continue
-        if selected and row["id"] != selected:
+        if wanted is not None and row["id"] not in wanted:
             continue
         if claim and claim["runner"] and prior is None:
             continue
@@ -2055,6 +2121,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         for row in saved_rows:
             group = row.get("assistance_group")
             if (row["position"] != 3 or group is None or (row["area"], row["id"]) in chosen
+                    or wanted is not None and row["id"] not in wanted
                     or digest([row["area"], row["id"], row["revision"]]) in stops
                     or not assistance._matches_finding(row, live.get((row["area"], row["id"])))):
                 continue
@@ -2555,6 +2622,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 summary["examined"] += 1
                 name = "reconcile_effect" if effect_pending else shown or reason
                 stop_counts[name] = stop_counts.get(name, 0) + 1
+                focus_stops[row["id"]] = name
             if reason == "complete" and full and not complete and (not candidates or limit is not None and count >= limit):
                 reason = "iteration_limit" if candidates else "no_distinct_work"
             run.update(stop=reason, finished_at=time.time(), missing=[*known_errors, *errors] if count <= 1 else list(errors))
@@ -2669,6 +2737,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             stop_counts.clear()
             stop_counts.update(before_finding[2])
             stop_counts["failed"] = stop_counts.get("failed", 0) + 1
+            focus_stops[row["id"]] = "failed"
             errors, reason, shown = list(dict.fromkeys([*known_errors, *errors, str(exc)])), "failed", None
             block(row, exc)
             with db:
@@ -2827,6 +2896,12 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
     """The CLI supplies manual=True only after a fresh interactive user confirmation."""
     store = root if isinstance(root, Store) else Store(root)
     words = list(args)
+    focus = []
+    if "--focus" in words:
+        from .commands import focus_texts
+
+        require(words[0] in ("run", "review") and not automatic and "--finding" not in words, "use run --focus TEXT or review --focus TEXT")
+        focus, words = focus_texts(words)
     if milestone_request is not None:
         require(type(milestone_request) is milestone.Milestone and manual is True and not automatic
                 and words == ["run"], "controlled round needs one explicit manual project run")
@@ -2877,6 +2952,9 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
         require(not words or len(words) == 2 and words[0] == "--from" and words[1].isascii() and words[1].isdecimal(),
                 "use level, level --from N or level BUG critical|high|medium|low REASON")
         return dreamon_levels.read(store, [area] if area else AREAS, int(words[1]) if words else 0)
+    if action == "review" and focus:
+        require(not words, "use review --focus TEXT")
+        return review_focus(store, [area] if area else AREAS, focus)
     if action in ("status", "stats", "review", "report"):
         require(not words or action == "report" and len(words) == 1 or action == "review" and words == ["--documented"],
                 "invalid report arguments")
@@ -2958,7 +3036,7 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
                             result = execute(store, db, held, action, areas, automatic, config, deliver, limit, stop, captured,
                                              ticket=ticket, selected=selected, host_available=host is not None, helpers=helpers,
                                              summary=summary, fixes=numbers.get("--fixes", config.get("fixes", FIXES)),
-                                             wait_seconds=wait_seconds)
+                                             wait_seconds=wait_seconds, focus=focus)
                             if not selected or not answer_arrived(store, db, summary, result, wait_seconds):
                                 break
                         if action == "run" and not automatic and summary["ended_by"] != "user_stop":
