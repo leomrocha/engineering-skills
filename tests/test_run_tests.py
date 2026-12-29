@@ -1,6 +1,7 @@
 """The runner scripts/run_tests.py: each failure, each skip and each stopped module appears in the report."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -173,6 +174,43 @@ class RunnerTests(unittest.TestCase):
         # The files of the user stay after the tests, and the shared process keeps its folder.
         self.assertEqual({path.relative_to(cache).as_posix() for path in cache.rglob('*') if path.is_file()},
                          {'engineering-skills/models/one', 'other/file', 'engineering-skills/worker/vectors.sock'})
+
+    def test_a_passed_module_runs_again_only_after_a_change(self):
+        project = self.folder.parent / 'project'
+        for folder in ('scripts', 'kb', 'harness'):
+            (project / folder).mkdir(parents=True)
+            for source in (ROOT / folder).glob('*.py'):
+                shutil.copy(source, project / folder)
+        (project / '.gitignore').write_text('/tmp/\n')
+        starts = self.folder.parent / 'starts'
+        (project / 'tests').mkdir()
+        count = f'    def test_a(self):\n        with open({str(starts)!r}, "a") as out: out.write(Path(__file__).stem + "\\n")\n'
+        for name, end in (('good', ''), ('bad', '        self.fail("wrong")\n'), ('skip', '        self.skipTest("no tool")\n')):
+            (project / f'tests/test_{name}.py').write_text(HEAD + count + end)
+        for command in (['init', '-q'], ['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=', 'commit', '-qm', 'Tests']):
+            subprocess.run(['git', '-c', 'maintenance.auto=false', '-C', str(project), *command], check=True, capture_output=True)
+
+        def run(name, *args, root=project, **environment):
+            starts.write_text('')
+            done = subprocess.run([sys.executable, '-B', str(root / 'scripts/run_tests.py'), *args,
+                                   str(root / f'tests/test_{name}.py')], capture_output=True, text=True,
+                                  env=os.environ | {'KB_TEST_DB': ''} | environment)
+            self.assertEqual(done.returncode, int(name != 'good'), done.stdout + done.stderr)
+            self.assertIn('1 modules, 1 tests', done.stdout)
+            self.assertEqual('\nreused ' in done.stdout, not starts.read_text(), done.stdout)
+            return len(starts.read_text().splitlines())
+
+        self.assertEqual([run('good'), run('good')], [1, 0])
+        self.assertEqual([run('good', '--again'), run('good', UI_DEFAULT_PORT='1'), run('good')], [1, 1, 0])
+        (project / 'scripts/other.py').write_text('VALUE = 1\n')
+        self.assertEqual([run('good'), run('good')], [1, 0])
+        (project / 'kb/data.sqlite3').write_bytes(b'other rows')
+        self.assertEqual([run('good'), run('good')], [1, 0])
+        self.assertEqual([run('bad'), run('bad'), run('skip'), run('skip')], [1, 1, 1, 1])
+        copy = project / 'tmp/copy'  # Git ignores this copy, so no fingerprint shows a change in it.
+        for folder in ('scripts', 'kb', 'harness', 'tests'):
+            shutil.copytree(project / folder, copy / folder)
+        self.assertEqual([run('good', root=copy), run('good', root=copy)], [1, 1])
 
     def test_an_absent_cache_folder_runs_the_module(self):
         self.module('cache', "    def test_a(self): self.assertTrue(Path(os.environ['XDG_CACHE_HOME']).is_dir())\n")

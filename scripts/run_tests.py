@@ -6,6 +6,10 @@ With the exit code 1, one line NOT PASSED: MODULE follows the counts for each mo
 
 --server runs the test modules that need the PostgreSQL test server. ENG_SK_TEST_POSTGRES (HOST:PORT) and
 ENG_SK_TEST_POSTGRES_PASSWORD_FILE name this server. Each skip then counts as a problem.
+
+A module that passed without a skip does not run again on the same day while no file of the project, no test database, no
+variable of TEST_VARIABLES and no interpreter changed. A line "reused" names its stored pass in tmp/test-results/.
+--again runs each module. A run with --server and a module outside the project reuse and store nothing.
 """
 import argparse
 import ast
@@ -30,6 +34,12 @@ PLATFORM_SKIPS = (
     'the macOS sandbox runs on macOS only',
     'no procedure sandbox on this computer',
     'no procedure sandbox on this host',
+)
+# The variables that can change the result of a test while each file stays equal.
+TEST_VARIABLES = (
+    'KB_TEST_DB', 'ENG_SK_TEST_POSTGRES', 'ENG_SK_TEST_POSTGRES_PASSWORD_FILE', 'ENG_SK_TEST_SECONDS', 'CHROMIUM',
+    'ENGINEERING_PROVIDER_TEST', 'ENGINEERING_CAD_TEST_MANIFEST', 'PI_PACKAGE_DIR', 'UI_EVIDENCE', 'UI_DEFAULT_PORT',
+    'GBNF_VALIDATOR', 'PATH', 'HOME', 'PYTHONPATH',
 )
 
 
@@ -192,6 +202,51 @@ def sha256(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def tests_state(digest):
+    """The digest of each input that a stored pass depends on, or None when this checkout can reuse no result.
+
+    The fingerprint covers the tracked databases too, because a test can read each of them."""
+    if not (ROOT / '.git').exists():
+        return None  # For a copy below an ignored folder, Git lists no file, so a change would stay unseen.
+    if str(ROOT / 'kb') not in sys.path:
+        sys.path.insert(0, str(ROOT / 'kb'))
+    try:
+        import improve
+    except Exception:  # A fault in this program must not stop the tests that show it.
+        return None
+    fingerprint = improve.tree_fingerprint(ROOT)
+    return fingerprint and improve.store_key(fingerprint, digest, sys.executable, time.strftime('%Y-%m-%d'), json.dumps(
+        [os.environ.get(name) for name in TEST_VARIABLES]))
+
+
+def result_file(path, state):
+    """The file of the stored pass of a module in this state, or None for a module that gets no stored pass."""
+    if state is None or not path.is_relative_to(ROOT):
+        return None
+    import improve
+    return ROOT / 'tmp/test-results' / f"tests-{improve.tests_key(state, 'module', path.relative_to(ROOT))}.json"
+
+
+def stored_pass(path, state):
+    """The row of the stored pass of a module, or None."""
+    file = result_file(path, state)
+    if file is None:
+        return None
+    import improve
+    row = improve.stored_value(file)
+    return row and dict(row, module=path)
+
+
+def store_passes(results, state):
+    """Store each new row without a problem and without a skip."""
+    for row in results:
+        file = result_file(row['module'], state)
+        if file and row['ran'] and not row['problems'] and not row['skips'] and 'stored' not in row:
+            import improve
+            improve.write_json(file, dict(row, module=str(row['module'].relative_to(ROOT)),
+                                          stored=time.strftime('%Y-%m-%dT%H:%M:%S%z')))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('paths', nargs='*', type=Path,
@@ -200,6 +255,7 @@ def main():
     parser.add_argument('--server', action='store_true',
                         help='run the modules with a test on the PostgreSQL test server, and count each skipped test as a problem')
     parser.add_argument('--list', action='store_true', help='with --server: print the path of each selected module and run nothing')
+    parser.add_argument('--again', action='store_true', help='run each module, also a module with a stored pass')
     parser.add_argument('--timeout', type=float, metavar='SECONDS',
                         help='stop a module after this time and name it; default: no limit')
     parser.add_argument('--jobs', type=int, default=1, help='number of modules that run at one time (default: 1)')
@@ -224,17 +280,27 @@ def main():
         parser.exit(2, f'tests: {error}\n')
     print(sentence, flush=True)
     before = sha256(source) if source else None
+    state = None if args.server else tests_state(before)
     results = []
     with tempfile.TemporaryDirectory(prefix='engineering-tests-', dir=base, ignore_cleanup_errors=True) as work, \
             ThreadPoolExecutor(max(1, args.jobs)) as pool:
-        for row in pool.map(lambda path: execute(path, work, args.timeout), selected):
+        for row in pool.map(lambda path: (None if args.again else stored_pass(path, state))
+                            or execute(path, work, args.timeout), selected):
             results.append(row)
             ran = 'unknown' if row['ran'] is None else row['ran']
             print(f"{row['module']}: {ran} tests, {len(row['problems'])} problems, {len(row['skips'])} skips, "
                   f"{row['seconds']:.0f} s", flush=True)
+            if 'stored' in row:
+                print(f"reused {row['module']}: this module passed at {row['stored']}, and no input changed", flush=True)
     problems = [problem for row in results for problem in row['problems']]
-    if source and sha256(source) != before:
+    after = sha256(source) if source else None
+    if after != before:
         problems.append(dict(kind='ERROR', test=str(source), text='The database changed during the tests.'))
+    if state and tests_state(after) == state:  # A file that changed during the tests leaves the tested state unknown.
+        try:
+            store_passes(results, state)
+        except OSError as error:
+            print(f'The runner stored no result: {error}')
     if not sum(row['ran'] or 0 for row in results):
         problems.append(dict(kind='ERROR', test='all modules', text='No test ran.'))
     for problem in problems:
