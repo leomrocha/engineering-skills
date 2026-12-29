@@ -3295,9 +3295,12 @@ def copy_tracked(root, tree, revision='HEAD'):
 def leave_out_settings(tree):
     """Delete each settings file .env and .env.* of the disposable copy tree. The sandbox denies the read of these files,
     and a program that finds one stops with a PermissionError. Without the file, kb/settings.py uses the default values of
-    the code. A link stays: loop_sandbox.private_paths refuses the tree with it."""
+    the code. The tracked example loop_sandbox.EXAMPLE_SETTINGS stays. A link stays: loop_sandbox.private_paths refuses the
+    tree with it."""
     for path in list(Path(tree).rglob('.env*')):
         if (path.name == '.env' or path.name.startswith('.env.')) and path.is_file() and not path.is_symlink():
+        if path.relative_to(tree) == loop_sandbox.EXAMPLE_SETTINGS:
+            continue
             path.unlink()
 
 

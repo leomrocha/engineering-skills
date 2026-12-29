@@ -29,7 +29,8 @@ from loop_custody import local_path, validate_test_id
 BWRAP = Path('/usr/bin/bwrap')
 SEATBELT = Path('/usr/bin/sandbox-exec')
 # macOS: the system programs of a child process. The developer tools hold git; /usr/bin/git only forwards to them.
-DARWIN_PROGRAMS = ('/Library/Developer/CommandLineTools', '/usr/bin', '/bin', '/usr/share')
+DARWIN_PROGRAMS = ('/Library/Developer/CommandLineTools', '/usr/bin', '/bin', '/usr/share',
+                   '/sbin/sha256sum')  # The only program of /sbin: test_package checks an archive with it.
 CLEAN_ENV = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'}
 ROOT = Path(__file__).resolve().parent.parent
 TIMEOUT = 600
@@ -415,7 +416,7 @@ def command(args, tree, ids, verbose, *, scratch=None, masks=(), token='outcomes
         home = scratch / 'home'
         home.mkdir(exist_ok=True)
         profile = seatbelt_args([base/'bin', base/'lib', packages], [tree, scratch], masks, tree, run_mark(scratch))
-        path = '/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin'
+        path = '/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin:/sbin'
         return [*profile, '--', '/usr/bin/env', '-i', f'PATH={path}', 'LANG=C.UTF-8',
                 f'HOME={home}', f'TMPDIR={scratch}', f'PYTHONPATH={site}', *python]  # -I ignores it; a child reads it.
     # The isolated parent uses the bootstrap. Children need the same mounted site directory.
@@ -423,7 +424,14 @@ def command(args, tree, ids, verbose, *, scratch=None, masks=(), token='outcomes
             '--chdir', '/trial', '--remount-ro', '/', '--', *python]
 
 
+# A tracked file with example values. It holds no setting of a user, and scripts/package.py needs it.
+EXAMPLE_SETTINGS = Path('.env.example')
+
+
 def has_private_name(path):
+    """True for a private file or folder. path is relative to the root of the project."""
+    if path == EXAMPLE_SETTINGS:
+        return False
     name = path.name.lower()
     if any(suffix in name for suffix in ('.sqlite', '.db-wal', '.db-shm', '.db-journal')):
         return True

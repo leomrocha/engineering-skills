@@ -679,6 +679,22 @@ class TestTrialSettings(unittest.TestCase):
         self.assertEqual({name: (self.project / name).read_text() for name in self.settings}, self.settings)
         self.assertEqual(self.git('status', '--short'), '')
 
+    def test_the_example_settings_file_stays_readable_in_a_trial(self):
+        for name in ('.env.example', 'sub/.env.example'):
+            (self.project / name).write_text('VALUE=example\n')
+        (self.project / 'tests/test_settings.py').write_text(
+            'import unittest\nfrom pathlib import Path\nROOT = Path(__file__).resolve().parents[1]\n\n\n'
+            'class Example(unittest.TestCase):\n    def test_example(self):\n'
+            "        self.assertEqual((ROOT / '.env.example').read_text(), 'VALUE=example\\n')\n"
+            "        self.assertEqual([str(p.relative_to(ROOT)) for p in ROOT.rglob('.env*')], ['.env.example'])\n")
+        self.git('add', '-A', '-f')
+        self.git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'example')
+        with improve.child_context(sandbox=True):
+            result = self.trial('note.txt', 'old', 'new')['test_result']
+        if result.get('sandbox_unavailable'):
+            self.skipTest(result['reason'])
+        self.assertTrue(result['passed'], result)
+
     def test_only_regular_settings_files_leave_the_copy(self):
         (self.project / 'link').mkdir()
         (self.project / 'link/.env').symlink_to('../note.txt')
