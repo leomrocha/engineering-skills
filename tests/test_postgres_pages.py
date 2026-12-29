@@ -168,6 +168,7 @@ class Searches(PageCase):
     def test_a_search_of_each_kind_gives_the_order_of_the_file(self):
         terms = ['coupling', 'shaft coupling', '"flexible coupling"', 'elevation', 'cafe facade', 'Grosse', 'naive', 'pump-housing', 'state of the art', '密封', '軸の', 'αβγ', 'first',
                  '12.5 mm', 'Dichtung', 'misalig*', 'handbook', 'removed', 'absentword', 'seal of the shaft', self.resources[0][4], self.resources[1][0]]
+        terms.append('Which coupling of the shaft does the handbook name for ' + ' '.join(f'case {number}' for number in range(20)))      # more than LONG_QUERY_WORDS words
         self.compare([('search_kbs', dict(sources=[EL], term=term, page_size=0)) for term in terms] +
                      [('search_kbs', dict(sources=[EL], term=term, kinds=[kind], page_size=0)) for kind in self.KINDS for term in ('coupling', 'shaft', 'requirement', '')] +
                      [('search_kbs', dict(sources=[EL], term=term, mode=mode, page_size=0)) for mode, term in (

@@ -303,7 +303,8 @@ def told(args, report):
 
 def real(args):
     """The questions of a real knowledge base, to its file and to its collection on an existing server."""
-    alias, asked = args.collection or args.file.resolve().parent.name, real_questions(args.questions)
+    collection, asked = args.collection or args.file.resolve().parent.name, real_questions(args.questions)
+    alias = f'real-{collection}'        # a project catalogue gives no alias of the package again
     settings = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'engineering-skills/postgresql.json'
     with tempfile.TemporaryDirectory() as folder:
         place = Place.__new__(Place)
@@ -314,12 +315,12 @@ def real(args):
         place.project.catalog.write_text(json.dumps({alias: str(args.file.resolve())}))
         place.project.profiles(**json.loads(settings.read_text(encoding='utf-8'))['profiles'])
         calls, stores = [('search_kbs', dict(given, sources=[alias])) for _, given, _ in asked], {}
-        for name, route in (('file', dict(route='sqlite')), ('server', dict(route='postgresql', profile=args.profile, collection=alias))):
+        for name, route in (('file', dict(route='sqlite')), ('server', dict(route='postgresql', profile=args.profile, collection=collection))):
             place.project.storage(collections={alias: route})
             stores[name] = place.ask(calls)
         for name, (replies, _) in stores.items():
             if args.replies:
-                (args.replies / f'{alias}-{name}.json').write_text(json.dumps(replies, ensure_ascii=False), encoding='utf-8')
+                (args.replies / f'{collection}-{name}.json').write_text(json.dumps(replies, ensure_ascii=False), encoding='utf-8')
     return 1 if told(args, report_of([title for title, *_ in asked], calls, [rank for *_, rank in asked], stores)) else 0
 
 

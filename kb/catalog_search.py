@@ -2564,6 +2564,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 def one(key):
                     record=None if key[1]=='discovery' else resolve(key,databases,dispatch,records)
                     return record,record_digest(databases[alias],*key[1:]),record_state(databases[alias],*key[1:])
+                databases[alias].together([partial(file_value,databases[alias],'record states',_record_states)])        # one read for all records
                 ready.update((key,value) for key,(value,error) in zip(keys,databases[alias].together([partial(one,key) for key in keys])) if error is None)
         for place,(alias,(kind,ident,revision),local_rank) in enumerate(page,offset):
             ranking=rankings[alias];found=(kind,ident,revision);key=(alias,*found)
