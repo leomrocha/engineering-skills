@@ -1,5 +1,6 @@
 """DreamOn takes the most important bug first and reads the bug log of the project."""
 import json
+import time
 
 try:
     from .test_dreamon_loop import LoopTest as _LoopTest
@@ -147,6 +148,14 @@ class BugLog(_LoopTest):
         self.assertEqual(self.call("status")["remaining"], 0)
         self.log(text + self.entry(5, "State", "entry 1 corrected") + self.entry(6, "State", "entry 1 open"))
         self.assertEqual(self.call("run", "--helpers", "0")["examined"], 1)
+
+    def test_a_long_number_in_a_status_line_holds_no_tool(self):
+        started = time.monotonic()
+        self.assertEqual(dreamon_levels.CHANGE.findall("entry " + "7" * 60), [])
+        self.assertLess(time.monotonic() - started, 1)
+        for line in ("entries 1, 4 and 28 corrected", "entries 1, 4, and 28 corrected"):
+            (names, change), = dreamon_levels.CHANGE.findall(line)
+            self.assertEqual((dreamon_levels.re.findall("[0-9]+", names), change), (["1", "4", "28"], "corrected"))
 
     def test_the_helper_packet_holds_the_entry_and_the_code(self):
         self.write("load.py", "def load():\n    pass\n")

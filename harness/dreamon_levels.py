@@ -27,7 +27,7 @@ ENTRY = re.compile(r"([1-9][0-9]*)\. \*\*(.+?)\*\*\s*")
 RECORDED = re.compile(r"\s*\[(critical|high|important|medium|minor|low|nit)\b(?! to )", re.IGNORECASE)
 SAME = dict(important="high", minor="low", nit="low")
 # A later entry of the append-only file states the end of an earlier one: "entries 5 and 7 corrected, entry 9 open".
-CHANGE = re.compile(r"\bentr(?:y|ies) ((?:[0-9]+(?:, and |, | and )?)+) (corrected|open)\b")
+CHANGE = re.compile(r"\bentr(?:y|ies) ((?:[0-9]+(?:, and |, | and ))*[0-9]+) (corrected|open)\b")
 
 
 def bug_key(row):
