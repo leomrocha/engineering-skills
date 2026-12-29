@@ -123,6 +123,30 @@ class RunPermission(effects.Grants):
                 packet, = [new for run in reply["iterations"] for new in run.get("pending_assignments", ())]
                 self.assertIn(reason, packet["question"])
 
+    def test_an_error_of_the_test_alone_proves_no_earlier_correction(self):
+        read = "\n\ndef read(text):\n    return float(text)\n"
+        self.update_baseline("harness/torque.py", engine_fixture.CODE + read)
+        (self.root / "harness/torque.py").write_text(engine_fixture.CODE + read.replace("text)\n", "text or 0)\n") + "\n\ndef added():\n    return 1\n")
+        (self.root / "tests/test_torque.py").write_text(engine_fixture.TESTS + (
+            "\n    def test_added(self):\n        self.assertEqual(torque.added(), 1)\n"
+            "\n    def test_empty(self):\n        self.assertEqual(torque.read(''), 0)\n"))
+        self.git("commit", "-qam", "Read an empty text")
+        commit = self.git("rev-parse", "HEAD")
+
+        def verify(test):
+            try:
+                return dreamon_effect.verify_earlier(self.store, self.row, "0" * 64, dict(commit=commit, test="test_torque.TorqueTest." + test))
+            except ValueError as error:
+                if "sandbox is not available" in str(error):
+                    self.skipTest("test sandbox is not available")
+                raise
+
+        proof = verify("test_empty")
+        self.assertEqual((proof["before"], proof["after"]), ("error", "passed"))
+        self.assertIn("ValueError: could not convert string to float", proof["before_error"])
+        with self.assertRaisesRegex(ValueError, "error of its own on the commit before"):
+            verify("test_added")
+
     def test_a_bug_that_returned_after_its_correction_stays_open_after_one_check(self):
         (self.root / "harness/torque.py").write_text(engine_fixture.FIXED)
         self.git("commit", "-qam", "Include the limit")
