@@ -166,6 +166,18 @@ class AnswerTest(Project):
         read = self.call("review", "--assignment", packet["assignment"])
         self.assertNotIn("hunter2-plant-login", json.dumps(read))
 
+    def test_a_key_start_without_a_key_hides_no_later_line(self):
+        head, tail = "-----BEGIN " + "PRIVATE KEY-----", "-----END " + "PRIVATE KEY-----"
+        body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"
+        self.assertEqual(evidence.shown_lines(f"START = '{head}'\ndef load(path):\n    return path\n")[0],
+                         "def load(path):\n    return path")
+        # A key block stays withheld, also after a line that only names the start text and without its end line.
+        block = f"name = '{head}'\nlimit = 60\n{head}\n{body}\n\nshort\n{tail}\nafter"
+        self.assertEqual(evidence.shown_lines(block)[0], "limit = 60\nafter")
+        self.assertEqual(evidence.shown_lines(f"{head}\n{body}\n{body}==\nafter")[0], "after")
+        source = (PACKAGE / "harness/commit_service.py").read_text()
+        self.assertIn("def commit_paths(", evidence.shown_lines(source)[0])
+
     def test_each_form_of_a_value_after_a_protected_line_stays_withheld(self):
         word, value = "pass" + "word", "hunter2-plant-login"
         forms = {

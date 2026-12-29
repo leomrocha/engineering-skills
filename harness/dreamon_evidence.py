@@ -388,6 +388,7 @@ SECRET = (r"(?i)(?:tokens?|pass(?:words?|wd|phrases?)|pwd|mot de passe|secrets?|
 SECRET_NAME = re.compile(SECRET)
 SECRET_END = re.compile(SECRET + r"\W*(?:(?:is|are|was|were)\W*)?$")      # A sentence or a heading that ends with the name.
 BLOCK_START, BLOCK_END = re.compile(r"-----BEGIN "), re.compile(r"-----END ")
+KEY_TEXT = re.compile(r"\s*[A-Za-z0-9+/]{16,}={0,2}\s*")
 
 
 def names_secret(line):
@@ -399,17 +400,22 @@ def protected_lines(rows):
     """Return the numbers of the lines that hold the value of a protected line before them.
 
     The filter withholds the line with the name of a secret. Its value can stand on the next lines, also after an empty
-    line. The value ends at the first empty line after it, or at a key line that stands no deeper than the name."""
+    line. The value ends at the first empty line after it, or at a key line that stands no deeper than the name. A key block
+    ends at its end line. Without an end line, only the lines of key text directly below the start line belong to it, so a
+    program that names the start text stays readable."""
     found, number = set(), 0
     while number < len(rows):
         line, number = rows[number], number + 1
-        if BLOCK_START.search(line):
-            found.add(number)
-            while number < len(rows):
-                number += 1
+        if start := BLOCK_START.search(line):
+            if BLOCK_END.search(line, start.end()):
                 found.add(number)
-                if BLOCK_END.search(rows[number - 1]):
-                    break
+                continue
+            end = next((place for place in range(number, len(rows)) if BLOCK_START.search(rows[place]) or BLOCK_END.search(rows[place])), None)
+            if end is None or not BLOCK_END.search(rows[end]):
+                end = next((place for place in range(number, len(rows)) if not KEY_TEXT.fullmatch(rows[place])), len(rows)) - 1
+            if end >= number:
+                found.update(range(number, end + 2))
+                number = end + 1
         elif names_secret(line):
             depth, value = len(line) - len(line.lstrip()), False
             while number < len(rows) and not BLOCK_START.search(rows[number]):

@@ -97,7 +97,7 @@ DreamOn accepts a file that Git tracks and a file that a record of the finding n
 
 A source must be older than the assignment. DreamOn records the commit, the last log record and the time when it starts an assignment. It refuses a later commit, a later log record and an uncommitted text. For a file that Git does not track, the later one of the change time and the status time counts. A complete proposal returns to the source check when a source loses its quoted text. With `off agents`, DreamOn uses no saved answer.
 
-The packet withholds a protected line and the lines that hold its value. The value can stand after an empty line. It ends at the next empty line, or at a key line that stands no deeper than the protected line. The rows below a table header with a protected word stay withheld too. A private folder gets the same check in each form of its name.
+The packet withholds a protected line and the lines that hold its value. The value can stand after an empty line. It ends at the next empty line, or at a key line that stands no deeper than the protected line. The rows below a table header with a protected word stay withheld too. A key block ends at its `-----END` line. Without this line, only the lines of key text directly below the `-----BEGIN` line stay withheld. A private folder gets the same check in each form of its name.
 
 A partial answer leads to a new question for the items that stay missing. DreamOn reads at most three typed answers for one finding revision. The request then has the outcome `answer_limit`. Findings with the same cause, component and check can use one answer.
 
