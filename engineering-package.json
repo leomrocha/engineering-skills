@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "e838b0a30d9c45945eccbb652d7b3b345d8a3fe3fba8a122ddc78a5058694201"
+    "sha256": "1e44369569cd78b1814c7646d24cb5d480a9570e9fd149ecd366976cbe1ce5a5"
   },
   "libraries": [
     "libraries/controlled-language-grammars.json",
@@ -2787,6 +2787,7 @@
     "tests/test_publication.py",
     "tests/test_outage_recovery.py",
     "tests/test_collection_load.py",
+    "tests/test_one_writer.py",
     "tests/test_storage_routing.py",
     "tests/test_full_search.py",
     "tests/test_form_tables.py",

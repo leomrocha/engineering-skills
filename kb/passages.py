@@ -1387,6 +1387,9 @@ def main():
             command.add_argument('--resolve', type=Path,
                                  help='legacy automatic assignment with form-wide overrides from a JSON object')
     a = parser.parse_args()
+    if getattr(a, 'db', None):
+        from collection_store import name_unread
+        name_unread(a.db)
     use_checks(a.checks or kb_checks(getattr(a, 'db', None)))
     as_of = (a.as_of or checks_as_of()) if a.action == 'find' else None
     options = None

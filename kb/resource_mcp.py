@@ -206,6 +206,10 @@ def tool_result(data):
     if search:      # a bare list of rows: its total, its steps and the next offset stand beside it
         result['content'].append(dict(type='text',text=json.dumps({'search':search},ensure_ascii=False,allow_nan=False)))
         result['structuredContent']['search']=search
+    unread=getattr(data,'unread',None)
+    if unread:
+        result['content'].append(dict(type='text',text=json.dumps({'copy':unread},ensure_ascii=False,allow_nan=False)))
+        result['structuredContent']['copy']=unread
     return result
 
 

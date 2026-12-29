@@ -197,6 +197,23 @@ The last line of counts names the server tests that ran, passed, failed and skip
 
 The MCP registration can start another interpreter than your shell. `driver_state` in `harness/local_models.py` gives the version of `psycopg` in the registered interpreter, the reason of an absent driver and the command that installs it. `install('postgresql')` in this module runs that command, and so does the option `--postgresql` of the [project setup](../../installers/multiclient/README.md#preview-and-apply-project-setup). Use them only for a user who asks for the installation.
 
+## Add a command with a database file as its argument
+
+
+1. **Call one function after the parse of the arguments.**
+
+   A command that writes calls `require_writer(PATH)` of `kb/collection_store.py` before its first change, also before a lock file. `open_db` and `open_whole` call it too. A command that reads calls `name_unread(PATH)` one time. [Give a database file to a command](../../kb/RESOURCES.md#choose-the-storage-of-a-project) gives the refusals and the line of a read.
+
+
+2. **Take the limit of a lock from the caller.**
+
+   `lock_option(parser)` adds `--lock-seconds`, and `lock_wait(SECONDS)` gives the value for `sqlite3.connect`. Write no fixed number.
+
+
+3. **Run the check of the programs.**
+
+   `tests/test_one_writer.py`, `Programs`, lists each program of `kb/`, `tools/`, `skills/` and `src/` with a database argument. A program without the call needs its reason in `ALLOWED`.
+
 ## Review and write an authorized local commit
 
 Use the [shared local Git service](../../harness/commit_service.py) for new checkpoints, result commits and existing automated writers. Use `review --repo . --path FILE` to validate the exact staged candidate. Repeat `--path` for every approved repository-relative path. For an empty checkpoint, supply `--allow-empty` with no paths. The review returns the base commit and a digest of the staged entries. Use `commit --repo .` with the same paths, `--expect-head`, `--expect-index` and `--message-file`. Run the service from the source checkout or loaded package with the project Python. Use the service's `compose --type TYPE --scope COMPONENT --what ACTION` to put the concrete work and affected component in the Conventional Commit subject. The optional `--cause`, `--effect` and `--verification` fields carry observed facts that matter to the change. Omit a claim when the evidence is absent. Use `--checkpoint` with a `chore` subject that names the existing component state the checkpoint records. An empty index checkpoint gives no implementation result. Automated writers supply the actual approved public paths and any observed check facts to the same formatter. A public object ID or digest in the message requires an explicit reviewed `--public-id`. Keep private evidence and digests in their owning project records.

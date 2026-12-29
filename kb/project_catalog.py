@@ -17,6 +17,12 @@ EXTERNAL_SUFFIXES = {'.ttl','.nt','.nq','.trig','.rdf','.bz2','.sqlite','.sqlite
 NAMED_SUFFIXES = tuple(sorted(SQLITE_SUFFIXES | EXTERNAL_SUFFIXES))
 
 
+def current_project():
+    """The project of the command: the one of ENGINEERING_SKILLS_BINDING, else the working directory."""
+    binding = os.environ.get('ENGINEERING_SKILLS_BINDING')
+    return Path(binding).resolve().parent.parent if binding else Path.cwd().resolve()
+
+
 def project_binding(project):
     control = project/'.engineering-skills'
     if control.is_symlink() or (control.exists() and not control.is_dir()):

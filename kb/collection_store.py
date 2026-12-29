@@ -16,10 +16,12 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
+import sys
 import time
 
 from file_cache import store as store_cache, stored_path
-from project_catalog import project_binding, write_project_file
+from one_database import FOLDER_FILES
+from project_catalog import current_project, project_binding, read_project_data, source_name, write_project_file
 from resource_store import dbopen, end_stopped_write, parse_json
 
 ROUTES = ('sqlite', 'postgresql', 'postgresql-or-offline-copy')
@@ -81,15 +83,266 @@ def read_writer(path):
     return marker
 
 
-def require_writer(path):
-    """Stop a write to a file whose collection has another writer."""
+def marker_reason(marker):
+    """The sentence for a marker that names another writer than its file, or None."""
+    if marker['state'] == 'switching':
+        return f"a change of the writer of the collection {marker['collection']} did not end: run kb/collection_load.py switch again"
+    if marker['writer'] != 'sqlite':
+        return (f"PostgreSQL is the writer of the collection {marker['collection']} (generation {marker['generation']}), and this "
+                'file is its earlier copy')
+    return None
+
+
+def require_marker(path):
+    """Stop a write to a file whose marker names another writer. The change of the writer itself uses this check: the server
+    decides there. Each other program calls require_writer."""
     marker = read_writer(path)
-    if marker is not None and marker['state'] == 'switching':
-        raise StoreFault('writer', (f"a change of the writer of the collection {marker['collection']} did not end: run kb/collection_load.py switch "
-                                    'again. The command wrote nothing'))
-    if marker is not None and marker['writer'] != 'sqlite':
-        raise StoreFault('writer', (f"PostgreSQL is the writer of the collection {marker['collection']} (generation {marker['generation']}), and this "
-                                    'file is its earlier copy. Write with kb/collection_load.py. The command wrote nothing'))
+    reason = marker and marker_reason(marker)
+    if reason:
+        raise StoreFault('writer', reason + ('' if marker['state'] == 'switching' else '. Write with kb/collection_load.py') + '. The command wrote nothing')
+
+
+# The place of a database file
+
+CATALOGUE = Path(__file__).resolve().with_name('mcp-catalog.json')      # the canonical aliases, with a path from the root of a checkout
+
+
+def server_commands(alias):
+    return f'kb/collection_load.py load, withdraw, correct-literal or sources, each with --kb {alias}'
+
+
+class Place:
+    """What the settings of a project, its catalogue and the files beside a database file say about this file.
+
+    writer: sqlite, postgresql, parallel, unknown, or None when no setting and no marker names a writer. writer_file: the
+    file that takes the writes. role: writer, earlier file, offline copy, other file, or None for an absent file and for a
+    file of no collection. cause: the fault of a setting. reason: why this file takes no write, or None. advice: the
+    sentence that names the command for the write."""
+
+    def __init__(self, path):
+        self.path, self.alias, self.collection, self.route, self.profile, self.writer = path, None, None, None, None, None
+        self.writer_file, self.offline_copy, self.role, self.cause = None, None, None, None
+        self.reason, self.advice = None, ''
+
+    def copy_command(self):
+        """The command that brings the present state of the server into a file."""
+        alias = self.alias or 'ALIAS'
+        if self.offline_copy is None:
+            return f'kb/collection_load.py export --kb {alias} --to FILE'
+        try:
+            original = 'file_mode' in (read_writer(self.offline_copy) or {})       # refresh leaves the original file of a switch as it is
+        except (OSError, ValueError):
+            original = False
+        return f"kb/collection_load.py refresh --kb {alias} {'--to FILE ' if original else ''}--save"
+
+
+def _leads_to(path, other):
+    """True when both paths name one file, or will name one file that does not exist yet."""
+    if other is None:
+        return False
+    try:
+        return os.path.samefile(path, other)
+    except OSError:
+        return os.path.realpath(path) == os.path.realpath(other)
+
+
+def _catalogue_entries(file):
+    """[(alias, file)] of a catalogue file with one JSON object."""
+    entries = parse_json(file.read_text(encoding='utf-8'))
+    if not isinstance(entries, dict):
+        raise ValueError(f'{file.name} must hold one JSON object of aliases')
+    rows = [(alias, item.get('path') if isinstance(item, dict) else item) for alias, item in entries.items()]
+    return [(alias, name) for alias, name in rows if _text(name)]
+
+
+def _catalogue(project, canonical):
+    """([(alias, place of its file)] for a project, the fault of data.json or of the catalogue, or None)"""
+    import settings
+    places, fault = [(alias, settings.ROOT / name) for alias, name in canonical], None
+    try:
+        data, given = read_project_data(project_binding(project)), settings.value('MCP_CATALOG', '')
+        if 'data_root' in data:
+            places += [(alias, project / data['data_root'] / name) for alias, name in canonical]
+        for file in ([project / data['catalog']] if 'catalog' in data else []) + ([settings.path('MCP_CATALOG', given)] if given else []):
+            places += [(alias, file.parent / name) for alias, name in _catalogue_entries(file)]
+    except (OSError, ValueError) as error:
+        fault = f'the catalogue of the project is unreadable: {error}'
+    return places, fault
+
+
+def _checkout_place(real, name):
+    """True for the place of a canonical file in a checkout: a second clone holds the same collection."""
+    parts = Path(name).parts
+    return real.parts[-len(parts):] == parts and os.path.lexists(Path(*real.parts[:-len(parts)]) / '.git')
+
+
+def _named_collections(paths):
+    """The collections that the marker and the receipt of a file name. An unreadable file names none."""
+    found = set()
+    for path in paths:
+        for file, form in ((writer_file(path), WRITER), (receipt_file(path), RECEIPT)):
+            with suppress(OSError, ValueError):
+                row = parse_json(file.read_text(encoding='utf-8'))
+                if isinstance(row, dict) and row.get('format') == form and _text(row.get('collection')):
+                    found.add(row['collection'])
+    return found
+
+
+def _projects(path, real, project):
+    """The project of the command and the nearest project above the file, when they have the file storage.json."""
+    folders = []
+    with suppress(OSError):         # a removed working directory
+        folders.append(Path(project) if project is not None else current_project())
+    for file in (path, real):
+        folders.append(next((folder for folder in file.parents if os.path.lexists(folder / '.engineering-skills' / 'storage.json')), None))
+    found = [folder.resolve() for folder in folders if folder is not None and os.path.lexists(folder / '.engineering-skills' / 'storage.json')]
+    return list(dict.fromkeys(found))
+
+
+# The order of the decisions of require_writer: the first one that holds gives the reason.
+_OTHER_FILE, _MARKER, _PARALLEL, _FAULT, _SERVER, _WRITES = range(6)
+
+
+def _setting_places(path, real, project, collections):
+    """[(decision, Place)] of each alias of one project that names the file."""
+    canonical = _catalogue_entries(CATALOGUE)
+    entries, fault = _catalogue(project, canonical)
+    absent, sidefiles = not os.path.lexists(real), any((real.parent / name).is_file() for name in FOLDER_FILES)
+
+    def beside(other):
+        """True for a new file in the folder of the knowledge base of another file."""
+        return absent and sidefiles and other is not None and _leads_to(real.parent, Path(other).parent)
+    named = {alias: True for alias, file in entries if _leads_to(path, file)}
+    named.update({alias: True for alias, name in canonical if _checkout_place(real, name)})
+    near = {alias for alias, file in entries if beside(file)} | {
+        alias for alias, name in canonical if absent and sidefiles and _checkout_place(real.parent / Path(name).name, name)}
+
+    def place(alias, collection, writer, reason, advice='', **given):
+        one = Place(path)
+        one.alias, one.collection, one.writer, one.reason, one.advice = alias, collection, writer, reason, advice
+        one.__dict__.update(given)
+        return one
+    try:
+        settings = read_storage(project)
+        discovered = [name for name in {source_name(project, file) for file in (path, real)} if name in settings.get('collections', {})]
+        chosen = routes(settings, dict.fromkeys(alias for alias, _ in [*canonical, *entries]), discovered, project)
+    except (OSError, ValueError) as error:
+        cause = str(error)
+        rows = [(_FAULT, place(alias, alias, 'unknown', f'the writer of the collection {alias} is unknown: {cause}', cause=cause)) for alias in named]
+        return rows or [(_WRITES, place(None, None, None, None, cause=cause))]
+    default, rows, unplaced = settings.get('default'), [], []
+    known = {alias for alias, _ in entries}
+    for alias, route in chosen.items():
+        given = {name: value for name, value in (default if isinstance(default, dict) else {}).items() if name in ('route', 'profile')} \
+            if route.source != 'no setting' else {}
+        entry = settings.get('collections', {}).get(alias)
+        given.update(entry if isinstance(entry, dict) else {})
+        mode, collection = given.get('route'), given['collection'] if _text(given.get('collection')) else alias
+        file, copy = (project / given[name] if _text(given.get(name)) else None for name in ('file', 'offline_copy'))
+        if not (alias in named or alias in discovered or alias in near or _leads_to(path, file) or _leads_to(path, copy) or beside(file) or beside(copy)
+                or collection in collections and (mode != 'sqlite' or file is not None)):
+            if fault and mode is not None and mode != 'sqlite' and alias not in known:
+                unplaced.append(alias)
+            continue
+        same = dict(route=mode if isinstance(mode, str) else None, profile=given['profile'] if _text(given.get('profile')) else None, offline_copy=copy,
+                    role=None if absent else 'offline copy' if _leads_to(path, copy) else 'earlier file' if alias in named or alias in discovered else 'other file')
+        if route.fault is None and mode == 'sqlite' and file is not None and not _leads_to(path, file):
+            rows.append((_OTHER_FILE, place(alias, collection, 'sqlite', f'storage.json names the file {file} as the one database file of the collection '
+                                            f'{collection}, and this file is another one', 'Give the file of storage.json to the command', writer_file=file, **same)))
+        elif mode == 'parallel':
+            rows.append((_PARALLEL, place(alias, collection, 'parallel', f'the collection {collection} has the route parallel, and this command uses one store only',
+                                          f'These commands write both stores: {server_commands(alias)}, and kb/ingest_loop.py --kb {alias}', **{**same, 'role': same['role'] and 'writer'})))
+        elif route.fault is not None:
+            rows.append((_FAULT, place(alias, collection, 'unknown', f'the writer of the collection {collection} is unknown: {route.fault}', 'Correct storage.json',
+                                       cause=str(route.fault), **same)))
+        elif not route.local:
+            rows.append((_SERVER, place(alias, collection, 'postgresql', f'PostgreSQL is the writer of the collection {collection} (storage.json gives the route '
+                                        f'{mode}), and this file takes no write', f'Write with {server_commands(alias)}', **same)))
+        elif route.source != 'no setting':
+            rows.append((_WRITES, place(alias, collection, 'sqlite', None, writer_file=file or path, **{**same, 'role': same['role'] and 'writer'})))
+    if unplaced and not rows:
+        rows.append((_FAULT, place(None, None, 'unknown', f"storage.json names a server for {', '.join(unplaced)}, and {fault}. So the writer of this file is unknown",
+                                   'Correct the catalogue', cause=fault)))
+    return rows
+
+
+def file_place(path, project=None):
+    """The Place of a database file: its collection, its route and its writer. The call opens no connection and writes no file.
+
+    It reads the marker FILE.writer.json, the receipt FILE.copy.json, and storage.json with the catalogue of two projects: the
+    project of the command (project, or current_project), and the nearest project above the file. When one of them names another
+    writer than this file, the Place names this writer. A sample (mini-NAME) belongs to no collection."""
+    path = Path(path).absolute()
+    real = Path(os.path.realpath(path))
+    files, rows = list(dict.fromkeys([path, real])), []
+    if not path.name.startswith('mini-') and not real.name.startswith('mini-'):
+        collections = _named_collections(files)
+        for folder in _projects(path, real, project):
+            rows += _setting_places(path, real, folder, collections)
+    decision, place = min(rows, key=lambda row: (row[0], row[1].writer is None, row[1].cause is None)) if rows else (_WRITES, Place(path))
+    if decision < _MARKER:
+        return place
+    for file in files:
+        try:
+            marker = read_writer(file)
+        except StoreFault:
+            place.writer, place.writer_file, place.advice = 'unknown', None, ''
+            place.reason = place.cause = f'the file {writer_file(file).name} that names the writer of this database is unreadable'
+            return place
+        if marker is None:
+            continue
+        reason = marker_reason(marker)
+        if reason is None and place.writer is not None:
+            continue
+        place.collection, place.writer = marker['collection'], 'unknown' if marker['state'] == 'switching' else marker['writer']
+        if os.path.lexists(real) and place.role is None:
+            place.role = 'writer' if reason is None else 'earlier file' if 'file_mode' in marker else 'offline copy'
+        if reason is None:
+            place.writer_file = path
+            continue
+        place.writer_file, place.reason = None, reason
+        place.cause = reason if marker['state'] == 'switching' else None
+        place.advice = '' if marker['state'] == 'switching' else 'Write with ' + (server_commands(place.alias) if place.alias else 'kb/collection_load.py')
+        return place
+    return place
+
+
+def require_writer(path, project=None):
+    """Stop a write to a file whose collection has another writer, and the creation of a file for such a collection.
+
+    Each program calls this function before its first change, also before a lock file. project: see file_place."""
+    place = file_place(path, project)
+    if place.reason is None:
+        return
+    parts = [place.reason, place.advice]
+    if place.writer == 'postgresql' and not os.path.lexists(path):
+        parts.append('This command brings a copy of the collection into a file: ' + place.copy_command())
+    raise StoreFault('writer', '. '.join(part for part in [*parts, 'The command wrote nothing'] if part))
+
+
+def unread_store(path, project=None):
+    """The store that a reader of a file does not read, as the object of name_unread, or None when the file is the present writer
+    and when nothing names another one."""
+    row = dict.fromkeys(('read', 'role', 'not_read', 'collection', 'profile', 'reason', 'command'))
+    row['read'] = str(path)
+    try:
+        place = file_place(path, project)
+    except (OSError, ValueError) as error:
+        return dict(row, reason=str(error))
+    if place.reason is None and place.cause is None:
+        return None
+    server = place.writer in ('postgresql', 'parallel')
+    return dict(row, role=place.role, collection=place.collection, profile=place.profile, reason=place.reason or place.cause,
+                not_read='postgresql' if server else str(place.writer_file) if place.writer_file else None,
+                command=place.copy_command() if place.writer == 'postgresql' else None)
+
+
+def name_unread(path, project=None):
+    """Write one JSON line to standard error when a reader of a file does not read the store that takes the writes."""
+    row = unread_store(path, project)
+    if row is not None:
+        print(json.dumps(row, ensure_ascii=False), file=sys.stderr, flush=True)
+    return row
 
 
 # The settings of a project
@@ -439,7 +692,7 @@ def file_digest(path):
     return value
 
 
-WAITS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.6)     # seconds between two tests of a file that a refresh writes
+REFRESH_SECONDS = 32        # a reader tests a file that a refresh writes again during this time
 
 
 def write_mark(head):
@@ -460,23 +713,25 @@ def describes(part, path):
             and part.get('sha256', '') in ('', file_digest(path)))
 
 
-def offline_copy(route, samples=()):
+def offline_copy(route, samples=(), seconds=REFRESH_SECONDS):
     """The receipt of a valid offline copy of a route. Another file raises a StoreFault with the cause absent, sample or receipt.
 
     A refresh writes into the file in one transaction. A stopped refresh gives the earlier content back first, and a reader
-    that meets the end of a running one tests the file again."""
+    that meets the end of a running one tests the file again. seconds: the time for these tests, and 0 sets no limit."""
     path = route.offline_copy
     state = lambda: path and (path_stamp(path), path_stamp(receipt_file(path)))
-    for wait in (*WAITS, None):
+    wait, waited = 0.05, 0
+    while True:
         if path is not None:
             end_stopped_write(path)
         before = state()
         try:
             return _offline_copy(route, samples)
         except StoreFault as fault:
-            if fault.cause != 'receipt' or wait is None or before == state() and not os.path.exists(f'{path}-journal'):
+            if fault.cause != 'receipt' or seconds and waited >= seconds or before == state() and not os.path.exists(f'{path}-journal'):
                 raise
         time.sleep(wait)
+        wait, waited = min(2 * wait, 1.6), waited + wait
 
 
 def _offline_copy(route, samples):
@@ -646,6 +901,19 @@ def lock_wait(seconds=None):
     return min((PROFILE_DEFAULTS['lock_seconds'] if seconds is None else seconds) or most, most)
 
 
+def lock_seconds(text):
+    """The value of the option --lock-seconds."""
+    value = float(text)
+    if not 0 <= value < math.inf:
+        raise ValueError(text)
+    return value
+
+
+def lock_option(parser):
+    parser.add_argument('--lock-seconds', type=lock_seconds, metavar='N', help=(
+        f"wait at most N seconds for the lock of another program on the file; default {PROFILE_DEFAULTS['lock_seconds']}, and 0 sets no limit"))
+
+
 def open_collection(source, purpose='answer', *, options='', timeout=None):
     """Open one collection for a read. source is a Copy or the path of a file.
 
@@ -668,7 +936,6 @@ def open_collection(source, purpose='answer', *, options='', timeout=None):
         db.execute('PRAGMA trusted_schema=OFF')
         if os.path.lexists(receipt_file(Path(source))):     # an offline copy: a published rule waits for the activation of the project
             from publication import withhold_file
-            from resources import current_project
             withhold_file(db, source, current_project())
     return db
 

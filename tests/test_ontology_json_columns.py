@@ -830,7 +830,7 @@ class DefinitionLanguageTransactionTests(unittest.TestCase):
         try:
             for arguments in (('retag-definitions',), ('set-definition-languages', '--input', str(given))):
                 with self.subTest(command=arguments[0]):
-                    done = self.run_command(*arguments)
+                    done = self.run_command('--lock-seconds', '0.2', *arguments)
                     self.assertEqual(done.returncode, 2, done.stdout)
                     self.assertIn('locked', done.stderr)
         finally:

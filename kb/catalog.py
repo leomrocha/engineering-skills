@@ -137,6 +137,7 @@ def require_no_copy(path,file):
 
 
 def main():
+    from collection_store import lock_option,lock_wait,name_unread,require_writer
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--db',type=Path,required=True,help='database file')
     sub=p.add_subparsers(dest='cmd',required=True)
@@ -149,12 +150,21 @@ def main():
     sub.add_parser('reindex')
     sub.add_parser('jsonl');sub.add_parser('triples')
     sub.add_parser('restore').add_argument('file',type=Path)
+    lock_option(p)
     a=p.parse_args()
+    if a.cmd in ('restore','reindex'):
+        try:
+            require_writer(a.db)
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
+    else:
+        name_unread(a.db)
     if a.cmd=='restore':
         from one_database import require_only
         require_only(a.db,command='kb/catalog.py --db {found} restore FILE')
         require_no_copy(a.db,a.file)
-    db=sqlite3.connect(a.db.resolve().as_uri()+('?mode=rwc' if a.cmd in ('restore','reindex') else '?mode=ro'),uri=True)
+    db=sqlite3.connect(a.db.resolve().as_uri()+('?mode=rwc' if a.cmd in ('restore','reindex') else '?mode=ro'),uri=True,
+                       timeout=lock_wait(a.lock_seconds))
     db.row_factory=sqlite3.Row
     db.execute('PRAGMA foreign_keys=ON')
     if a.cmd!='restore' or db.execute("SELECT 1 FROM sqlite_schema WHERE type='table'").fetchone():

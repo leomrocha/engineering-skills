@@ -33,6 +33,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from collection_store import lock_option, require_writer  # noqa: E402
 import ontology  # noqa: E402
 import reasoning  # noqa: E402
 from row_write import has_times, write  # noqa: E402
@@ -225,12 +226,16 @@ def main(argv=None):
     parser.add_argument('merges', type=Path)
     parser.add_argument('--dry', action='store_true')
     parser.add_argument('--log', type=Path)
+    lock_option(parser)
     args = parser.parse_args(argv)
+    try:
+        require_writer(args.db)     # before the lock file
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
     items = json.loads(args.merges.read_text(encoding='utf-8'))
     with Path(str(args.db.resolve(strict=True)) + '.source-batch.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        with closing(ontology.open_db(args.db, 'load')) as db:
-            db.execute('PRAGMA busy_timeout=120000')
+        with closing(ontology.open_db(args.db, 'load', lock_seconds=args.lock_seconds)) as db:
             total, skipped = merge_entities(db, items, dry=args.dry)
             note = {} if args.dry else reasoning.run_note(db)
     if args.log and skipped:

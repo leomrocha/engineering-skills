@@ -216,7 +216,9 @@ def main(argv=None):
     from check_records import read_entities, write_json
     definitions = ()
     if args.db:
-        with closing(sqlite3.connect(args.db.resolve().as_uri() + '?mode=ro', uri=True, timeout=120)) as db:
+        from collection_store import lock_wait, name_unread
+        name_unread(args.db)
+        with closing(sqlite3.connect(args.db.resolve().as_uri() + '?mode=ro', uri=True, timeout=lock_wait())) as db:
             definitions = list(stored_definitions(db))
     index = EntityIndex(read_entities(args.entities).values(), definitions)
     data, mapping, unclear = merge(json.loads(args.records.read_text(encoding='utf-8')), index, args.source_id)

@@ -79,6 +79,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from collection_store import name_unread  # noqa: E402
 import one_database  # noqa: E402
 from row_write import (HISTORY_TABLE, TIME_COLUMNS, TIME_FORMAT, add_time_columns, all_columns, content_columns, has_times,  # noqa: E402
                        parse_time, time_tables, utc_now, write)
@@ -386,6 +387,8 @@ def main(argv=None):
     if len(args.package_db) != len(args.db) or any(
             given and len(given) != len(args.db) for given in (args.output, args.package_time)):
         raise ValueError('give one --package-db, one --output (when given) and one --package-time (when given) for each --db')
+    for package in args.package_db:
+        name_unread(package)
     outputs = args.output or [None] * len(args.db)
     results = [update(db, package, args.installed_at, output, package_time=package_time)
                for db, package, output, package_time in zip(args.db, args.package_db, outputs, args.package_time or [None] * len(args.db))]

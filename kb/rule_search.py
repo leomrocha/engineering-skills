@@ -960,6 +960,7 @@ def tool_query(db, args, revision):
 
 
 def main(argv=None):
+    from collection_store import name_unread
     from harness import local_models
     from ontology import open_db
 
@@ -978,6 +979,7 @@ def main(argv=None):
     parser.add_argument('--order', choices=ORDERS, default='task',
                         help='special puts the general conditions last, for the rules that apply')
     a = parser.parse_args(argv)
+    name_unread(a.db)
     with closing(open_db(a.db, 'read')) as db:
         rules = read_rules(db, a.as_of)
         outside = outside_date(db, rules, a.as_of)

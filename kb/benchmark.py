@@ -114,6 +114,7 @@ sys.path.insert(0, str(ROOT / 'kb'))
 import ontology  # noqa: E402
 import owl2rl  # noqa: E402
 from catalog_ranking import UNSPACED_SCRIPT  # noqa: E402
+from collection_store import name_unread  # noqa: E402
 import passages  # noqa: E402
 import reasoning  # noqa: E402
 import relational  # noqa: E402
@@ -1615,6 +1616,7 @@ def main(argv=None):
     c.add_argument('after', type=Path, help='--out folder of the run after the change')
     a = parser.parse_args(argv)
     if a.action == 'run':
+        name_unread(a.db)
         options = dict(targets=a.targets, domain=a.domain, db=a.db, gold=a.gold, repeat=a.repeat)
         if a.questions:
             options['questions'] = dict(file=a.questions)

@@ -49,6 +49,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from collection_store import lock_wait, name_unread  # noqa: E402
 from pdf_pages import LEADER_LINE, classify_text, text_sha256, write_atomic  # noqa: E402
 from relational import identity  # noqa: E402
 
@@ -130,7 +131,7 @@ def in_order(lines):
 
 
 def open_read(database):
-    return closing(sqlite3.connect(Path(database).resolve().as_uri() + '?mode=ro', uri=True, timeout=120))
+    return closing(sqlite3.connect(Path(database).resolve().as_uri() + '?mode=ro', uri=True, timeout=lock_wait()))
 
 
 def stored_lines(db, source_id):
@@ -698,6 +699,8 @@ def main(argv=None):
         command.add_argument('--db', type=Path, required=True, help='knowledge base, opened read-only')
     commands.choices['complete'].add_argument('--out', type=Path, help='JSON Lines file (default: stdout)')
     args = parser.parse_args(argv)
+    if args.db:
+        name_unread(args.db)
     if args.command == 'extract':
         if not args.pages and not args.db:
             parser.error('extract needs --pages or --db')

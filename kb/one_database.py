@@ -143,15 +143,15 @@ class OneConnection(sqlite3.Connection):
         self.held = ()
 
 
-def open_whole(path, *attached, foreign_keys=False):
+def open_whole(path, *attached, foreign_keys=False, lock_seconds=None):
     """Open the live file at path in one transaction. foreign_keys: True for the immediate check of each row. attached: (schema name, file) of each file that the
-    connection reads. A second writer waits, and a file whose writer is a server gives an error."""
-    from collection_store import require_writer
-    from ontology import LOCK_WAIT
+    connection reads. A second writer waits lock_seconds (collection_store.lock_wait), and a file whose collection has another
+    writer gives an error."""
+    from collection_store import lock_wait, require_writer
     if any(project_graph_path(value) for value in (path, *(file for _, file in attached))):
         raise sqlite3.OperationalError("project graph members require their dedicated operation")
     require_writer(path)
-    db = sqlite3.connect(Path(path).resolve().as_uri() + '?mode=rw', uri=True, factory=OneConnection, timeout=LOCK_WAIT)
+    db = sqlite3.connect(Path(path).resolve().as_uri() + '?mode=rw', uri=True, factory=OneConnection, timeout=lock_wait(lock_seconds))
     try:
         db.execute(f'PRAGMA foreign_keys={int(foreign_keys)}')
         for name, file in attached:

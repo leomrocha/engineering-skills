@@ -33,6 +33,7 @@ from pathlib import Path
 import sqlite3
 import sys
 
+from collection_store import lock_wait, name_unread
 import project_catalog
 import reasoning
 
@@ -159,7 +160,7 @@ def gaps(root, entry, limit=None):
     if path.is_file():
         checks = root / entry['kb'] / 'checks.json'
         def inspect_db():
-            with closing(sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True, timeout=5)) as db:
+            with closing(sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True, timeout=lock_wait())) as db:
                 attempt('value conflicts', _conflicts, db, add)
                 attempt('gap tables', _tables, db, add)
                 attempt('proofs', _proofs, db, add)
@@ -202,6 +203,8 @@ def main(argv=None):
         if not entries:
             reason = next((f": {row['reason']}" for row in left_out if row['name'] == a.kb), '')
             parser.error(f'no knowledge base {a.kb} in {place}{reason}')
+    for entry in entries:
+        name_unread(root / entry['db'])
     json.dump([gaps(root, entry, a.limit) for entry in entries], sys.stdout, ensure_ascii=False, indent=1)
     print()
 

@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "kb"))
 from graph_gate import CANONICAL
 from preflight import hash_file, json_bytes
 from committed_merge import UNIFIED_CANONICAL, bindings, canonical_targets, direct_path, inspect_file, run_comparisons
+from collection_store import require_writer
 from resource_store import BASE_TABLES, TABLES
 from mcp_catalog import launch_paths
 
@@ -269,6 +270,9 @@ def run(root, plan, receipt_dir, *, apply=False):
     planned_edits = any(pin['edits'] for pin in plan['databases'].values())
     write = apply and initial and planned_edits
     mode = 'rw' if write else 'ro'
+    if write:
+        for path in paths.values():
+            require_writer(path)
     uri = paths['engineering'].as_uri() + f'?mode={mode}'
     with closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as db:
         for owner, alias in aliases.items():

@@ -191,7 +191,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    `--grant ROLE` gives a role the right to read the records. It gives no right on `kb_refused`, `kb_origin`, `kb_batch` and `kb_change`. `--grant-offline ROLE` adds the rights that an offline copy needs: `SELECT` on `kb_copy`, `kb_origin` and `kb_refused`. A repeated `switch` with a right and without `--route` leaves the route of the project. `readers` names each profile of the user file whose role has this right, and `other_readers` counts the further login roles. No reply names a role.
 
-   After the change, the file loses its write permission. The marker `FILE.writer.json` names the writer and its generation. Each command that writes this file refuses with the cause `writer`. The server refuses each write of an earlier generation with SQLSTATE `ES001`, also a statement in plain SQL. An interrupted `switch` continues at its next call. Until then `change_of_writer` of `status` has the value `switching`. `status` reads the writer from the server then, and `writer` is null without a server profile.
+   After the change, the file loses its write permission. The marker `FILE.writer.json` names the writer and its generation. Each command that writes this file refuses with the cause `writer`; item 14 names the check. The server refuses each write of an earlier generation with SQLSTATE `ES001`, also a statement in plain SQL. An interrupted `switch` continues at its next call. Until then `change_of_writer` of `status` has the value `switching`. `status` reads the writer from the server then, and `writer` is null without a server profile.
 
 
 8. **Load records into the present writer.**
@@ -231,7 +231,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    An export writes `kb.json`, `checks.json` and `sources.jsonl` beside the file. A file of this name with another content stays, and `kept_files` names it. An interrupted export runs again with the same command.
 
-   The original file keeps its earlier state and stays without a write permission. `storage.json` names the new file. The schema of the collection stays on the server with the state `retired`.
+   The original file keeps its earlier state and stays without a write permission. `storage.json` names the new file, and each write command refuses the original file and names the new one. The schema of the collection stays on the server with the state `retired`.
 
 
 10. **Refresh the offline copy, and return after an outage.**
@@ -325,6 +325,33 @@ A project reads its collections from SQLite files. A project without `.engineeri
    - `affected_decisions`: the decisions of the project that name one of these records.
 
    `--shared-revision REVISION` compares with this revision only. After a later write the status is `changed`, and the file keeps its bytes.
+
+
+14. **Give a database file to a command.**
+
+   Commands with a file argument, for example `kb/ontology.py --db FILE`, use this file and open no server. Each write command asks for the writer of the file before its first change, also before a lock file. It writes when the file is the present writer, and when no setting and no marker names a writer. It refuses these files, writes nothing and names the command to use:
+
+   - A file of a collection with a server route, also in a clone without `FILE.writer.json`.
+   - An offline copy. `refresh` and `export` alone write it.
+   - Another file than `file` of the entry in `storage.json`.
+   - A file of a collection with the route `parallel`.
+   - A new file for a collection with a server route. The text names `refresh` or `export`, which bring a copy.
+   - A file whose marker, `storage.json` or route has a fault: the writer is unknown.
+
+   The check reads `FILE.writer.json`, `FILE.copy.json`, `storage.json` and the catalogue, and it opens no connection. It uses the project of the command and the nearest project above the file. A file belongs to a collection by its place in the catalogue or in a checkout, by `file` or `offline_copy` of the entry, or by the collection that its marker or its receipt names. A sample `mini-*` belongs to no collection. A fault of one collection stops no write to another one.
+
+   A read command answers from its file. When this file is not the present writer, the command writes one JSON line to standard error, and its standard output and its exit code stay equal:
+
+   ```json
+   {"read": "FILE", "role": "earlier file", "not_read": "postgresql", "collection": "software-engineering", "profile": "team",
+    "reason": "...", "command": "kb/collection_load.py refresh --kb software-engineering --save"}
+   ```
+
+   `role` is `earlier file`, `offline copy` or `other file`. `not_read` is `postgresql`, or the path of the file that takes the writes. `kb/resources.py --db FILE mcp` writes the line at its start, and each reply holds the same object in `copy`.
+
+   After `switch` and `refresh --to`, a project can hold two files of one collection: the earlier file and the offline copy. The server is the writer. The knowledge server reads `offline_copy` only, and only for the causes of item 3. No program selects the earlier file by itself, and no command changes it.
+
+   `--lock-seconds N` of the commands `kb/ontology.py`, `kb/row_write.py`, `kb/media_reference.py`, `kb/catalog.py`, `kb/knowledge.py`, `kb/index_structures.py` and `kb/merge_entities.py` limits the wait for the lock of another program on the file. The default is 1200, and 0 sets no limit.
 
 ## Query several knowledge bases through one MCP server
 

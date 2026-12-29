@@ -722,7 +722,7 @@ def switch_to_server(target, args):
             return switched(target, session, row, path, args.save)
         path = target.file(args.source)
         if not args.save:
-            store.require_writer(path) if marker is None or marker['state'] == 'done' else None
+            store.require_marker(path) if marker is None or marker['state'] == 'done' else None
             copy = staged_copy(session)
             return dict(kb=target.kb, collection=target.collection, status='planned', writer='sqlite', generation=last_generation(session) + 1,
                         revision=None, fallback=str(path), refused=None if copy is None else staged_refusals(session, copy), readers=[], saved=False,
@@ -730,9 +730,9 @@ def switch_to_server(target, args):
         if marker is not None and marker['state'] == 'switching':
             take_back(path, marker)
             marker = store.read_writer(path)
-        store.require_writer(path)
+        store.require_marker(path)
     with held_file(path, lock_seconds=target.lock_seconds()):
-        store.require_writer(path)
+        store.require_marker(path)
         result = stage(target, path, save=True, error_log=args.error_log)
         lost = [row['name'] for row in result['not_copied'] if row['kind'] == 'table']
         if lost:

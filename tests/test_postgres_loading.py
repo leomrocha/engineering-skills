@@ -419,11 +419,13 @@ class Writer(LoadCase):
         with closing(sqlite3.connect(self.file, isolation_level=None)) as db:
             db.execute('BEGIN IMMEDIATE')
             db.execute("UPDATE source_statement SET scope='late' WHERE statement_id='st-b'")
+            self.team(lock_seconds=0.2)
+            self.switch(code=2)
+            self.assertFalse(Path(str(self.file) + '.writer.json').exists())
+            self.team(lock_seconds=0)
             running = subprocess.Popen(
                 [sys.executable, '-B', str(fixture.ROOT / 'kb/collection_load.py'), 'switch', '--kb', KB, '--profile', 'team', *self.project.places(), '--to',
                  'postgresql', '--save'], cwd=self.project.root, env=self.project.environment(**DRIVER), text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            with self.assertRaises(subprocess.TimeoutExpired):
-                running.wait(2)     # the write is still open, so no load of the computer changes this result
             db.execute('COMMIT')
         out, error = running.communicate(timeout=fixture.LIMIT)
         self.assertEqual(json.loads(out)['status'], 'switched', error)
@@ -544,6 +546,72 @@ class Writer(LoadCase):
         fault = json.dumps(self.command('stage', '--save', code=2))
         for text in (self.server.word, self.server.database, self.writer, self.server.host):
             self.assertNotIn(text, fault)
+
+
+class TwoFiles(LoadCase):
+    """The earlier SQLite file and the offline copy of one collection. PostgreSQL is the one writer, and storage.json names the
+    one file that the catalogue readers use without the server."""
+
+    def setUp(self):
+        super().setUp()
+        self.switch('--route', 'postgresql-or-offline-copy')
+        self.before = self.file.read_bytes()
+        self.copy = self.folder / 'copies/software.sqlite3'
+        self.command('refresh', '--to', str(self.copy), '--save')
+        self.command('load', self.give(LATER), code=1)          # LATER holds one wrong record
+        self.command('refresh', '--save')
+
+    def write(self, path):
+        return self.project.run('kb/ontology.py', '--db', str(path), 'load', self.give(dict(entities=[dict(entity_id='ex:Late', kind='class')]), 'direct.json'))
+
+    def line(self, path):
+        done = self.project.run('kb/ontology.py', '--db', str(path), 'counts')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stderr.splitlines()[0]) if done.stderr else None
+
+    def test_neither_file_takes_a_write_and_each_reader_names_the_server(self):
+        content = self.copy.read_bytes()
+        self.assertEqual(self.file.read_bytes(), self.before)
+        for path, role in ((self.file, 'earlier file'), (self.copy, 'offline copy')):
+            with self.subTest(role):
+                done = self.write(path)
+                self.assertEqual(done.returncode, 2, done.stdout)
+                self.assertIn('PostgreSQL is the writer', done.stderr)
+                row = self.line(path)
+                self.assertEqual((row['role'], row['not_read'], row['collection'], row['command']),
+                                 (role, 'postgresql', KB, f'kb/collection_load.py refresh --kb {KB} --save'))
+        # The markers stay on the computer of the switch. The setting alone decides for another clone.
+        for path in (self.file, self.copy):
+            Path(str(path) + '.writer.json').unlink()
+            self.assertEqual(self.write(path).returncode, 2)
+        self.assertEqual((self.file.read_bytes(), self.copy.read_bytes()), (self.before, content))
+
+    def test_the_catalogue_reads_the_server_and_without_it_the_offline_copy(self):
+        relay = fixture.Relay((self.server.host, self.server.port))
+        self.addCleanup(relay.close)
+        self.team(port=relay.port)
+        with self.project.session(**DRIVER) as call:
+            reply = call('facts', kb=KB, term='jitter')
+        self.assertEqual((reply['copy']['name'], reply['copy']['revision']), ('postgresql', '1.1'))
+        relay.close()
+        with self.project.session(**DRIVER) as call:
+            other = call('facts', kb=KB, term='jitter')
+        self.assertEqual((other['copy']['name'], other['copy']['revision']), ('offline_copy', '1.1'))
+        self.assertIn('ex:Jitter', json.dumps(other['result']))         # the earlier file does not hold this fact
+        self.assertNotIn('ex:Jitter', json.dumps(sorted(map(str, records(self.file)['kb_fact']))))
+
+    def test_after_the_way_back_the_copy_is_the_one_writer(self):
+        self.command('switch', '--to', 'sqlite', '--file', str(self.copy), '--save')
+        self.assertIsNone(self.line(self.copy))
+        self.assertEqual(self.write(self.copy).returncode, 0)
+        for state in ('with its marker', 'in another clone'):
+            with self.subTest(state):
+                done = self.write(self.file)
+                self.assertEqual(done.returncode, 2)
+                self.assertIn(str(self.copy), done.stderr)
+                self.assertEqual(self.line(self.file)['not_read'], str(self.copy))
+            Path(str(self.file) + '.writer.json').unlink(missing_ok=True)
+        self.assertEqual(self.file.read_bytes(), self.before)
 
 
 class WayBack(LoadCase):

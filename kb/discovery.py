@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acquire  # noqa: E402
 from catalog_ranking import UNSPACED_SCRIPT  # noqa: E402
-from collection_store import require_writer  # noqa: E402
+from collection_store import lock_wait, name_unread, require_writer  # noqa: E402
 from file_cache import file_value, list_rows, list_total  # noqa: E402
 from settings import count_limit  # noqa: E402
 
@@ -778,9 +778,10 @@ def _read_native_payload(path, source_id, source_sha256, page_range, expected_pa
     return rows
 
 
-def _range_page_text(source_path, first, last, pdftotext):
+def _range_page_text(source_path, first, last, pdftotext, seconds=1200):
+    """The text of a page range. seconds: the time limit of pdftotext, and 0 sets no limit."""
     output = subprocess.run([pdftotext, '-layout', '-f', str(first), '-l', str(last), str(source_path), '-'],
-                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120)
+                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=seconds or None)
     if output.returncode:
         raise RuntimeError(output.stderr.strip()[:300] or 'pdftotext returned an error for the selected range')
     pages = output.stdout.split('\f')
@@ -791,9 +792,10 @@ def _range_page_text(source_path, first, last, pdftotext):
     return {page: pages[page - first].strip() for page in range(first, last + 1)}
 
 
-def _single_page_text(source_path, page, pdftotext):
+def _single_page_text(source_path, page, pdftotext, seconds=300):
+    """The text of one page. seconds: the time limit of pdftotext, and 0 sets no limit."""
     output = subprocess.run([pdftotext, '-layout', '-f', str(page), '-l', str(page), str(source_path), '-'],
-                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
+                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=seconds or None)
     if output.returncode:
         raise RuntimeError(output.stderr.strip()[:300] or f'pdftotext failed on physical page {page}')
     return output.stdout.strip()
@@ -801,12 +803,12 @@ def _single_page_text(source_path, page, pdftotext):
 
 def _pdf_records(source_path, page_range, language='', page_status=None, payload_path=None,
                  source_id=None, source_sha256=None, language_overrides=None,
-                 expected_payload_sha256=None):
+                 expected_payload_sha256=None, seconds=300):
     pdfinfo = shutil.which('pdfinfo')
     pdftotext = shutil.which('pdftotext')
     if not pdfinfo or not pdftotext:
         raise RuntimeError('PDF text extraction requires existing pdfinfo and pdftotext commands')
-    info = subprocess.run([pdfinfo, str(source_path)], capture_output=True, text=True, timeout=30)
+    info = subprocess.run([pdfinfo, str(source_path)], capture_output=True, text=True, timeout=seconds or None)
     match = re.search(r'^Pages:\s+(\d+)\s*$', info.stdout, re.MULTILINE)
     if info.returncode or not match:
         raise RuntimeError('pdfinfo could not read the PDF page count')
@@ -1488,11 +1490,12 @@ def remove_source(db_path, source_id, edition_id, *, confirm=None):
     from contextlib import ExitStack
     with ExitStack() as stack:
         if confirm is not None:
+            require_writer(path)     # before the lock file
             fd = os.open(str(path) + '.source-batch.lock', os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
             stack.callback(os.close, fd)
             fcntl.flock(fd, fcntl.LOCK_EX)
             require_writer(path)     # a change of the writer holds the same lock
-        db = stack.enter_context(closing(sqlite3.connect(f'{path.as_uri()}?mode={mode}', uri=True)))
+        db = stack.enter_context(closing(sqlite3.connect(f'{path.as_uri()}?mode={mode}', uri=True, timeout=lock_wait())))
         db.execute('PRAGMA foreign_keys=ON')
         db.execute('BEGIN' if confirm is None else 'BEGIN IMMEDIATE')
         where = 'WHERE source_id=? AND edition_id=?'
@@ -1894,6 +1897,7 @@ def _import_validated_batch(db, manifest, rows):
 def import_batch(db_path, batch):
     """Explicit offline, single-writer, atomic import into the canonical database file."""
     db_path = Path(db_path).resolve(strict=True)
+    require_writer(db_path)
     batch = Path(batch).resolve(strict=True)
     completion = _validated_ocr_completion(batch) if (batch / 'ocr-completion.json').is_file() else None
     manifest, rows = (None, None) if completion else _validated_batch(batch)
@@ -1901,7 +1905,7 @@ def import_batch(db_path, batch):
     with lock_path.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         require_writer(db_path)      # before the schema step, which writes too
-        with closing(sqlite3.connect(db_path, timeout=30)) as db:
+        with closing(sqlite3.connect(db_path, timeout=lock_wait())) as db:
             _prepare_import(db, db_path)
             if completion:
                 return _import_ocr_completion(db, completion)
@@ -1950,6 +1954,7 @@ def _import_selection(db_path, selection_path, *, limit=100, restore_missing=Fal
     if type(limit) is not int or not 1 <= limit <= 1000:
         raise ValueError('import limit must be from 1 to 1000')
     db_path = Path(db_path).resolve(strict=True)
+    require_writer(db_path)
     selection_path = Path(selection_path).resolve(strict=True)
     selection = json.loads(selection_path.read_text(encoding='utf-8'))
     if selection.get('schema') != 'engineering-skills-discovery-selection/1':
@@ -1973,7 +1978,7 @@ def _import_selection(db_path, selection_path, *, limit=100, restore_missing=Fal
         targets = selection.setdefault('imports_by_target', {})
         imported = targets.setdefault(target, dict(targets.get(paths.get(path_key), {})))
         paths[path_key] = target
-        with closing(sqlite3.connect(db_path, timeout=30)) as db:
+        with closing(sqlite3.connect(db_path, timeout=lock_wait())) as db:
             _prepare_import(db, db_path)
             for item, result in candidates:
                 if result.get('selection_status') != 'prepared':
@@ -2976,6 +2981,8 @@ def main(argv=None):
                                   native_page_receipts=args.native_page_receipts,
                                   language_overrides=args.language_overrides, resume=args.resume)
         elif args.command == 'remove-source':
+            if args.confirm is None:
+                name_unread(args.db)
             result = remove_source(args.db, args.source_id, args.edition_id, confirm=args.confirm)
         elif args.command == 'import-batch':
             result = import_batch(args.db, args.batch)

@@ -49,6 +49,7 @@ import sys
 import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from collection_store import lock_wait, name_unread  # noqa: E402
 import discovery  # noqa: E402
 
 SHORT_TEXT = 30
@@ -293,7 +294,7 @@ def stored_pages(database, source_id, source_sha256=None):
     """Return the stored page texts of a source. A stored page of another file digest does not count."""
     if not database:
         return {}
-    with closing(sqlite3.connect(Path(database).resolve().as_uri() + '?mode=ro', uri=True, timeout=120)) as db:
+    with closing(sqlite3.connect(Path(database).resolve().as_uri() + '?mode=ro', uri=True, timeout=lock_wait())) as db:
         rows = db.execute('SELECT page_number, content, source_sha256 FROM discovery_record '
                           'WHERE source_id=? AND page_number IS NOT NULL ORDER BY page_number', (source_id,)).fetchall()
     return {page: content for page, content, sha in rows if not source_sha256 or sha == source_sha256}
@@ -307,12 +308,12 @@ def write_atomic(path, text):
     os.replace(temporary, path)
 
 
-def tool_versions():
-    """Name to version of the readers of this computer."""
+def tool_versions(seconds=300):
+    """Name to version of the readers of this computer. seconds: the time limit of pdftotext, and 0 sets no limit."""
     import pypdfium2
     versions, command = {'pypdfium2': str(pypdfium2.version.PYPDFIUM_INFO)}, shutil.which('pdftotext')
     if command:
-        answer = subprocess.run([command, '-v'], capture_output=True, text=True, timeout=30)
+        answer = subprocess.run([command, '-v'], capture_output=True, text=True, timeout=seconds or None)
         versions['pdftotext'] = ((answer.stderr or answer.stdout).splitlines() or ['unknown'])[0].strip()
     return versions
 
@@ -542,6 +543,8 @@ def main(argv=None):
     parser.add_argument('--jobs', type=int, default=os.cpu_count(), help='processes that write page files, without a model')
     parser.add_argument('--force', action='store_true', help='write each page file again')
     args = parser.parse_args(argv)
+    if args.database:
+        name_unread(args.database)
     rows = [row for row in read_sources(args.sources) if is_pdf(row)]
     log = args.log or args.out / 'logs/pdf-pages.jsonl'
     log.parent.mkdir(parents=True, exist_ok=True)

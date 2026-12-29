@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from collection_store import lock_wait, name_unread  # noqa: E402
 import discovery  # noqa: E402
 import extract  # noqa: E402
 
@@ -58,7 +59,7 @@ def _row_snapshot(row):
 def _pending_row(db_path, discovery_id):
     path = Path(db_path).resolve(strict=True)
     uri = path.as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True)) as db:
+    with closing(sqlite3.connect(uri, uri=True, timeout=lock_wait())) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA query_only=ON")
         row = db.execute("SELECT * FROM discovery_record WHERE discovery_id=?", (discovery_id,)).fetchone()
@@ -463,6 +464,7 @@ def main(argv=None):
     transcription.add_argument("--text-file", required=True)
     transcription.add_argument("--output", required=True)
     args = parser.parse_args(argv)
+    name_unread(args.db)
     try:
         if args.command == "run":
             result = run_ocr(db_path=args.db, discovery_id=args.discovery_id, source_pdf=args.source,

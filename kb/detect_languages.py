@@ -17,6 +17,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from collection_store import lock_wait, name_unread  # noqa: E402
 import pdf_pages  # noqa: E402
 
 SAMPLE = 60_000     # characters of text that the detection reads
@@ -104,7 +105,7 @@ def source_text(source_id, pages, database):
 
 
 def open_readonly(path):
-    return sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True, timeout=120)
+    return sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True, timeout=lock_wait())
 
 
 def main(argv=None):
@@ -115,6 +116,8 @@ def main(argv=None):
     parser.add_argument('--out', type=Path, required=True, help='output file (JSON list)')
     parser.add_argument('--compare', action='store_true', help='also print the agreement with the declared languages')
     args = parser.parse_args(argv)
+    if args.database:
+        name_unread(args.database)
     found, agree, differ = [], 0, []
     with closing(open_readonly(args.database) if args.database else sqlite3.connect(':memory:')) as db:
         for row in pdf_pages.read_sources(args.sources):

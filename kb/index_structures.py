@@ -22,6 +22,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from collection_store import lock_option, lock_wait, name_unread, require_writer  # noqa: E402
 import search_index  # noqa: E402
 
 # name: (table, columns, condition of a partial index or '', the statements that need the index)
@@ -132,9 +133,9 @@ def derived_files(path):
         (file, 'vector_state') for file in sorted(vectors.parent.glob(vectors.stem + '*.sqlite3'))]
 
 
-def _tokens(file, table, mode='ro'):
+def _tokens(file, table, mode='ro', lock_seconds=None):
     """The connection to a derived file and {key: token} of its state rows that hold a token of the source."""
-    db = sqlite3.connect(file.resolve().as_uri() + f'?mode={mode}', uri=True, timeout=5)
+    db = sqlite3.connect(file.resolve().as_uri() + f'?mode={mode}', uri=True, timeout=lock_wait(lock_seconds))
     try:
         rows = dict(db.execute(f'SELECT key,value FROM {table}'))
     except BaseException:
@@ -143,12 +144,12 @@ def _tokens(file, table, mode='ro'):
     return db, {key: value for key, value in rows.items() if key in ('source', 'names') or key.startswith(('ready:', 'pass:'))}
 
 
-def derived_state(path, token):
+def derived_state(path, token, lock_seconds=None):
     """One record for each derived file: file, and ready, stale or unreadable for the token of the source."""
     result = []
     for file, table in derived_files(path):
         try:
-            db, held = _tokens(file, table)
+            db, held = _tokens(file, table, lock_seconds=lock_seconds)
             db.close()
             value = held.get('source')
         except sqlite3.Error as error:
@@ -159,12 +160,12 @@ def derived_state(path, token):
     return result
 
 
-def keep_derived(path, before, after):
+def keep_derived(path, before, after, lock_seconds=None):
     """Give each token of the state before to the state after in the derived files. The records of both states are equal."""
     result = []
     for file, table in derived_files(path):
         try:
-            db, held = _tokens(file, table, 'rw')
+            db, held = _tokens(file, table, 'rw', lock_seconds)
             with closing(db), db:
                 same = [key for key, value in held.items() if search_index.same_source(value, before)]
                 db.executemany(f'UPDATE {table} SET value=? WHERE key=?', [(after, key) for key in same])
@@ -174,12 +175,12 @@ def keep_derived(path, before, after):
     return result
 
 
-def report(path):
-    """The reply without --apply. It reads the file with mode=ro."""
+def report(path, lock_seconds=None):
+    """The reply without --apply. It reads the file with mode=ro. lock_seconds: see lock_wait of kb/collection_store.py."""
     path = Path(path).resolve(strict=True)
-    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=30)) as db:
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=lock_wait(lock_seconds))) as db:
         rows = state(db)
-        derived = derived_state(path, search_index._source_token(db))
+        derived = derived_state(path, search_index._source_token(db), lock_seconds)
         journal = db.execute('PRAGMA main.journal_mode').fetchone()[0]
     absent = [row for row in rows if row['state'] == 'absent']
     effect = ('no change' if not absent else
@@ -189,16 +190,17 @@ def report(path):
                 bytes_estimated=sum(row['bytes_estimated'] for row in absent), derived_files=derived, derived_effect=effect)
 
 
-def apply(path):
+def apply(path, lock_seconds=None):
     """Create the absent indexes and keep the ready derived files."""
     import ontology
-    result = report(path)
+    require_writer(path)        # before the lock file
+    result = report(path, lock_seconds)
     path = Path(result['database'])
     if not result['absent']:
         return result
     with Path(str(path) + '.source-batch.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        with closing(ontology.open_db(path, 'load')) as db:
+        with closing(ontology.open_db(path, 'load', lock_seconds=lock_seconds)) as db:
             db.execute('BEGIN IMMEDIATE')
             try:
                 before = search_index._source_token(db)
@@ -215,7 +217,7 @@ def apply(path):
                 alone = db.execute('PRAGMA main.data_version').fetchone()[0] == version
                 wal = db.execute('PRAGMA main.journal_mode').fetchone()[0] == 'wal'
                 after = search_index._source_token(db)
-                kept = keep_derived(path, before, after) if alone and not wal else derived_state(path, after)
+                kept = keep_derived(path, before, after, lock_seconds) if alone and not wal else derived_state(path, after, lock_seconds)
             finally:
                 db.execute('ROLLBACK')
             effect = ('each derived file that was ready got the token of the changed file' if alone and not wal else
@@ -229,9 +231,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('db', type=Path)
     parser.add_argument('--apply', action='store_true', help='create the absent indexes; without it the command changes nothing')
+    lock_option(parser)
     args = parser.parse_args(argv)
     try:
-        result = apply(args.db) if args.apply else report(args.db)
+        if not args.apply:
+            name_unread(args.db)
+        result = (apply if args.apply else report)(args.db, args.lock_seconds)
     except (OSError, ValueError, sqlite3.Error) as error:
         print(error, file=sys.stderr)
         return 1

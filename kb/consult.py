@@ -680,6 +680,7 @@ def consult(db, observations, as_of=None, today=None):
 
 
 def main(argv=None):
+    from collection_store import name_unread
     from ontology import open_db
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -687,6 +688,7 @@ def main(argv=None):
     parser.add_argument('observations')
     parser.add_argument('--as-of')
     a = parser.parse_args(argv)
+    name_unread(a.db)
     data = json.loads(Path(a.observations).read_text(encoding='utf-8'))
     with closing(open_db(a.db, 'read')) as db:
         result = consult(db, data['observations'] if isinstance(data, dict) else data, a.as_of)

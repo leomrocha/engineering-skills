@@ -9,6 +9,7 @@ import sqlite3
 import sys
 import tempfile
 
+from project_catalog import current_project
 from resource_rules import contract, replay
 from resource_model import evaluate, open_items, open_text
 from resource_private import run as private_run
@@ -266,9 +267,13 @@ def _method_source(db, statement):
     return rows[0]
 
 
-def method_publication_receipt(path, spec):
-    """Read the exact receipt carried by the owning resource snapshot."""
-    with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+def method_publication_receipt(path, spec, lock_seconds=10):
+    """Read the exact receipt carried by the owning resource snapshot.
+
+    lock_seconds: see lock_wait of kb/collection_store.py. A choice of a procedure continues without this receipt, so the
+    default is below the time limit of a hook."""
+    from collection_store import lock_wait
+    with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=lock_wait(lock_seconds))) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
         return _method_receipt(db, spec)
@@ -351,6 +356,17 @@ def command_parser(argv):
     return parser
 
 
+def with_copy(result, unread):
+    """The reply of the server on one file, with the store that this file does not hold: the key copy of the catalogue mode.
+    A list of rows gets the key beside the list (resource_mcp.tool_result)."""
+    if unread is None:
+        return result
+    if isinstance(result,dict):
+        return dict(result,copy=unread)
+    result.unread=unread
+    return result
+
+
 def query_command(options, db, raw):
     require(options.op in ('discover','get','evaluate','select','source'), 'expected a read-only resource query')
     return query(db,options.op,parse_json(raw))
@@ -372,11 +388,6 @@ def impact_command(db, path, args):
     catalog={alias:dict(kb=alias,tools=tools)}
     result = impact({alias:db},catalog,catalog_dispatch(catalog,query),records,dict(args,kb=alias))
     return finish('impact', result, versioned)
-
-
-def current_project():
-    binding = os.environ.get('ENGINEERING_SKILLS_BINDING')
-    return Path(binding).resolve().parent.parent if binding else Path.cwd().resolve()
 
 
 def storage_command(a):
@@ -416,6 +427,8 @@ def main():
         parser.error('bound MCP uses project data.json and catalog aliases')
     if a.op=='mcp' and (a.config is not None or a.data_root is not None):
         parser.error('choose a single --db or an MCP --config')
+    from collection_store import name_unread
+    unread=None if a.op=='build' else name_unread(a.db)
     if a.op=='mcp':
         from mcp_catalog import serve_knowledge
 
@@ -425,7 +438,7 @@ def main():
                 verify_common(db)
                 require(db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='resource_revision'").fetchone(),
                         'single --db mcp requires a resource database; use mcp --config for other KBs')
-                yield lambda _, name, args: query(db, name, args)
+                yield lambda _, name, args: with_copy(query(db, name, args), unread)
 
         serve_knowledge(open_dispatch,session=a.session)
         return

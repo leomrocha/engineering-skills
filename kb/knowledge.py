@@ -96,6 +96,7 @@ def infer(db, case, *, pinned_only=False):
 
 
 def main():
+    from collection_store import lock_option, lock_wait, name_unread, require_writer
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--db', type=Path, required=True, help='database file')
     sub = parser.add_subparsers(dest='action',required=True)
@@ -106,14 +107,18 @@ def main():
     inference=sub.add_parser('infer')
     inference.add_argument('case',type=Path)
     inference.add_argument('--project-run',type=Path,help='new file for the inputs, the results and the used rules with their citations')
+    lock_option(parser)
     args = parser.parse_args()
     from settings import require_engineering_path
     require_engineering_path(args.db, allow_unified=args.action not in ('build','migrate-03'))
     if args.action in ('build','migrate-03'):
+        require_writer(args.db)
         from one_database import require_only
         require_only(args.db, command='kb/knowledge.py --db {found} build --seed FILE')
+    else:
+        name_unread(args.db)
     uri = args.db.resolve().as_uri() + ('?mode=rwc' if args.action in ('build','migrate-03') else '?mode=ro')
-    with sqlite3.connect(uri,uri=True) as db:
+    with sqlite3.connect(uri,uri=True,timeout=lock_wait(args.lock_seconds)) as db:
         db.execute('PRAGMA foreign_keys=ON')
         exists=db.execute("SELECT 1 FROM sqlite_schema WHERE type='table'").fetchone()
         if exists:

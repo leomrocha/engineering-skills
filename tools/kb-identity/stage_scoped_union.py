@@ -10,6 +10,7 @@ from in_place import row_bytes, state
 from preflight import hash_file, json_bytes
 from remap_review import verified_db
 
+from collection_store import require_writer
 from fact_attestations import PINNED_CITATION
 from mcp_catalog import records
 import ontology
@@ -86,6 +87,8 @@ def main():
     roles = {alias: verified_db(root, pin) for alias,pin in pins.items()}
     owner = 'ontology-engineering'
     path = roles[owner]
+    if args.commit_unit:
+        require_writer(path)
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro&immutable=1',uri=True)) as db:
         prefixes = dict(db.execute('SELECT prefix,iri FROM kb_namespace'))
         stored_as_of, = db.execute('SELECT as_of FROM kb_reasoning_run').fetchone()

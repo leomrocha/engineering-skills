@@ -1855,6 +1855,11 @@ def main():
         config=json.loads(args.reader.read_bytes()) if args.reader else dict(PLAIN_READER)
         if args.kb or args.kb_sha256:
             check(args.kb and args.kb_sha256,'both --kb and --kb-sha256 required')
+            package=str(Path(__file__).resolve().parents[2]/'kb')
+            if Path(package,'collection_store.py').is_file():       # the skill also works without the other parts of the package
+                sys.path.append(package)
+                from collection_store import name_unread
+                name_unread(args.kb)
             with args.kb.open('rb') as stream:
                 check(hashlib.file_digest(stream,'sha256').hexdigest()==args.kb_sha256,'wrong knowledge snapshot digest')
             kb=dict(path=str(args.kb.resolve()),sha256=args.kb_sha256)

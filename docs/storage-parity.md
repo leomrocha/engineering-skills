@@ -51,7 +51,9 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 - `kb/writing_profile.py`: rules of `controlled-language` for the writing brief. State: a collection with a PostgreSQL route gives the diagnostic `lookup_failed`. No file answers in its place. Test: `tests/test_storage_routing.py`, `Files`.
 - `kb/resources.py storage`: settings and the copy of each alias. State: `works`. `accept` takes the present server as the known one. Test: `Command`, and `tests/test_outage_recovery.py`, `Return`.
 - `harness/operations.py` and `harness/cli.py`: calls of the tools above. State: as each tool. `eng_sk recall --source knowledge` names the copy of each collection in `copies`. Test: `tests/test_postgres_routing.py`, `Outage`, and `tests/test_storage_routing.py`, `OfflineCopy`.
-- `kb/resources.py --db`, `kb/local_ui.py`: one named SQLite file. State: `not built`.
+- `kb/resources.py --db`: one named SQLite file. State: `not built`. When this file is not the present writer, standard error and `copy` of each reply name the unread store. Test: `tests/test_resources.py`.
+- `kb/local_ui.py`: the catalogue of the project, as the knowledge server. It takes no `--db`. State: as each tool.
+- Each command with a database file as its argument: it reads this file and opens no server. One JSON line on standard error names the store that it does not read. Test: `tests/test_one_writer.py`, `Commands` and `Programs`.
 - `kb/search_index.py`, `kb/vector_index.py`, `kb/rule_search.py`: word, vector and rule indexes of a file. State: `not built`.
 - `kb/export_entities.py`, `kb/compare_sources.py`, `kb/gaps.py`, `kb/links.py`: reports of one file. State: `not built`.
 - `skills/knowledge-search/c4_review.py`: a review of one file. State: `not built`.
@@ -75,7 +77,7 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 - `kb/publication.py refresh`: a shared collection changes the file of a local variant. State: `works` for a file. Test: `RefreshTests`.
 - `kb/ingest_loop.py --kb ALIAS`: the source batches. State: `works`, also for two loops with their own work folders at one time. Test: `DirectWrites`.
 
-Each other writer changes SQLite files only. State: `not built`. `kb/build.py`, `kb/load_sources.py`, `kb/ontology.py` and `kb/ingest_loop.py` refuse a file with another writer. The other commands find a file without a write permission.
+Each other writer changes SQLite files only. State: `not built`. Each of them calls `require_writer` of `kb/collection_store.py` before its first change and refuses a file with another writer, also without a marker and also for a new file. Test: `tests/test_one_writer.py`, `Decision`, `Match`, `Creation` and `Commands`. With the earlier file and the offline copy of one collection, both files refuse. Test: `tests/test_postgres_loading.py`, `TwoFiles`.
 
 - Each of them writes into the one file of the knowledge base in a transaction and creates no second file (`kb/one_database.py`). Test: `tests/test_one_database.py`.
 - Build and load: `kb/build.py`, `kb/load_sources.py`, `kb/ontology.py`, `kb/rdfimport.py`, `kb/table_import.py`, `kb/passages.py`, `kb/ocr.py`, `kb/sssom.py`.

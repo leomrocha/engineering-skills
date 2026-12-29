@@ -22,7 +22,8 @@ The six OWL maximum cardinality rules require the literal datatype `xsd:nonNegat
 8. Each mode except `init` stops with an error when the file does not exist.
 9. `load_sources.py` takes the write modes as `--mode init`, `--mode load` (default), `--mode update` and `--mode overwrite`.
 10. A knowledge base has one database file. A folder with `kb.json`, `checks.json` or `sources.jsonl` belongs to one knowledge base: a command that would create a second database file there stops before the first byte and names the existing file. `kb/kb_stats.py --copies` lists each second file and each second name.
-11. A write command can take `--wal` before its subcommand to set `PRAGMA journal_mode=WAL` before the write. SQLite keeps WAL mode in the database. A read command rejects `--wal`. The MCP and HTTP servers never change journal mode.
+11. Modes with a write ask for the writer of the file first. A file of a collection with another writer stops the command, and `init` creates no file for a collection on a server ([Give a database file to a command](RESOURCES.md#choose-the-storage-of-a-project)). `--lock-seconds N` before the subcommand limits the wait for the lock of another program: the default is 1200, and 0 sets no limit.
+12. A write command can take `--wal` before its subcommand to set `PRAGMA journal_mode=WAL` before the write. SQLite keeps WAL mode in the database. A read command rejects `--wal`. The MCP and HTTP servers never change journal mode.
 
 ## Folders of a knowledge base
 

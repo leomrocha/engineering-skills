@@ -583,19 +583,20 @@ def named_keys(index, source, text) -> set:
 NOT_COMPARED = 'a row that a program changed without a new _last_updated_at; the argument --every-document of the command build reads it'
 
 
-def _change_format(source_path, target, format):
+def _change_format(source_path, target, format, lock_seconds=None):
     """Build the other format beside the index, which answers until the new file takes its place.
 
     A lock file lets one build at a time do this. A build that waited finds the format of the first one and only refreshes it."""
+    from collection_store import lock_wait
     with Path(str(target)+'.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        with closing(sqlite3.connect(target.as_uri()+'?mode=ro',uri=True,timeout=5)) as index:
+        with closing(sqlite3.connect(target.as_uri()+'?mode=ro',uri=True,timeout=lock_wait(lock_seconds))) as index:
             held=index.execute("SELECT value FROM search_state WHERE key='version'").fetchone()
-        if held and held[0]==FORMATS[format]: return build_index(source_path,target,format)
+        if held and held[0]==FORMATS[format]: return build_index(source_path,target,format,lock_seconds=lock_seconds)
         other=target.with_name(target.name+'.new-format')
         other.unlink(missing_ok=True)       # the rest of a build that ended early
         try:
-            result=build_index(source_path,other,format)
+            result=build_index(source_path,other,format,lock_seconds=lock_seconds)
             os.replace(other,target)
         finally:
             other.unlink(missing_ok=True)
@@ -603,18 +604,20 @@ def _change_format(source_path, target, format):
 
 
 def build_index(source_path: str | Path, index_path: str | Path | None = None, format: str | None = None,
-                every_document: bool = False) -> dict:
+                every_document: bool = False, lock_seconds: float | None = None) -> dict:
     """Explicit offline writer for a disposable search-index sidecar. format: a name of FORMATS, or None for the present format.
 
-    every_document=True compares each document with the index, also when the row times show no change."""
+    every_document=True compares each document with the index, also when the row times show no change. lock_seconds: see lock_wait
+    of kb/collection_store.py."""
     if format is not None and format not in FORMATS: raise ValueError('unknown index format: '+str(format))
     source_path=Path(source_path).resolve(strict=True)
     target=Path(index_path).resolve() if index_path else _cache_path(source_path)
     target.parent.mkdir(parents=True,exist_ok=True)
-    source=sqlite3.connect(source_path.as_uri()+'?mode=ro',uri=True,timeout=5)
+    from collection_store import lock_wait
+    source=sqlite3.connect(source_path.as_uri()+'?mode=ro',uri=True,timeout=lock_wait(lock_seconds))
     source.execute('PRAGMA query_only=ON')
     token=_source_token(source)
-    index=sqlite3.connect(target,timeout=5)
+    index=sqlite3.connect(target,timeout=lock_wait(lock_seconds))
     try:
         # A completed cache must open with mode=ro from a read-only directory.
         # WAL readers may need to create or update -shm beside the database, so
@@ -638,7 +641,7 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None, f
         if held is not None and held!=version and (compact or held in VERSIONS):
             index.close()       # the two formats have different tables
             index=None
-            return _change_format(source_path,target,format)
+            return _change_format(source_path,target,format,lock_seconds)
         _schema(index,compact)
         index.execute('BEGIN IMMEDIATE')
         state=stored_state()
@@ -1907,6 +1910,8 @@ def main(argv=None):
     build.add_argument('--every-document',action='store_true',
                        help='compare each document with the index. A refresh reads the rows with a new row time only, so it misses a row that a program changed without one.')
     args=parser.parse_args(argv)
+    from collection_store import name_unread
+    name_unread(args.db)
     result=build_index(args.db,args.index,args.format,args.every_document)
     # A knowledge server skips the check of the whole file when this command already ran it on the unchanged file.
     from mcp_catalog import store_file_check

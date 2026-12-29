@@ -138,14 +138,18 @@ def add_time_columns(db, schema='main'):
 
 
 def main(argv=None):
+    from collection_store import lock_option, lock_wait, require_writer     # this module imports row_write
+
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--db', type=Path, required=True, help='database file')
     sub = parser.add_subparsers(dest='action', required=True)
     sub.add_parser('add-time-columns', help='add the row time columns to each table without them')
+    lock_option(parser)
     args = parser.parse_args(argv)
     if not args.db.is_file():
         raise ValueError(f'{args.db}: no such file')
-    with sqlite3.connect(args.db.resolve().as_uri() + '?mode=rw', uri=True) as db:
+    require_writer(args.db)
+    with sqlite3.connect(args.db.resolve().as_uri() + '?mode=rw', uri=True, timeout=lock_wait(args.lock_seconds)) as db:
         changed = add_time_columns(db)
     print(json.dumps(dict(db=str(args.db), changed_tables=changed), indent=2))
 

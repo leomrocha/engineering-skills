@@ -134,7 +134,7 @@ import sys
 import one_database
 import passages
 import paths
-from collection_store import require_writer
+from collection_store import lock_option, lock_wait, name_unread, require_writer
 from passages import NO_DATE, check_options, spans as cut_spans, valid_as_of
 from relational import allow_empty_kinds, identity, insert as insert_legacy
 import reasoning
@@ -213,20 +213,17 @@ def own_connection(db):
 REPLACED_ROWS = 'no program wrote a copy: the table hist_replaced_row of the same file holds the replaced rows'
 
 
-# A writer waits this time in seconds for the lock of another writer or of a long reader.
-LOCK_WAIT = 120
-
-
 def file_digest(path):
     with open(path, 'rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def _create_file(path):
+def _create_file(path, lock_seconds=None):
     """Create the database file at path from kb/schema.sql, and the ontology layer."""
+    require_writer(path)        # a collection of a server gets no file from this command
     one_database.require_only(path, command='kb/ontology.py --db {found} load FILE')
     path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(str(path), factory=OntologyConnection)
+    db = sqlite3.connect(str(path), factory=OntologyConnection, timeout=lock_wait(lock_seconds))
     try:
         db.executescript((ROOT / 'schema.sql').read_text())
         create(db)
@@ -251,7 +248,7 @@ def _replace_content(db, path):
     db.before_end = settle
 
 
-def open_db(path, mode='load', archive=None):
+def open_db(path, mode='load', archive=None, lock_seconds=None):
     """Open the ontology database file at path and return a sqlite3.Connection with foreign_keys ON.
 
     mode 'init': create the file (kb/schema.sql, the ontology layer); ValueError when the file exists.
@@ -262,7 +259,9 @@ def open_db(path, mode='load', archive=None):
     each earlier row that the new content does not hold. archive: accepted without an effect, no program writes a copy.
     mode 'read': open an existing file with SQLite URI mode=ro. Persistent database writes are rejected by SQLite;
     connection-local temporary tables and views remain available. MCP and HTTP server readers additionally set
-    PRAGMA query_only=ON in their server-specific openers."""
+    PRAGMA query_only=ON in their server-specific openers.
+    A mode that writes gives a ValueError when the collection of the file has another writer (collection_store.require_writer).
+    lock_seconds: the time that a call waits for the lock of another program (collection_store.lock_wait)."""
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}: use one of {", ".join(MODES)}')
     path = Path(path)
@@ -271,7 +270,7 @@ def open_db(path, mode='load', archive=None):
     if mode == 'init':
         if path.exists():
             raise ValueError(f'{path}: the file exists; init creates a new file (--overwrite replaces it)')
-        db = _create_file(path)
+        db = _create_file(path, lock_seconds)
         db.execute('PRAGMA foreign_keys=ON')
         db.write_mode = 'load'
         return db
@@ -280,7 +279,7 @@ def open_db(path, mode='load', archive=None):
     if mode != 'read':
         require_writer(path)
     uri = path.resolve().as_uri() + ('?mode=ro' if mode == 'read' else '?mode=rw')
-    db = sqlite3.connect(uri, uri=True, factory=OntologyConnection, timeout=LOCK_WAIT)
+    db = sqlite3.connect(uri, uri=True, factory=OntologyConnection, timeout=lock_wait(lock_seconds))
     db.execute('PRAGMA foreign_keys=ON')
     db.write_mode = None if mode == 'read' else 'load' if mode == 'overwrite' else mode
     db.writer_path = None if mode == 'read' else path
@@ -4296,6 +4295,7 @@ def gate(db_path, folder, inputs=None):
 def command_parser():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--db', type=Path, required=True, help='database file (open_db)')
+    lock_option(parser)
     parser.add_argument('--wal', action='store_true',
                         help='write commands: explicitly set SQLite journal mode to WAL before writing')
     parser.add_argument('--checks', type=Path, help='checks.json of the KB folder; default: checks.json in the folder '
@@ -4447,6 +4447,7 @@ def main():
             raise ValueError('gate takes no option --as-of: the key as_of of checks.json gives the as-of date')
         if a.out is None:
             raise ValueError('gate needs --out DIR')
+        name_unread(a.db)
         roots = {}
         for item in a.map_root:
             name, sep, folder = item.partition('=')
@@ -4511,7 +4512,9 @@ def main():
         journal_mode = db.execute('PRAGMA journal_mode=WAL').fetchone()[0]
         if journal_mode.casefold() != 'wal':
             raise ValueError(f'could not set SQLite journal mode to WAL; SQLite returned {journal_mode!r}')
-    db = open_db(a.db, open_mode, a.archive)
+    if not writes:
+        name_unread(a.db)
+    db = open_db(a.db, open_mode, a.archive, a.lock_seconds)
     try:
         if a.wal and not a.overwrite:
             set_wal()
