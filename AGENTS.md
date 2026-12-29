@@ -9,6 +9,10 @@
 
 3. **EVERY AGENT FOLLOWS THIS COMPLETE FILE.** An agent selects no rule and skips no rule. This holds for the main agent, for each agent that it starts, and for each client program. An agent that did not receive this file reads it before its first action. When a rule stops an action, the agent names the rule and the action in its report.
 
+## Working principle
+
+We advance, we improve, we automate one thing at a time. Agents first do the work in a simple way. When a case is known and comes back, we automate it. Agents keep every other case. We force nothing.
+
 ## Communication with the author
 
 Exact vocabulary, explicit context and unambiguous communication are functional
