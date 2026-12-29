@@ -258,9 +258,11 @@ class IncidentTests(unittest.TestCase):
         self.assertEqual([(row["kind"], row["goal_revision"]) for row in rows],
                          [("submission", 3), ("interaction.signal", 3), ("route", 3)])
         submission_time = datetime.fromisoformat(rows[0]["received_at"]).timestamp()
-        active.update(status="COMPLETED", completed=submission_time + 9)
+        proof = dict(checks_expected=1, checks_passed=1, value_checks=1, check_digest="a" * 64)
+        active.update(status="COMPLETED", completed=submission_time + 9, owner_instruction_ref="host-owned-goal",
+                      completion_checks=[{}], verification=proof)
         self.assertIsNotNone(incidents.emit(self.store, "goal", goal_id="goal-a", goal_revision=3,
-                                           request_id="request-a", status="complete", remaining_count=0))
+                                           request_id="request-a", status="complete", remaining_count=0, **proof))
         records = dreamon_usage.observations(self.store, {"goal_id": "goal-a"})
         outcome = next(row for row in records if row["kind"] == "goal_outcome")
         self.assertEqual(outcome["verified_at"] - outcome["requested_at"], 9)
