@@ -392,12 +392,13 @@ def answer_arrived(store, db, summary, result, seconds):
 
 
 def log_correction(store, row, ident, kind, result, errors):
-    """Write one tried correction into the project log at once, with the case of its finding.
+    """Write one tried correction into the project log at once, with the case of its finding. Return the warnings of the log:
+    each line that can hold a private value.
 
     The field `conditions` keeps the entry out of the group of the finding, so the finding keeps its revision."""
     try:
         if not (dreamon.log_folder(store) / "state.json").is_file():
-            return
+            return []
         method = store.snapshot().get("dreamon_advice", {}).get(ident, {}).get("text")
         text = f"Finding {row['id']}. Cause: {row.get('cause') or 'not stated'}. Method: {method or 'not stated'}. {result}"
         with dreamon.open_log(store) as (book, log):
@@ -407,9 +408,11 @@ def log_correction(store, row, ident, kind, result, errors):
             log.finish_boundary()
             entry = dict(kind=kind, author="DreamOn", project=store.project.name, conditions="correction by DreamOn", text=text,
                          **({"case": case} if case else {}), **({"outcome": "fixed"} if kind == "correction" else {}))
-            log.append(entry, book.tokenizer(log.state["reader"]))
+            receipt = log.append(entry, book.tokenizer(log.state["reader"]))
+        return [dict(ref=receipt["ref"], **row) for row in receipt.get("warnings", ())]
     except FAULTS as exc:
         errors.append("project log: " + str(exc))
+        return []
 
 
 def _request_of(row, *outcomes):
@@ -1807,7 +1810,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                           f" AND area IN ({','.join('?' * len(areas))})", tuple(areas)).fetchone()[0]
         reply["remaining"] = remaining_count(db, areas)
         return dict(reply, ended_by=ended, examined=summary["examined"], total=summary["total"], stops=dict(stop_counts),
-                    fixes=summary.get("fixes", []),
+                    fixes=summary.get("fixes", []), **({"log_warnings": summary["log_warnings"]} if "log_warnings" in summary else {}),
                     incomplete=gaps, helpers_started=started, helpers_waiting=counts["waiting"], helpers_open=counts["open"],
                     continuation=[dict(reason=name, count=number, action=ACTIONS[name])
                                   for name, number in waiting.items() if name in ACTIONS])
@@ -2502,8 +2505,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 if ends or reason == "already_corrected":
                     proof = row.get("closure") or dict(commit=(row.get("receipt") or {}).get("commit"),
                                                        tests=(run.get("correction") or {}).get("checks"))
-                    log_correction(store, row, ident, "test" if refusal else "correction",
-                                   f"Refused: {refusal}" if refusal else f"Proof: {encode(proof).decode()}", errors)
+                    if found := log_correction(store, row, ident, "test" if refusal else "correction",
+                                               f"Refused: {refusal}" if refusal else f"Proof: {encode(proof).decode()}", errors):
+                        summary.setdefault("log_warnings", []).extend(found)
                 if not applied:
                     run.pop("scoped_effect", None)
                 try:

@@ -99,7 +99,7 @@ A source must be older than the assignment. DreamOn records the commit, the last
 
 The packet holds each line of the evidence. A word, a value such as `password=VALUE` and the start of a key hide nothing. The list `warnings` of `material` names each line that can hold a private value with `field`, `line` and `reason`. `field` is the locator of a record, a commit or a test, or the name of a file, and `line` is the line of the file. A mark of the owner such as `private` still withholds its part. A private folder gets the same check in each form of its name.
 
-A word such as `token`, a path or a value such as `password=VALUE` refuses no answer. DreamOn stores the complete answer. The list `warnings` of the reply names the field, the line and the reason. It adds the found word for a line that only names such a word or a path. A field of the answer without a use of its own stays in `other_fields` of the stored answer.
+A word such as `token`, a path or a value such as `password=VALUE` refuses no answer. DreamOn stores the complete answer. The list `warnings` of the reply names the field, the line and the reason. The reply for a repeated answer gives the same list. It adds the found word for a line that only names such a word or a path. A field of the answer without a use of its own stays in `other_fields` of the stored answer.
 
 A partial answer leads to a new question for the items that stay missing. DreamOn reads at most three typed answers for one finding revision. The request then has the outcome `answer_limit`. Findings with the same cause, component and check can use one answer.
 

@@ -30,7 +30,7 @@ class RunPermission(effects.Grants):
         checks = changes.pop("checks", dict(failure=effects.CHECKS["failure"]))
         binding = {key: packet[key] for key in ("assignment_version", "assignment", "revision", "receipt")}
         return assistance.receive(self.store, dict(
-            binding, outcome="answer", source="harness/torque.py", text="Include the boundary",
+            binding, outcome="answer", source="harness/torque.py", text=changes.pop("method", "Include the boundary"),
             counterexample=changes.pop("counterexample", "A value below the limit stays false"),
             correction=dict(patch_sha256=digest(path.read_bytes()), checkpoint=changes.pop("checkpoint", self.head),
                             checks=checks), **changes))
@@ -242,6 +242,16 @@ class RunPermission(effects.Grants):
         self.assertEqual(len(texts), 3)
         self.assertIn("Refused: no test fails before", texts[1])
         self.assertIn("wrong comparison", texts[2])
+
+    def test_the_reply_of_a_run_gives_the_warnings_of_its_log_entry(self):
+        _, packet = self.start()
+        line = "pass" + "word = 'test123'"
+        self.patch_answer(packet, method="Include the boundary\n" + line)
+        reply = self.run_again()
+        warning, = [row for row in reply["log_warnings"] if row["line"] == 2]
+        self.assertEqual((warning["field"], warning["reason"]), ("text", "an access value"))
+        with runner.dreamon.open_log(self.store) as (_, log):
+            self.assertIn(line, dict(log.after(None))[warning["ref"]]["text"])
 
     def earlier_answer(self, packet, commit, test):
         binding = {key: packet[key] for key in ("assignment_version", "assignment", "revision", "receipt")}

@@ -192,6 +192,9 @@ class AnswerTest(Project):
         reply = self.answer(packet, self.fields(counterexample=changed), text="Items with " + line)
         self.assertEqual(reply["fields"]["missing"], [])
         self.assertEqual([(row["field"], row["line"]) for row in reply["warnings"]], [("text", 1), ("fields.counterexample.value", 1)])
+        # A repeated answer gives the same warnings.
+        again = self.answer(packet, self.fields(counterexample=changed), text="Items with " + line)
+        self.assertEqual((again["warnings"], again["fields"]), (reply["warnings"], reply["fields"]))
         saved = self.store.snapshot()["dreamon_advice"][packet["assignment"]]
         self.assertEqual((saved["text"], saved["fields"]["counterexample"]["value"]), ("Items with " + line, "60 N m with " + line))
 

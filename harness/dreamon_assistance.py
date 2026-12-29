@@ -397,6 +397,12 @@ def field_report(saved):
                          if check["result"] != "PASS"])
 
 
+def stored_report(saved):
+    """The result of each typed field and the warnings of a stored answer. A repeated answer gets the same report."""
+    return dict(**({"fields": field_report(saved)} if "field_checks" in saved else {}),
+                **({"warnings": saved["warnings"]} if "warnings" in saved else {}))
+
+
 def typed_answers(state, row):
     """Return the saved typed answers for a finding, then those for a finding with the same cause, component and check.
     With the assistance off, DreamOn uses no saved answer."""
@@ -1086,8 +1092,7 @@ def receive(store, answer, *, host=None):
             require(prior.get("delivery_receipt") == answer.get("receipt")
                     and prior.get("return_digest") == digest(answer), "different historical worker return")
             return dict(status="REPORTED", assignment=answer["assignment"], authority="NONE",
-                        receipt=prior["delivery_receipt"], original_return=True, applicable_now=False,
-                        **({"fields": field_report(prior)} if "field_checks" in prior else {}))
+                        receipt=prior["delivery_receipt"], original_return=True, applicable_now=False, **stored_report(prior))
     require(len(matches) == 1, "unknown or ambiguous assignment")
     row, req = matches[0]
     prior = store.snapshot().get("dreamon_advice", {}).get(req["assignment"])
@@ -1101,8 +1106,7 @@ def receive(store, answer, *, host=None):
         applies = (_matches_finding(row, current.get((row["area"], row["id"])))
                    and packet is not None and packet["receipt"] == prior["delivery_receipt"])
         return dict(status="REPORTED", assignment=req["assignment"], authority="NONE",
-                    receipt=prior["delivery_receipt"], original_return=True, applicable_now=applies,
-                    **({"fields": field_report(prior)} if "field_checks" in prior else {}))
+                    receipt=prior["delivery_receipt"], original_return=True, applicable_now=applies, **stored_report(prior))
     checked = contribution(store, row, req, answer, delegated=answer.get("delegation"))
     if checked.get("delivery_receipt"):
         checked["return_digest"] = digest(answer)
@@ -1138,11 +1142,7 @@ def receive(store, answer, *, host=None):
     if checked.get("delivery_receipt"):
         status.update(receipt=checked["delivery_receipt"], applicable_now=True,
                       independent_check="required before use")
-    if "field_checks" in checked:
-        status["fields"] = field_report(checked)
-    if "warnings" in checked:
-        status["warnings"] = checked["warnings"]
-    return status
+    return dict(status, **stored_report(checked))
 
 
 def has_return(store, row, *, state=None):
