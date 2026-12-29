@@ -92,6 +92,9 @@ class AdminCase(unittest.TestCase):
             cursor = db.execute(text, values or None)
             return cursor.fetchall() if cursor.description else None
 
+    def schema(self):
+        return self.sql('SELECT schema_name FROM engineering_skills.kb_collection WHERE collection_id=%s', KB)[0][0]
+
     def server(self, profile='team'):
         return self.project.command('check', '--profile', profile, **DRIVER)['servers'][0]
 
@@ -204,13 +207,24 @@ class Records(AdminCase):
 
     def test_a_backup_gives_equal_replies_rights_and_history_in_a_new_database(self):
         archive = self.project.home / 'main.dump'
+        # Another program loaded the collection notes, and the list names the collection lost without a schema.
+        chief = self.settings['team']['user']
+        self.addCleanup(self.sql, "DROP SCHEMA other_notes CASCADE; DELETE FROM engineering_skills.kb_collection WHERE collection_id IN ('notes', 'lost')")
+        self.sql(f'CREATE SCHEMA other_notes AUTHORIZATION {chief}; CREATE TABLE other_notes.source_statement AS SELECT * FROM {self.schema()}.source_statement LIMIT 5; '
+                 f"ALTER TABLE other_notes.source_statement OWNER TO {chief}; INSERT INTO engineering_skills.kb_collection VALUES ('notes', 'other_notes', 'r1', NULL), ('lost', 'no_schema', 'r2', NULL)")
+        part = archive.with_name('main.dump.part')
+        part.write_bytes(b'x')          # an interrupted backup left it
+        self.assertIn('main.dump.part', self.admin('backup', '--profile', 'team', '--to', str(archive), code=2)['error'])
+        part.unlink()
         try:
             made = self.admin('backup', '--profile', 'team', '--to', str(archive))
         except AssertionError as error:
             if 'name a program of the server version' not in str(error):
                 raise
             self.skipTest('the pg_dump of this computer does not fit the server, and ENG_SK_TEST_POSTGRES_PROGRAMS names no other')
-        self.assertEqual((archive.stat().st_mode & 0o777, made['collections']), (0o600, [dict(collection=KB, revision=made['collections'][0]['revision'])]))
+        self.assertEqual((archive.stat().st_mode & 0o777, made['collections']), (0o600, [
+            dict(collection='lost', revision='r2'), dict(collection='notes', revision='r1'), dict(collection=KB, revision=made['collections'][2]['revision'])]))
+        self.assertEqual((made['without_records'], part.exists()), (['lost'], False))
         self.assertEqual(self.server()['database']['last_backup'], made['made_at'])
         self.assertIn('no backup replaces it', self.admin('backup', '--profile', 'team', '--to', str(archive), code=2)['error'])
         self.assertIn('holds tables already', self.admin('restore', '--profile', 'team', '--from', str(archive), '--save', code=2)['error'])
@@ -223,7 +237,9 @@ class Records(AdminCase):
         broken.write_bytes(archive.read_bytes()[:-archive.stat().st_size // 3])
         self.assertIn('pg_restore ended', self.admin('restore', '--profile', 'copied', '--from', str(broken), '--save', code=2)['error'])
         self.assertEqual((self.server('copied')['database']['kind'], self.server('copied')['collections']), ('knowledge', []))
-        self.assertEqual(self.admin('restore', '--profile', 'copied', '--from', str(archive), '--save')['collections'], made['collections'])
+        restored = self.admin('restore', '--profile', 'copied', '--from', str(archive), '--save')
+        self.assertEqual((restored['collections'], restored['without_records']), (made['collections'], ['lost']))
+        self.assertEqual(self.sql('SELECT count(*) FROM other_notes.source_statement', database='copy'), [(5,)])
         # Each row, each right and each rule of a row, then the replies of the tools.
         rights = ("SELECT n.nspname, c.relname, c.relkind, c.relacl::text, c.relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
                   "WHERE n.nspname !~ '^(pg_|information_schema|public)' ORDER BY 1, 2")

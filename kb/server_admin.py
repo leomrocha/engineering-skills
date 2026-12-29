@@ -326,6 +326,12 @@ def fitting_program(session, name):
     return (found[1] + found[2]).decode()
 
 
+def without_records(session, collections):
+    """The collections of the list whose schema the database does not hold."""
+    held = {row['name'] for row in session.run('SELECT nspname::text AS name FROM pg_namespace WHERE nspname=ANY(%s)', [[item['schema_name'] for item in collections]])}
+    return [item['collection_id'] for item in collections if item['schema_name'] not in held]
+
+
 def archived(profile, archive, table):
     """The rows of one list of the schema of the profile in an archive, without a connection."""
     with archive.open('rb') as source:
@@ -356,26 +362,31 @@ def backup(args):
         schema, made = profile['schema'], session.one('SELECT now()')
         tables = {name['name'] for name in session.run("SELECT relname::text AS name FROM pg_class WHERE relnamespace=(SELECT oid FROM pg_namespace WHERE nspname=%s)", [schema])}
         collections = collection_rows(session) if 'kb_collection' in tables else []
-        schemas = [schema, *(item['name'] for item in session.run(form('SELECT schema_name AS name FROM {}.kb_copy ORDER BY 1', quoted(schema))))] if 'kb_copy' in tables else [schema]
+        # kb_copy names the copies of this program, and kb_collection also a collection that another program loaded.
+        schemas = {schema, *(item['schema_name'] for item in collections)}
+        schemas |= {item['name'] for item in session.run(form('SELECT schema_name AS name FROM {}.kb_copy', quoted(schema)))} if 'kb_copy' in tables else set()
+        absent = without_records(session, collections)
         limit = [f"--lock-wait-timeout={int(profile['lock_seconds'] * 1000)}"] if profile['lock_seconds'] else []
         try:
-            with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as output:
+            handle = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            raise StoreFault('writer', f'{part.name} exists: another backup writes it now, or an interrupted backup left it. Remove it when no backup runs') from None
+        try:
+            with os.fdopen(handle, 'wb') as output:
                 run_program(profile, 'pg_dump', '--format=custom', '--no-password', '--snapshot=' + session.one('SELECT pg_export_snapshot()'), *limit,
-                            *('--schema="' + name.replace('"', '""') + '"' for name in schemas), stdout=output)
+                            *('--schema="' + name.replace('"', '""') + '"' for name in sorted(schemas)), stdout=output)
                 os.fsync(output.fileno())
             if [item['kind'] for item in archived(profile, part, MARK)] != [row['kind']]:
                 raise StoreFault('server', 'pg_restore does not find the kind of the database in the new archive')
             os.link(part, target)       # refuses a file that another program made during the backup
         except FileExistsError:
-            raise StoreFault('writer', f'{target.name}: another backup writes this file, or the file exists') from None
-        except BaseException:
+            raise StoreFault('writer', f'{target.name}: another program made the file during the backup') from None
+        finally:
             part.unlink(missing_ok=True)
-            raise
-        part.unlink()
         session.run('COMMIT')
         session.run(form('UPDATE {}.kb_database SET backup_at=%s', quoted(schema)), [made])
     return dict(status='complete', kind=row['kind'], file=str(target), bytes=target.stat().st_size, made_at=made.isoformat(), program_version=version,
-                collections=[dict(collection=item['collection_id'], revision=item['revision']) for item in collections])
+                collections=[dict(collection=item['collection_id'], revision=item['revision']) for item in collections], without_records=absent)
 
 
 def restore(args):
@@ -419,10 +430,11 @@ def restore(args):
                     session.run('COMMIT')
             raise
         session.run('ANALYZE')
-        found = {item['collection_id']: item['revision'] for item in collection_rows(session)} if wanted else {}
+        listed = collection_rows(session) if wanted else []
+        found = {item['collection_id']: item['revision'] for item in listed}
         if found != wanted or require_kind(session, kind)['version'] != layout:
             raise StoreFault('server', 'the restored database differs from the lists of the archive')
-    return dict(reply, status='complete')
+        return dict(reply, status='complete', without_records=without_records(session, listed))
 
 
 def command_parser():
