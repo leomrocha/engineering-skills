@@ -88,7 +88,7 @@ def _goals(store, state, events, diagnostics):
         owners[key] = goal, refs
     checks = defaultdict(list)
     by_key = {digest([store.key, name]): item for name, item in owners.items()}
-    for result in dreamon_usage._project(owners, events, {}, diagnostics):
+    for result in dreamon_usage._project(state, owners, events, {}, diagnostics):
         if result.get("kind") == "goal_outcome":
             goal, refs = by_key[result["goal_key"]]
             direct = {item.get("request_id") for item in goal.get("completion_checks", ())
