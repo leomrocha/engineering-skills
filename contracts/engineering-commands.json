@@ -1211,6 +1211,58 @@
       }
     },
     {
+      "name": "workspace",
+      "summary": "read the shared tasks, decisions, handoffs and messages of the team workspace of this project",
+      "effect": "read",
+      "authorization": "The local user who owns the project state, with the right read in the workspace. A shared record gives no permission.",
+      "inputs": [
+        {
+          "name": "text",
+          "type": "text",
+          "required": false,
+          "argument": true,
+          "help": "words that a record holds. Without them, the reply gives each record"
+        },
+        {
+          "name": "limit",
+          "type": "count",
+          "required": false,
+          "option": "--limit",
+          "help": "number of records, or all. The default is 1000"
+        }
+      ],
+      "reply": {
+        "fields": [
+          "workspace",
+          "origin",
+          "rows",
+          "held",
+          "total",
+          "authority"
+        ]
+      },
+      "refusals": [
+        {
+          "when": "the project has no settings file of a workspace. ENGINEERING_SKILLS_WORKSPACE_FILE or its default value gives PATH",
+          "reason": "this project has no file PATH: harness/workspace.py start makes it"
+        }
+      ],
+      "reads": [
+        "journal",
+        "team workspace",
+        "knowledge bases"
+      ],
+      "interfaces": {
+        "terminal": {
+          "command": "eng_sk workspace TEXT"
+        },
+        "action_service": {
+          "tool": "eng_sk_workspace"
+        },
+        "library": {}
+      }
+    },
+    {
       "name": "project-inventory",
       "summary": "read project coverage, coherence, pinned records or exact source",
       "effect": "read",

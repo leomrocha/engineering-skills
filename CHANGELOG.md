@@ -8,6 +8,8 @@
 
 ### 0.6.030
 
+- A new project can keep its [work state on a PostgreSQL server](docs/workspace.md): tasks, decisions, goals and reported work. An existing project keeps its local file, and each private record stays on the computer.
+- A [team workspace](docs/workspace.md#share-work-in-the-workspace) shares tasks, decisions, handoffs and messages between members with separate rights. `eng_sk recall` and `eng_sk_workspace` read them, and the default shares nothing.
 - `kb/server_admin.py` [sets up a PostgreSQL server](kb/RESOURCES.md#choose-the-storage-of-a-project), makes a backup and restores it. `kb/collection_load.py rights` gives and removes the right to read or write a collection, and `storage check` reports the state of each server database.
 - PostgreSQL [searches and ranks a server collection](kb/RESOURCES.md#choose-the-storage-of-a-project). The knowledge server keeps no copy of its tables. A search that reaches `time_limit` gives matches of its mode for up to `rest_seconds` more, and row rules cover the word index and the vectors. The next `load` of `kb/collection_load.py` gives an earlier collection its word index.
 - Install [one commit with one command](installers/native/README.md#install-one-commit). The installed version names the commit, and `--return` installs the version that was active before.

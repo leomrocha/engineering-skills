@@ -608,6 +608,14 @@ def _recall(store, given, side):
     return reply
 
 
+def _workspace(store, given, side):
+    from . import workspace
+
+    workspace.board_setting(store)
+    limit = given.get("limit")
+    return workspace.shared(store, given.get("text"), 0 if limit == "all" else limit)
+
+
 def _project_inventory(store, given, side):
     from . import project_inventory
 
@@ -704,6 +712,7 @@ RUN = {
     "execute": _execute,
     "status": _status,
     "recall": _recall,
+    "workspace": _workspace,
     "project-inventory": _project_inventory,
     "project-impact": _project_impact,
     "project-inventory-refresh": _project_inventory_refresh,

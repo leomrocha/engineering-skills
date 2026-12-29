@@ -15,7 +15,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import postgres_fixture as fixture  # noqa: E402
 from work_fixture import DRIVER, WorkCase  # noqa: E402
-from harness import workspace  # noqa: E402
+from harness import interface, workspace  # noqa: E402
 from harness.session_start import recorded_work  # noqa: E402
 from harness.state import Store, local_only  # noqa: E402
 
@@ -279,6 +279,9 @@ class Board(WorkCase):
         second = self.project("second", *SHARE)
         found = second.recall("feed pump", **DRIVER)["workspace"]
         self.assertEqual((found["origin"], found["total"], found["rows"][0]["id"], found["authority"]), ("server", 1, "seal", "NONE"))
+        store = self.store(second)
+        for side in ("library", "action_service"):
+            self.assertEqual(interface.call(store, "workspace", dict(text="seal"), side=side)["total"], 1)
         news = lambda: [row["id"] for row in self.command("harness/workspace.py", "news", "--save", project=second)["rows"] if row["kind"] == "task"]
         self.assertEqual((news(), news()), (["seal"], []))
 

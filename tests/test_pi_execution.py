@@ -515,7 +515,7 @@ class TrustTests(PiTests):
         shutil.copytree(ROOT / "harness", runtime / "harness", ignore=shutil.ignore_patterns("__pycache__", "benchmark"))
         self.host.source = runtime
         ordinary = {
-            "eng_sk_inspect", "eng_sk_execute", "eng_sk_status", "eng_sk_recall",
+            "eng_sk_inspect", "eng_sk_execute", "eng_sk_status", "eng_sk_recall", "eng_sk_workspace",
             "eng_sk_cancel", "eng_sk_resume", "eng_sk_summary", "eng_sk_procedure_find",
         }
         governed = {
@@ -601,7 +601,7 @@ class TrustTests(PiTests):
                 module.write_text("changed = True\n")
             session.send(type="new_session")
             session.wait("response", number, command="new_session")
-        self.assertEqual(seen, [(8, 0), (8, 0), (0, 1)])
+        self.assertEqual(seen, [(9, 0), (9, 0), (0, 1)])
         # Two sessions ran the code: one service and one prompt hook each.
         self.assertEqual(mark.read_text().count("run"), 4)
 

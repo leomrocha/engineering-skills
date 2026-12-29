@@ -21,7 +21,7 @@ from . import dreamon_milestone as milestone
 from . import dreamon_assistance as assistance
 from .commands import AREAS
 from .failure_observation import observe as observe_failure
-from .state import Store, digest, encode, private, project_binding, require, unique_object
+from .state import Store, digest, encode, private, project_binding, require, state_connection, unique_object
 
 STAGES = ("capture", "consolidate", "analyse", "propose", "implement")
 FLAGS = dict(analyse=True, propose=False, implement=False)
@@ -145,12 +145,9 @@ def configure_full(store, action, confirm):
 
 
 def database(store, write):
-    path = store.base / DATABASE
-    require(not path.is_symlink(), "invalid DreamOn database")
-    if not write and not path.exists():
+    db = state_connection(store.base, DATABASE, write=write, timeout=BUSY_SECONDS)
+    if db is None:
         return sqlite3.connect(":memory:")
-    private(store.base)
-    db = sqlite3.connect(path.as_uri() + ("?mode=rwc" if write else "?mode=ro"), uri=True, timeout=BUSY_SECONDS)
     if write:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS work(
