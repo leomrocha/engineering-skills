@@ -1580,12 +1580,15 @@ class GateTests(GateFixture, unittest.TestCase):
         generic = json.loads((ROOT / 'kb' / 'checks.json').read_text())
         pitfalls = sorted(c['pitfall'] for c in generic['checks'] if c['kind'] == 'oops')
         oops = out['oops']
-        self.assertEqual(sorted(k for k in oops if k.startswith('P')), pitfalls)
+        information = sorted(c['pitfall'] for c in generic['checks'] if c.get('information'))
+        self.assertEqual(sorted(oops['review']), information)
+        defects = [p for p in pitfalls if p not in information]
+        self.assertEqual(sorted(k for k in oops if k.startswith('P')), defects)
         self.assertEqual(oops['not_detectable'], list(generic['oops_not_detectable']))
-        self.assertEqual(oops['status'], 'PASS' if all(not oops[p]['count'] for p in pitfalls) else 'FAIL')
+        self.assertEqual(oops['status'], 'PASS' if all(not oops[p]['count'] for p in defects) else 'FAIL')
         self.assertEqual(oops['P02']['check'], 'oops.P02')
         lists = json.loads((self.out / 'defects' / 'oops.pitfalls.json').read_text())['lists']
-        self.assertEqual(sorted(lists), pitfalls)
+        self.assertEqual(sorted(lists), sorted(defects + [f'review.{p}' for p in information]))
 
     def test_a_gate_that_checked_nothing_gives_no_pass(self):
         (self.folder / 'cq.sql').write_text('')

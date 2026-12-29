@@ -3953,15 +3953,18 @@ def gate_oops(db, checks):
     """oops for the gate: each check of kind oops of the checks (the pitfalls of the OOPS! catalogue that an SQL
     query detects). Result: for each pitfall ID, the rows of its query (count, items), its title and the check ID;
     status PASS when each query returns no row, else FAIL, and UNDETERMINED with a reason when the checks hold no check of
-    kind oops; not_detectable: the pitfall IDs of the key oops_not_detectable."""
-    out = {}
+    kind oops; not_detectable: the pitfall IDs of the key oops_not_detectable. A check with the key information true states
+    a correct state of a source, or repeats a set of structure: its rows stand in review and change no status."""
+    out, information = {}, {}
     for check in checks.get('checks', []):
         if check.get('kind') != 'oops':
             continue
-        out[check['pitfall']] = dict(_items(db.execute(check['sql']).fetchall()), check=check['id'],
-                                     title=check.get('title'))
-    if out:
+        place = information if check.get('information') else out
+        place[check['pitfall']] = dict(_items(db.execute(check['sql']).fetchall()), check=check['id'],
+                                       title=check.get('title'))
+    if out or information:
         out['status'] = 'PASS' if all(not value['count'] for value in out.values()) else 'FAIL'
+        out['review'] = information
     else:
         out.update(status='UNDETERMINED', reason='The checks hold no check of kind oops, so no pitfall check ran.')
     out['not_detectable'] = list(checks.get('oops_not_detectable', []))

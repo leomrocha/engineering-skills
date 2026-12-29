@@ -219,6 +219,18 @@ class ChecksTest(unittest.TestCase):
         # The class has no relation and no label. No other pitfall concerns it.
         self.assertEqual({ident: count for ident, count in found.items() if count}, {"oops.P04": 1, "oops.P08": 1})
 
+    def test_a_gap_that_another_check_gives_is_information_and_no_pitfall_defect(self):
+        db = sqlite3.connect(":memory:")
+        for name in ("schema.sql", "ontology.sql"):
+            db.executescript((ROOT / "kb" / name).read_text())
+        ontology.use_as_of(db, "2026-12-09")
+        db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES('ex:p','object_property')")
+        counts, lists = ontology.split_defects(ontology.gate_oops(db, self.checks))
+        defects = {name for name, rows in lists.items() if rows and not name.startswith("review.")}
+        self.assertEqual(defects, {"P08"})
+        self.assertEqual({name for name, rows in lists.items() if rows} - defects, {"review.P04", "review.P11", "review.P13"})
+        self.assertEqual(counts["status"], "FAIL")
+
     def test_oops_sql_finds_matching_rows(self):
         db = sqlite3.connect(":memory:")
         for name in ("schema.sql", "ontology.sql"):
@@ -235,7 +247,7 @@ class ChecksTest(unittest.TestCase):
             db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES(?,?)", (entity, kind))
         facts = (("ex:A", "owl:equivalentClass", "ex:B"), ("ex:p", "owl:inverseOf", "ex:s"),
                  ("ex:s", "rdf:type", "owl:SymmetricProperty"), ("ex:A", "rdf:type", "ex:Untyped"),
-                 ("ex:B", "rdf:type", "owl:Restriction"),
+                 ("ex:B", "rdf:type", "owl:Restriction"), ("ex:B", "rdf:type", "rdf:HTML"),
                  ("http://other.example/X", "owl:equivalentClass", "http://third.example/Y"))
         for n, (subject, predicate, obj) in enumerate(facts):
             db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id) "
