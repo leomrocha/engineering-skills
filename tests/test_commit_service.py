@@ -1,10 +1,10 @@
 """Verify the shared Git service against disposable repositories."""
 
 import ast
-import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -12,8 +12,14 @@ from unittest.mock import patch
 from harness import commit_service as service
 
 
-class CommitServiceTest(unittest.TestCase):
+class Fixture:
     def setUp(self):
+        # The variables of the client that runs these tests mark no writer of a fixture.
+        without = patch.dict("os.environ")
+        without.start()
+        self.addCleanup(without.stop)
+        for name in service.AGENT_SIGNS:
+            service.os.environ.pop(name, None)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
@@ -48,6 +54,18 @@ class CommitServiceTest(unittest.TestCase):
     def names(self, revision="HEAD"):
         return self.git("ls-tree", "-r", "--name-only", revision).splitlines()
 
+    def ignored_files(self):
+        """A repository with rules, one new ignored file on the disk and one ignored file that HEAD holds."""
+        self.stage(".gitignore", "coverage/\n*.lock\n!/uv.lock\n")
+        self.stage("old.lock", "1\n")
+        self.git("commit", "-qm", "chore: add rules")
+        self.write("part/coverage/a b.json", "{}\n")
+
+    def install(self):
+        self.assertEqual(service.install_commit_hook(self.root), dict(status="INSTALLED", warnings=[]))
+
+
+class CommitServiceTest(Fixture, unittest.TestCase):
     def test_empty_checkpoint(self):
         candidate = service.review_index(self.root, allowed=[], allow_empty=True)
         revision = service.commit_staged(self.root, candidate, "chore(git): record fixture base and staged state")
@@ -198,13 +216,6 @@ class CommitServiceTest(unittest.TestCase):
             with self.subTest(text=text), self.assertRaisesRegex(service.Refused, "private reference"):
                 service.validate_message("docs(storage): describe " + text, root=self.root)
 
-    def ignored_files(self):
-        """A repository with rules, one new ignored file on the disk and one ignored file that HEAD holds."""
-        self.stage(".gitignore", "coverage/\n*.lock\n!/uv.lock\n")
-        self.stage("old.lock", "1\n")
-        self.git("commit", "-qm", "chore: add rules")
-        self.write("part/coverage/a b.json", "{}\n")
-
     def test_the_commit_functions_leave_a_new_ignored_file_out(self):
         self.ignored_files()
         name = "part/coverage/a b.json"
@@ -290,34 +301,6 @@ class CommitServiceTest(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD"), review.base)
         self.assertEqual(self.git("diff", "--cached", "--name-only"), "owned.txt")
         self.assertIn("changed by hook", hook.read_text(encoding="utf-8"))
-
-    def install(self):
-        self.assertEqual(service.install_commit_hook(self.root), dict(status="INSTALLED", warnings=[]))
-
-    def test_protected_readme_in_normal_git_needs_a_local_terminal(self):
-        self._readme_owner_baseline("Human introduction\n")
-        self.install()
-        self.stage("README.md", "An owner edit awaiting a terminal confirmation\n")
-        base = self.git("rev-parse", "HEAD")
-        index = self.git("ls-files", "--stage")
-        self.assertIn("needs an interactive local terminal", self.commit("-m", "docs(readme): revise the introduction", code=1))
-        self.assertEqual(self.git("rev-parse", "HEAD"), base)
-        self.assertEqual(self.git("ls-files", "--stage"), index)
-
-    def test_protected_readme_confirmation_pins_the_index_and_message(self):
-        self._readme_owner_baseline("Human introduction\n")
-        self.stage("README.md", "Exact human edit\n")
-        message = self.write("message.txt", "docs(readme): revise the introduction\n")
-        with patch.object(service, "_confirm_readme_owner") as confirm:
-            service.check_hook(self.root, message)
-            self.assertTrue(confirm.call_args.args[0].startswith("approve "))
-            confirm.assert_called_once()
-        def concurrent_edit(_):
-            self.stage("sibling.txt", "Changed after confirmation started\n")
-        with patch.object(service, "_confirm_readme_owner", side_effect=concurrent_edit):
-            with self.assertRaisesRegex(service.HookStop, "changed during the confirmation"):
-                service.check_hook(self.root, message)
-        self.assertEqual(self.git("diff", "--cached", "--name-only").splitlines(), ["README.md", "sibling.txt"])
 
     def test_the_hook_leaves_an_ignored_file_out_in_each_form_of_a_commit(self):
         self.ignored_files()
@@ -418,7 +401,7 @@ class CommitServiceTest(unittest.TestCase):
             hook = self.root / ".git/hooks" / name
             hook.write_text(hook.read_text().replace("commit_service.py", "absent.py"))
         self.stage("owned.txt", "next\n")
-        # Python starts before the commit only for a new ignored file or a README edit. A second writer has less time to interfere.
+        # Python starts before the commit only for a new ignored file or a file with marks. A second writer has less time to interfere.
         text = self.commit("-m", "fix(git): change the text")
         self.assertEqual([line.split()[1] for line in text.splitlines() if line.startswith("WARNING")], ["post-commit"])
         self.stage("x.lock", "x\n")
@@ -445,29 +428,6 @@ class CommitServiceTest(unittest.TestCase):
         self.assertEqual(text.count("left out of the commit"), 3000)
         self.assertNotIn("fault", text)
         self.assertEqual(self.git("show", "--format=", "--name-only", "HEAD"), "folder/x.txt")
-
-    def test_a_merge_brings_a_readme_text_of_the_other_branch_without_a_question(self):
-        self._readme_owner_baseline("Human introduction\n")
-        main = self.git("branch", "--show-current")
-        self.git("checkout", "-q", "-b", "other")
-        self.stage("README.md", "Text of the owner\n")
-        self.git("commit", "-qm", "docs(readme): revise the introduction")
-        self.git("checkout", "-q", main)
-        self.stage("owned.txt", "main\n")
-        self.git("commit", "-qm", "fix: change the main branch")
-        self.install()
-        head = self.git("rev-parse", "HEAD")
-        for options in ((), ("--no-commit",)):
-            with self.subTest(options=options):
-                self.git("reset", "-q", "--hard", head)
-                subprocess.run(["git", "-C", str(self.root), "merge", "-q", "--no-edit", *options, "other"], capture_output=True, start_new_session=True)
-                if options:
-                    self.stage("README.md", "Text of an agent\n")
-                    self.assertIn("README.md is in this commit", self.commit("--no-edit", code=1))
-                    self.stage("README.md", "Text of the owner\n")
-                    self.commit("--no-edit")
-                self.assertEqual(self.git("show", "HEAD:README.md"), "Text of the owner")
-                self.assertEqual(len(self.git("log", "-1", "--format=%P").split()), 2)
 
     def test_a_commit_of_another_writer_restarts_commit_paths(self):
         self.write("owned.txt", "own\n")
@@ -566,69 +526,290 @@ class CommitServiceTest(unittest.TestCase):
             service.commit_staged(self.root, review, "chore(git): record fixture base and staged state")
         self.assertEqual(self.git("rev-parse", "HEAD"), revision)
 
+class HumanMarksTest(Fixture, unittest.TestCase):
+    """The part HUMAN between the marks, the part SHARED around it, and the lines about them in the message."""
 
-    def _readme_owner_baseline(self, text):
-        self.write("README.md", text)
-        self.write("engineering-package.json", json.dumps({"id": "engineering-skills"}))
-        self.git("add", "README.md", "engineering-package.json")
-        self.git("commit", "-qm", "docs(readme): establish owner baseline")
+    block = "<!-- BEGIN HUMAN-ONLY -->\nText of a person\n<!-- END HUMAN-ONLY -->\n"
+    text = block + "# Title\n\nGuidance\n"
 
-    def _approve_readme(self, baseline, editable):
-        folder = self.root / ".engineering-skills"
-        folder.mkdir(mode=0o700, exist_ok=True)
-        path = folder / "readme-edit-approval.json"
-        path.write_text(json.dumps({"version": 1, "baseline_sha256": hashlib.sha256(baseline.encode()).hexdigest(),
-                                    "sections": {"setup": "## Setup", "reference": "## Reference"},
-                                    "editable": editable}))
-        path.chmod(0o600)
-        return path
+    def setUp(self):
+        super().setUp()
+        self.stage("README.md", self.text)
+        self.stage("notes.txt", "Notes\n" + self.block + "End\n")
+        self.git("commit", "-qm", "docs(readme): add the texts")
 
-    def test_root_readme_without_owner_markers_pauses_only_its_candidate(self):
-        original = "Human opening\n"
-        self._readme_owner_baseline(original)
-        self.stage("README.md", "Agent change\n")
-        with self.assertRaisesRegex(service.ReadmeOwnerRequired, "protects the entire README") as refused:
-            service.review_index(self.root, allowed=["README.md"])
-        pair = refused.exception.pair
-        human = service.review_index(self.root, allowed=["README.md"], owner_readme=pair)
-        self.assertEqual(human.paths, ("README.md",))
-        with self.assertRaises(service.ReadmeOwnerRequired):
-            service.commit_staged(self.root, human, "docs(readme): change the protected introduction")
-        self.assertEqual(self.git("show", "HEAD:README.md"), original.strip())
-        self.git("restore", "--staged", "--", "README.md")
-        self.stage("owned.txt", "Independent guidance\n")
-        self.assertEqual(service.review_index(self.root, allowed=["owned.txt"]).paths, ("owned.txt",))
+    def agent(self, name="AI_AGENT"):
+        return patch.dict("os.environ", {name: "1"})
 
-    def test_readme_approval_limits_exact_staged_bytes_and_rechecks_at_commit(self):
-        baseline = ("<!-- BEGIN HUMAN-ONLY -->\nOpening\n<!-- END HUMAN-ONLY -->\n"
-                    "<!-- BEGIN AGENT-EDITABLE id=setup -->\n## Setup\nOriginal setup\n"
-                    "<!-- END AGENT-EDITABLE id=setup -->\n"
-                    "<!-- BEGIN AGENT-EDITABLE id=reference -->\n## Reference\nOriginal reference\n"
-                    "<!-- END AGENT-EDITABLE id=reference -->\n")
-        self._readme_owner_baseline(baseline)
-        approval = self._approve_readme(baseline, ["setup"])
-        self.stage("README.md", baseline.replace("Original setup", "Updated setup\nSecond step"))
-        checked = service.review_index(self.root, allowed=["README.md"])
-        before = self.git("rev-parse", "HEAD")
-        # A concurrent owner revision of the approval retires the saved candidate, even with the same edit scope.
-        approval.write_text(approval.read_text() + "\n")
-        with self.assertRaisesRegex(service.Refused, "staged candidate changed"):
-            service.commit_staged(self.root, checked, "docs(readme): update setup steps")
-        self.assertEqual(self.git("rev-parse", "HEAD"), before)
-        for text, reason in (
-                (baseline.replace("Opening", "Changed opening"), "protected content"),
-                (baseline.replace("Original reference", "Out of scope"), "approved section scope"),
-                (baseline.replace("id=setup", "id=reference"), "repeat or overlap"),
-                (baseline.replace("## Setup", "## Relocated setup"), "heading or identity"),
-                (baseline.replace("Original setup\n", "Changed\r\n"), "line endings"),
-                (baseline.replace("<!-- BEGIN HUMAN-ONLY -->", "<!-- Begin HUMAN-ONLY -->"), "malformed")):
-            with self.subTest(reason=reason):
+    def lines(self, revision="HEAD"):
+        """The lines about the parts in the message of a commit."""
+        text = self.git("log", "-1", "--format=%B", revision)
+        return [line for line in text.splitlines() if " MODIFIED: " in line or " LEFT OUT: " in line]
+
+    def human(self, text="Next text"):
+        return self.text.replace("Text of a person", text)
+
+    def shared(self, text="Next guidance"):
+        return self.text.replace("Guidance", text)
+
+    def test_the_message_names_the_parts_that_a_person_and_an_agent_change(self):
+        self.install()
+        both = self.human().replace("Guidance", "Both")
+        for text, line in ((self.human(), "HUMAN"), (self.text.replace("Text of a person", "Next text").replace("Guidance", "More"), "SHARED"),
+                           (both.replace("Next text", "Third text"), "HUMAN, SHARED")):
+            with self.subTest(line=line):
                 self.stage("README.md", text)
-                with self.assertRaisesRegex(service.Refused, reason):
-                    service.review_index(self.root, allowed=["README.md"])
-        self._approve_readme(baseline, ["reference"])
-        self.stage("README.md", baseline.replace("Original reference", "Updated reference"))
-        self.assertEqual(service.review_index(self.root, allowed=["README.md"]).paths, ("README.md",))
+                self.assertEqual(self.commit("-m", "docs(readme): change the text"), "")
+                self.assertEqual(self.git("log", "-1", "--format=%B"), f"docs(readme): change the text\n\nREADME.md MODIFIED: {line}")
+        self.assertEqual(len(self.git("log", "--format=%h", "--grep=MODIFIED: HUMAN").splitlines()), 2)
+        self.stage("README.md", both.replace("Next text", "Third text").replace("Both", "Text of an agent"))
+        with self.agent():
+            self.assertIn("WARNING README.md: an agent changed the part SHARED", self.commit("-m", "docs(readme): change the text"))
+        self.assertEqual(self.lines(), ["README.md MODIFIED: SHARED, by an agent"])
+
+    def test_each_client_sign_marks_an_agent(self):
+        self.assertFalse(service.by_agent())
+        for name in service.AGENT_SIGNS:
+            with self.subTest(name=name), self.agent(name):
+                self.assertTrue(service.by_agent())
+        with patch.dict("os.environ", AI_AGENT=""):
+            self.assertFalse(service.by_agent())
+
+    def test_an_agent_change_of_the_human_part_stays_out_in_each_form_of_a_commit(self):
+        self.install()
+        message = ("-m", "docs(readme): change the text")
+        for number, (form, options) in enumerate({"staged": message, "all": ("-a", *message), "files": (*message, "--", "owned.txt", "README.md"),
+                                                  "amend": ("--amend", *message)}.items()):
+            with self.subTest(form=form), self.agent():
+                self.stage("owned.txt", f"{number}\n")
+                self.stage("README.md", self.human(f"Agent {number}"))
+                text = self.commit(*options)
+                self.assertIn("WARNING README.md: left out of the commit.", text)
+                self.assertIn("The change is still on the disk" + (" and in the index" if form == "files" else "") + ".", text)
+                self.assertEqual(self.git("show", "HEAD:owned.txt"), str(number))
+                self.assertEqual(self.git("show", "HEAD:README.md"), self.text.strip())
+                self.assertEqual((self.root / "README.md").read_text(), self.human(f"Agent {number}"))
+                self.assertEqual(self.lines(), ["README.md LEFT OUT: HUMAN, by an agent"])
+                self.assertEqual(self.git("diff", "--cached", "--name-only"), "README.md" if form == "files" else "")
+                self.git("reset", "-q", "--hard")
+        self.assertEqual([path.name for path in (self.root / ".git").glob("engineering-skills-left-out*")], [])
+
+    def test_a_commit_of_an_agent_with_only_the_human_part_makes_no_commit(self):
+        self.install()
+        head = self.git("rev-parse", "HEAD")
+        self.stage("README.md", self.human("Staged"))
+        self.write("README.md", self.human("Disk"))
+        with self.agent():
+            text = self.commit("-m", "docs(readme): change the text", code=1)
+        self.assertRegex(text, "NO COMMIT. An agent changed the part HUMAN of README.md, so no file is left for the commit.")
+        self.assertIn("Staged", self.git("cat-file", "-p", text.partition("cat-file -p ")[2].split()[0]))
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+        self.assertEqual((self.root / "README.md").read_text(), self.human("Disk"))
+        self.ignored_files()
+        self.stage("README.md", self.human())
+        self.stage("x.lock", "x\n")
+        with self.agent():
+            self.assertRegex(self.commit("-m", "docs: change", code=1), r"NO COMMIT. .gitignore names x.lock, and an agent changed the part HUMAN of README.md")
+
+    def test_each_file_with_marks_gets_the_rule_and_a_file_without_them_does_not(self):
+        self.install()
+        with self.agent():
+            self.stage("notes.txt", "Notes\n" + self.block.replace("person", "machine") + "End\n")
+            self.stage("owned.txt", "The mark <!-- BEGIN HUMAN-ONLY --> inside a sentence\n")
+            self.assertIn("notes.txt: left out", self.commit("-m", "docs: change the notes"))
+            self.assertEqual(self.lines(), ["notes.txt LEFT OUT: HUMAN, by an agent"])
+            self.git("reset", "-q", "--hard")
+            self.stage("owned.txt", "First\n" + self.block)
+            self.commit("-m", "docs: add a block to a file without marks")
+            self.assertEqual(self.lines(), ["owned.txt MODIFIED: SHARED, by an agent"])
+            self.stage("owned.txt", "First\n" + self.block + "\n" + self.block.replace("person", "team"))
+            self.commit("-m", "docs: add a second block")
+            self.assertEqual(self.lines(), ["owned.txt MODIFIED: SHARED, by an agent"])
+            self.git("mv", "notes.txt", "moved.txt")
+            self.assertIn("notes.txt: left out", self.commit("-m", "docs: move the notes"))
+            self.assertIn("notes.txt", self.names())
+        self.git("rm", "-qf", "notes.txt")
+        self.commit("-m", "docs: remove the notes")
+        self.assertEqual(self.lines(), ["notes.txt MODIFIED: HUMAN, SHARED"])
+        self.stage("sibling.txt", "next\n")
+        self.commit("-m", "docs: change the sibling")
+        self.assertEqual(self.lines(), [])
+
+    def test_an_agent_can_not_remove_or_move_a_mark(self):
+        self.install()
+        begin, end = service.MARKS
+        rest = self.text.removeprefix(self.block)
+        for reason, text in {"no begin": self.text.replace(begin + "\n", ""), "no marks": self.text.replace(begin + "\n", "").replace(end + "\n", ""),
+                             "end below": self.text.replace(end + "\n", "") + end + "\n", "block below": rest + self.block,
+                             "block below with a change": rest.replace("Guidance", "More") + self.block,
+                             "other form": self.text.replace(begin, begin.lower()), "removed": rest,
+                             "line ends": self.text.replace("\n", "\r\n")}.items():
+            with self.subTest(reason=reason), self.agent():
+                (self.root / "README.md").write_bytes(text.encode())
+                self.git("add", "README.md")
+                self.assertIn("README.md: left out", self.commit("-m", "docs(readme): change the text", code=1))
+        self.git("reset", "-q", "--hard")
+        with self.agent():
+            for text in (self.text + "\n## More\n", "Line above\n" + self.text + "\n## More\n", self.text.removesuffix("\n")):
+                with self.subTest(text=text):
+                    self.stage("README.md", text)
+                    self.commit("-m", "docs(readme): add guidance")
+                    self.assertEqual(self.lines(), ["README.md MODIFIED: SHARED, by an agent"])
+
+    def test_a_broken_pair_of_marks_gives_a_warning_and_stops_nothing(self):
+        self.install()
+        end = service.MARKS[1] + "\n"
+        broken = self.text.replace(end, "")
+        self.stage("README.md", broken)
+        self.assertRegex(self.commit("-m", "docs(readme): remove a mark"), "WARNING README.md:1: .*no pair")
+        self.assertEqual(self.lines(), ["README.md MODIFIED: HUMAN"])
+        # The pair before the broken version gives the place of the part HUMAN.
+        with self.agent():
+            self.stage("README.md", broken.replace("Guidance", "More"))
+            self.assertRegex(self.commit("-m", "docs(readme): change guidance"), "README.md:1: .*no pair")
+            self.assertEqual(self.lines(), ["README.md MODIFIED: SHARED, by an agent"])
+            self.stage("README.md", broken.replace("a person", "an agent"))
+            self.assertRegex(self.commit("-m", "docs(readme): change the text", code=1), "README.md: left out")
+            self.stage("owned.txt", "Text\n" + end)
+            self.assertRegex(self.commit("-m", "docs: add half a pair"), "WARNING owned.txt:2: ")
+            self.assertEqual(self.lines(), ["owned.txt MODIFIED: SHARED, by an agent"])
+
+    def test_an_amended_commit_and_a_repeated_hook_hold_each_line_once(self):
+        self.install()
+        self.stage("README.md", self.human())
+        self.commit("-m", "docs(readme): change the text")
+        self.commit("--amend", "--no-edit")
+        self.assertEqual(self.lines(), ["README.md MODIFIED: HUMAN"])
+        self.commit("--amend", "-m", "docs(readme): another message with --amend here")
+        self.assertEqual(self.lines(), ["README.md MODIFIED: HUMAN"])
+        self.stage("README.md", self.human().replace("Guidance", "More"))
+        self.git("config", "alias.again", "commit --amend --no-edit")
+        self.assertEqual(subprocess.run(["git", "-C", str(self.root), "again", "-q"], capture_output=True).returncode, 0)
+        self.assertEqual(self.lines(), ["README.md MODIFIED: HUMAN, SHARED"])
+        self.stage("README.md", self.human().replace("Guidance", "Text of an agent"))
+        with self.agent():
+            self.commit("--amend", "--no-edit")
+        self.assertEqual(self.lines(), ["README.md MODIFIED: HUMAN", "README.md MODIFIED: SHARED, by an agent"])
+        self.stage("README.md", self.text)
+        self.commit("--amend", "--no-edit", "--allow-empty")
+        self.assertEqual(self.lines(), [])
+        self.stage("README.md", self.human())
+        message = self.write("message.txt", "docs(readme): change the text with --amend\n")
+        for _ in range(2):
+            service.check_hook(self.root, message)
+            self.assertEqual(message.read_text(), "docs(readme): change the text with --amend\n\nREADME.md MODIFIED: HUMAN\n")
+
+    def test_a_change_of_another_commit_is_no_change_of_the_agent(self):
+        main = self.git("branch", "--show-current")
+        self.git("checkout", "-q", "-b", "other")
+        self.stage("README.md", self.human())
+        self.stage("owned.txt", "other\n")
+        self.git("commit", "-qm", "docs(readme): change the text\n\nREADME.md MODIFIED: HUMAN")
+        self.git("checkout", "-q", main)
+        self.stage("README.md", self.shared())
+        self.stage("owned.txt", "main\n")
+        self.git("commit", "-qm", "docs: change the main branch")
+        self.install()
+        head, joined = self.git("rev-parse", "HEAD"), self.shared().replace("Text of a person", "Next text")
+        merge, pick, squash = ("merge", "-q", "other"), ("cherry-pick", "other"), ("merge", "-q", "--squash", "other")
+        for command, options in ((merge, ()), (pick, ()), (squash, ("-m", "docs: take the other branch"))):
+            for own, code, lines in ((joined, 0, None), (joined.replace("Next text", "Text of an agent"), 0, ["README.md LEFT OUT: HUMAN, by an agent"])):
+                with self.subTest(command=command, own=own), self.agent():
+                    self.git("reset", "-q", "--hard", head)
+                    subprocess.run(["git", "-C", str(self.root), *command], capture_output=True)
+                    self.stage("owned.txt", "both\n")
+                    self.stage("README.md", own)
+                    self.commit(*(options or ("--no-edit",)), code=code)
+                    self.assertEqual(self.git("show", "HEAD:README.md"), (joined if own == joined else self.shared()).strip())
+                    if lines:
+                        self.assertEqual([line for line in self.lines() if "LEFT OUT" in line], lines)
+                    else:
+                        self.assertEqual(self.lines(), ["README.md MODIFIED: HUMAN"])
+        with self.agent():      # A merge without a stop.
+            self.git("reset", "-q", "--hard", head)
+            self.stage("owned.txt", "original\n")
+            self.git("commit", "-qm", "docs: take the text back")
+            self.git("merge", "-q", "--no-edit", "other")
+            self.assertEqual((self.git("show", "HEAD:README.md"), self.lines()), (joined.strip(), ["README.md MODIFIED: HUMAN"]))
+
+    def test_an_older_branch_without_marks_opens_no_way_to_the_human_part(self):
+        main = self.git("branch", "--show-current")
+        self.git("checkout", "-q", "-b", "older", "HEAD^")
+        self.stage("owned.txt", "older\n")
+        self.git("commit", "-qm", "docs: change the older branch")
+        self.git("checkout", "-q", main)
+        self.install()
+        for text in (self.text.removeprefix(self.block), self.human("Text of an agent")):
+            with self.subTest(text=text), self.agent():
+                subprocess.run(["git", "-C", str(self.root), "merge", "-q", "--no-commit", "older"], capture_output=True)
+                self.stage("README.md", text)
+                self.assertIn("README.md: left out", self.commit("--no-edit"))
+                self.assertEqual(self.git("show", "HEAD:README.md"), self.text.strip())
+                self.git("reset", "-q", "--hard", "HEAD^")
+
+    def test_the_line_keeps_the_comments_the_trailers_and_an_empty_message(self):
+        self.install()
+        def edit(script, *options, code=0, number=[0]):
+            number[0] += 1
+            self.stage("README.md", self.human(f"Text {number[0]}"))
+            with patch.dict("os.environ", GIT_EDITOR=script):
+                self.commit(*options, code=code)
+            return self.git("log", "-1", "--format=%B")
+        write = "sh -c 'printf \"docs: change the text\\n\\nBody\\n\" | cat - \"$1\" > new.txt; cp new.txt \"$1\"' sh"
+        expected = "docs: change the text\n\nBody\n\nREADME.md MODIFIED: HUMAN"
+        self.assertEqual(edit(write), expected)
+        self.assertEqual(edit(write, "-v"), expected)
+        self.assertEqual(edit("true", "-m", "docs: change the text\n\nBody\n\nReviewed-by: A <a@example.test>"),
+                         expected + "\n\nReviewed-by: A <a@example.test>")
+        head = self.git("rev-parse", "HEAD")
+        edit("true", code=1)            # A person stops the commit with an empty message.
+        self.write("template.txt", "docs: \n\n# Reason\n")
+        edit("true", "-t", "template.txt", code=1)
+        self.git("config", "commit.template", "template.txt")
+        edit("true", code=1)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+
+    def test_a_fault_of_the_marks_check_stops_no_commit(self):
+        self.stage("README.md", self.human())
+        message = self.write("message.txt", "docs: change the text\n")
+        for check, *args in ((service.check_staged_hook,), (service.check_hook, self.root, message)):
+            with self.subTest(check=check), self.agent(), patch.object(service, "own_changes", side_effect=OSError("fault")), \
+                    patch.object(service.Path, "cwd", return_value=self.root), patch("sys.stderr") as shown:
+                service._run_hook(check, *args)
+                self.assertIn("The commit goes on", str(shown.write.call_args_list))
+        self.assertEqual(message.read_text(), "docs: change the text\n")
+
+    def test_the_commit_functions_follow_the_same_rule(self):
+        self.write("README.md", self.human())
+        self.write("owned.txt", "first\n")
+        found, body = [], "docs(readme): change the text"
+        with self.agent():
+            head = service.commit_paths(self.root, ["README.md", "owned.txt"], body, warn=found.extend)
+            self.assertEqual(self.git("show", "--format=", "--name-only", head), "owned.txt")
+            self.assertEqual(self.lines(head), ["README.md LEFT OUT: HUMAN, by an agent"])
+            self.assertEqual(len([row for row in found if row["file"] == "README.md"]), 1)
+            with self.assertRaisesRegex(service.Refused, "no commit: an agent changed the part HUMAN of README.md"):
+                service.commit_paths(self.root, ["README.md"], body, warn=list)
+            self.stage("README.md", self.human())
+            self.stage("owned.txt", "second\n")
+            done = subprocess.run([sys.executable, "-B", service.__file__, "review", "--repo", ".", "--path", "README.md", "--path", "owned.txt"],
+                                  cwd=self.root.resolve(), capture_output=True, text=True)
+            review = json.loads(done.stdout)
+            self.assertIn("README.md", done.stderr)
+            done = subprocess.run([sys.executable, "-B", service.__file__, "commit", "--repo", ".", "--path", "README.md", "--path", "owned.txt",
+                                   "--expect-head", review["base"], "--expect-index", review["staged_digest"], "--message-file",
+                                   str(self.write("message.txt", body))], cwd=self.root.resolve(), capture_output=True, text=True)
+            head = json.loads(done.stdout)["commit"]
+            self.assertEqual((self.git("show", "--format=", "--name-only", head), self.lines(head)), ("owned.txt", ["README.md LEFT OUT: HUMAN, by an agent"]))
+            self.write("README.md", self.shared())
+            head = service.commit_paths(self.root, ["README.md"], body, warn=list)
+            self.assertEqual(self.lines(head), ["README.md MODIFIED: SHARED, by an agent"])
+            self.stage("README.md", self.human())
+            with self.assertRaisesRegex(service.Refused, "part HUMAN"):
+                service.commit_branch(self.root, base="HEAD", branch="export", allowed=["README.md"], message=body, env={})
+        head = service.commit_staged(self.root, service.review_index(self.root, allowed=["README.md"]), body)
+        self.assertEqual(self.lines(head), ["README.md MODIFIED: HUMAN, SHARED"])
+
 
 class SingleGitWriterTest(unittest.TestCase):
     def test_existing_production_adapters_do_not_write_git_objects_directly(self):

@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
-import secrets
 import shlex
 import subprocess
 import sys
@@ -28,13 +27,46 @@ _AUTOMATED_CREDIT = re.compile(
     r"(?im)^(?:(?:co-authored-by|signed-off-by):[^\n]*\b(?:chatgpt|codex|openai|claude|anthropic|github copilot)\b"
     r"|(?:generated|written|authored) (?:with|by) (?:chatgpt|codex|openai|claude|anthropic|github copilot)\b)"
 )
+# Text between these two lines is the part HUMAN of a file. The rest of the file is the part SHARED.
+MARKS = ("<!-- BEGIN HUMAN-ONLY -->", "<!-- END HUMAN-ONLY -->")
+PARTS = ("HUMAN", "SHARED")
+# A file of code can hold a mark behind its comment sign. A mark inside a sentence or a string is no mark.
+_MARK = re.compile(rb"(?:\xef\xbb\xbf)?[\s#/*;%%-]*(?:(%s)|%s)[\s#/*;%%-]*" % tuple(mark.encode() for mark in MARKS))
+_PART_LINE = re.compile(r"(.+) (MODIFIED|LEFT OUT): (HUMAN, SHARED|HUMAN|SHARED)(, by an agent)?")
+_TRAILER = re.compile(r"[A-Za-z0-9-]+: \S.*|\(cherry picked from commit .*|\s+\S.*")
+# A client program sets one of these variables for the commands of its agent. The programs or the documents of the clients
+# show the first four. No program showed the last two: these are names of a client that this computer did not have.
+AGENT_SIGNS = ("AI_AGENT", "CLAUDECODE", "PI_CODING_AGENT", "CRUSH", "CODEX_THREAD_ID", "CODEX_CI")
+# A shell function: true when a file that differs from the commit $1 is README.md or holds a mark. The complete text of
+# both versions in one comparison needs one Git command.
+_MARKED = """\
+marked() {
+changed="git diff --cached --no-ext-diff --no-renames"
+found=$($changed --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ --unified=999999999 $1 2>/dev/null |
+LC_ALL=C grep -a -o -e 'HUMAN-ONLY -->' -e '^diff --git a/README.md ' -e '^Binary files ')
+case $found in *HUMAN*|*README*) return 0 ;; *Binary*) ;; *) return 1 ;; esac
+# The comparison shows no text of a file that Git counts as binary, for example with the attribute -diff.
+$changed --name-only -z $1 | xargs -0 sh -c '
+marks() { git --literal-pathspecs grep --no-recurse-submodules --no-color -l -F -e "HUMAN-ONLY -->" "$@" 2>/dev/null; }
+marks --cached -- "$@" || marks "$0" -- "$@"' "${1:-HEAD}" | grep -q .
+}
+"""
+_LEFT_OUT = "engineering-skills-left-out-"      # This file of the Git folder gives the names from pre-commit to commit-msg.
 # Each hook: the check of this program, and a shell line that ends the hook when the check has nothing to do. Another writer
 # can stage a file or commit while a hook before the commit runs, so these hooks start Python only when it is necessary.
 HOOKS = {
-    "pre-commit": ("check-staged", """\
-new=$(git diff --cached --no-ext-diff --no-renames --diff-filter=A --name-only) && [ -z "$new" ] && exit 0
-ignored=$(git ls-files --cached --ignored --exclude-per-directory=.gitignore) && [ -z "$ignored" ] && exit 0"""),
-    "commit-msg": ('check-hook --message-file "$1"', "git diff --cached --quiet --no-ext-diff -- README.md && exit 0"),
+    "pre-commit": ("check-staged", _MARKED + f"""\
+ignored= work=
+new=$(git diff --cached --no-ext-diff --no-renames --diff-filter=A --name-only) && [ -z "$new" ] ||
+ignored=$(git ls-files --cached --ignored --exclude-per-directory=.gitignore) && [ -z "$ignored" ] || work=1
+[ -z "$work" ] && [ -n "{''.join(f'${name}' for name in AGENT_SIGNS)}" ] && marked && work=1
+[ -z "$work" ] && exit 0"""),
+    "commit-msg": ('check-hook --message-file "$1"', _MARKED + f"""\
+if [ ! -e "${{1%/*}}/{_LEFT_OUT}$PPID" ] && ! marked; then
+# An amended commit replaces HEAD, so its lines also name the changes of HEAD.
+case $(ps -ww -o args= -p $PPID) in *" --am"*) ;; *" commit"*) exit 0 ;; esac
+marked "$(git rev-parse --verify -q HEAD^ || git hash-object -t tree /dev/null)" || exit 0
+fi"""),
     # A rebase writes earlier commits again.
     "post-commit": ("check-commit", 'rebase=$(git rev-parse --git-path rebase-merge) && [ -d "$rebase" ] && exit 0'),
 }
@@ -55,16 +87,8 @@ class Refused(ValueError):
     """The candidate failed a check without a confirmed commit."""
 
 
-class ReadmeOwnerRequired(Refused):
-    """A protected README edit requires confirmation at the ordinary operator terminal."""
-
-    def __init__(self, reason, pair):
-        super().__init__(reason)
-        self.pair = pair
-
-
 class HookStop(Exception):
-    """The commit must not go on: no file is left for it, or the owner did not confirm a protected README edit."""
+    """The commit must not go on: no file is left for it."""
 
 
 class WrittenError(RuntimeError):
@@ -191,9 +215,13 @@ def message_warnings(value, *, root=None, public_ids=(), checkpoint=False, tag=F
             for reason in found + ([] if tag else what_findings(value, checkpoint=checkpoint))]
 
 
+def shown_name(name):
+    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in name)
+
+
 def warning_text(row):
     """One line for a warning: name, lines when they exist, reason."""
-    name = "".join(c if c.isprintable() else ascii(c)[1:-1] for c in row["file"])
+    name = shown_name(row["file"])
     lines = ":" + ",".join(map(str, row["lines"])) if row.get("lines") else ""
     return f"WARNING {name}{lines}: {row['reason']}"
 
@@ -356,6 +384,18 @@ def staged_rows(root, base, env=None, commit=None):
     return [(status.decode(), os.fsdecode(name)) for status, name in zip(*[iter(fields)] * 2)]
 
 
+def _only_staged(root, env=None):
+    """Map each staged file that differs from the disk to its object ID. Without this ID, nobody finds the content of a file
+    again that leaves the index."""
+    changed = git(root, "diff", "--no-ext-diff", "--no-renames", "--no-abbrev", "--raw", "-z", env=env).split(b"\0")
+    return {os.fsdecode(name): row.split()[2].decode() for row, name in zip(*[iter(changed)] * 2)}
+
+
+def _second_index(env=None):
+    """True for "git commit -- FILE": Git commits a second index, and the index of the repository keeps the file."""
+    return Path((env or os.environ).get("GIT_INDEX_FILE", "")).name.startswith("next-index-")
+
+
 def take_out_ignored(root, base, env=None):
     """Take each new staged file that a .gitignore names out of the index of the commit. Return (the status and the name
     of each file that stays, warnings, the .gitignore of each ignored file that stays)."""
@@ -364,21 +404,299 @@ def take_out_ignored(root, base, env=None):
     out = left_out(root, [name for status, name in rows if status == "A"], base, env, ignored)
     if not out:
         return rows, [], ignored
-    # The object ID of a staged content that the disk does not hold: without it, nobody finds this content again.
-    changed = git(root, "diff", "--no-ext-diff", "--no-renames", "--no-abbrev", "--raw", "-z", env=env).split(b"\0")
-    blobs = {os.fsdecode(name): row.split()[2].decode() for row, name in zip(*[iter(changed)] * 2)}
+    blobs = _only_staged(root, env)
     try:
         change_index(root, "update-index", "--force-remove", "-z", "--stdin", env=env,
                      data=b"".join(os.fsencode(name) + b"\0" for name in out))
     except Refused:
         return rows, [dict(file=name, reason=f"{source} names it, and Git could not take it out of the index. The file stays "
                            "in the commit.") for name, source in out.items()], {}
-    index = (env or os.environ).get("GIT_INDEX_FILE", "")
-    # "git commit -- FILE" commits a second index, and the index of the repository keeps the file.
-    second = Path(index).name.startswith("next-index-")
     return ([row for row in rows if row[1] not in out],
-            [_left_out_warning(root, name, source, blob=blobs.get(name, ""), staged=second) for name, source in out.items()],
+            [_left_out_warning(root, name, source, blob=blobs.get(name, ""), staged=_second_index(env)) for name, source in out.items()],
             {name: source for name, source in ignored.items() if name not in out})
+
+
+def by_agent():
+    """True when an agent writes: its client program sets a variable of AGENT_SIGNS. Without a sign, a person writes."""
+    return any(os.environ.get(name) for name in AGENT_SIGNS)
+
+
+def mark_ranges(lines):
+    """Return (the line range of each part HUMAN, the number of the first line whose mark has no partner or 0)."""
+    ranges, start = [], None
+    for index, line in enumerate(lines):
+        mark = _MARK.fullmatch(line) if b"HUMAN-ONLY" in line else None
+        if mark and mark[1]:
+            if start is not None:
+                break
+            start = index
+        elif mark:
+            if start is None:
+                return ranges, index + 1
+            ranges.append((start, index + 1))
+            start = None
+    return ranges, 0 if start is None else start + 1
+
+
+def _same_places(before, ranges, after):
+    """The ranges of another version of a text, at the places that a comparison of the lines gives."""
+    from difflib import SequenceMatcher
+
+    first = next((i for i, pair in enumerate(zip(before, after)) if pair[0] != pair[1]), min(len(before), len(after)))
+    last = next((i for i, pair in enumerate(zip(reversed(before[first:]), reversed(after[first:]))) if pair[0] != pair[1]),
+                min(len(before), len(after)) - first)
+    steps = [("equal", 0, first, 0, first)]
+    middle = SequenceMatcher(None, before[first:len(before) - last], after[first:len(after) - last], autojunk=False)
+    steps += [(kind, *(first + place for place in places)) for kind, *places in middle.get_opcodes()]
+    steps.append(("equal", len(before) - last, len(before), len(after) - last, len(after)))
+
+    def place(index, end):
+        kind, i1, _, j1, j2 = next(step for step in steps if step[1] <= index < step[2])
+        return j1 + index - i1 + end if kind == "equal" else j2 if end else j1
+    return [(place(start, 0), place(end - 1, 1)) for start, end in ranges]
+
+
+@dataclass(frozen=True)
+class Version:
+    """The lines of one version of a file, the ranges of its parts HUMAN and the line of a mark without a partner."""
+    lines: list
+    ranges: list
+    broken: int = 0
+
+    def human(self):
+        return [self.lines[start:end] for start, end in self.ranges]
+
+
+def _content(root, place, name, env=None):
+    """The bytes of a file in a commit, or in the index for the place ":0". An absent file and a submodule give no bytes."""
+    try:
+        return git(root, "cat-file", "blob", f"{place}:{name}", env=env) if place else b""
+    except Refused:
+        return b""
+
+
+def _version(root, content, *, before=None, commit=None, name=None):
+    """Read the marks. When a mark has no partner, the last version without such a mark gives the places: the version
+    before, or an earlier version of the file in the history of commit."""
+    lines = content.split(b"\n")
+    ranges, broken = mark_ranges(lines)
+    if broken and before:
+        ranges = _same_places(before.lines, before.ranges, lines)
+    elif broken:
+        try:
+            history = git(root, "--literal-pathspecs", "log", "--format=%H", commit, "--", name).decode().split()
+        except Refused:         # No commit exists.
+            history = []
+        ranges = []
+        for earlier in history:
+            good = _content(root, earlier, name).split(b"\n")
+            found, wrong = mark_ranges(good)
+            if not wrong:
+                ranges = _same_places(good, found, lines)
+                break
+    return Version(lines, ranges, broken)
+
+
+def changed_parts(before, after):
+    """The parts that differ between two versions of a file. The version before decides what is HUMAN: a new pair of marks
+    around other text changes SHARED. A mark that is removed or moved changes HUMAN."""
+    if before.lines == after.lines:
+        return set()
+    kept, rest = [], list(after.ranges)
+    for block in before.human():
+        while rest and after.lines[slice(*rest[0])] != block:
+            rest.pop(0)
+        if not rest:
+            break
+        kept.append(rest.pop(0))
+    parts = set()
+    if len(kept) < len(before.ranges):
+        parts.add("HUMAN")
+        count = len(before.ranges)
+        kept = after.ranges[:count] if len(after.ranges) >= count else _same_places(before.lines, before.ranges, after.lines)
+
+    def shared(lines, ranges):
+        edges = [0, *(edge for pair in ranges for edge in pair), len(lines)]
+        return [lines[start:end] for start, end in zip(edges[::2], edges[1::2])]
+    old, new = shared(before.lines, before.ranges), shared(after.lines, kept)
+    same = sum(old, []) == sum(new, [])
+    if not same:
+        parts.add("SHARED")
+    if "HUMAN" not in parts and before.ranges:
+        # The same text around the marks at another place, or a line that stands on the other side of a part HUMAN now.
+        if same or _crossed(old, new):
+            parts.add("HUMAN")
+    return parts
+
+
+def _crossed(old, new):
+    from collections import Counter
+
+    places = []
+    for pieces in (old, new):
+        count = Counter(line for piece in pieces for line in piece)
+        places.append({line: number for number, piece in enumerate(pieces) for line in piece
+                       if count[line] == 1 and re.search(rb"\w", line)})
+    return any(places[1].get(line, number) != number for line, number in places[0].items())
+
+
+def _marked_files(root, base, names, env=None):
+    """README.md and each file of names whose text holds a mark in the index or in base. The names can be thousands."""
+    names, found = set(names), set()
+    paths = sorted(names) if sum(len(name) for name in names) < 50_000 else []
+    for place in ("--cached", base) if names else ():
+        held = git(root, "--literal-pathspecs", "grep", "--no-recurse-submodules", "--no-color", "-l", "-z", "-F", "-e", MARKS[0], "-e", MARKS[1],
+                   place, "--", *paths, env=env, missing_ok=True).split(b"\0")
+        found |= {os.fsdecode(name).removeprefix(base + ":" if place == base else "") for name in held}
+    return sorted(names & (found | {"README.md"}))
+
+
+def _merge_texts(ours, origin, theirs):
+    """The text that Git gives for a merge of three versions, with the marks of a conflict when one exists."""
+    with tempfile.TemporaryDirectory() as folder:
+        paths = [Path(folder) / name for name in ("ours", "origin", "theirs")]
+        for path, content in zip(paths, (ours, origin, theirs)):
+            path.write_bytes(content)
+        done = subprocess.run(["git", "merge-file", "-p", *map(str, paths)], capture_output=True)
+    return done.stdout if 0 <= done.returncode < 128 else theirs
+
+
+def _integrations(root):
+    """Each commit that a merge, a pull, a cherry-pick or a rebase brings now, with the commit before its change."""
+    found = []
+    for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REBASE_HEAD"):
+        if commit := git(root, "rev-parse", "--verify", "-q", marker, missing_ok=True).decode().strip():
+            query = ("merge-base", "HEAD", commit) if marker == "MERGE_HEAD" else ("rev-parse", "--verify", "-q", commit + "^")
+            found.append((commit, git(root, *query, missing_ok=True).decode().strip()))
+    return found
+
+
+@dataclass(frozen=True)
+class Change:
+    """The parts of a file that differ from the commit before, and those that no other commit brings: the writer changed them."""
+    parts: set
+    own: set
+    broken: int
+
+
+def own_changes(root, base, env=None):
+    """Map README.md and each file with marks to its Change from base to the index."""
+    result, integrations = {}, None
+    for name in _marked_files(root, base, [name for _, name in staged_rows(root, base, env)], env):
+        before = _version(root, _content(root, base, name, env), commit=base, name=name)
+        after = _version(root, _content(root, ":0", name, env), before=before)
+        if name != "README.md" and not any((before.ranges, before.broken, after.ranges, after.broken)):
+            continue            # The file names a mark inside a sentence.
+        parts = changed_parts(before, after) or {"SHARED"}      # Only the mode of the file differs.
+        own = set(parts)
+        integrations = _integrations(root) if integrations is None else integrations
+        for commit, origin in integrations:
+            theirs, earlier = (_version(root, _content(root, place, name), commit=place or commit, name=name) for place in (commit, origin))
+            merged = _version(root, _merge_texts(*(b"\n".join(version.lines) for version in (before, earlier, theirs))), before=before)
+            # An older branch without the marks brings no change of HUMAN.
+            sources = [merged] + ([theirs] if "HUMAN" in changed_parts(earlier, theirs) else [])
+            if any(source.human() == after.human() and "HUMAN" not in changed_parts(source, after) for source in sources):
+                own.discard("HUMAN")
+            if any("SHARED" not in changed_parts(source, after) for source in (merged, theirs)):
+                own.discard("SHARED")
+        if "HUMAN" in own and after.ranges and by_agent():
+            # "git merge --squash" and "git cherry-pick -n" leave no name of the other commit. Its branch holds the text.
+            query = ("--literal-pathspecs", "rev-list", "--branches", "--remotes", "--not", "HEAD", "--", name)
+            for commit in git(root, *query, missing_ok=True).decode().split():
+                if _version(root, _content(root, commit, name), commit=commit, name=name).human() == after.human():
+                    own.discard("HUMAN")
+                    break
+        result[name] = Change(parts, own, after.broken)
+    return result
+
+
+def human_changes(root, base, env=None):
+    """Map each file whose part HUMAN an agent changes in the index to its Change. A person can change each part."""
+    return {name: change for name, change in own_changes(root, base, env).items() if "HUMAN" in change.own} if by_agent() else {}
+
+
+def _broken_warning(name, line):
+    return dict(file=name, lines=[line], reason="this mark of a part HUMAN has no pair. The last version with complete pairs gives the "
+                "place of the part HUMAN. Without such a version, the complete file is the part SHARED.")
+
+
+def take_out_human(root, base, rows, env=None):
+    """Give each file whose part HUMAN an agent changes its version of base again in the index of the commit. Return (the
+    status and the name of each file that stays, warnings, the names of the files that stay out)."""
+    out = human_changes(root, base, env) if rows else {}
+    if not out:
+        return rows, [], []
+    warnings = [_broken_warning(name, change.broken) for name, change in out.items() if change.broken]
+    blobs = _only_staged(root, env)
+    try:
+        change_index(root, "update-index", "--add", "--replace", "-z", "--index-info", env=env,
+                     data=git(root, "--literal-pathspecs", "ls-tree", "-z", base, "--", *out, env=env))
+    except Refused:
+        return rows, warnings + [dict(file=name, reason="an agent changed the part HUMAN, and Git could not take the file out of the "
+                                      "index. The change stays in the commit.") for name in out], []
+    place = "on the disk and in the index" if _second_index(env) else "on the disk"
+    warnings += [dict(file=name, reason="left out of the commit. An agent changed the part HUMAN: the marks or the text between them. "
+                      f"The commit holds the version of HEAD of this file. The change is still {place}."
+                      + (f" The staged content differs from the disk: git cat-file -p {blobs[name]} shows it." if name in blobs else ""))
+                 for name in out]
+    return [row for row in rows if row[1] not in out], warnings, sorted(out)
+
+
+def part_lines(root, base, env=None, *, left=(), without=(), parent=None, earlier=""):
+    """Return (the lines for the commit message about the parts that change, warnings). left names the files that stay out.
+    An amended commit replaces HEAD: parent names the commit before it. earlier is a message with lines about the parts
+    that this writer did not change."""
+    agent, lines, warnings = by_agent(), [], []
+    own = {name: change for name, change in own_changes(root, base, env).items() if name not in without}
+    writers = {(line[1], part): bool(line[4]) for line in map(_PART_LINE.fullmatch, earlier.split("\n")) if line and line[2] == "MODIFIED"
+               for part in line[3].split(", ")}
+    for name, change in (own if parent is None else own_changes(root, parent, env)).items():
+        groups = {}
+        for part in PARTS:
+            if part in change.parts:
+                mine = name in own and part in own[name].own
+                groups.setdefault(agent if mine else writers.get((shown_name(name), part), False), []).append(part)
+        lines += [(name, "MODIFIED", parts, writer) for writer, parts in groups.items()]
+    for name, change in own.items():
+        if change.broken:
+            warnings.append(_broken_warning(name, change.broken))
+        if agent and change.own:
+            parts = [part for part in PARTS if part in change.own]
+            warnings.append(dict(file=name, reason=f"an agent changed the part {' and the part '.join(parts)}. The change stays in the commit."))
+    lines += [(name, "LEFT OUT", ["HUMAN"], True) for name in left]
+    return [f"{shown_name(name)} {verb}: {', '.join(parts)}{', by an agent' if writer else ''}" for name, verb, parts, writer in lines], warnings
+
+
+def add_lines(message, lines, *, amended=False, comment=None):
+    """Put the lines of part_lines at the end of the text of a message, before its trailers. They replace the earlier lines
+    about the same files, and an amended commit replaces all of them. comment is the comment sign of a message from an editor."""
+    rows, tail = message.split("\n"), []
+    if comment:
+        end = next((number for number, row in enumerate(rows) if re.fullmatch(re.escape(comment) + r" -+ >8 -+", row)), len(rows))
+        while end and (not rows[end - 1].strip() or rows[end - 1].startswith(comment)):
+            end -= 1
+        rows, tail = rows[:end], rows[end:]
+    else:
+        while rows and not rows[-1].strip():
+            tail.insert(0, rows.pop())
+    if not any(row.strip() and not (comment and row.startswith(comment)) and not row.startswith("Signed-off-by: ") for row in rows):
+        return message          # Git stops a commit without a text. A line of this program must not start it.
+    new = [_PART_LINE.fullmatch(line) for line in lines]
+    names, human = {line[1] for line in new}, {line[1] for line in new if line[2] == "LEFT OUT" or "HUMAN" in line[3]}
+    text = []
+    for row in rows:
+        line = _PART_LINE.fullmatch(row)
+        if line and (line[1] in human if line[2] == "LEFT OUT" else amended or line[1] in names):
+            continue
+        if row.strip() or not text or text[-1].strip():
+            text.append(row)
+    while text and not text[-1].strip():
+        text.pop()
+    start = next((number + 1 for number in range(len(text) - 1, -1, -1) if not text[number].strip()), 0)
+    end = start - 1 if start and all(map(_TRAILER.fullmatch, text[start:])) else len(text)
+    if lines:
+        text[end:end] = ([] if _PART_LINE.fullmatch(text[end - 1]) else [""]) + lines
+    return "\n".join(text + tail)
 
 
 def staged_warnings(root, base, rows, ignored, env=None, commit=None, merged=()):
@@ -426,44 +744,7 @@ def check_files(root, base, paths, env=None):
         raise Refused(f"an ignore rule of the repository names a staged file: {names}. Correct the rule, or leave the file out")
 
 
-def readme_approval(root, base, paths, *, env=None, owner_readme=None):
-    """Return the digest of the owner approval of a protected README edit, or an empty text without such an edit."""
-    options = ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames"]
-    approval_digest = ""
-    if "README.md" in paths:
-        package_paths = git(root, "ls-tree", "--name-only", base, "--", "engineering-package.json", env=env)
-        if package_paths:
-            try:
-                package = json.loads(git(root, "show", base + ":engineering-package.json", env=env))
-            except (ValueError, UnicodeError) as error:
-                raise Refused("cannot determine the README ownership contract") from error
-            if not isinstance(package, dict):
-                raise Refused("cannot determine the README ownership contract")
-            if package.get("id") == "engineering-skills":
-                if __package__:
-                    from . import release_checks
-                else:
-                    import release_checks
-                if git(root, *options, "--summary", base, "--", "README.md", env=env):
-                    raise Refused("the owner protects README file identity and mode")
-                original = git(root, "show", base + ":README.md", env=env)
-                staged = git(root, "show", ":README.md", env=env)
-                if owner_readme is not None:
-                    try:
-                        approval_digest = release_checks.check_owner_readme(original, staged, owner_readme)
-                    except ValueError as error:
-                        raise Refused(str(error)) from error
-                else:
-                    try:
-                        approval, approval_digest = release_checks.readme_policy(root)
-                        release_checks.check_readme(original, staged, approval)
-                    except ValueError as error:
-                        pair = (hashlib.sha256(original).hexdigest(), hashlib.sha256(staged).hexdigest())
-                        raise ReadmeOwnerRequired(str(error), pair) from error
-    return approval_digest
-
-
-def review_index(root, *, allowed, base="HEAD", env=None, allow_empty=False, owner_readme=None, strict=False):
+def review_index(root, *, allowed, base="HEAD", env=None, allow_empty=False, strict=False):
     """Read the staged candidate. It holds only approved paths. An approved path without a change is absent from the result.
     strict refuses each private file and line, for a branch that leaves this computer. A local commit warns instead."""
     root = repo_root(root)
@@ -486,8 +767,7 @@ def review_index(root, *, allowed, base="HEAD", env=None, allow_empty=False, own
     for row in entries.split(b"\0"):
         if row and row.partition(b"\t")[0].split()[-1] != b"0":
             raise Refused("staged candidate has unresolved paths")
-    approval_digest = readme_approval(root, base, paths, env=env, owner_readme=owner_readme)
-    return Review(base, hashlib.sha256(entries + approval_digest.encode("ascii")).hexdigest(), paths)
+    return Review(base, hashlib.sha256(entries).hexdigest(), paths)
 
 
 def identity(env=None):
@@ -636,43 +916,66 @@ def remove_commit_hook(root):
     return dict(status="REMOVED" if removed else "UNCHANGED", warnings=[reason] if reason else [])
 
 
-def _confirm_readme_owner(challenge):
-    try:
-        with open("/dev/tty", "r", encoding="utf-8") as terminal_in, \
-                open("/dev/tty", "w", encoding="utf-8") as terminal_out:
-            print("A protected README edit requires the owner. Review the exact staged README first.", file=terminal_out)
-            print(f"Type {challenge} to approve this staged commit: ", end="", file=terminal_out, flush=True)
-            if terminal_in.readline().strip() != challenge:
-                raise Refused("protected README owner confirmation did not match")
-    except OSError:
-        raise Refused("protected README owner confirmation needs an interactive local terminal") from None
-
-
 def _hook_base(root):
     """The commit under the new commit, or the empty tree in a repository without a commit."""
     head = git(root, "rev-parse", "--verify", "-q", "HEAD", missing_ok=True).decode().strip()
     return head or git(root, "hash-object", "-t", "tree", "--stdin", data=b"").decode().strip()
 
 
-def _commit_options():
-    """The command line of the git commit that runs this hook. An empty text without the program ps."""
+def _commit_process(field):
+    """A field of the git commit that runs this hook. An empty text without the program ps."""
     try:
-        return subprocess.run(["ps", "-ww", "-o", "args=", "-p", os.environ.get("ENGINEERING_SKILLS_COMMIT_PID", "")],
+        return subprocess.run(["ps", "-ww", "-o", field + "=", "-p", os.environ.get("ENGINEERING_SKILLS_COMMIT_PID", "")],
                               capture_output=True, text=True).stdout
     except OSError:
         return ""
 
 
+def _commit_options():
+    """The command line of the git commit that runs this hook, with the text of a Git alias."""
+    line = _commit_process("args")
+    if " commit" not in line:
+        for word in line.split()[1:]:
+            line += " " + git(Path.cwd(), "config", "--get", "alias." + word, missing_ok=True).decode() if re.fullmatch(r"[\w-]+", word) else ""
+    return line
+
+
+def _amends(root, message):
+    """True when this commit replaces HEAD."""
+    line, option = _commit_options(), r"\s--am[end]*(?=\s|$)"
+    given = len(re.findall(option, line))
+    if line and given != len(re.findall(option, message)):
+        return given > 0
+    if line and not given:
+        return False
+    # The command line can hold the text of the message, and a message can name the option. An amended commit keeps the date of its author.
+    return os.environ.get("GIT_AUTHOR_DATE") == "@" + git(root, "log", "-1", "--format=%ad", "--date=raw", missing_ok=True).decode().strip()
+
+
+def _left_out_file(root):
+    folder = Path(os.fsdecode(git(root, "rev-parse", "--absolute-git-dir")).strip())
+    return folder / (_LEFT_OUT + os.environ.get("ENGINEERING_SKILLS_COMMIT_PID", ""))
+
+
 def check_staged_hook():
-    """The pre-commit hook: take each new ignored file out of the commit."""
+    """The pre-commit hook: take each new ignored file and each agent change of a part HUMAN out of the commit."""
     root = Path.cwd()           # Git starts a hook in the top folder of the worktree.
     base = _hook_base(root)
-    rows, warnings, _ = take_out_ignored(root, base)
-    show_warnings(warnings)
-    if warnings and not rows and not git(root, "rev-parse", "--verify", "-q", "MERGE_HEAD", missing_ok=True):
+    rows, ignored, _ = take_out_ignored(root, base)
+    show_warnings(ignored)
+    rows, human, left = take_out_human(root, base, rows)
+    show_warnings(human)
+    if (ignored or left) and not rows and not git(root, "rev-parse", "--verify", "-q", "MERGE_HEAD", missing_ok=True):
         # Git makes an empty commit here. Only these options ask for a commit without a file.
         if not re.search(r"\s--(?:am[end]*|allow-empty)(?:\s|$)", _commit_options()):
-            raise HookStop(".gitignore names each staged file, so no file is left for the commit.")
+            reason = _reason_without_file(ignored, human) if left else ".gitignore names each staged file"
+            raise HookStop(reason[0].upper() + reason[1:] + ", so no file is left for the commit.")
+    if left:
+        place = _left_out_file(root)
+        for earlier in place.parent.glob(_LEFT_OUT + "*"):      # A commit that stopped after this hook leaves its file.
+            if earlier.stat().st_mtime < time.time() - 86400:
+                earlier.unlink(missing_ok=True)
+        place.write_text(json.dumps([_commit_process("lstart"), left]), encoding="utf-8")
 
 
 def check_commit_hook():
@@ -691,33 +994,56 @@ def check_commit_hook():
                   [dict(file="commit message", reason=reason) for reason in form_findings(value, root=root)])
 
 
+def _comment_sign(root, message):
+    """The comment sign of a message from an editor. Without an editor, Git keeps each line, and the result is None."""
+    if os.environ.get("GIT_EDITOR") == ":":
+        return None
+    sign = ""
+    for key in ("core.commentString", "core.commentChar"):
+        sign = sign or git(root, "config", "--get", key, missing_ok=True).decode().rstrip("\n")
+    if sign == "auto":
+        last = message.rstrip().rpartition("\n")[2]
+        sign = last[:1] if last[:1] in tuple("#;@!$%^&|:") else ""
+    return sign or "#"
+
+
+def _unchanged_template(root, message, comment):
+    """True when a person closes the editor without a change of the template. Git then stops the commit."""
+    path = os.fsdecode(git(root, "config", "--path", "--get", "commit.template", missing_ok=True)).rstrip("\n")
+    given = re.findall(r"\s(?:-t|--template)[ =]?(\S+)", _commit_options())
+    for template in (given or [path] if comment else []):
+        def text(value):
+            return [row.rstrip() for row in value.split("\n") if row.strip() and not row.startswith(comment)]
+        place = root / template
+        if template and place.is_file() and text(place.read_text(encoding="utf-8", errors="surrogateescape")) == text(message):
+            return True
+    return False
+
+
 def check_hook(root, message_file):
-    """The commit-msg hook: a protected README edit needs the local decision of the owner."""
+    """The commit-msg hook: write the lines about the parts HUMAN and SHARED into the message."""
     root = Path(root or Path.cwd()).resolve()
     base = _hook_base(root)
-    message = message_file.read_bytes()
-    raw_paths = git(root, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", base, "--")
-    paths = [os.fsdecode(name) for name in raw_paths.split(b"\0") if name]
-    if "README.md" not in paths:
+    message = message_file.read_bytes().decode("utf-8", "surrogateescape")
+    left, place = [], _left_out_file(root)
+    if place.is_file():
+        started, names = json.loads(place.read_text(encoding="utf-8"))
+        place.unlink()
+        left = names if started == _commit_process("lstart") else []        # An earlier process can have the same number.
+    amended = _amends(root, message)
+    parent, earlier = None, message
+    if amended:
+        parent = (git(root, "rev-parse", "--verify", "-q", "HEAD^", missing_ok=True).decode().strip()
+                  or git(root, "hash-object", "-t", "tree", "--stdin", data=b"").decode().strip())
+        earlier = git(root, "log", "-1", "--no-show-signature", "--encoding=UTF-8", "--format=%B").decode("utf-8", "surrogateescape")
+    lines, warnings = part_lines(root, base, left=left, parent=parent, earlier=earlier)
+    show_warnings(warnings)
+    comment = _comment_sign(root, message)
+    if _unchanged_template(root, message, comment):
         return
-    for commit in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REBASE_HEAD"):
-        # A pull or a merge brings the text that the integrated commit already holds. Nobody edits it here.
-        if (git(root, "rev-parse", "--verify", "-q", commit, missing_ok=True)
-                and not git(root, "diff", "--cached", "--no-ext-diff", "--no-renames", "--name-only", commit, "--", "README.md")):
-            return
-    entries = git(root, "ls-files", "--stage", "-z")
-    try:
-        readme_approval(root, base, paths)
-    except ReadmeOwnerRequired as required:
-        proof = hashlib.sha256(entries + base.encode() + message + str(required.pair).encode()).hexdigest()
-        try:
-            _confirm_readme_owner("approve " + proof[:16] + "-" + secrets.token_hex(4))
-        except Refused as error:
-            raise HookStop(f"README.md is in this commit: {error}. A commit without README.md needs no confirmation.") from error
-        # The confirmation covers exactly the content that the owner read.
-        if (git(root, "rev-parse", "HEAD").decode().strip() != base or git(root, "ls-files", "--stage", "-z") != entries
-                or message_file.read_bytes() != message):
-            raise HookStop("the staged files or the message changed during the confirmation of the owner") from None
+    changed = add_lines(message, lines, amended=amended, comment=comment)
+    if changed != message:
+        message_file.write_bytes(changed.encode("utf-8", "surrogateescape"))
 
 
 def _guarded_hooks(root, folder, candidate, value):
@@ -784,8 +1110,16 @@ def _commit_staged(root, candidate, value, *, env=None):
     return head
 
 
-def _no_file(warnings):
-    return Refused("no commit: .gitignore names each file of the commit: " + ", ".join(row["file"] for row in warnings))
+def _reason_without_file(ignored, human):
+    """The reason why no file is left for a commit, from the warnings about the files that stay out."""
+    names = [", ".join(row["file"] for row in rows) for rows in (ignored, human)]
+    if not human:
+        return ".gitignore names each file of the commit: " + names[0]
+    return (f".gitignore names {names[0]}, and " if ignored else "") + "an agent changed the part HUMAN of " + names[1]
+
+
+def _no_file(ignored, human=()):
+    return Refused("no commit: " + _reason_without_file(ignored, human))
 
 
 def commit_staged(root, candidate, message, *, public_ids=(), warn=show_warnings):
@@ -797,14 +1131,16 @@ def commit_staged(root, candidate, message, *, public_ids=(), warn=show_warnings
         if review_index(root, allowed=candidate.paths, allow_empty=not candidate.paths) != candidate:
             raise Refused("HEAD or staged candidate changed since review")
         rows, warnings, ignored = take_out_ignored(root, candidate.base)
-        if warnings:
-            warn(warnings)
+        rows, human, left = take_out_human(root, candidate.base, rows)
+        if warnings or human:
+            warn(warnings + human)
             if not rows:
-                raise _no_file(warnings)
+                raise _no_file(warnings, human)
             candidate = review_index(root, allowed=[name for _, name in rows])
-        warn(staged_warnings(root, candidate.base, rows, ignored)
+        lines, changes = part_lines(root, candidate.base, left=left)
+        warn(staged_warnings(root, candidate.base, rows, ignored) + changes
              + message_warnings(value, root=root, public_ids=public_ids, checkpoint=not candidate.paths))
-        return _commit_staged(root, candidate, value)
+        return _commit_staged(root, candidate, add_lines(value, lines))
 
 
 def commit_paths(root, paths, message, *, warn=show_warnings):
@@ -851,10 +1187,16 @@ def _commit_paths(root, base, chosen, value, warn):
         git(root, "--literal-pathspecs", "add", "-A", "--", *chosen, env=index)
         candidate = review_index(root, allowed=chosen, base=base, env=index)
         rows, _, ignored = take_out_ignored(root, base, env=index)
+        rows, human, left = take_out_human(root, base, rows, env=index)
+        lines, changes = part_lines(root, base, env=index, left=left)
         warn([dict(file=name, reason="this file has no change, so the commit does not hold it")
-              for name in chosen if name not in candidate.paths]
-             + staged_warnings(root, base, rows, ignored, env=index) + message_warnings(value, root=root))
-        head = _commit_staged(root, candidate, value, env=index)
+              for name in chosen if name not in candidate.paths] + human
+             + staged_warnings(root, base, rows, ignored, env=index) + changes + message_warnings(value, root=root))
+        if human:
+            if not rows:
+                raise _no_file([_left_out_warning(root, name, source) for name, source in out.items()], human)
+            candidate = review_index(root, allowed=[name for _, name in rows], base=base, env=index)
+        head = _commit_staged(root, candidate, add_lines(value, lines), env=index)
         if git(root, *query) != before:
             raise WrittenError("Git wrote the commit and the original index changed; preserve it for inspection")
         try:
@@ -873,6 +1215,8 @@ def commit_branch(root, *, base, branch, allowed, message, env, legacy_message=N
     git(root, "check-ref-format", ref)
     with lock(root):
         candidate = review_index(root, allowed=allowed, base=base, env=env, strict=True)
+        if human := human_changes(root, candidate.base, env):
+            raise Refused("an agent changed the part HUMAN of " + ", ".join(human))
         tree = git(root, "write-tree", env=env).decode().strip()
         present = git(root, "rev-parse", "--verify", "-q", ref, missing_ok=True).decode().strip()
         if present:
@@ -985,9 +1329,12 @@ def main():
                 root = repo_root(args.repo)
                 ignored = ignored_files(root, candidate.paths)
                 out = left_out(root, candidate.paths, candidate.base, ignored=ignored)
-                rows = [row for row in staged_rows(root, candidate.base) if row[1] not in out]
+                human = human_changes(root, candidate.base)
+                rows = [row for row in staged_rows(root, candidate.base) if row[1] not in out and row[1] not in human]
+                changes = part_lines(root, candidate.base, without=human)[1]
                 show_warnings([dict(file=name, reason=f"{source} names it. The commit leaves it out.") for name, source in out.items()]
-                              + staged_warnings(root, candidate.base, rows, ignored))
+                              + [dict(file=name, reason="an agent changed the part HUMAN. The commit leaves the file out.") for name in human]
+                              + staged_warnings(root, candidate.base, rows, ignored) + changes)
                 print(json.dumps(asdict(candidate)))
                 return
             if (candidate.base, candidate.staged_digest) != (args.expect_head, args.expect_index):

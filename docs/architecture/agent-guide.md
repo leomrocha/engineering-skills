@@ -244,20 +244,64 @@ The service and the Git hook warn, and the commit goes on. They follow the same 
 
 4. **When only ignored files are staged, no commit appears.**
 
-   Git prints `NO COMMIT. .gitignore names each staged file, so no file is left for the commit.` and gives exit code 1.
+   Git prints `NO COMMIT. .gitignore names each staged file, so no file is left for the commit.` and gives exit code 1. The same holds when an agent changed the part `HUMAN` of each staged file.
 
 
 5. **The service stops only to protect work.**
 
-   It stops for a staged edit of the same file by another agent, a file outside the approved paths, an index that changed after the review, an integration in progress, unresolved paths, a Git error and a protected README edit without the owner. When another writer commits during the work of `commit_paths`, the function starts again on the new commit. `commit_paths(root, paths, message)` and `commit_staged(root, candidate, message)` give their warnings to the function `warn`. Without this argument they print them.
+   It stops for a staged edit of the same file by another agent, a file outside the approved paths, an index that changed after the review, an integration in progress, unresolved paths and a Git error. When another writer commits during the work of `commit_paths`, the function starts again on the new commit. `commit_paths(root, paths, message)` and `commit_staged(root, candidate, message)` give their warnings to the function `warn`. Without this argument they print them.
 
-`commit_branch` writes a branch for an export. An export leaves this computer, so this function still refuses each private file, line and message.
+
+6. **An agent change of the part `HUMAN` of a file stays out of the commit.**
+
+   The commit goes on with all other files. The change stays on the disk. A person can change each part, and the hook asks a person no question. See [Mark the text of a person](#mark-the-text-of-a-person).
+
+`commit_branch` writes a branch for an export. An export leaves this computer, so this function still refuses each private file, line and message. It also refuses an agent change of a part `HUMAN`.
 
 When the owner authorizes the Git hooks of a project, run `python -B harness/commit_service.py install-hook --repo .`. It installs `pre-commit`, `commit-msg` and `post-commit` in `.git/hooks` of this project, never in the global Git settings. A hook that the project already has gets the name `NAME.project`, and the installed hook runs it first. A failure of the project hook stops the commit, as before. The status is `INSTALLED`, `UNCHANGED` or `NOT_INSTALLED`. `NOT_INSTALLED` changes nothing and gives the reason, for example another hook folder in `core.hooksPath`. `remove-hook` removes these hooks and gives each project hook its name again. The [project setup](../../installers/multiclient/README.md#preview-and-apply-project-setup) asks the user for this hook and installs it with `--commit-hook on`.
 
-`pre-commit` takes each new ignored file out. `commit-msg` checks only a protected README edit. `post-commit` gives all other warnings after Git finished the commit, so they name content that the commit holds. Correct it with the next commit. Git reads the index again after `pre-commit`: a file that another writer stages in this moment enters the commit. For this reason the two hooks before the commit start Python only for a new ignored file or a changed README. When several agents commit in one folder, `git commit -- FILE` and `commit_paths` keep the files of the others out.
+`pre-commit` takes each new ignored file and each agent change of a part `HUMAN` out. `commit-msg` writes the lines about the parts into the message. `post-commit` gives all other warnings after Git finished the commit, so they name content that the commit holds. Correct it with the next commit. Git reads the index again after `pre-commit`: a file that another writer stages in this moment enters the commit. For this reason the two hooks before the commit start Python only for a new ignored file, a changed `README.md` or a changed file with marks. When several agents commit in one folder, `git commit -- FILE` and `commit_paths` keep the files of the others out.
 
-The hook works for `git commit`, `git commit -a`, `git commit -- FILE`, `git commit --amend`, a commit inside a longer command and a commit in a linked worktree. After `git commit -- FILE` with an ignored `FILE`, the commit does not hold the file, and the index of the repository still holds it as a new file. The next `git commit` takes it out of the index. `git commit --no-verify` runs no hook. When the hook has a fault, it prints a warning, and the commit goes on without the check. A protected README edit requires the confirmation of the owner at the local terminal for the exact staged content. A merge, a pull or a cherry-pick that brings the README text of the integrated commit asks no question. Use the shared commit service for project automation.
+The hook works for `git commit`, `git commit -a`, `git commit -- FILE`, `git commit --amend`, a commit inside a longer command and a commit in a linked worktree. After `git commit -- FILE` with an ignored `FILE`, the commit does not hold the file, and the index of the repository still holds it as a new file. The next `git commit` takes it out of the index. `git commit --no-verify` runs no hook. When the hook has a fault, it prints a warning, and the commit goes on without the check. Use the shared commit service for project automation.
+
+### Mark the text of a person
+
+Two marks enclose text that a person wrote: `<!-- BEGIN HUMAN-ONLY -->` and `<!-- END HUMAN-ONLY -->`. Each mark stands alone on its line. In a file of code, a comment sign can stand before it. Each text file that Git tracks can hold one or more pairs. A mark inside a sentence is no mark. A mark inside a code block of a document is a mark.
+
+The marks and the text between them are the part `HUMAN`. The rest of the file is the part `SHARED`. The version before the commit decides what is `HUMAN`:
+
+
+1. **A file without marks is completely `SHARED`.**
+
+   An agent can add a pair of marks with new text to it. An agent can also add a further pair to a file with marks.
+
+
+2. **A mark that an agent removes or moves is a change of `HUMAN`.**
+
+   The same holds for a line of `SHARED` that an agent moves from one side of the marks to the other side, for a removal of the file and for other line ends.
+
+
+3. **A mark without a partner stops nothing.**
+
+   A warning names its line. The last version with complete pairs gives the place of the part `HUMAN`.
+
+
+4. **A change that another commit brings is no change of the agent.**
+
+   This holds for a merge, a pull, a cherry-pick and a rebase. When an agent writes other `HUMAN` text during a merge, the merge commit holds the version of `HEAD` of this file.
+
+The writer is an agent when a variable of `AGENT_SIGNS` in `harness/commit_service.py` has a value. The client program sets this variable for the commands of its agent. Without such a variable, the writer is a person. A command that a person starts inside an agent client also has the variable.
+
+The commit message holds a line for `README.md` and for each file with marks before or after the change:
+
+- `README.md MODIFIED: HUMAN`: a person changed the marked text.
+- `README.md MODIFIED: HUMAN, SHARED`: a person changed both parts.
+- `README.md MODIFIED: SHARED, by an agent`: an agent changed the rest of the file. A warning also names the file.
+- `README.md LEFT OUT: HUMAN, by an agent`: an agent changed the marked text, and the commit does not hold this change.
+
+`git log --grep="MODIFIED: HUMAN"` finds the commits. `git commit --amend` replaces the lines. When a person and an agent changed different parts of an amended commit, the message holds one line for each writer. A part that a merge or a cherry-pick brings has no `, by an agent`, except when the message of the cherry-pick already has it.
+
+Git runs no `pre-commit` and no `commit-msg` for `git revert`, for a cherry-pick or a rebase without a conflict, and for `--no-verify`. The hook then takes nothing out and writes no line. A squash during a rebase keeps the lines of both commits.
 
 ## Software responsibilities in ordinary work
 
@@ -284,11 +328,7 @@ Apply this procedure to every development change, including fixes, removals and 
 
 Keep user documentation understandable without a source checkout. Keep implementation details and internal command contracts in the agent guide or the owning reference. Check repository and site links in their respective contexts.
 
-### Protect the owner’s root README and check release notes
-
-Review each staged Engineering Skills root README change against the owner’s current approved baseline. The shared commit service protects the entire root README when the owner has not placed valid markers and approved exact edit sections. Keep the owner’s introductory block inside `<!-- BEGIN HUMAN-ONLY -->` and `<!-- END HUMAN-ONLY -->`. Use `<!-- BEGIN AGENT-EDITABLE id=SECTION -->` and `<!-- END AGENT-EDITABLE id=SECTION -->` to identify each owner-approved later section. The owner establishes or moves markers through ordinary Git at the local terminal. The installed commit-message check asks the owner to confirm the exact staged README bytes. That confirmation belongs to one commit attempt. Independent staged changes use their ordinary review. An automated writer keeps the existing file mode, headings, markers and all protected bytes.
-
-For an authorized later-section edit, the owner supplies the file `readme-edit-approval.json` in the project’s private `.engineering-skills` directory with mode `0600`. Set `version` to `1`. Set `baseline_sha256` to the exact README bytes reviewed in the current Git baseline. Supply `sections` as a map from every tagged ID to its exact Markdown heading, and `editable` as the IDs approved for this candidate. The reviewer and final commit check compare the same staged input and approval. A changed baseline or approval requires a new review. The README remains outside an unrelated guide change.
+### Check release notes
 
 Keep verified public changes in the [changelog](../../CHANGELOG.md). Use the [read-only release check](../../contracts/package.md#verify-a-proposed-release) with the exact approved notes and version. Keep implementation, package verification and publication evidence separate.
 
