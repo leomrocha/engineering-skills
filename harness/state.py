@@ -12,6 +12,7 @@ import re
 import sqlite3
 import stat
 from pathlib import Path
+import sys
 import tempfile
 import unicodedata
 
@@ -222,6 +223,23 @@ def project_root():
     return actual.parent.parent if actual else Path.cwd().resolve(strict=True)
 
 
+# The variable that gives the path of the workspace settings of a project, and its default value.
+SETTINGS_VARIABLE, SETTINGS_FILE = "ENGINEERING_SKILLS_WORKSPACE_FILE", ".engineering-skills/workspace.json"
+BOARD = "board-cache.json"      # the copy of the board of a workspace, in the private folder of a Store
+_NAMED = set()                  # the absent settings files that this process already named
+
+
+def settings_file(project):
+    """The path of the workspace settings of a project. A relative path starts at the project."""
+    return Path(project) / Path(os.environ.get(SETTINGS_VARIABLE) or SETTINGS_FILE).expanduser()
+
+
+def settings_name(project):
+    """The path of settings_file for a text: relative for a file inside the project."""
+    path = settings_file(project)
+    return str(path.relative_to(project) if path.is_relative_to(project) else path)
+
+
 _LOCAL_ONLY = 0     # a count for the process: a hook can read the state in more than one thread
 
 
@@ -270,7 +288,7 @@ class Store:
     """The interface of the work state: read_state, snapshot, transaction, hold_claims, history and mark. The function
     state_connection opens each state file of SQLite.
 
-    The state stands in the file state.json. With `work_state` `postgresql` in .engineering-skills/workspace.json, the class WorkState
+    The state stands in the file state.json. With `work_state` `postgresql` in the file of settings_file, the class WorkState
     of harness/workspace.py keeps the tasks, decisions and goals on the server, and the file keeps the settings and each private record.
     """
 
@@ -315,16 +333,29 @@ class Store:
 
     def work(self):
         """The server form of this project, or None for a project whose work state stands in the file."""
+        path = settings_file(self.project)
         try:
-            info = os.lstat(self.project / ".engineering-skills/workspace.json")
+            info = os.lstat(path)
         except (FileNotFoundError, NotADirectoryError):
+            self.forget_board()
+            if os.environ.get(SETTINGS_VARIABLE) and asks_server() and path not in _NAMED:
+                _NAMED.add(path)
+                print(f"work state: {SETTINGS_VARIABLE} names no file: {settings_name(self.project)}. This command uses state.json and no workspace",
+                      file=sys.stderr, flush=True)
             return None
-        stamp = info.st_ino, info.st_mtime_ns, info.st_size
+        stamp = path, info.st_ino, info.st_mtime_ns, info.st_size
         if self._work is None or self._work[0] != stamp:
             from . import workspace
 
             self._work = stamp, workspace.WorkState.of(self)
         return self._work[1]
+
+    def forget_board(self):
+        """Remove the shared rows from this computer. The own work state stays."""
+        try:
+            (self.base / BOARD).unlink(missing_ok=True)
+        except OSError as error:
+            print(f"work state: the copy of the board stays on this computer ({type(error).__name__})", file=sys.stderr, flush=True)
 
     def read_state(self):
         try:

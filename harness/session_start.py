@@ -7,7 +7,7 @@ from uuid import UUID
 
 from . import components, policy
 from .commands import unique_object, waiting_helpers, waiting_helpers_sentence
-from .state import Store, digest, local_only, project_binding, require, text
+from .state import Store, digest, local_only, project_binding, require, settings_file, text
 
 EVENT = "SessionStart"
 SUBAGENT_EVENT = "SubagentStart"
@@ -52,7 +52,7 @@ NO_PERMISSION = ("This list gives no permission. Run, resume, recover or cancel 
 
 def board_sentence(store):
     """The shared records of the workspace of this project, from the local copy. A project without a workspace gives an empty text."""
-    if not (store.project / ".engineering-skills/workspace.json").exists():
+    if not settings_file(store.project).exists():
         return ""
     try:
         from .workspace import session_sentence

@@ -1,5 +1,7 @@
 """The work state of a project in the file state.json and in a work database of PostgreSQL."""
+import contextlib
 from contextlib import closing
+import io
 import json
 import os
 from pathlib import Path
@@ -65,6 +67,41 @@ class FileForm(unittest.TestCase):
         done = subprocess.run([sys.executable, "-B", "-c", program], cwd=self.project.root, env=self.project.environment(PYTHONPATH=str(fixture.ROOT)),
                               text=True, capture_output=True)
         self.assertEqual((done.stdout.split(), done.stderr), (["False", "False"], ""))
+
+    def test_a_variable_gives_the_path_of_the_settings(self):
+        store, root = self.store, self.project.root
+        default = root / ".engineering-skills/workspace.json"
+        self.assertEqual(workspace.settings_file(root), default)
+        self.choose()
+        outside = Path(self.project.home) / "team.json"
+        value = json.loads(default.read_text())
+        for given, path, name in (("conf/team.json", root / "conf/team.json", "conf/team.json"), (str(outside), outside, str(outside))):
+            with self.subTest(given), patch.dict(os.environ, ENGINEERING_SKILLS_WORKSPACE_FILE=given):
+                self.assertEqual((workspace.settings_file(root), workspace.settings_name(root)), (path, name))
+                self.assertIsNone(workspace.settings(root))
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(json.dumps(dict(value, workspace="other")))
+                self.assertEqual(workspace.settings(root)["workspace"], "other")
+                path.write_text("{")
+                with self.assertRaisesRegex(ValueError, "team.json holds invalid JSON"):
+                    store.read_state()
+        with patch.dict(os.environ, ENGINEERING_SKILLS_WORKSPACE_FILE=""):
+            self.assertEqual(workspace.settings_file(root), default)
+
+    def test_a_variable_that_names_no_file_gives_a_notice_and_loses_no_change(self):
+        fill(self.store)
+        (self.store.base / workspace.BOARD).write_text("{}")
+        with patch.dict(os.environ, ENGINEERING_SKILLS_WORKSPACE_FILE="absent/none.json"):
+            with contextlib.redirect_stderr(io.StringIO()) as notice:
+                with local_only():
+                    self.store.read_state()
+                self.assertEqual(notice.getvalue(), "")
+                with self.store.transaction() as state:
+                    state["jobs"]["late"] = dict(status="NEW")
+                self.store.read_state()
+        self.assertEqual(notice.getvalue().count("ENGINEERING_SKILLS_WORKSPACE_FILE names no file: absent/none.json"), 1)
+        self.assertEqual(self.store.read_state()["jobs"]["late"], dict(status="NEW"))
+        self.assertFalse((self.store.base / workspace.BOARD).exists())
 
     def test_the_settings_name_a_wrong_field(self):
         for changes, words in ((dict(shares=[]), "unknown fields: shares"), (dict(share=["reports"]), "share can hold"), (dict(work_state="sqlite"), "local or postgresql"),

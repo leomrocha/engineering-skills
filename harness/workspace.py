@@ -1,7 +1,7 @@
 """Keep the work state of a project in a work database of PostgreSQL.
 
-.engineering-skills/workspace.json selects this form. Without the file, the class Store of harness/state.py uses state.json only, and no
-program loads a driver. docs/workspace.md gives the procedure, the commands and the recovery.
+The settings file of the project selects this form: settings_file of harness/state.py gives its path. Without the file, the class Store
+of harness/state.py uses state.json only, and no program loads a driver. docs/workspace.md gives the procedure, the commands and the recovery.
 
 Commands (one JSON object on stdout; --save writes, and without it a command shows the plan):
   install  make the tables in a work database that kb/server_admin.py setup --kind work made
@@ -26,7 +26,10 @@ import time
 if __name__ == "__main__":      # a direct start of this file: the package harness/ stands beside it
     sys.path[0] = str(Path(__file__).resolve().parents[1])
 
-from harness.state import Store, STAGE_JOURNAL, asks_server, digest, encode, project_root, private, remove_stopped_writes, require, save, unique_object  # noqa: E402
+from harness.state import (  # noqa: E402
+    BOARD, Store, STAGE_JOURNAL, asks_server, digest, encode, project_root, private, remove_stopped_writes, require, save,
+    settings_file, settings_name, unique_object,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "kb") not in sys.path:
@@ -48,34 +51,30 @@ KINDS = tuple(sorted({*STAGE_JOURNAL, *LISTS, "jobs", "stages", "attempts", "act
 
 # The settings of a project
 
-def settings_file(project):
-    return Path(project) / ".engineering-skills/workspace.json"
-
-
 def settings(project):
-    """The settings of workspace.json, or None without the file."""
-    path = settings_file(project)
+    """The settings of a project, or None without the file."""
+    path, name = settings_file(project), settings_name(project)
     try:
         info = path.lstat()
     except (FileNotFoundError, NotADirectoryError):
         return None
-    require(stat.S_ISREG(info.st_mode), "workspace.json must be a regular file")
+    require(stat.S_ISREG(info.st_mode), f"{name} must be a regular file")
     try:
         value = json.loads(path.read_bytes(), object_pairs_hook=unique_object)
     except ValueError:
-        raise ValueError("workspace.json holds invalid JSON") from None
-    return checked_settings(value)
+        raise ValueError(f"{name} holds invalid JSON") from None
+    return checked_settings(value, name)
 
 
-def checked_settings(value):
-    require(type(value) is dict and value.get("version") == 1 and type(value["version"]) is int, "workspace.json must hold an object with the version 1")
+def checked_settings(value, file):
+    require(type(value) is dict and value.get("version") == 1 and type(value["version"]) is int, f"{file} must hold an object with the version 1")
     unknown = sorted(value.keys() - SETTINGS)
-    require(not unknown, "workspace.json has unknown fields: " + ", ".join(unknown))
+    require(not unknown, f"{file} has unknown fields: " + ", ".join(unknown))
     for name in ("workspace", "profile"):
-        require(isinstance(value.get(name), str) and value[name].strip(), f"workspace.json: {name} must be a nonempty text")
-    require(value.get("work_state", "local") in FORMS, "workspace.json: work_state must be local or postgresql")
+        require(isinstance(value.get(name), str) and value[name].strip(), f"{file}: {name} must be a nonempty text")
+    require(value.get("work_state", "local") in FORMS, f"{file}: work_state must be local or postgresql")
     share = value.get("share", [])
-    require(type(share) is list and all(name in TYPES for name in share), "workspace.json: share can hold " + ", ".join(TYPES))
+    require(type(share) is list and all(name in TYPES for name in share), f"{file}: share can hold " + ", ".join(TYPES))
     return dict(value, work_state=value.get("work_state", "local"), share=share)
 
 
@@ -494,7 +493,6 @@ def age(moment):
 
 # The board of a workspace: tasks, decisions, handoffs and messages that a project shares
 
-BOARD = "board-cache.json"
 FIELDS = dict(task=("object", "goal", "status", "artifact", "open_checks"),
               decision=("decision", "reasons", "alternatives", "previous", "sources"),
               handoff=("task", "receivers", "artifact", "open_checks"), message=("text", "receivers"))
@@ -570,14 +568,14 @@ def prepare(store, kind, value, operation=None):
 
 def board_setting(store):
     setting = settings(store.project)
-    require(setting is not None, "this project has no workspace.json: harness/workspace.py start makes it")
+    require(setting is not None, f"this project has no file {settings_name(store.project)}: harness/workspace.py start makes it")
     return setting
 
 
 def send(store, kind, value, operation=None, attachments=(), save=False):
     """Send one record to the board. The same operation ID sends one record one time."""
     setting = board_setting(store)
-    require(kind in setting["share"], f"this project shares no {kind}: the field share of workspace.json names the types")
+    require(kind in setting["share"], f"this project shares no {kind}: the field share of {settings_name(store.project)} names the types")
     row, notes = prepare(store, kind, value, operation)
     files = [attachment(store, path) for path in attachments]
     require(not files or kind == "message", "a message takes attachments, and another record names its artifact")
@@ -662,7 +660,8 @@ def source_reader(store):
 def alias_of(store, collection):
     """The alias of this project for a collection ID. Without an entry in storage.json, the alias has the name of the collection."""
     try:
-        entries = json.loads((store.project / ".engineering-skills/storage.json").read_bytes()).get("collections", {})
+        from collection_store import read_storage
+        entries = read_storage(store.project).get("collections", {})
         return next((alias for alias, row in entries.items() if row.get("collection") == collection), collection)
     except (OSError, ValueError, AttributeError):
         return collection
@@ -685,7 +684,7 @@ def board(store):
         with closing(member_session(setting["profile"], space)) as session:
             found = rights(session, space)
             if "read" not in found:
-                forget(store)
+                store.forget_board()
                 return dict(workspace=space, origin="none", rows=[], held=[], total=0, reason="this member has no right read in the workspace now")
             me = session.one("SELECT session_user")
             rows = session.run(f"SELECT * FROM ({ROWS}) b ORDER BY at DESC, kind, id", [space, space])
@@ -694,7 +693,7 @@ def board(store):
                 names.setdefault(row["message"], []).append(dict(name=row["name"], digest=row["digest"]))
     except fault_type() as fault:
         if fault.cause == "authentication":     # the server ended the login of this member
-            forget(store)
+            store.forget_board()
         return cached(store, setting, str(fault))
     shown, held = [], []
     with source_reader(store) as refused:
@@ -713,11 +712,6 @@ def board(store):
     return dict(workspace=space, origin="server", read_at=value["read_at"], rows=shown, held=held, total=len(shown))
 
 
-def forget(store):
-    """Remove the shared rows from this computer. The own work state stays."""
-    (store.base / BOARD).unlink(missing_ok=True)
-
-
 def cached(store, setting, reason):
     """The rows of the last read, with their age. The rows end with the right read of this member, also without a server."""
     from datetime import datetime, timezone
@@ -728,7 +722,7 @@ def cached(store, setting, reason):
         return dict(empty, reason=f"{reason}, and this computer holds no copy of the board")
     ended = value.get("read_ends") and datetime.fromisoformat(value["read_ends"]) <= datetime.now(timezone.utc)
     if ended or (value["workspace"], value["profile"]) != (setting["workspace"], setting["profile"]):
-        forget(store)
+        store.forget_board()
         return dict(empty, reason="the right read ended, and the copy of the board is removed" if ended else f"{reason}, and the copy belonged to another workspace")
     return dict(workspace=value["workspace"], origin="copy", read_at=value["read_at"], age=age(value["read_at"]), reason=reason, rows=value["rows"],
                 held=value["held"], total=len(value["rows"]))
@@ -815,7 +809,7 @@ def rights(session, workspace):
 
 def start(args, store):
     from project_catalog import write_project_file
-    wanted = checked_settings(dict(version=1, workspace=args.workspace, profile=args.profile, work_state=args.work_state, share=args.share or []))
+    wanted = checked_settings(dict(version=1, workspace=args.workspace, profile=args.profile, work_state=args.work_state, share=args.share or []), settings_name(store.project))
     with closing(member_session(args.profile, args.workspace)) as session:
         found = rights(session, args.workspace)
     require("read" in found, f"this role has no right read in the workspace {args.workspace}: its administrator gives it")
@@ -829,12 +823,12 @@ def start(args, store):
                           + ", ".join(f"{kind} {count}" for kind, count in held.items()) + ". Use --work-state local, or start a new project")
     if args.save:
         write_project_file(settings_file(store.project), lambda: (None, wanted))
-    return dict(status="saved" if args.save else "planned", file=".engineering-skills/workspace.json", settings=wanted, before=before, permissions=found)
+    return dict(status="saved" if args.save else "planned", file=settings_name(store.project), settings=wanted, before=before, permissions=found)
 
 
 def show(args, store):
     work, setting = store.work(), settings(store.project)
-    return dict(settings=setting, work_state=dict(form="local", file=str(store.base / "state.json")) if work is None else work.describe())
+    return dict(file=settings_name(store.project), settings=setting, work_state=dict(form="local", file=str(store.base / "state.json")) if work is None else work.describe())
 
 
 def settle(args, store):

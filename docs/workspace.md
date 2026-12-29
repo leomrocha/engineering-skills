@@ -11,8 +11,10 @@ Run the commands from the project directory with the launcher of the [subject li
 1. **Prepare the database.** The administrator runs [`kb/server_admin.py setup --kind work`](../kb/RESOURCES.md#choose-the-storage-of-a-project) with one `--writer` for the owner of the tables and one `--reader` for each person. The database holds no knowledge base.
 2. **Make the tables.** The owner of the tables runs `harness/workspace.py install --profile OWNER --save`.
 3. **Make a workspace.** A person runs `harness/workspace.py create --profile NAME --workspace ID --save`. This person gets the rights `read`, `contribute`, `assign`, `publish` and `administer`.
-4. **Select the server.** In the folder of the new project, run `harness/workspace.py start --profile NAME --workspace ID --work-state postgresql --save`. The command writes `.engineering-skills/workspace.json`.
+4. **Select the server.** In the folder of the new project, run `harness/workspace.py start --profile NAME --workspace ID --work-state postgresql --save`. The command writes the settings file of the project and names its path in `file`.
 5. **Check the selection.** `harness/workspace.py show` gives the form, the time of the last read and the records that wait in the local file.
+
+The environment variable `ENGINEERING_SKILLS_WORKSPACE_FILE` gives the path of the settings file. Its default value is `.engineering-skills/workspace.json`, and a relative path starts at the project. Set the same value for each program of the project, also for the hooks of the client. When the variable names no file, a command says so on standard error and uses `state.json`.
 
 `start` refuses `postgresql` for a project whose `state.json` holds work records, and names their count. `create` and `start` refuse the role that owns the tables: the server applies no row rule to this role.
 
@@ -76,7 +78,7 @@ A program gives a shared record with knowledge sources only after it read each s
 
 ### Copy for a hook and the end of a membership
 
-The file `board-cache.json` in the private state folder holds the rows of the last read. The start of a session names their count and their age. The program removes this file when the right `read` ended, when the server refuses the login, or when the project selects another workspace. Without a server, the end time in the copy decides.
+The file `board-cache.json` in the private state folder holds the rows of the last read. The start of a session names their count and their age. The program removes this file when the right `read` ended, when the server refuses the login, when the project selects another workspace, or when the settings file is absent. Without a server, the end time in the copy decides.
 
 ## Limits of the protection
 
@@ -86,4 +88,4 @@ The file `board-cache.json` in the private state folder holds the rows of the la
 
 ## Return to the local file
 
-Remove `.engineering-skills/workspace.json`. The project then reads `state.json`, and the records of the server stay on the server. No command copies them back.
+Remove the settings file: `harness/workspace.py show` names its path in `file`. The project then reads `state.json`, and the records of the server stay on the server. No command copies them back.
