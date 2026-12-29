@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from harness import operations, session_start
+from harness import capture, operations, session_start
 from harness.state import Store, digest
 import test_phase1_recall
 
@@ -487,6 +487,15 @@ class SessionStartTests(Recovery):
     def test_a_project_without_a_task_gives_the_router_only(self):
         self.assertEqual(self.start(), self.router)
         self.assertFalse(self.store.base.exists())
+
+    def test_a_project_with_an_active_log_gives_the_command_of_the_log(self):
+        capture.turn_on(self.store)
+        lead, _, line = self.start().partition("Project log: ")
+        self.assertEqual(lead, self.router + "\n")
+        command = line.split("standard input to `")[1].split("`")[0]
+        entry = '{"kind":"failure","author":"agent","case":"gate","component":"src/gate.py","text":"tried a tolerance, failed"}'
+        done = subprocess.run(command, shell=True, input=entry, text=True, capture_output=True, cwd=self.project)
+        self.assertEqual(json.loads(done.stdout)["ref"], "1:1", done.stderr)
 
     def test_each_event_gives_the_recorded_work(self):
         self.procedure("m", dict(input={}, reason="a wet joint"))

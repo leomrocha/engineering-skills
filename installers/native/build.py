@@ -49,6 +49,13 @@ except Exception as error:
     work = 'Recorded work of this project: unavailable: ' + type(error).__name__
 if work:
     text += '\\n' + work
+try:
+    from harness.session_start import startup_log_line
+    line = startup_log_line(os.environ.get('CLAUDE_PROJECT_DIR') or os.getcwd())
+except Exception as error:
+    line = 'Project log: unavailable: ' + type(error).__name__
+if line:
+    text += '\\n' + line
 print(json.dumps({'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': text}}))
 ''' % ROUTER
 

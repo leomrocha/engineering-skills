@@ -215,6 +215,14 @@ def subagent_context(event):
     return {"hookSpecificOutput": {"hookEventName": SUBAGENT_EVENT, "additionalContext": SUBAGENT_CONTEXT + log_line(store)}}
 
 
+def startup_log_line(directory):
+    """Give the main agent of a new session the command of the project log, as `subagent_context` gives it to a subagent."""
+    directory = Path(directory).resolve(strict=True)
+    binding = project_binding(directory)
+    store = Store(binding.parent.parent if binding else unbound_project(directory))
+    return log_line(store).lstrip("\n") if permission(store) else ""
+
+
 def render_required(references, load, *, host_context=""):
     """Append each verified controlled body once during this rendering."""
     emitted = set()
