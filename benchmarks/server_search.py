@@ -230,8 +230,8 @@ def real_questions(path):
 
 
 def report_of(titles, calls, ranks, stores):
-    """{title: the result of a question}. stores: {name: (replies, seconds)}."""
-    report = {}
+    """{title: the result of a question}. A further question with the same title gets its number after the title. stores: {name: (replies, seconds)}."""
+    report, asked = {}, {}
     for number, (title, (tool, _), rank) in enumerate(zip(titles, calls, ranks)):
         row = {}
         for name, (replies, times) in stores.items():
@@ -244,7 +244,8 @@ def report_of(titles, calls, ranks, stores):
             pair = compared(tool, one, other)
             ids = [[(match['kind'], match['id'], match.get('revision')) for match in reply['matches']] if isinstance(reply, dict) and 'matches' in reply else reply for reply in pair]
             row.update(equal=pair[0] == pair[1], order=ids[0] == ids[1])
-        report[title] = row
+        asked[title] = asked.get(title, 0) + 1
+        report[title if asked[title] == 1 else f'{title} ({asked[title]})'] = row
     return report
 
 
@@ -293,7 +294,11 @@ def told(args, report):
         args.report.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding='utf-8')
     if not args.earlier:
         return False
-    better, worse = changed(json.loads(args.earlier.read_text(encoding='utf-8')), report)
+    earlier = json.loads(args.earlier.read_text(encoding='utf-8'))
+    for name, one, other in (('the earlier report', earlier, report), ('this report', report, earlier)):
+        for title in one.keys() - other.keys():
+            print(f'only {name} holds the question, so no comparison exists: {title}')
+    better, worse = changed(earlier, report)
     for name, rows in (('better', better), ('worse', worse)):
         print(f'{name} than the earlier run: {len(rows)}')
         for row in rows:

@@ -2,8 +2,10 @@
 
 The resources are records of the tracked file kb/engineering/engineering.sqlite3. The pages and the media records are invented for the named
 cases: phrases, written forms, copies of one page, and a page that the index leaves out."""
+import argparse
 from contextlib import closing
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -11,6 +13,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -354,6 +357,19 @@ class WithoutServer(unittest.TestCase):
         better, worse = server_search.changed(before, now)
         self.assertEqual([[line.partition(':')[0] for line in rows] for rows in (better, worse)], [['rank'], ['order', 'order', 'time']])
         self.assertEqual(server_search.changed(now, before)[1][:1], ['rank: server rank 1, now 2'])
+
+    def test_the_question_command_keeps_two_questions_with_one_title_and_names_a_question_of_one_report(self):
+        """A dictionary of titles kept 307 rows for 308 questions, and a question that only one report held left no line."""
+        replies = [dict(outcome='complete', matches=[]), dict(outcome='incomplete', matches=[])]
+        report = server_search.report_of(['one', 'one'], [('search_kbs', {})] * 2, [None, None], dict(server=(replies, [0.1, 0.1])))
+        self.assertEqual({title: row['server']['outcome'] for title, row in report.items()}, {'one': 'complete', 'one (2)': 'incomplete'})
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'earlier.json'
+            path.write_text(json.dumps({'one': report['one'], 'removed': report['one']}))
+            with patch('sys.stdout', new=io.StringIO()) as out:
+                self.assertFalse(server_search.told(argparse.Namespace(report=None, earlier=path), report))
+        self.assertIn('only the earlier report holds the question, so no comparison exists: removed', out.getvalue())
+        self.assertIn('only this report holds the question, so no comparison exists: one (2)', out.getvalue())
 
     def test_the_question_command_compares_the_scores_with_their_known_difference(self):
         file, server = dict(similarity=0.123456, record=[dict(relevance=0.9829550)]), dict(similarity=0.123457, record=[dict(relevance=0.9829546)])
