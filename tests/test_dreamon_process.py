@@ -1,5 +1,6 @@
 """A typed DreamOn run works in its own process, passes each stop, and blocks neither the logging nor DreamOn compact."""
 from contextlib import closing
+import fcntl
 import json
 import os
 import re
@@ -114,6 +115,59 @@ class OwnProcess(ProcessTest):
         self.assertEqual(len({ident for ident, _ in replies}), 1)
         self.assertIn("started no second run", replies[1][1])
         self.wait(lambda: (row := self.last()) and row["finished_at"])
+
+    def test_the_end_of_a_run_gives_its_open_assignments_to_another_session(self):
+        for ending in ("helpers_silent", "user_stop"):
+            with self.subTest(ending=ending):
+                self.supply(ending)
+                self.limit(helper_seconds=1 if ending == "helpers_silent" else 60)
+                self.started(self.hook("/eng_sk_dreamon run"))
+                live, other = Store(self.root, session="live"), Store(self.root, session="second")
+                name = self.wait(lambda: self.call("status", store=live)["helper_assignments"])[-1]
+                if ending == "user_stop":
+                    self.hook("/eng_sk_dreamon stop")
+                done = self.wait(lambda: (row := self.last()) and row["finished_at"] and row)
+                self.assertEqual(done["ended_by"], ending)
+                self.assertEqual(self.call("review", "--assignment", name, store=live)["packet"]["assignment"], name)
+                reply = self.call("run", store=other)
+                self.assertEqual((reply["helpers_started"], len(reply["pending_assignments"])), (1, 1))
+                # The assignments of a command that waits for no answer stay with its session.
+                self.assertEqual(self.call("run", store=live)["helpers_started"], 0)
+                self.path.write_text("")
+                self.call("consolidate")
+
+    def test_a_late_answer_serves_the_run_of_another_session(self):
+        (self.root / "limit.py").write_text("LIMIT = 60\n")
+        self.supply("a", component="limit.py")
+        self.limit(helper_seconds=1)
+        self.hook("/eng_sk_dreamon run")
+        self.wait(lambda: (row := self.last()) and row["finished_at"])
+        live = Store(self.root, session="live")
+        name, = self.call("status", store=live)["helper_assignments"]
+        self.answer(self.call("review", "--assignment", name, store=live)["packet"], store=live,
+                    protected_behavior=dict(value="The limit is 60", source="limit.py:1", quote="LIMIT = 60"))
+        self.assertEqual(self.call("run", store=Store(self.root, session="second"))["examined"], 1)
+
+    def test_a_second_prompt_never_names_an_ended_run(self):
+        self.supply("a")
+        self.limit(helper_seconds=1)
+        old, _ = self.started(self.hook("/eng_sk_dreamon run"))
+        self.wait(lambda: (row := self.last()) and row["finished_at"] and not runner.dreamon.running(self.store))
+        new, path = "b" * 32, self.store.base / runner.START_LOCK
+        with path.open("r+") as first:
+            self.wait(lambda: self.locked(first))
+            self.assertEqual(first.read(), old)
+            timer = threading.Timer(0.2, lambda: os.pwrite(first.fileno(), new.encode(), 0))
+            timer.start()
+            self.addCleanup(timer.join)
+            self.assertEqual(runner.start(self.store, ["run"]), (new, False))
+
+    def locked(self, stream):
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return True
 
     def test_a_run_that_fails_states_its_reason(self):
         self.supply("a")

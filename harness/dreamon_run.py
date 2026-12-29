@@ -38,7 +38,7 @@ SCOPE = ("helpers", "corrections", "tests", "local commits")     # What the star
 AUTOMATIC_FULL = "automatic-full"
 AUTOMATIC_SECONDS = 60      # Time of the process after one event in full mode. The limits file can hold another number.
 REPORTED_FINDINGS = 100     # Findings of one run with an own iteration record and report. The queue holds each result.
-HOLD_SECONDS = 3600         # Another session leaves an assignment without an answer alone during this time.
+HOLD_SECONDS = 3600         # Another session leaves an assignment without an answer alone during this time, or until its run ends.
 STATUS_ROWS = 100
 BUSY_SECONDS = 5            # Time that a reader waits for a commit of the present run.
 COMMAND = "/eng_sk_dreamon"
@@ -289,6 +289,21 @@ def fail_pass(db, summary, error):
                            reason=str(error) or type(error).__name__))
 
 
+def give_back(store, db):
+    """Let the next session take each assignment of this session without an answer. The run that waited for the answers ends."""
+    receiver = digest([store.key, store.actor, store.session])
+    for prior in _open_runs(db, "assistance_pending"):
+        if prior.get("receiver") == receiver:
+            checkpoint(db, dict(prior, given_back=True))
+
+
+def _ended(store, ident):
+    """True when the record of this run holds its end."""
+    with closing(database(store, False)) as db:
+        saved = db.execute("SELECT body FROM passes WHERE id=?", (ident,)).fetchone() if _table(db, "passes") else None
+    return bool(saved and json.loads(saved[0])["finished_at"])
+
+
 def start(store, args):
     """Start a DreamOn run as its own process. Return its ID and True, or the ID of the run that another prompt started
     and False. The caller waits for no result."""
@@ -296,14 +311,18 @@ def start(store, args):
     ident = uuid.uuid4().hex
     lock = os.open(private(store.base) / START_LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            for _ in range(20):         # The other prompt writes the ID directly after it gets the lock.
-                if re.fullmatch(rb"[0-9a-f]{32}", found := os.pread(lock, 64, 0)):
+        for _ in range(20):
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                # The other prompt writes the ID directly after it gets the lock. Before that, the file names an ended run.
+                found = os.pread(lock, 64, 0)
+                if re.fullmatch(rb"[0-9a-f]{32}", found) and not _ended(store, found.decode()):
                     return found.decode(), False
                 time.sleep(0.05)
-            raise ValueError("another prompt starts a DreamOn run now. Type the command again") from None
+        else:
+            raise ValueError("another prompt starts a DreamOn run now. Type the command again")
         os.ftruncate(lock, 0)
         os.pwrite(lock, ident.encode(), 0)
         fd = os.open(store.base / RUN_OUTPUT, os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
@@ -1524,7 +1543,10 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         if host_available:
             # A lookup of an earlier launch is no new start.
             for prior in reversed(reconnect):
-                for packet in packets_of(prior, state):
+                packets_again = packets_of(prior, state)
+                if packets_again and prior.pop("given_back", None):
+                    checkpoint(db, prior)       # This run waits for the answer again.
+                for packet in packets_again:
                     if "dispatching" in packet.get("host_events", {}):
                         packets.append(packet)
                     elif room > 0:
@@ -1832,9 +1854,10 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                   and dreamon_effect.owner_grant(store, current)):
                 deactivate(prior, "assignment_released")        # The owner authorized a correction of this finding.
             elif prior.get("receiver") != receiver:
-                # Another session cannot return here. Use its answer now, or ask again after the hold time.
+                # Another session cannot return here. Use its answer now, or ask again after the end of its run.
                 answered = any(packet["assignment"] in advice for packet in prior.get("pending_assignments", ()))
-                if complete and current is not None and (answered or clock - prior.get("finished_at", 0) > HOLD_SECONDS):
+                if complete and current is not None and (answered or prior.get("given_back")
+                                                         or clock - prior.get("finished_at", 0) > HOLD_SECONDS):
                     deactivate(prior, "assignment_released")
             elif ((previous is None or complete) and prior.get("action") == action
                   and (not selected or selected == prior["item"]) and current is not None):
@@ -2826,6 +2849,9 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
                         if action == "run":
                             fail_pass(db, summary, error)
                         raise
+                    finally:
+                        if own_process or summary["ended_by"] == "user_stop":
+                            give_back(store, db)
         if host is not None:
             packets = [*(packet for iteration in result.get("iterations", ())
                          for packet in iteration.get("pending_assignments", ())), *result.get("pending_assignments", ())]
