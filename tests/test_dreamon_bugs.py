@@ -40,7 +40,7 @@ class Content(BugTest):
         self.supply("term-9", component="kb/valves", cause="ontology.class_without_superclass: term-9",
                     defects=[dict(case="loop-finding-valves-1-9", state="not fixed")])
         for name in ("pitfalls.P04", "pitfalls.P11"):
-            row = dict(area="engine", id=name, component="kb/pumps", cause=f"{name}: kb:pump-2 Source loop-finding-pumps-2, x")
+            row = dict(area="engine", id=name, component="kb/pumps", documented="content", cause=f"{name}: kb:pump-2 Source loop-finding-pumps-2, x")
             self.assertEqual(dreamon_evidence.group_text(row), name + ": #")
         sentence = dict(cause="limit.py: the check drops 1 unit")
         self.assertEqual(dreamon_evidence.group_text(sentence), sentence["cause"])
@@ -105,6 +105,18 @@ class Grouping(BugTest):
         self.supply("f", cause="The tool observer for get reports FAILED. Outcome code: KeyError. Evidence event: fedcba9876543210.",
                     component="get")
         self.assertEqual(self.call("run")["examined"], 5)
+
+    def test_a_text_that_starts_with_a_file_name_names_no_check(self):
+        texts = ("limit.py: timeout", "limit.py: deadlock", "limit.py: [high] the lock is lost", "limit.py: [high] a secret leaks",
+                 "limit.py: error4", "limit.py: error5")
+        for number, text in enumerate(texts):
+            self.supply(f"finding {number}", component="pump/limit.py", cause=text)
+            self.assertEqual(dreamon_evidence.group_text(dict(cause=text)), text)
+        self.assertEqual(self.call("run", "--helpers", "0")["examined"], len(texts))
+        self.assertEqual(self.call("status")["occurrences"], 0)
+        # The item of a check of knowledge base content is one word or the start of a JSON value.
+        for item, cause in (('["a b", 1', "pitfalls.P04: #"), ("[high] a b", "pitfalls.P04: [high] a b")):
+            self.assertEqual(dreamon_evidence.group_text(dict(documented="content", cause="pitfalls.P04: " + item)), cause)
 
     def test_the_bug_survives_the_loss_of_its_first_finding(self):
         self.supply("a", "b", cause="One cause")

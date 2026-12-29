@@ -359,7 +359,8 @@ RECORD_TEXT = ("subject", "text", "first_failing_step", "expected_behavior", "ca
 FACT = ("subject", "predicate", "object")
 # An identifier that a program generated. A plain number can separate two causes, so it stays in the text.
 GENERATED_ID = re.compile(r"\S*(?<![0-9A-Za-z])(?=[0-9a-f-]*\d)[0-9a-f]{8}[0-9a-f-]*(?![0-9A-Za-z])\S*")
-CHECKED_ITEM = re.compile(r"(\w+(?:\.\w+)+): (?:\S+|[\[{].*)", re.DOTALL)     # The name of a check and its item: a word or JSON.
+# The name of a check and its item: one word, or the start of a JSON list or object. The log cuts a long item.
+CHECKED_ITEM = re.compile(r'(\w+(?:\.\w+)+): (?:\S+|[\[{]["\d\[{].*)', re.DOTALL)
 UNKNOWN_CAUSE = re.compile(r"observer for \S+ reports \w+\. Evidence event")     # The text states no cause.
 NOTE = re.compile(r"Did not run: [^.]*\.?|[^.:]*: (?:did not run|not (?:run|verified|measured)(?: by me)?)\.?", re.IGNORECASE)
 CLOSED_FOLDERS = {"..", ".git", ".engineering-skills", ".agents", ".codex"}
@@ -994,11 +995,10 @@ def group_text(row):
     if UNKNOWN_CAUSE.search(named):
         return None
     head = re.split(r"\s+Source\s+\S*\d", named, maxsplit=1)[0]
-    # A check names one item after its own name. The item is the place, and the check is the cause.
-    if checked := CHECKED_ITEM.fullmatch(head):
+    # A check of knowledge base content names one item after its own name. The item is the place, and the check is the cause.
+    if row.get("documented") == "content" and (checked := CHECKED_ITEM.fullmatch(head)):
         return checked[1] + ": #"
-    pattern = r"\S*\d\S*" if re.fullmatch(r"[\w.]+: \S+", head) else GENERATED_ID
-    return flat(re.sub(pattern, "#", head)) or None
+    return flat(GENERATED_ID.sub("#", head)) or None
 
 
 def documented_kind(store, row):
