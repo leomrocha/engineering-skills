@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 from harness import command_check, command_hook
+from installers.native.build import command_filter
 
 ROOT = Path(__file__).resolve().parents[1]
 RULES = json.loads((ROOT / "harness/command_rules.json").read_bytes())
@@ -70,13 +71,30 @@ class CommandHookTests(unittest.TestCase):
         self.assertEqual(RULES["words"], "|".join("&".join(",".join(group) for group in groups)
                                                   for rule in RULES["rules"] for groups in rule["words"]))
 
+    def test_the_shell_filter_selects_the_same_events_as_the_program(self):
+        *lines, _ = command_filter(ROOT).splitlines()
+        first = (ROOT / "harness/command_rules.json").read_bytes().split(b"\n", 2)[1]
+        options = [option for rule in RULES["rules"] for option in rule["words"]]
+        commands = [" ".join(group[-1] for group in option) for option in options]
+        commands += [" ".join(group[0] for group in reversed(option)) for option in options]
+        commands += ["ls -la", "git status", "push", "rm docs/a.md", "x > y", "python3 -m unittest", "x\n" * 9000]
+        for command in commands:
+            event = json.dumps(dict(tool_input=dict(command=command)))
+            expected = "1" if command_hook.needed(event.encode(), first) else ""
+            for text in (event + "\n", event, json.dumps(json.loads(event), indent=1)):
+                with self.subTest(command[:40]):
+                    done = subprocess.run(["/bin/sh", "-c", "\n".join([*lines, 'printf "$found"'])], input=text, text=True,
+                                          capture_output=True, timeout=60)
+                    self.assertEqual((done.stdout, done.stderr), (expected, ""))
+        self.assertTrue(all(command_hook.needed(json.dumps(command).encode(), first) for command in commands[:2 * len(options)]))
+
     def test_each_command_of_a_rule_matches(self):
         cases = {
             "push": ["git push", "cd a && git push origin x", "git -C /x push", "x; FOO=1 git push", "ls\ngit push",
                      "true || git push", "a=$(git push)", "# don't\ngit push", "cat <<E | x\nt\nE\ngit push",
                      "env git push", "timeout 5 git push", "if true; then git push; fi", "sleep 1 & git push",
                      "(git push)", "git --no-pager push", "git -c a=b push", "cd /tmp && git push"],
-            "sudo": ["sudo ls", "a | sudo tee f", "/usr/bin/sudo ls"],
+            "sudo": ["sudo ls", "a | sudo tee f", "/usr/bin/sudo ls", "ls | xargs -0 sudo rm"],
             "pip": ["pip install x", "python3 -m pip install x", ".venv/bin/pip install x", "pip3 uninstall x"],
             "add-all": ["git add -A", "git add .", "git add -u && x", "git add -A >/dev/null 2>&1", "git add -v -A",
                         "git commit -am x", "git commit -q -a -m x", "git commit --all -m x"],
@@ -122,7 +140,7 @@ class CommandHookTests(unittest.TestCase):
         for command in (f"rm {BASE}", f"rm -f x '{BASE}'", f"rm {BASE}-wal", "rm kb/*/*.sqlite3", "rm -rf kb/engineering",
                         "rm -r kb", "rm -rf _local", "rm -rf _local/project-log", f"rm {LOG}", "rm -rf .",
                         "cd kb/engineering && rm engineering.sqlite3", f"F={self.project}/{BASE}; rm \"$F\"",
-                        f"mv {BASE} /tmp/x", "mv kb/engineering old", f"mv new.db {BASE}", f"cp -f new.db {BASE}",
+                        f"mv {BASE} /tmp/x", "mv kb/engineering old", f"mv {BASE}{{,.old}}", f"mv new.db {BASE}", f"cp -f new.db {BASE}",
                         f"cp docs/engineering.sqlite3 kb/engineering 2>/dev/null; cp a/engineering.sqlite3 kb/engineering",
                         f"echo x > {BASE}", f": >| '{BASE}'", f"truncate -s 0 {LOG}", f"x | tee {BASE}", f"git rm {BASE}",
                         "git clean -fdx", "git clean -fdX _local", f"true &&\\\n rm \\\n {BASE}"):
@@ -131,7 +149,7 @@ class CommandHookTests(unittest.TestCase):
 
     def test_another_file_and_a_new_database_match_nothing(self):
         for command in ("rm docs/a.md", "rm kb/build.py", "rm -rf kb/__pycache__", "rm _local/notes.md", "rm kb/absent.db",
-                        f"rm tmp/copy/{BASE}", f"cd tmp/copy && rm {BASE}", "rm -rf tmp/copy", "rm $UNKNOWN_FILE",
+                        f"rm tmp/copy/{BASE}", f"cd tmp/copy && rm {BASE}", "rm -rf tmp/copy", "rm $UNKNOWN_FILE", "mv docs/{a,b}.md",
                         "rm _local/benchmarks/cache/x.sqlite3", f"cp {BASE} /tmp/x.sqlite3", f"cp {BASE} kb/new.sqlite3",
                         f"cp -n new.db {BASE}", f"sqlite3 {BASE} 'select 1' > out.txt 2>&1", f"echo 'rm {BASE}'",
                         f"echo x >> {LOG}", f"git rm --cached {BASE}", f"git add {BASE}", "git clean -ndx",

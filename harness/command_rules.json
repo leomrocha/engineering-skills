@@ -1,6 +1,6 @@
 {
   "words": "git&push|sudo|kb,_local,sqlite,.db,project-log,clean,rm -&rm ,unlink ,shred ,truncate ,mv ,cp ,tee ,clean |sqlite,.db,project-log&>|pip&install|git&add -,add .,add :,commit -|git&--hard,checkout,restore,clean,stash|git&worktree,checkout -,switch",
-  "start": "(?:^|[;|&(\\n`{])[ \\t]*(?:(?:then|do|else|if|while|until|!|env|nohup|time|command|exec|timeout[ \\t]+\\S+|[A-Za-z_]\\w*=[^\\s;&|]*)[ \\t]+)*",
+  "start": "(?:^|[;|&(\\n`{])[ \\t]*(?:(?:then|do|else|if|while|until|!|env|nohup|time|command|exec|timeout[ \\t]+\\S+|xargs(?:[ \\t]+-\\S+)*|[A-Za-z_]\\w*=[^\\s;&|]*)[ \\t]+)*",
   "git": "<start>(?:\\S*/)?git(?:[ \\t]+(?:-[Cc][ \\t]+\\S+|--?(?![cC][ \\t])[a-zA-Z][\\w-]*(?:=\\S+)?))*[ \\t]+",
   "databases": "^(?!(?:.*/)?cache/)(?:_local/project-log(?:/|$)|(?:kb|_local)/(?:.*/)?[^/]*\\.(?:sqlite3?|db)(?:-wal|-shm|-journal)?$)",
   "goes_on": "The command runs.",

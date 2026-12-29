@@ -463,13 +463,17 @@ class NativeMarketplace(unittest.TestCase):
             plugin = work / "default/plugins/engineering-skills"
             hooks = json.loads((plugin / "hooks/hooks.json").read_bytes())["hooks"]
             self.assertEqual(set(hooks), {"SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure",
-                                          "Stop", "SubagentStart"})
+                                          "Stop", "SubagentStart", "PreToolUse"})
+            check, = hooks.pop("PreToolUse")
+            self.assertEqual((check["matcher"], check["hooks"][0]["timeout"]), ("Bash", 5))
+            self.assert_command_hook(plugin, check["hooks"][0]["command"], work)
             handlers = {name: hooks[name][0]["hooks"][0] for name in hooks}
             self.assertEqual({handler["timeout"] for handler in handlers.values()}, {2147483})
             self.assertEqual({handler["command"] for name, handler in handlers.items() if name != "SessionStart"},
                              {shlex.join([*activate_local.launcher(), "hook"]) + " || exit 1"})
             quiet = json.loads((work / "quiet/plugins/engineering-skills/hooks/hooks.json").read_bytes())["hooks"]
             self.assertEqual(list(quiet), ["SessionStart"])
+            self.assertFalse((work / "quiet/plugins/engineering-skills/hooks/command_hook.py").exists())
 
             program = plugin / "bin/eng_sk"
             self.assertTrue(os.access(program, os.X_OK))
@@ -487,7 +491,7 @@ class NativeMarketplace(unittest.TestCase):
             self.assertEqual([path.stem for path in agents],
                              ["dreamon-helper", "engineering-review", "knowledge-search", "software-engineering"])
             helper = (plugin / "agents/dreamon-helper.md").read_text()
-            for part in ("tools: Read, Grep, Glob, Bash, mcp__plugin_engineering-skills_engineering-knowledge\n",
+            for part in ("tools: Read, Grep, Glob, Bash, Write, Edit, mcp__plugin_engineering-skills_engineering-knowledge\n",
                          "eng_sk /eng_sk_dreamon review --assignment ID", "eng_sk record"):
                 self.assertIn(part, helper)
             self.assertIn("plugin agent `engineering-skills:dreamon-helper`",
@@ -496,7 +500,29 @@ class NativeMarketplace(unittest.TestCase):
                 _, front, body = path.read_text().split("---\n", 2)
                 self.assertIn(f"name: {path.stem}\n", front)
                 self.assertNotIn("model:", front)
-                self.assertIn("gives no permission", body)
+                # The helper of DreamOn writes a correction in its own folder.
+                self.assertIn("Make no commit" if path == plugin / "agents/dreamon-helper.md" else "gives no permission", body)
+
+    def assert_command_hook(self, plugin, command, work):
+        """Run the command string of hooks.json in a shell, as the client does, for the commands of an agent."""
+        def run(text, **fields):
+            event = dict(session_id="s", cwd=str(ROOT), permission_mode="default", tool_name="Bash",
+                         tool_input=dict(command=text), **fields)
+            done = subprocess.run(command, shell=True, input=json.dumps(event) + "\n", text=True, capture_output=True, env={
+                **{key: value for key, value in os.environ.items() if not key.startswith("CLAUDE")},
+                "CLAUDE_PLUGIN_ROOT": str(plugin), "XDG_STATE_HOME": str(work / "command-state")})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return json.loads(done.stdout)["hookSpecificOutput"] if done.stdout else {}
+
+        self.assertEqual(run("ls"), {})
+        self.assertIn("rule `discard`", run("git stash")["additionalContext"])
+        self.assertEqual([run("git push").get("permissionDecision") for _ in range(2)], ["deny", "ask"])
+        self.assertIn("Go on with the other work", run("git push", agent_id="a")["permissionDecisionReason"])
+        for name in ("command_hook.py", "command_hook.sh"):
+            program = plugin / "hooks" / name
+            program.rename(program.with_suffix(".absent"))
+            self.assertEqual(run("git push"), {})
+            program.with_suffix(".absent").rename(program)
 
     def test_prompt_opt_in_packages_only_the_selected_hosts_lifecycle_callbacks(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -504,7 +530,7 @@ class NativeMarketplace(unittest.TestCase):
             expected = {
                 "codex": {"UserPromptSubmit", "PostToolUse", "Stop"},
                 "claude": {"SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop",
-                           "SubagentStart"},
+                           "SubagentStart", "PreToolUse"},
             }
             for host, names in expected.items():
                 with self.subTest(host=host):
@@ -513,7 +539,7 @@ class NativeMarketplace(unittest.TestCase):
                                    capture_output=True)
                     hooks = json.loads((dest / "plugins/engineering-skills/hooks/hooks.json").read_bytes())["hooks"]
                     self.assertEqual(set(hooks), names)
-                    for name in names - {"SessionStart"}:
+                    for name in names - {"SessionStart", "PreToolUse"}:
                         handler, = hooks[name][0]["hooks"]
                         suffix = " harness hook || exit 1" if host == "claude" else " harness hook"
                         self.assertTrue(handler["command"].endswith(suffix))
@@ -605,6 +631,8 @@ class NativeMarketplace(unittest.TestCase):
                     # The shell runs the command string of hooks.json, as Claude Code does.
                     output = subprocess.run(['/bin/sh', '-c', command], check=True, capture_output=True, text=True,
                                             env=dict(os.environ, CLAUDE_PLUGIN_ROOT=str(plugin),
+                                                     # A project without a log. The log of this project adds a line.
+                                                     CLAUDE_PROJECT_DIR=str(work),
                                                      XDG_STATE_HOME=str(work / 'empty-state'))).stdout
                     context = json.loads(output)['hookSpecificOutput']
                     self.assertEqual(context['hookEventName'], 'SessionStart')

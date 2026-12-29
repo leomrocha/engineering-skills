@@ -33,6 +33,9 @@ CLAUDE_HOOK_SECONDS = (2**31 - 1) // 1000
 # Claude Code adds these entries to an installed plugin folder. They are not package bytes.
 CACHE_MARKS = {'.orphaned_at', '.in_use', '__pycache__'}
 CLAUDE_COMMAND_SECONDS = 300
+# The files of the hook that reads each shell command before it runs, and the time limit of one call in seconds.
+COMMAND_HOOK = ('command_hook.py', 'command_check.py', 'command_rules.json')
+COMMAND_HOOK_SECONDS = 5
 # The default action of these signals ends the process without the rollback of an installation.
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 # Claude Code runs this script at session start and adds its output to the context: the router loads before any other
@@ -63,6 +66,25 @@ print(json.dumps({'hookSpecificOutput': {'hookEventName': 'SessionStart', 'addit
 def json_file(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
+
+
+def command_filter(checkout):
+    """Return the shell script that starts the command hook for an event with the words of a rule.
+
+    Most commands hold no such words. The start of Python takes more time than this test."""
+    rules = json.loads((ROOT / 'harness/command_rules.json').read_text(encoding='utf-8'))
+    # Without -B, Python keeps the compiled module in hooks/__pycache__, and the next start takes less time.
+    python = shlex.join([str(checkout / '.venv/bin/python3'), '-I', '-S'])
+    lines = ['# build.py writes this file from command_rules.json.', 'read -r event',
+             'case $event in *}) ;; *) event=$event$(cat) ;; esac', 'found=']
+    for groups in (option for rule in rules['rules'] for option in rule['words']):
+        test = 'found=1'
+        for group in reversed(groups):
+            test = 'case $event in ' + '|'.join(f'*{shlex.quote(word)}*' for word in group) + f') {test} ;; esac'
+        lines.append(test)
+    lines.append('[ -z "$found" ] || printf %s "$event" | ' + python
+                 + f' "${{CLAUDE_PLUGIN_ROOT}}/hooks/command_hook.py" claude {shlex.quote(str(checkout))}')
+    return '\n'.join(lines) + '\n'
 
 
 def build(destination, host, *, actions=False, prompt_hook=None, command_skills=False, session_hook=False,
@@ -197,6 +219,14 @@ def build(destination, host, *, actions=False, prompt_hook=None, command_skills=
             spec = json.loads(hooks.read_text())
             for groups in spec["hooks"].values():
                 groups[0]["hooks"][0]["timeout"] = CLAUDE_HOOK_SECONDS
+            if prompt_hook:
+                for name in COMMAND_HOOK:
+                    shutil.copyfile(ROOT / 'harness' / name, plugin / 'hooks' / name)
+                (plugin / 'hooks/command_hook.sh').write_text(command_filter(checkout), encoding='utf-8')
+                script = '"${CLAUDE_PLUGIN_ROOT}/hooks/command_hook.sh"'
+                # A missing file ends some shells with code 2, and code 2 stops the command of the agent.
+                spec["hooks"]["PreToolUse"] = [dict(matcher="Bash", hooks=[dict(
+                    type="command", timeout=COMMAND_HOOK_SECONDS, command=f'[ -r {script} ] && . {script}; exit 0')])]
             json_file(hooks, spec)
         stage.rename(destination)
     return dict(host=host, marketplace=marketplace_name, plugin=PACKAGE, version=package['version'],

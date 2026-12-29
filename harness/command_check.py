@@ -131,6 +131,11 @@ class Place:
         options = [word for word in rest[:end] if word.startswith("-") and word != "-"]
         names = [word for word in rest[:end] if word not in options] + rest[end + 1:]
         letters = "".join(word[1:] for word in options if not word.startswith("--"))
+        for name in names:  # `mv FILE{,.old}` names two files.
+            brace = re.fullmatch(r"([^{}]*)\{([^{}]*,[^{}]*)\}([^{}]*)", name)
+            if brace:
+                place = names.index(name)
+                names[place:place + 1] = [brace[1] + part + brace[3] for part in brace[2].split(",")]
         paths = [self.path(name, folder, values) for name in names]
         if program in ("rm", "unlink", "shred", "truncate", "git rm"):
             if "--cached" in options:

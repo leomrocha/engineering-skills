@@ -28,7 +28,7 @@ A Claude build holds each file of `engineering-package.json`. Its skills find ea
 A Claude build also holds these files:
 
 - `bin/eng_sk`: the same script as the user launcher of `activate_local.py`. Claude Code adds `bin/` of an enabled plugin to the `PATH` of its shell tool.
-- `agents/dreamon-helper.md`, `agents/knowledge-search.md`, `agents/engineering-review.md` and `agents/software-engineering.md`: agent definitions from `installers/native/claude_agents/`. Each one names no model and gives no permission. Each one except `dreamon-helper` names the skill that it follows. `dreamon-helper` answers one DreamOn assignment with read tools, the `engineering-knowledge` server and Bash for the two commands of the assignment. `knowledge-search` and `engineering-review` have read tools, `Skill` and the `engineering-knowledge` server.
+- `agents/dreamon-helper.md`, `agents/knowledge-search.md`, `agents/engineering-review.md` and `agents/software-engineering.md`: agent definitions from `installers/native/claude_agents/`. No definition names a model. Each one except `dreamon-helper` gives no permission and names the skill that it follows. `dreamon-helper` answers one DreamOn assignment with read tools, the `engineering-knowledge` server, Bash for the two commands of the assignment, and `Write` and `Edit` for a correction in `tmp/ASSIGNMENT_ID/`. It makes no commit. `knowledge-search` and `engineering-review` have read tools, `Skill` and the `engineering-knowledge` server.
 - the `eng_sk_*` command skills with `disable-model-invocation: true` in the frontmatter. The user starts them as commands. The frontmatter key tells Claude Code to keep them out of the model context.
 
 Claude builds include `hooks/hooks.json` and `hooks/session_start.py`. The script reads `skills/engineering-router/SKILL.md` and returns it as `SessionStart` additional context. When the project has a recorded task, the open tasks, each different cause of a failure and the counterexamples follow the router. The list gives no permission to resume a task. [Recover the work of an earlier session](../../docs/harness.md#recover-the-work-of-an-earlier-session) The build does not provide a host delivery receipt.
@@ -43,11 +43,11 @@ Use `--no-session-hook` to explicitly omit the plugin-owned hook when the projec
 
 Codex CLI `0.179.0` injected zero router bodies from untrusted project or plugin hooks. The verification records `UNKNOWN` for trusted host delivery and desktop delivery. The project-owned hook is the preferred route for the current Engineering Skills installation. A direct adapter check does not establish host delivery.
 
-A Claude build registers `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop` and `SubagentStart`. `--no-prompt-hook` leaves these five out. A Codex build registers `UserPromptSubmit`, `PostToolUse` and `Stop` only with `--prompt-hook`.
+A Claude build registers `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop` and `SubagentStart`, and `PreToolUse` for the [command hook](../../docs/harness.md#command-hook). `--no-prompt-hook` leaves these six out. A Codex build registers `UserPromptSubmit`, `PostToolUse` and `Stop` only with `--prompt-hook`.
 
-Each of the five Claude commands is the launcher with the argument `hook`, followed by `|| exit 1`. Exit code 2 of a Claude Code hook blocks the prompt or the stop. With `|| exit 1`, a launcher failure gives a non-blocking hook error. For `SubagentStart` the launcher returns `hookSpecificOutput.additionalContext`, or no output.
+Each of the first five Claude commands is the launcher with the argument `hook`, followed by `|| exit 1`. Exit code 2 of a Claude Code hook blocks the prompt or the stop. With `|| exit 1`, a launcher failure gives a non-blocking hook error. For `SubagentStart` the launcher returns `hookSpecificOutput.additionalContext`, or no output.
 
-This package sets no time limit of its own for a hook. Each Claude hook has the `timeout` 2147483 seconds, because the client applies its own default to a hook without a value. A client timer holds at most 2^31 - 1 milliseconds. A greater delay overflows and ends at once.
+This package sets no time limit of its own for a hook. Each Claude hook except `PreToolUse` has the `timeout` 2147483 seconds, because the client applies its own default to a hook without a value. A client timer holds at most 2^31 - 1 milliseconds. A greater delay overflows and ends at once.
 
 The measurement is the median and the maximum of 5 runs in an empty project, on a macOS computer with a load average of 7.8:
 
@@ -57,6 +57,8 @@ The measurement is the median and the maximum of 5 runs in an empty project, on 
 - `PostToolUseFailure`: median 0.46 s, maximum 0.47 s.
 - `Stop`: median 0.59 s, maximum 0.66 s.
 - `SubagentStart`: median 0.76 s, maximum 0.83 s, load average 9.4.
+
+`PreToolUse` starts `hooks/command_hook.sh` with the time limit 5 seconds. `build.py` writes this file from `harness/command_rules.json`. The file reads the event in the shell and starts Python only for a command with the words of a rule. 300 recorded commands took 21 ms at the median and 108 ms at the 95th percentile, on a macOS computer with a load average of 31. With `; exit 0`, a missing file and a fault let the command run.
 
 `UserPromptSubmit` routes direct prompt commands and supplies submission events. The tool and stop callbacks supply evidence when the host delivers them and the project enables capture. Select one owner for each event. Local capability evidence comes from the embedded event schemas in Codex CLI `0.180.0` and the hook event descriptions in Claude Code `2.1.241`. [Observe failures in Engineering Skills](../../docs/failure-observation.md)
 
