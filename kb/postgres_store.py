@@ -1004,7 +1004,9 @@ class ServerReader:
                 session.run('ROLLBACK TO SAVEPOINT reader')
             if state == '57014' and handler is not None and handler():
                 raise Stopped() from None
-            if state[:2] in ('42', '22', '21') and state != '42501':
+            if state[:2] == '22':       # the value comes from the request, so the reply names no statement
+                raise Refused(f'the server refuses a value of the request (SQLSTATE {state})') from None
+            if state[:2] in ('42', '21') and state != '42501':
                 raise Refused(f'the server refuses the statement (SQLSTATE {state}): ' + ' '.join(str(query).split())[:300]) from None
             raise fault from None
 

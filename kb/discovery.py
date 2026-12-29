@@ -2864,8 +2864,8 @@ def get_discovery(db, source_id, edition_id=None, page=None, limit=None, offset=
     selected = sources[0]
     record_where, record_params = ['source_id=?', 'edition_id=?'], [source_id, selected['edition_id']]
     if page is not None:
-        if type(page) is not int or page < 1:
-            raise ValueError('page must be a positive physical page number')
+        if type(page) is not int or not 1 <= page < 2**63:
+            raise ValueError('page must be a positive physical page number of at most 64 bits')
         record_where.append('page_number=?')
         record_params.append(page)
     if record_id is not None:
@@ -2906,6 +2906,9 @@ def get_discovery(db, source_id, edition_id=None, page=None, limit=None, offset=
         absent = {'status': 'record-missing', 'reason': (
             f'this edition of the source is present and holds no {name}; a new load can give other records, for example '
             'the parts of a long text; the call without record_id and page lists the present records')}
+        if hasattr(db, 'open_index'):       # a role of the readers has no right on the list of the refused records
+            absent['reason'] += ('. This copy is on a PostgreSQL server, which refuses a record with a NUL character at the load, so the file of the collection '
+                                 'can hold the record. The route sqlite reads the file, and the owner of the collection reads the refused records with kb/collection_load.py status')
     parts = {**shorten(selected, 'metadata'), **shorten(selected, 'evidence')}
     return {**parts,
             'source_id': source_id, 'edition_id': selected['edition_id'], 'source_sha256': selected['source_sha256'],

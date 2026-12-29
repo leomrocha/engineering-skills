@@ -223,6 +223,14 @@ class Changes(PageCase):
         replies = self.place.ask([('get', dict(kb=EL, id=resource)), ('discovery_record', dict(kb=EL, source_id='manual', record_id='p2'))])[0]
         self.assertTrue(all(isinstance(reply, str) or 'ÉLÉVATION' not in json.dumps(reply, ensure_ascii=False) for reply in replies), replies)
 
+    def test_a_page_that_the_server_does_not_hold_and_a_page_outside_64_bits(self):
+        """The reply names the refusal of a page at the load as a possible cause. A page number of any size shows no statement of the server."""
+        (absent, *_), (large, *_) = (self.place.ask([('discovery_record', dict(kb=EL, source_id='manual', edition_id='e', page=page))])[0] for page in (99, 2 ** 70))
+        self.assertEqual(absent['result']['status'], 'record-missing')
+        self.assertIn('refuses a record with a NUL character', absent['result']['reason'])
+        self.assertIn('page must be a positive physical page number', large)
+        self.assertNotIn('SELECT', large)
+
     def test_a_search_names_the_kinds_that_the_role_has_no_right_to_read(self):
         """The other kinds answer. Without this statement the reply reads as a search of every kind."""
         db, schema, reader = self.place.server.db, self.place.schema(EL), self.place.reader
