@@ -271,6 +271,9 @@ class TestSandbox(unittest.TestCase):
         (path.parent / "run.py").write_bytes(adapter.read_bytes())
         for name in ("loop_sandbox.py", "loop_custody.py", "paths.py"):
             (runtime / "kb" / name).write_bytes((KB / name).read_bytes())
+        # The macOS sandbox reads the system files and libraries of its policy from the procedure sandbox.
+        (runtime / "harness").mkdir()
+        (runtime / "harness/worker.py").write_bytes((KB.parent / "harness/worker.py").read_bytes())
         (runtime / "kb/probe.py").write_text(
             "import sys, loop_sandbox\n"
             "result = loop_sandbox.run(sys.argv[1], [sys.argv[2]])\n"
