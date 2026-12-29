@@ -128,7 +128,7 @@ CREATE POLICY seen ON {0}.message FOR SELECT USING ({0}.has_right(workspace, 're
 CREATE POLICY added ON {0}.message FOR INSERT WITH CHECK (sender = session_user AND {0}.has_right(workspace, 'contribute'));
 CREATE POLICY seen ON {0}.attachment FOR SELECT USING ({0}.has_right(workspace, 'read'));
 CREATE POLICY added ON {0}.attachment FOR INSERT WITH CHECK (EXISTS (SELECT 1 FROM {0}.message m
-  WHERE m.workspace = attachment.workspace AND m.id = attachment.message AND m.sender = session_user));
+  WHERE m.workspace = attachment.workspace AND m.id = attachment.message AND m.sender = session_user) AND {0}.has_right(workspace, 'contribute'));
 
 CREATE POLICY seen ON {0}.event FOR SELECT USING ((member = session_user AND NOT board) OR (board AND {0}.has_right(workspace, 'read')));
 CREATE POLICY added ON {0}.event FOR INSERT WITH CHECK (member = session_user AND ({0}.has_right(workspace, 'contribute')

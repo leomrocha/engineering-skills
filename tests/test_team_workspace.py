@@ -99,6 +99,19 @@ class Board(WorkCase):
         self.assertEqual({row["kind"]: row["body"].get("text", row["body"].get("object")) for row in workspace.board(second)["rows"]},
                          dict(message="the seal is here", task="feed pump"))
 
+    def test_the_end_of_contribute_ends_the_attachments_too(self):
+        second = self.desk("second")
+        (second.project / "table.csv").write_text("a,b\n1,2\n")
+        workspace.send(second, "message", dict(id="m", text="a table"), attachments=[second.project / "table.csv"], save=True)
+        text = "INSERT INTO attachment(workspace, message, name, digest, content) VALUES (%s, 'm', %s, 'd', 'late')"
+        with workspace.closing(workspace.member_session("second", self.space)) as session:
+            session.run(text, [self.space, "more.txt"])
+        self.command("harness/workspace.py", "member", self.settings["second"]["user"], "--profile", "first", "--workspace", self.space, "--permission", "contribute",
+                     "--end", "--save")
+        with workspace.closing(workspace.member_session("second", self.space)) as session:
+            self.refused("no right", session.run, text, [self.space, "late.txt"])
+        self.assertEqual(sorted(name for name, in self.sql("SELECT name FROM attachment WHERE workspace=%s", self.space)), ["more.txt", "table.csv"])
+
     def test_the_default_shares_nothing_and_private_text_leaves_no_computer(self):
         store = self.store(self.project("first", "--work-state", "local"))
         self.refused("shares no message", workspace.send, store, "message", dict(text="hello"), save=True)
