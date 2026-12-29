@@ -593,34 +593,43 @@ class ServerIndex:
                             'range_upper float8, unit text, status text))',
             search_annotation_facet='(SELECT * FROM json_to_recordset(%(facets)s::json) AS q(rowid bigint, key text, value text))')
 
-    def meta(self):
-        """search_meta. The server computes a column only for a statement that names it."""
-        held, wanted = self.reader.fields, "string_agg(DISTINCT lower({0}), ',' ORDER BY lower({0}))"
-        language = {}
+    def meta(self, listed=False):
+        """search_meta. The server computes a column only for a statement that names it. listed: for a filter on the language, one statement part
+        reads the languages of all records, because a part for each record takes the time of the whole collection many times."""
+        held, read, spoken = self.reader.fields, self.reader.relation, []
+        # (kind, tables with the condition of the join, ID, revision, language) of each place of a language tag
         if 'term_alias' in held:
-            alias = self.reader.relation('term_alias')
-            language['statement'] = f"SELECT {wanted.format('a.language')} FROM {alias} a WHERE a.statement_id = r.id"
+            spoken.append(('statement', f"{read('term_alias')} a", 'a.statement_id', '0', 'a.language'))
             if 'src_source_passage' in held:
-                language['passage'] = f"SELECT {wanted.format('a.language')} FROM {alias} a JOIN src_source_passage p ON p.statement_id = a.statement_id WHERE p.passage_id = r.id"
+                spoken.append(('passage', f"{read('term_alias')} a JOIN src_source_passage p ON p.statement_id = a.statement_id", 'p.passage_id', '0', 'a.language'))
+            if 'resource_revision' in held:
+                spoken.append(('resource', f"{read('term_alias')} a JOIN resource_revision p ON p.statement_id = a.statement_id", 'p.resource_id', 'p.revision', 'a.language'))
         if 'kb_fact' in held:
-            forms = ''
+            spoken.append(('fact', 'kb_fact f', 'f.fact_id', '0', 'f.language'))
             if {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'} <= held.keys():
-                forms = (f" UNION SELECT l.language FROM kb_fact f JOIN kb_meaning m ON m.entity_id IN (f.subject, f.object) JOIN {self.reader.relation('kb_meaning_form')} x "
-                         'ON x.meaning_id = m.meaning_id JOIN kb_lexical_form l ON l.form_id = x.form_id WHERE f.fact_id = r.id')
-            language['fact'] = f"SELECT {wanted.format('s.language')} FROM (SELECT language FROM kb_fact WHERE fact_id = r.id{forms}) s WHERE s.language <> ''"
-        if 'resource_revision' in held and 'term_alias' in held:
-            language['resource'] = (f"SELECT {wanted.format('a.language')} FROM {self.reader.relation('term_alias')} a JOIN resource_revision p ON p.statement_id = a.statement_id "
-                                    'WHERE p.resource_id = r.id AND p.revision = r.revision')
+                spoken += [('fact', f"kb_fact f JOIN kb_meaning m ON m.entity_id = f.{end} JOIN {read('kb_meaning_form')} x ON x.meaning_id = m.meaning_id "
+                                    'JOIN kb_lexical_form l ON l.form_id = x.form_id', 'f.fact_id', '0', 'l.language') for end in ('subject', 'object')]
         media = 'NULL::text'
         if {'media_reference', 'media_segment'} <= held.keys():
-            language['media'] = (f"SELECT {wanted.format('s.language')} FROM (SELECT language FROM media_reference WHERE media_reference_id = r.id "
-                                 "UNION SELECT language FROM media_segment WHERE media_reference_id = r.id) s WHERE s.language <> ''")
+            spoken += [('media', f'{table} s', 's.media_reference_id', '0', 's.language') for table in ('media_reference', 'media_segment')]
             media = "CASE r.kind WHEN 'media' THEN (SELECT m.media_type FROM media_reference m WHERE m.media_reference_id = r.id) END"
-        cases = ' '.join(f"WHEN '{kind}' THEN ({query})" for kind, query in language.items())
+        language, joined = 'NULL::text', ''
+        if spoken and listed:
+            rows = ' UNION ALL '.join(f"SELECT '{kind}' AS kind, {ident} AS id, {revision}::bigint AS revision, lower({tag}) AS language FROM {tables} WHERE {tag} <> ''"
+                                      for kind, tables, ident, revision, tag in spoken)
+            language = 'spoken.languages'
+            joined = (f" LEFT JOIN (SELECT kind, id, revision, string_agg(DISTINCT language, ',' ORDER BY language) AS languages FROM ({rows}) AS s GROUP BY kind, id, revision) AS spoken "
+                      "ON spoken.kind = r.kind AND spoken.id = r.id AND spoken.revision = CASE r.kind WHEN 'resource' THEN r.revision ELSE 0 END")
+        elif spoken:
+            cases = {}
+            for kind, tables, ident, revision, tag in spoken:
+                cases.setdefault(kind, []).append(f"SELECT lower({tag}) AS language FROM {tables} WHERE {ident} = r.id AND {tag} <> ''" + (f' AND {revision} = r.revision' if revision != '0' else ''))
+            language = 'CASE r.kind ' + ' '.join(f"WHEN '{kind}' THEN (SELECT string_agg(DISTINCT language, ',' ORDER BY language) FROM ({' UNION ALL '.join(queries)}) AS s)"
+                                                 for kind, queries in cases.items()) + ' END'
         subject = f"(SELECT string_agg(t.text, ' ' ORDER BY t.place) FROM {self.text} t WHERE t.kind = r.kind AND t.id = r.id AND t.revision = r.revision AND t.field IN ('subject', 'statement.subject'))"
-        return (f"(SELECT r.record AS rowid, r.kind, r.id AS ident, nullif(r.revision, 0) AS revision, {f'CASE r.kind {cases} END' if cases else 'NULL::text'} AS language, "
+        return (f"(SELECT r.record AS rowid, r.kind, r.id AS ident, nullif(r.revision, 0) AS revision, {language} AS language, "
                 f"{subject} AS subject, (SELECT a.value #>> '{{}}' FROM json_each(%(annotations)s::json) a WHERE a.key = r.record::text) AS annotations, {media} AS media_type "
-                f"FROM {self.record} r)")
+                f"FROM {self.record} r{joined})")
 
     def last_record(self):
         """The largest number of a visible record, or 0."""
@@ -660,6 +669,8 @@ class ServerIndex:
         text = re.sub(r"((?:\w+\.)?rowid IN \(SELECT )value( FROM json_each)", r'\1CAST(value AS INTEGER)\2', text)
         text = re.sub(r"rowid=j\.value\b(?!->)", 'rowid=CAST(j.value AS INTEGER)', text)
         row, matches, relations = sqlite_forms.tokens(text), [], dict(self.relations)
+        if 'm.language' in text:
+            relations['search_meta'] = self.meta(True)
         marks, number = {}, 0
         for place, token in enumerate(row):
             if token[0] == 'mark':

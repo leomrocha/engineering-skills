@@ -175,6 +175,28 @@ class Server(Place):
                         wanted, found = (sorted((kind, ident, float(f'{score:.12g}')) for kind, ident, score in db.execute(query, (text,))) for db in (old, index))
                         self.assertEqual(found, wanted)
 
+    def test_a_language_filter_gives_the_records_of_the_file_and_reads_the_tags_one_time(self):
+        """A statement part for each record did not end on a collection with many records."""
+        path = self.place.project.home / 'languages.sqlite3'
+        search_index.build_index(self.place.files[EL], path)
+        with closing(sqlite3.connect(path)) as old, closing(fixture_collection(self.place)) as collection:
+            index = collection.copy().open_index()
+            tags = 'SELECT m.kind,m.ident,m.revision{} FROM search_meta m{} ORDER BY 1,2,3'
+            rows = old.execute(tags.format(",coalesce(m.language,'')", '')).fetchall()
+            self.assertGreater(len({row[3] for row in rows}), 1)
+            self.assertEqual([tuple(row) for row in index.execute(tags.format(",coalesce(m.language,'')", ''))], rows)
+            one = index.run(f"SELECT kind, ident, revision, coalesce(language, '') FROM {index.meta()} AS m", dict(annotations='{}')).fetchall()      # the form for a few records
+            self.assertEqual(sorted(map(str, map(tuple, one))), sorted(map(str, rows)))
+            for language in sorted({tag for row in rows for tag in row[3].split(',') if tag}) + ['und', 'xx']:
+                condition, values = search_index.language_condition('lower(m.language)', language)
+                query = tags.format('', f' WHERE {condition}')
+                with self.subTest(language=language):
+                    self.assertEqual([tuple(row) for row in index.execute(query, values)], old.execute(query, values).fetchall())
+                    with self.db.transaction():
+                        self.db.execute(f'SET LOCAL search_path TO {self.schema}, public')
+                        plan = self.db.execute('EXPLAIN ' + index.translate(query)[0], dict({f'p{number}': value for number, value in enumerate(values, 1)}, annotations='{}')).fetchall()
+                    self.assertNotIn('SubPlan', '\n'.join(row[0] for row in plan))
+
     def test_a_match_joins_the_texts_of_a_column_and_reads_each_sign_as_itself(self):
         long = 'z' * 600
         rows = [('st-one', 'statement_text', 'the end of the first'), ('st-one', 'limits', 'second text begins'), ('st-two', 'statement_text', 'first and second text'),
