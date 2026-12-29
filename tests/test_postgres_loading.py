@@ -811,6 +811,34 @@ class DirectWrites(LoadCase):
         fault = self.command('withdraw', self.give(dict(reason='r')), '--collection', 'old', code=2)
         self.assertEqual((fault['cause'], 'definition_status' in fault['error']), ('schema', True))
 
+    def test_a_table_of_an_earlier_version_takes_the_present_values(self):
+        path = base(self.folder / 'earlier.sqlite3')
+        forms = dict(source_statement=[('statement_kind TEXT CHECK', 'statement_kind TEXT NOT NULL CHECK')], tmp_build_term_candidate=[
+            ('method TEXT CHECK', 'method TEXT NOT NULL CHECK'), ('occurrences INTEGER', 'occurrences INTEGER NOT NULL DEFAULT 1')], kb_entity=[
+            ('kind TEXT CHECK', 'kind TEXT NOT NULL CHECK'), (ontology.NEW_ENTITY_KIND_CHECK, ontology.OLD_ENTITY_KIND_CHECK)], kb_meaning=[
+            ('definition_kind TEXT CHECK', "definition_kind TEXT NOT NULL DEFAULT 'textual' CHECK")])
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute('PRAGMA writable_schema=ON')
+            for table, changes in forms.items():
+                text = db.execute('SELECT sql FROM sqlite_schema WHERE name=?', (table,)).fetchone()[0]
+                for present, before in changes:
+                    self.assertEqual(text.count(present), 1, (table, present))
+                    text = text.replace(present, before)
+                db.execute('UPDATE sqlite_schema SET sql=? WHERE name=?', (text, table))
+        self.command('switch', '--to', 'postgresql', '--from', str(path), '--collection', 'earlier', '--save')
+        given = self.give(dict(entities=[dict(entity_id='ex:states', kind='rdf_property'), dict(entity_id='ex:Open', kind=None)],
+                               meanings=[dict(RECORDS['meanings'][0], meaning_id='m-open', entity_id='ex:Open', definition='Not closed.', definition_kind=None)],
+                               candidates=[dict(document_id='doc-software', term='second try', language='en')]))
+        self.assertEqual(self.command('load', given, '--collection', 'earlier')['loaded'], dict(entities=2, meanings=1, candidates=1))
+        self.assertEqual(self.command('withdraw', self.give(dict(reason='r', candidates=[dict(term='second try')])), '--collection', 'earlier')['removed'],
+                         dict(tmp_build_term_candidate=1))
+        out = self.folder / 'out/earlier.sqlite3'
+        self.command('export', '--to', str(out), '--collection', 'earlier')
+        with closing(ontology.open_db(path, 'load')) as db:
+            ontology.load(db, json.loads(Path(given).read_text()))
+            ontology.withdraw(db, dict(reason='r', candidates=[dict(term='second try')]))
+        self.assertEqual(records(out), records(path))
+
     def out_folder(self):
         out = self.folder / 'extracted'
         (out / 'docling').mkdir(parents=True)
@@ -910,7 +938,7 @@ class DirectWrites(LoadCase):
 class WriteRight(DirectWrites):
     """The same commands with a role that has the right to write and does not own the tables. PostgreSQL refuses COPY for this role."""
     # These tests make tables, and the owner alone makes them.
-    test_a_layer_without_a_present_column_gets_it_and_an_earlier_form_is_named = test_a_connection_that_opened_before_another_added_a_table = test_two_first_loops_at_one_time = None
+    test_a_layer_without_a_present_column_gets_it_and_an_earlier_form_is_named = test_a_table_of_an_earlier_version_takes_the_present_values = test_a_connection_that_opened_before_another_added_a_table = test_two_first_loops_at_one_time = None
 
     def setUp(self):
         super().setUp()

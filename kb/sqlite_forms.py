@@ -211,6 +211,11 @@ def with_column(sql, text):
     raise refused(sql)
 
 
+def with_empty_values(sql, column):
+    """The CREATE TABLE statement whose column takes an empty value and has no default value. The other words stay."""
+    return re.sub(rf"\b({re.escape(column)}\s+\w+)\s+NOT\s+NULL(\s+DEFAULT\s+(?:'\w+'|\d+))?", r'\1', sql, count=1)
+
+
 def _target(item, place):
     """(table, columns or None) of the words after REFERENCES."""
     if place + 1 < len(item) and item[place + 1] == ('sign', '('):

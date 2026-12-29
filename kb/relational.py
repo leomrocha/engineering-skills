@@ -4,10 +4,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import sqlite3
 from uuid import uuid4
 
+import sqlite_forms
 from row_write import TIME_COLUMNS, add_time_columns, content_columns, write
 
 ROOT = Path(__file__).resolve().parent
@@ -43,8 +43,8 @@ def allow_empty_kinds(db):
     changes = []
     for table, column in KIND_COLUMNS.items():
         row = db.execute("SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?", (table,)).fetchone()
-        sql, found = re.subn(rf"\b({column}\s+TEXT)\s+NOT\s+NULL(\s+DEFAULT\s+'\w+')?", r'\1', row[0] if row else '', count=1)
-        if found:
+        sql = sqlite_forms.with_empty_values(row[0], column) if row else ''
+        if row and sql != row[0]:
             changes.append((sql, table))
     if not changes:
         return []

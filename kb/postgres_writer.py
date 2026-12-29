@@ -1132,6 +1132,7 @@ class ServerConnection:
             if re.match(r'(?i)CREATE\s+TABLE', text):
                 table = sqlite_forms.parse_table(text)
                 wanted[table['name']] = table
+        self.allow_present_values(wanted)
         self.require_present_form(wanted)
         for name, table in wanted.items():
             stored = self.tables.get(name)
@@ -1186,6 +1187,33 @@ class ServerConnection:
         if reference:
             place = next(place for place, row in enumerate(table['references']) if row[0] == [column['name']])
             self.session.run(reference_forms(self.session.schema, table)[place])
+
+    def allow_present_values(self, wanted):
+        """Let the tables of an earlier version take each value of the present layer: an empty value, and the kind rdf_property of an entity.
+
+        Each stored row stays as it is. The later comparison with the file reads the same values."""
+        from ontology import NEW_ENTITY_KIND_CHECK, OLD_ENTITY_KIND_CHECK
+        from psycopg import sql
+        for name, table in wanted.items():
+            stored = self.tables.get(name)
+            if stored is None:
+                continue
+            present, text, steps = {column['name']: column for column in table['columns']}, stored['sql'], []
+            for column in stored['columns']:
+                other = present.get(column['name'])
+                if column['notnull'] and column['name'] not in stored['key'] and other and not other['notnull']:
+                    text = sqlite_forms.with_empty_values(text, column['name'])
+                    steps += [form('ALTER COLUMN {} DROP NOT NULL', quoted(column['name'])), form('ALTER COLUMN {} DROP DEFAULT', quoted(column['name']))]
+            if name == 'kb_entity' and OLD_ENTITY_KIND_CHECK in text:
+                text = text.replace(OLD_ENTITY_KIND_CHECK, NEW_ENTITY_KIND_CHECK, 1)
+                for place, (earlier, check) in enumerate(zip(stored['checks'], sqlite_forms.parse_table(text)['checks'])):
+                    if earlier != check:
+                        mark = quoted(f'c_{short(name)}_{place}')
+                        steps += [form('DROP CONSTRAINT IF EXISTS {}', mark), form('ADD CONSTRAINT {} CHECK ({})', mark, sql.SQL(sqlite_forms.check_text(check)))]
+            if steps:
+                self.start()
+                self.session.run(form('ALTER TABLE {}.{} {}', quoted(self.session.schema), quoted(name), sql.SQL(', ').join(steps)))
+                self.write_origin('table', name, text)
 
     def require_present_form(self, wanted):
         """Refuse a layer of an earlier version whose rows need a change that only kb/ontology.py makes on a file."""
