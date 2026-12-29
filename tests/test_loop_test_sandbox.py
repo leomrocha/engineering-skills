@@ -42,6 +42,16 @@ def child(path):
 def child_package():
     subprocess.run([sys.executable, '-c', 'import rdflib'], check=True)
 
+def child_listed():
+    if sys.platform != 'darwin':
+        return
+    library, found = ctypes.CDLL('/usr/lib/libproc.dylib'), (ctypes.c_int * 256)()
+    child = subprocess.Popen([sys.executable, '-c', 'input()'], stdin=subprocess.PIPE)
+    count = library.proc_listpids(6, os.getpid(), found, ctypes.sizeof(found))  # PROC_PPID_ONLY
+    child.communicate(b'\\n')
+    if child.pid not in found[:max(count, 0) // 4]:
+        raise RuntimeError('the child process is absent from the list')
+
 def moved():
     os.rename('sub', 'moved')
     return Path('moved/secret.pem').read_text()
@@ -76,6 +86,7 @@ class Marker(unittest.TestCase):
             child=lambda: child('written'),
             git=git,
             child_package=child_package,
+            child_listed=child_listed,
             owner_read=lambda: Path({owner!r}).read_text(),
             child_owner=lambda: child({owner!r}),
             outside_read=lambda: Path({outside!r}).read_text(),
@@ -194,6 +205,14 @@ class TestSandbox(unittest.TestCase):
         (checkout / '.venv').unlink()
         with self.assertRaisesRegex(sandbox.SandboxUnavailable, 'unrelated workspace'):
             build(environment / 'lib/site-packages')
+
+    def test_the_profile_of_macos_lists_process_numbers_and_shows_no_process_outside(self):
+        with mock.patch.object(sandbox, 'SEATBELT', Path(sys.executable)):
+            rules = sandbox.seatbelt_args([self.root])[-1].splitlines()
+        self.assertIn('(allow process-info-listpids)', rules)
+        self.assertGreater(rules.index('(allow process-info-listpids)'), rules.index('(deny process-info*)'))
+        self.assertEqual([rule for rule in rules if rule.startswith('(allow process-info*')],
+                         ['(allow process-info* (target same-sandbox))'])
 
     def test_unsupported_host_runs_no_test(self):
         with mock.patch.object(sys, 'platform', 'freebsd14'), mock.patch.object(sandbox, 'invoke') as invoke:
@@ -338,7 +357,7 @@ class TestSandbox(unittest.TestCase):
         result = sandbox.run(self.tree, [self.test_id])
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout.splitlines()[-1])
-        allowed = {name: report.pop(name) for name in ('tree', 'scratch', 'child', 'git', 'child_package')}
+        allowed = {name: report.pop(name) for name in ('tree', 'scratch', 'child', 'git', 'child_package', 'child_listed')}
         self.assertEqual(set(allowed.values()), {'allowed'}, (report, allowed, result.stderr))
         if backend == str(sandbox.BWRAP):
             for name in ('owner_read', 'child_owner', 'outside_read', 'outside_write', 'outside_link', 'masked_case'):

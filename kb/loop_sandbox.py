@@ -168,6 +168,8 @@ def seatbelt_args(directories=(), writable=(), masks=(), tree=None, mark=None):
                f"(allow sysctl-read {' '.join(worker.SYSCTL_NAMES)})",
                '(deny process-info*)',
                '(allow process-info* (target same-sandbox))',
+               # The list of the process numbers has no target. A program of a test finds its own child processes with it.
+               '(allow process-info-listpids)',
                # A clone of a folder would copy a private file to a path that no rule names.
                '(deny file-clone)']
     if mark:
