@@ -9,13 +9,18 @@ import re
 import sqlite3
 import subprocess
 import sys
+import threading
+import time
 import unicodedata
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'benchmarks'), str(ROOT / 'tests'), str(ROOT / 'kb'), str(ROOT)]
 import postgres_fixture as fixture  # noqa: E402
+import postgres_rules  # noqa: E402
 import postgres_search  # noqa: E402
+import rule_search  # noqa: E402
 import search_index  # noqa: E402
 import server_search  # noqa: E402
 from server_search import DRIVER, EL, plain  # noqa: E402
@@ -36,11 +41,11 @@ def raw_texts(size):
     return [' '.join(f'{sign}a{sign}b{sign}' for sign in CHARACTERS[start:start + size]) for start in range(0, len(CHARACTERS), size)]
 
 
-def fixture_collection(place):
-    """The collection as its reader opens it, in this process."""
+def fixture_collection(place, **more):
+    """The collection as its reader opens it, in this process. more: further fields of the profile."""
     import postgres_store
     from collection_store import PROFILE_DEFAULTS
-    return postgres_store.Collection({**PROFILE_DEFAULTS, **place.server.profile(place.project.home, place.reader), 'name': 'reader'}, EL)
+    return postgres_store.Collection({**PROFILE_DEFAULTS, **place.server.profile(place.project.home, place.reader), 'name': 'reader', **more}, EL)
 
 
 def index_file_words(texts):
@@ -62,7 +67,7 @@ class WithoutServer(unittest.TestCase):
             self.assertEqual(word_rules.index_words(text), words, hex(ord(text[0])) + f', text {number}')
 
     def test_no_reader_of_a_server_collection_imports_sqlite(self):
-        for name in ('postgres_store', 'postgres_search', 'word_rules'):
+        for name in ('postgres_store', 'postgres_search', 'postgres_rules', 'word_rules'):
             tree = ast.parse((ROOT / f'kb/{name}.py').read_text(encoding='utf-8'))
             names = {alias.name for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom)) for alias in node.names} | {
                 node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
@@ -78,6 +83,21 @@ class WithoutServer(unittest.TestCase):
                 postgres_search.parse_match(text)
 
 
+    def test_a_changed_record_names_the_rules_whose_words_can_differ(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.executescript("""CREATE TABLE document_edition(edition_id, document_id); INSERT INTO document_edition VALUES('e1','d1'),('e2','d2');
+                CREATE TABLE document_section(section_id, edition_id); INSERT INTO document_section VALUES('s1','e1'),('s2','e1'),('s3','e2');
+                CREATE TABLE source_statement(statement_id, section_id); INSERT INTO source_statement VALUES('t1','s1'),('t2','s2'),('t3','s3');
+                CREATE TABLE kb_inference_rule(rule_id, passage_id); INSERT INTO kb_inference_rule VALUES('r1','p1'),('r2','p2');""")
+            for table, key, statements, found in (
+                    ('source_statement', dict(statement_id='gone'), {'gone'}, set()), ('document_section', dict(section_id='s2'), {'t2'}, set()),
+                    ('document_edition', dict(edition_id='e2'), {'t3'}, set()), ('source_document', dict(document_id='d1'), {'t1', 't2'}, set()),
+                    ('kb_inference_rule', dict(rule_id='gone', version=1), set(), {'gone'}), ('kb_rule_exception', dict(rule_id='r2', version=1, position=1), set(), {'r2'}),
+                    ('src_source_passage', dict(passage_id='p1'), set(), {'r1'}), ('kb_entity', dict(entity_id='x'), set(), set())):
+                with self.subTest(table):
+                    self.assertEqual(postgres_rules.changed_rules(db, [(table, key)]), dict(statement=statements, rule=found))
+
+
 # The index of a collection as sets of values, without the numbers of the rows.
 STATE = dict(
     words='SELECT r.kind, r.id, t.field, t.text, w.word, w.weight FROM {0}.kb_word w JOIN {0}.kb_word_record r USING(record) JOIN {0}.kb_search_text t USING(text_id)',
@@ -86,19 +106,28 @@ STATE = dict(
 
 
 class Place(unittest.TestCase):
-    maxDiff = None
+    maxDiff, more = None, 0
 
     @classmethod
     def setUpClass(cls):
         if REASON:
             raise unittest.SkipTest(REASON)
-        cls.place = server_search.Place()
+        cls.place = server_search.Place(cls.more)
         cls.addClassCleanup(cls.place.close)
         cls.place.move(EL)
         cls.db, cls.schema = cls.place.server.db, cls.place.schema(EL)
 
     def state(self):
         return {name: sorted(self.db.execute(query.format(self.schema)).fetchall()) for name, query in STATE.items()}
+
+    def rule_texts(self):
+        columns = ', '.join(postgres_rules.TEXT_COLUMNS)
+        return sorted(self.db.execute(f'SELECT {columns} FROM {self.schema}.kb_rule_text').fetchall())
+
+    def pairs_of_texts(self):
+        """The rows of the table of the pairs, and the rows that the table of the texts gives."""
+        return [sorted(self.db.execute(query.format(self.schema)).fetchall()) for query in (
+            'SELECT pair, text_id FROM {0}.kb_rule_pair', 'SELECT DISTINCT unnest(pairs), text_id FROM {0}.kb_rule_text')]
 
     def ask(self, *calls):
         return self.place.ask([('search_kbs', dict(dict(sources=[EL], page_size=0), **args)) for args in calls])[0]
@@ -223,6 +252,51 @@ class Server(Place):
         self.assertEqual(self.direct("SELECT 1 FROM {0}.kb_search_text WHERE text LIKE '%bobine%'"), [])
         self.assertTrue(self.direct("SELECT 1 FROM {0}.kb_search_text WHERE id='st-fuse'"))
 
+    def test_a_right_on_some_columns_shows_no_text(self):
+        table = f'{self.schema}.source_statement'
+        self.db.execute(f'REVOKE SELECT ON {table} FROM {self.place.reader}; GRANT SELECT(statement_id, section_id) ON {table} TO {self.place.reader}')
+        self.addCleanup(self.db.execute, f'REVOKE SELECT(statement_id, section_id) ON {table} FROM {self.place.reader}; GRANT SELECT ON {table} TO {self.place.reader}')
+        for name in ('kb_search_text', 'kb_word_record', 'kb_text_part', 'kb_rule_text'):
+            self.assertEqual(self.direct("SELECT 1 FROM {0}.%s WHERE kind = 'statement'" % name), [], name)
+        self.assertTrue(self.direct("SELECT 1 FROM {0}.kb_search_text WHERE kind = 'passage'"))
+        self.assertEqual(self.direct('SELECT 1 FROM {0}.kb_rule_pair'), [])
+
+    def test_direct_sql_shows_no_words_of_a_hidden_rule(self):
+        self.assertTrue(self.direct('SELECT 1 FROM {0}.kb_rule_pair'))
+        rule, = self.db.execute(f'SELECT rule_id FROM {self.schema}.kb_inference_rule ORDER BY 1 LIMIT 1').fetchone()
+        rows = lambda: {row[0] for row in self.direct('SELECT id FROM {0}.kb_rule_text')}
+        self.assertLessEqual({'st-coil', rule}, rows())
+        self.hide(source_statement="statement_id='st-coil'", kb_inference_rule=f"rule_id='{rule}'")
+        self.assertFalse({'st-coil', rule} & rows())
+        self.assertIn('st-fuse', rows())
+        self.assertEqual(self.direct('SELECT 1 FROM {0}.kb_rule_pair'), [])
+
+    def test_two_writers_that_change_the_same_words_both_end(self):
+        """Each writer writes two words, the second one in the other order."""
+        write, table, faults = "INSERT INTO {0}(kind,id,field,text) VALUES('statement','{1}','statement_text','{2}')", f'{self.schema}.kb_search_text', []
+        self.addCleanup(self.db.execute, f"DELETE FROM {table} WHERE id LIKE 'st-writer%'")
+        with closing(fixture.connect(self.place.server.database)) as one, closing(fixture.connect(self.place.server.database)) as two:
+            number, = two.execute('SELECT pg_backend_pid()').fetchone()
+
+            def second():
+                try:
+                    with two.transaction():
+                        two.execute(write.format(table, 'st-writer-3', 'betaword'))
+                        two.execute(write.format(table, 'st-writer-4', 'alphaword'))
+                except Exception as error:
+                    faults.append(error)
+            other = threading.Thread(target=second)
+            with one.transaction():
+                one.execute(write.format(table, 'st-writer-1', 'alphaword'))
+                other.start()
+                while other.is_alive() and not self.db.execute('SELECT 1 FROM pg_locks WHERE pid = %s AND NOT granted', (number,)).fetchone():
+                    time.sleep(0.01)
+                one.execute(write.format(table, 'st-writer-2', 'betaword'))
+            other.join()
+        self.assertEqual(faults, [])
+        self.assertEqual(self.db.execute(f"SELECT word, documents FROM {self.schema}.kb_vocabulary WHERE word IN ('alphaword', 'betaword') ORDER BY 1").fetchall(),
+                         [('alphaword', 2), ('betaword', 2)])
+
     def test_a_reader_process_opens_no_table_in_its_memory(self):
         project = self.place.project
         calls = [('search_kbs', dict(sources=[EL], term='bobinne')), ('meanings', dict(kb=EL, term='fuse')), ('impact', dict(kb=EL, kind='passage', id='psg-fuse')),
@@ -246,14 +320,131 @@ class Server(Place):
             self.assertIn('kb_search_text_words', '\n'.join(row[0] for row in self.db.execute('EXPLAIN ' + with_word).fetchall()))
 
 
+class Larger(Place):
+    """A collection with more records than a page: its rules, and a search whose time ended."""
+
+    more = 150
+    MODES = dict(phrase='invented note', prefix='inven', substring='nvente', wildcard='inve*', typo='invnted', exact='invented note 7 of the notes with the value 7.', auto='invented value')
+
+    def keys(self, hits):
+        return [row[2:4] for row in hits.rows]
+
+    def found(self, reader, deadline=None, **args):
+        hits, state = search_index.match_keys(reader, EL, args, deadline)
+        return self.keys(hits), state
+
+    def test_a_search_after_its_time_limit_gives_matches_of_its_mode_only(self):
+        for role in ('all records', 'visible records'):
+            if role != 'all records':
+                self.hide(source_statement="statement_id='st-more-1'")
+            with closing(fixture_collection(self.place)) as collection:
+                reader = collection.copy()
+                for mode, term in (*self.MODES.items(), ('phrase', 'note invented'), ('phrase', 'the coil'), ('auto', '"note invented"')):
+                    with self.subTest(role=role, mode=mode, term=term):
+                        wanted, state = self.found(reader, term=term, mode=mode)
+                        self.assertEqual(state['index'], 'ready')
+                        found, state = self.found(reader, 0, term=term, mode=mode, _page=5)
+                        self.assertEqual((state['index'], state['outcome']), ('deadline-exceeded', 'incomplete'))
+                        self.assertLessEqual(set(found), set(wanted))
+                        self.assertGreaterEqual(len(found), min(5, len(wanted)))
+
+    def test_ranges_of_records_give_the_matches_when_the_complete_statements_do_not_end(self):
+        """The first 20 records hold no match, so the search goes on with further ranges."""
+        with closing(fixture_collection(self.place, rest_seconds=0)) as collection, mock.patch.object(search_index, 'WHOLE_SHARE', -1):
+            reader = collection.copy()
+            for mode, term in (*self.MODES.items(), ('phrase', 'note invented')):
+                with self.subTest(mode=mode, term=term):
+                    wanted, _ = self.found(reader, term=term, mode=mode)
+                    found, state = self.found(reader, 0, term=term, mode=mode, _page=10_000)
+                    self.assertEqual(set(found), set(wanted))       # without a limit after the time limit the ranges reach the last record
+                    self.assertRegex(state['reason'], r'in (\d+) of \1 records')
+                    one, state = self.found(reader, 0, term=term, mode=mode, _page=1)
+                    self.assertLessEqual(set(one), set(wanted))
+                    self.assertEqual(bool(one), bool(wanted))
+            self.assertIsNone(self.reads(reader))
+
+    def reads(self, reader):
+        """The next search of the same reader reads the complete index again."""
+        self.assertIsNone(reader.open_index().numbers)
+
+    def test_the_time_after_the_limit_is_a_field_of_the_profile(self):
+        for value, wanted in ((None, 20), (3, 3), (0, float('inf'))):
+            with self.subTest(value), closing(fixture_collection(self.place, **{} if value is None else dict(rest_seconds=value))) as collection:
+                self.assertEqual(collection.copy().rest_seconds, wanted)
+        with closing(fixture_collection(self.place, rest_seconds=0.000_1)) as collection:
+            found, state = self.found(collection.copy(), 0, term='invented', mode='auto', _page=5)
+        self.assertEqual((found, state['index']), ([], 'deadline-exceeded'))
+
+    def test_the_rules_of_a_reply_equal_those_of_the_file_and_the_reader_gets_these_rules_only(self):
+        with closing(sqlite3.connect(self.place.files[EL])) as file, closing(fixture_collection(self.place)) as collection:
+            file.row_factory = sqlite3.Row
+            reader, names = collection.copy(), ('statement_id', 'statement_text', 'scope')
+            statements = [('statement', row[0], dict(zip(names, row))) for row in file.execute(f"SELECT {','.join(names)} FROM source_statement ORDER BY 1")]
+            facts = [('fact', row[0], dict(zip(('subject', 'predicate', 'object', 'passage_id'), row[1:]))) for row in file.execute(
+                'SELECT fact_id, subject, predicate, object, passage_id FROM kb_fact ORDER BY 1')]
+            passages = [('passage', row[0], dict(zip(('statement_id', 'summary', 'title'), row[1:]), section_locator='')) for row in file.execute(
+                'SELECT passage_id, statement_id, summary, NULL FROM src_source_passage ORDER BY 1 LIMIT 5')]
+            for name, found, term in (('statements', statements[:12], 'fuse'), ('one record', statements[-1:], 'value'), ('facts', facts, 'relay'), ('passages', passages, ''),
+                                      ('all kinds', statements[:3] + facts + passages, 'note'), ('one word', [('resource', 'r', dict(title='fuse'))], ''),
+                                      ('no word', [('resource', 'r', dict(title='zyxwv'))], ''), ('no record', [], 'fuse')):
+                shown = [(kind, ident) for kind, ident, _ in found]
+                for limit in (None, 1, 7):
+                    with self.subTest(name, limit=limit):
+                        (wanted, state), rows = rule_search.related_rules(file, found, term, shown, limit=limit), []
+                        fetch = reader.fetch
+                        with mock.patch.object(reader, 'fetch', lambda *args: rows.append(fetch(*args)) or rows[-1]):
+                            given, own = rule_search.related_rules(reader, found, term, shown, limit=limit)
+                        plain_points = lambda rows: [(rank, float(f'{points:.12g}'), row) for rank, points, row in rows]
+                        self.assertEqual(plain_points(given), plain_points(wanted))
+                        self.assertEqual({**own, 'relations': dict(own['relations'])}, {**state, 'relations': dict(state['relations'])})
+                        self.assertEqual(list(own['relations']), list(state['relations']))
+                        if limit:
+                            self.assertLess(max(len(part.rows) for part in rows), 60)       # the collection holds more than 150 statements
+
+    def test_a_hidden_rule_gives_no_relation_and_no_count(self):
+        found = [('resource', 'r', dict(title='invented note of a fuse and the relay coil'))]
+
+        def related():
+            with closing(fixture_collection(self.place)) as collection:
+                return rule_search.related_rules(collection.copy(), found, 'note')
+        rows, state = related()
+        hidden = rows[0][2]['id']
+        self.hide(source_statement=f"statement_id='{hidden}'")
+        self.assertTrue(collection_limited(self.place))
+        after, less = related()
+        self.assertNotIn(hidden, [row[2]['id'] for row in after])
+        self.assertEqual([row[2]['id'] for row in after], [row[2]['id'] for row in rows if row[2]['id'] != hidden])
+        self.assertEqual((less['rules'], sum(less['relations'].values())), (state['rules'] - 1, sum(state['relations'].values()) - 1))
+
+    def test_words_of_a_rule_that_plain_sql_deleted_give_no_relation(self):
+        words = f"INSERT INTO {self.schema}.kb_rule_text(kind, id, version, origin, place, titled, pairs, words) VALUES('statement', 'st-gone', 0, 'own', 0, false, %s, %s) RETURNING text_id"
+        pair = postgres_rules.number('quartz', 'resonator')
+        number, = self.db.execute(words, ([pair], [postgres_rules.number('quartz'), postgres_rules.number('resonator')])).fetchone()
+        self.db.execute(f'INSERT INTO {self.schema}.kb_rule_pair VALUES(%s, %s)', (pair, number))
+        self.addCleanup(self.db.execute, f'DELETE FROM {self.schema}.kb_rule_pair WHERE text_id = {number}; DELETE FROM {self.schema}.kb_rule_text WHERE text_id = {number}')
+        with closing(fixture_collection(self.place)) as collection:
+            rows, _ = rule_search.related_rules(collection.copy(), [('resource', 'r', dict(title='quartz resonator'))], 'quartz')
+        self.assertEqual(rows, [])
+
+    def test_the_words_of_the_rules_on_the_server_are_those_of_the_records(self):
+        with closing(sqlite3.connect(self.place.files[EL])) as file:
+            self.assertEqual(self.rule_texts(), sorted(postgres_rules.rule_texts(file.execute)))
+        self.assertEqual(*self.pairs_of_texts())
+
+
+def collection_limited(place):
+    with closing(fixture_collection(place)) as collection:
+        return collection.copy().limited
+
+
 class Earlier(Place):
     def test_a_collection_of_an_earlier_program_answers_and_a_load_gives_it_the_index(self):
         calls = [dict(term=term) for term in ('fuse', 'relay coil', 'bobinne', '5 MΩ', 'noise of a drive')] + [dict(term='sulat', mode='substring'), dict(term='ferr*', mode='wildcard')]
-        before, state = self.ask(*calls), self.state()
+        before, state, texts = self.ask(*calls), self.state(), self.rule_texts()
         rows = self.db.execute(f'SELECT kind, id, field, text FROM {self.schema}.kb_search_text').fetchall()
         self.db.execute(f'DROP TABLE {", ".join(f"{self.schema}.{name}" for name in postgres_search.SEARCH_TABLES)} CASCADE')
         self.db.execute(f'CREATE TABLE {self.schema}.kb_search_text(kind text, id text, field text, text text); ALTER TABLE {self.schema}.kb_search_text OWNER TO {self.place.writer}; '
-                        f'GRANT SELECT ON {self.schema}.kb_search_text TO {self.place.reader}')
+                        f'GRANT SELECT ON {self.schema}.kb_search_text TO PUBLIC')       # the right of every role goes to each table that a load adds
         for name in ('kb_open()', 'kb_origin_visible(text[])', 'normalized(text)', 'kb_vector(text)', 'kb_words(text)', 'kb_count(text[],text[])', 'kb_count_records(bigint[])',
                      'kb_count_all()', 'kb_count_change()', 'kb_count_none()'):
             self.db.execute(f'DROP FUNCTION {self.schema}.{name} CASCADE')
@@ -262,7 +453,57 @@ class Earlier(Place):
         self.assertEqual(plain(self.ask(*calls)), plain(before))
         self.place.load('load', EL, self.place.files[EL].with_suffix('.json'))
         self.assertEqual(plain(self.ask(*calls)), plain(before))
-        self.assertEqual(self.state(), state)
+        self.assertEqual((self.state(), self.rule_texts()), (state, texts))
+        self.a_load_changes_the_words_of_its_rules()
+        self.a_collection_without_the_words_of_its_rules()
+        self.an_earlier_condition_and_a_right_of_each_role()
+        self.a_collection_without_a_table_that_a_later_schema_added()
+
+    def a_collection_without_a_table_that_a_later_schema_added(self):
+        """The passages of a derived fact come from its proof, also when the collection has no table src_fact_passage, as each file of an earlier schema."""
+        fact, = self.db.execute(f"SELECT fact_id FROM {self.schema}.kb_fact WHERE origin = 'derived' ORDER BY 1 LIMIT 1").fetchone()
+        read = lambda: self.place.ask([('fact_record', dict(kb=EL, id=fact))])[0][0]['result']['inferred_support']
+        before = read()
+        self.assertTrue(before)
+        self.db.execute(f'DROP TABLE {self.schema}.src_fact_passage CASCADE')
+        self.assertEqual(read(), before)
+
+    def a_load_changes_the_words_of_its_rules(self):
+        """A load of a further rule writes its words."""
+        path = self.place.project.home / 'further.json'
+        rule = dict(rule_id='case-further', version=1, kind='case', condition='The quartz oscillator drifts.', action='Measure the oven current.', passage_id='psg-fuse')
+        path.write_text(json.dumps(dict(rules=[rule])))
+        before = self.rule_texts()
+        self.place.load('load', EL, path)
+        added = [row for row in self.rule_texts() if row not in before]
+        self.assertEqual({row[:4] for row in added}, {('rule', 'case-further', 1, 'own')})
+        self.assertIn(postgres_rules.number('oscillator', 'quartz'), next(row for row in added if row[3] == 'own')[postgres_rules.TEXT_COLUMNS.index('pairs')])
+        self.assertEqual(*self.pairs_of_texts())
+
+    def a_collection_without_the_words_of_its_rules(self):
+        """The collection of a program with the word index and without these tables answers, and a load adds them."""
+        calls, texts = [dict(term='fuse'), dict(term='note relay', related_limit=2, related_offset=1)], self.rule_texts()
+        before = self.ask(*calls)
+        self.db.execute(f'DROP TABLE {self.schema}.kb_rule_text, {self.schema}.kb_rule_pair')
+        self.assertEqual(plain(self.ask(*calls)), plain(before))
+        self.place.load('load', EL, self.place.files[EL].with_suffix('.json'))
+        self.assertEqual(self.rule_texts(), texts)
+        self.assertEqual(plain(self.ask(*calls)), plain(before))
+
+    def an_earlier_condition_and_a_right_of_each_role(self):
+        """A load of the program gives a condition of an earlier program its present form, drops the function of it, and keeps a right of PUBLIC."""
+        name, form = self.db.execute("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = %s::regclass AND contype = 'c' AND conname LIKE 'c\\_%%' "
+                                     'ORDER BY 1 LIMIT 1', (f'{self.schema}.source_statement',)).fetchone()
+        self.db.execute(f"""CREATE FUNCTION {self.schema}.kb_typeof(anyelement) RETURNS text IMMUTABLE LANGUAGE sql AS $$ SELECT 'text' $$;
+            ALTER TABLE {self.schema}.source_statement DROP CONSTRAINT {name}, ADD CONSTRAINT {name} CHECK ({self.schema}.kb_typeof(statement_kind) = 'text');
+            DROP TABLE {self.schema}.kb_rule_text, {self.schema}.kb_rule_pair; REVOKE SELECT ON {self.schema}.kb_search_text FROM {self.place.reader};
+            GRANT SELECT ON {self.schema}.kb_search_text TO PUBLIC; ALTER FUNCTION {self.schema}.kb_typeof(anyelement) OWNER TO {self.place.writer}""")
+        self.place.load('load', EL, self.place.files[EL].with_suffix('.json'))
+        self.assertEqual(self.db.execute('SELECT to_regprocedure(%s)', (f'{self.schema}.kb_typeof(anyelement)',)).fetchone()[0], None)
+        self.assertEqual(self.db.execute("SELECT replace(pg_get_constraintdef(oid), ' NOT VALID', '') FROM pg_constraint WHERE conname = %s AND conrelid = %s::regclass",
+                                         (name, f'{self.schema}.source_statement')).fetchall(), [(form,)])
+        self.assertTrue(self.direct('SELECT 1 FROM {0}.kb_rule_text'))
+        self.assertEqual(self.ask(dict(term='fuse'))[0]['outcome'], 'complete')
 
 
 WATCHED = '''

@@ -400,14 +400,16 @@ def missing_indexes(tables, origin):
 
 
 def finish_stage(session, tables, origin):
-    """Write the search texts and the plain indexes of a staged copy, and mark it complete."""
+    """Write the search texts, the words of the rules and the plain indexes of a staged copy, and mark it complete."""
     import postgres_writer as writer
+    from postgres_rules import fill_rules, rule_texts
     from postgres_search import fill_texts
     from sqlite_forms import server_name
     db = writer.ServerConnection(session)
     with session.transaction():
         write_origin(session, origin)
         fill_texts(session, writer.search_texts(db.execute))
+        fill_rules(session, rule_texts(db.execute))
         held = {row['name'] for row in session.run('SELECT indexname::text AS name FROM pg_indexes WHERE schemaname=%s', [session.schema])}
         for kind, name, sql, _, _ in origin:
             index = writer.plain_index(session.schema, tables, sql) if kind == 'index' and server_name(name) not in held else None

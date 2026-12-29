@@ -248,7 +248,7 @@ class Settings(StorageCase):
         self.assertTrue(found['bench'].local)
 
     def test_a_profile_fault_names_the_field_and_no_value(self):
-        faults = (('password', 'secret-word'), ('host', ''), ('port', '5432'), ('sslmode', 'off'), ('connect_seconds', -1), ('lock_seconds', -1), ('repeat_seconds', '1'), ('password', dict(text='secret-word')))
+        faults = (('password', 'secret-word'), ('host', ''), ('port', '5432'), ('sslmode', 'off'), ('connect_seconds', -1), ('lock_seconds', -1), ('rest_seconds', -1), ('repeat_seconds', '1'), ('password', dict(text='secret-word')))
         for field, value in faults:
             text = collection_store.profile_fault('team', {**dict(host='127.0.0.1', database='d', user='u'), field: value})
             self.assertIn(field, text)

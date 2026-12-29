@@ -662,6 +662,7 @@ class ServerReader:
     limited: a row rule or an absent right can hide a record. cut_proofs: the facts whose proof lost a step in this way."""
 
     row_factory = trace = None
+    rest_most = math.inf
 
     def __init__(self, collection, place=None):
         self.collection, self.place, self.fields = collection, place, collection.fields
@@ -1001,6 +1002,24 @@ class ServerReader:
                 index = postgres_search.ServerIndex(self, stored=bool(self.fetch('SELECT kb_open()').fetchone()[0]))
             self.index = index
         return self.index
+
+    @property
+    def rest_seconds(self):
+        """The time for the matches and their records after the time limit of a search. rest_most limits it in a call with several sources."""
+        return min(self.collection.session.profile['rest_seconds'] or math.inf, self.rest_most)
+
+    def begin_rest(self):
+        """The time limit of the search ended: give each further statement the time of rest_seconds."""
+        self.collection.session.within(self.rest_seconds if self.rest_seconds < math.inf else None)
+
+    @contextmanager
+    def index_part(self, part):
+        """The word index part in the place of the complete one."""
+        before, self.index = self.index, part
+        try:
+            yield
+        finally:
+            self.index = before
 
     # Vectors
 

@@ -403,6 +403,7 @@
     "kb/collection_store.py",
     "kb/storage_state.py",
     "kb/postgres_store.py",
+    "kb/postgres_rules.py",
     "kb/postgres_search.py",
     "kb/store_errors.py",
     "kb/word_rules.py",

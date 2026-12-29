@@ -50,7 +50,6 @@ def register_normalized(db):
     db.create_function("normalized", 1, lambda value: None if value is None else _normalize(str(value)), deterministic=True)
 
 
-REST_SECONDS = 2.0      # the time for the matches that a server collection gives after the time limit of a search
 LANGUAGE_TAG = r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*"      # BCP 47
 # The word rules of the mode auto, in their order. A match keeps the first rule that it satisfies.
 TYPED, SUBJECT, BEGINNINGS, ANY = 'all typed words', 'all subject words', 'word beginnings', 'any subject word'
@@ -115,6 +114,9 @@ def _fts_groups(groups):
 # rarest stored word of the question, selects no document alone. It still counts in the score of each match. The argument
 # common_documents of a search gives another count in the place of COMMON_DOCUMENTS, and 0 selects the documents of every word.
 COMMON_DOCUMENTS, COMMON_RATIO = 100_000, 10
+# The ranges of records that a search of a server collection reads after its time limit: the records of the first range, and the shares of the
+# time that the complete statements and each range can use. The next range has the size for its share.
+FIRST_RANGE, WHOLE_SHARE, RANGE_SHARE = 16, 0.1, 0.1
 
 
 def _documents_with(index, word, begins):
@@ -1374,6 +1376,8 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
     The state names common_words when a question also holds a rarer word: a record that holds common words only is no match.
     When no record of the filters holds a rarer word, the common words select their records.
     args['common_documents'] sets the count of records above which a word is common, and 0 gives every match.
+    args['_page'] is the count of matches that the reply shows. A server collection then gives matches after the time limit too
+    (found_so_far), for the time rest_seconds of its profile.
     """
     started=time.monotonic()
     validate_annotation_filters(args.get('annotation_filters',{}))
@@ -1390,50 +1394,76 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
                            'makes one. The next kb/collection_load.py load gives the collection its word index',elapsed_ms=(time.monotonic()-started)*1000)
     if index is None:
         return Hits(),dict(kb=alias,index=state,count=0,reason='search index is '+state)
-    rows=[];rules={};tokens={};steps=[];filters=[];params=[];filter_only=False;channel=mode=term=None
+    rows=[];rules={};tokens={};steps=[];filters=[];params=[];filter_only=False;channel=mode=term=nearest=None
     def failed(reason=None):
         cancelled=cancel_event is not None and cancel_event.is_set()
-        if not cancelled and not reason and hasattr(index,'first_found') and channel=='fts' and not filter_only and '_records' not in args:
+        if not cancelled and not reason and '_page' in args and '_records' not in args and hasattr(source,'index_part'):
             return found_so_far()
         return Hits(),dict(kb=alias,index='cancelled' if cancelled else 'unavailable' if reason else 'deadline-exceeded',
                            outcome='incomplete',count=0,has_more=False,
                            reason='search cancelled' if cancelled else reason or 'search deadline reached',
                            elapsed_ms=(time.monotonic()-started)*1000)
     def found_so_far():
-        """The matches that a server gave before the time limit, or without them the first records of a word rule, in the order of their numbers."""
-        found,own,end=list(rows or ()),dict(rules),time.monotonic()+REST_SECONDS
-        index.set_progress_handler(lambda: int(time.monotonic()>end or cancel_event is not None and cancel_event.is_set()),1000)
-        total=None
-        try:
-            total=index.total()[0]
-            for rule,groups in () if found else steps or [(None,[[(word,False)] for word in dict.fromkeys(WORD.findall(_normalize(term)))])]:
-                numbers=index.first_found(groups)
-                if not numbers: continue
-                held=' AND '.join(['m.rowid IN (SELECT value FROM json_each(?))',*filters])
-                for row in index.execute('SELECT m.rowid,m.kind,m.ident,m.revision,0.0 FROM search_meta m WHERE '+held,(json.dumps(numbers),*params)):
-                    found.append((0,*row))
-                    if rule: own[row[1:4]]=rule
-                if found:
-                    if rule: tokens[rule]=[word for group in groups for word,_ in group]
-                    break
-        except sqlite3.OperationalError as error:
-            if str(error)!='interrupted': raise
-        return Hits(found,mode,term,tokens or WORD.findall(_normalize(term)),own),dict(kb=alias,index='deadline-exceeded',outcome='incomplete',
-            count=len(found),counted=len(found),has_more=False,elapsed_ms=(time.monotonic()-started)*1000,
-            reason=f'search deadline reached: the reply holds the {len(found)} matches found until the time limit'+
-                   (f' in a collection of {total} records' if total is not None else '')+', and their order is incomplete')
+        """The matches that a server collection gives after the time limit, each one with the exact meaning of the mode.
+
+        First the complete statements get a small part of the time: the index of the server finds a rare word at once. Then the search reads the
+        records in ranges of their numbers, from the first one, until the page is full. Each range is a complete search in few records."""
+        source.begin_rest();rest=source.rest_seconds/2;begun=time.monotonic();end=begun+rest       # the other half stays for the records of the matches
+        order={rule:place for place,(rule,_) in enumerate(steps)}
+        found=[(order.get(rules.get(row[2:5]),0),*row) for row in rows or ()];own,held=dict(rules),dict(tokens)
+        inner={name:value for name,value in args.items() if name not in ('_page','_window','_counted')}
+        if mode=='typo':        # the words of the complete collection decide which word is the nearest one
+            index.set_progress_handler(lambda: int(time.monotonic()>end or cancel_event is not None and cancel_event.is_set()),1000)
+            try: inner['_typo']=nearest or _typo_query([lambda: nullcontext(index)],term,lambda: time.monotonic()>end)
+            except sqlite3.OperationalError as error:
+                if str(error)!='interrupted': raise
+            if not inner.get('_typo'): inner=None
+        read=last=0;size=FIRST_RANGE;total=None        # total: the count of all matches, when the complete statements ended
+        def ask(part,until,**more):
+            nonlocal held,total
+            with source.index_part(part): hits,state=match_keys(source,alias,{**inner,**more},until)
+            if state['index']!='ready': return False
+            for row in hits.rows:
+                if row[2:5] not in own: own[row[2:5]]=hits.rules.get(row[2:5])
+                found.append((order.get(own[row[2:5]],0),*row))
+            held={**held,**hits.tokens} if isinstance(hits.tokens,dict) else held or hits.tokens
+            if part is index: total=hits.total
+            return True
+        if inner and not found and not ask(index,min(end,begun+rest*WHOLE_SHARE),_window=args['_page']):
+            index.set_progress_handler(lambda: int(time.monotonic()>end or cancel_event is not None and cancel_event.is_set()),1000)
+            try: last=index.last_record()
+            except sqlite3.OperationalError as error:
+                if str(error)!='interrupted': raise
+            while read<last and len(found)<args['_page'] and time.monotonic()<end:
+                clock=time.monotonic()
+                if not ask(index.part_with(read,read+size),end): break
+                read+=size
+                size=max(1,int(size*min(4,max(.25,rest*RANGE_SHARE/max(time.monotonic()-clock,1e-3)))))
+            some={place for rule,place in order.items() if rule in (ANY,ANY_BEGINNING)}
+            if mode=='auto' and any(row[0] not in some for row in found): found[:]=[row for row in found if row[0] not in some]
+        found.sort(key=lambda row:(row[0],match_order(row[1:])))
+        some=[rule for rule in (ANY,ANY_BEGINNING) if rule in own.values()] if mode=='auto' else []
+        after=f' in the {rest:.3g} seconds after it' if rest<math.inf else ' after it'
+        if total is not None: reason=f'the word search ended{after} and found {total} matches'
+        else:
+            reason=f'the reply holds the {len(found)} matches found until the time limit and{after}'+(f', in {min(read,last)} of {last} records' if last else '')+', and their order is incomplete'
+            if some and found: reason+='. These records hold some of the words only'
+            total=len(found)
+        return Hits([row[1:] for row in found],mode,term,held or WORD.findall(_normalize(term)),{key:rule for key,rule in own.items() if rule},total),dict(
+            kb=alias,index='deadline-exceeded',outcome='incomplete',count=total,counted=total,has_more=total>len(found),elapsed_ms=(time.monotonic()-started)*1000,
+            reason=f'search deadline reached: {reason}')
     index.set_progress_handler(lambda: int(stopped()),1000)
     def reader(number):
         return changed.reader(stopped) if number else nullcontext(index)
     layers=[0] if changed is None else [0,1]
     try:
-        if stopped(): return failed()
         mode=args.get('mode','auto');term=args.get('term','')
         if mode not in {'auto','exact','phrase','prefix','substring','wildcard','typo','question','runs'}:
             raise ValueError('unsupported search mode')
         if not isinstance(term,str): raise ValueError('term must be a string')
         if mode=='auto' and term.strip().startswith('"') and term.strip().endswith('"'):
             mode='phrase'
+        if stopped(): return failed()
         kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
         if kinds and any(k not in KINDS for k in kinds): raise ValueError('unsupported search kind')
         language=(args.get('language') or '').casefold();subject=args.get('subject') or ''
@@ -1451,7 +1481,7 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
             long=[word for word in parts if len(word)>=3]
             channel,query=('trigram' if long else 'scan' if parts else 'none'),' AND '.join(f'"{word}"' for word in long or parts)
         if mode=='typo':
-            channel='fts';query=_typo_query([partial(reader,number) for number in layers],term,stopped)
+            channel='fts';query=nearest=args.get('_typo') or _typo_query([partial(reader,number) for number in layers],term,stopped)
             if query is None: return failed()
         if stopped(): return failed()
         if kinds:

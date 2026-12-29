@@ -76,6 +76,11 @@ class State(unittest.TestCase):
         self.assertEqual(self.waits(3, test_first_seconds=0), [0, 0, 0])
         self.assertIsNone(self.state(test_first_seconds=0).waiting())
 
+    def test_the_value_0_tests_after_a_wait_that_an_earlier_value_stored(self):
+        self.waits(4)
+        self.assertIsNotNone(self.state().waiting())
+        self.assertIsNone(self.state(test_first_seconds=0).waiting())
+
     def test_a_clock_that_went_back_does_not_stop_the_tests(self):
         self.waits(1)
         self.time -= timedelta(days=3)

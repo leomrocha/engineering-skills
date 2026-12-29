@@ -31,9 +31,9 @@ SETTINGS_FIELDS = {'version', 'project', 'default', 'collections', 'all_from'}
 ENTRY_FIELDS = {'route', 'profile', 'collection', 'offline_copy', 'file', 'permitted_age_hours'}
 USES = ('search', 'record', 'reasoning')
 PERMITTED_AGE_HOURS = 168       # one week, for each use
-PROFILE_DEFAULTS = dict(port=5432, schema='engineering_skills', sslmode='verify-full', connect_seconds=10, statement_seconds=30,
+PROFILE_DEFAULTS = dict(port=5432, schema='engineering_skills', sslmode='verify-full', connect_seconds=10, statement_seconds=30, rest_seconds=20,
                         lock_seconds=1200, repeat_seconds=0.4, test_first_seconds=1, test_most_seconds=60)
-SECONDS = ('connect_seconds', 'statement_seconds', 'lock_seconds', 'repeat_seconds', 'test_first_seconds', 'test_most_seconds')
+SECONDS = ('connect_seconds', 'statement_seconds', 'rest_seconds', 'lock_seconds', 'repeat_seconds', 'test_first_seconds', 'test_most_seconds')
 PROFILE_FIELDS = {'host', 'database', 'user', 'sslrootcert', 'password', *PROFILE_DEFAULTS}
 TLS_MODES = ('disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full')
 PLAIN_MODES = TLS_MODES[:3]     # the connection can stay without TLS, so the address must be on this computer

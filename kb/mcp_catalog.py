@@ -865,7 +865,7 @@ def related_to(db, alias, name, rows, args):
     kind, key = {'statements': ('statement', 'statement_id'), 'passages': ('passage', 'passage_id'), 'facts': ('fact', 'fact_id')}[name]
     found = [(kind, row[key], row) for row in rows]
     try:
-        part = rule_search.related_rules(db, found, args['term'], [(kind, ident) for kind, ident, _ in found])
+        part = rule_search.related_rules(db, found, args['term'], [(kind, ident) for kind, ident, _ in found], limit=rule_search.related_first(args))
     except (sqlite3.Error, ValueError) as error:
         part = str(error)
     return {'related_rules': rule_search.related_reply([(alias, part)], args)}

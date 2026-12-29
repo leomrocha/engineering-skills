@@ -18,6 +18,7 @@ import sqlite3
 import threading
 
 from collection_store import StoreFault
+import postgres_rules
 from postgres_search import SEARCH_TABLES, SEARCHED, TEXT_COLUMNS, apply_rules, present_form, schema_text, search_texts
 from postgres_store import Rows, Session, driver, milliseconds, probe, statement_fault
 import sqlite_forms
@@ -28,7 +29,7 @@ SETTING = 'engineering_skills.generation'
 REVISION = 'engineering_skills.revision'
 LATE = 'ES001'
 # The tables of a collection schema that hold no record of the file.
-OWN_TABLES = (*SEARCH_TABLES, 'kb_state', 'kb_batch', 'kb_refused', 'kb_change', 'kb_origin', 'kb_text_vector', 'kb_text_part',
+OWN_TABLES = (*SEARCH_TABLES, *postgres_rules.RULE_TABLES, 'kb_state', 'kb_batch', 'kb_refused', 'kb_change', 'kb_origin', 'kb_text_vector', 'kb_text_part',
               'kb_operation', 'kb_publication', 'kb_publication_member')
 # grant() gives no right on these tables. PUBLICATION_TABLES gives a reader its columns.
 PRIVATE_TABLES = ('kb_refused', 'kb_origin', 'kb_batch', 'kb_change', 'kb_operation', 'kb_publication', 'kb_publication_member')
@@ -1021,7 +1022,7 @@ class ServerConnection:
     # The end of a transaction
 
     def finish(self):
-        """Write the search texts of the changed records and the revision of this transaction."""
+        """Write the search texts of the changed records, the words of the changed rules and the revision of this transaction."""
         self.send('SET CONSTRAINTS ALL IMMEDIATE')
         if self.revision is None:
             return
@@ -1038,6 +1039,7 @@ class ServerConnection:
                 self.session.run('DELETE FROM kb_text_part WHERE kind=%s AND id=ANY(%s)', [kind, sorted(ids)])
         if texts['fact']:       # the text of a label fact can hold the further names of its entity
             self.session.run("DELETE FROM kb_text_part WHERE kind='fact' AND facts='names' AND id=ANY(%s)", [sorted(texts['fact'])])
+        postgres_rules.write_changed(self.session, self.execute, postgres_rules.changed_rules(self, changes))
         self.session.run('UPDATE kb_state SET revision=%s', [self.revision])
         self.session.run(form('UPDATE {}.kb_collection SET revision=%s WHERE collection_id=%s', quoted(self.session.profile['schema'])),
                          [self.revision, self.session.collection])
@@ -1125,7 +1127,7 @@ class ServerConnection:
                 if index is not None:
                     self.session.run(index)
             self.write_origin(found[1].lower(), found[2], text, found[3] or found[2])
-        added = present_form(self.session, search_texts(self.execute), self.tables)
+        added = present_form(self.session, self.execute, self.tables)
         if absent and not added:
             apply_rules(self.session, self.tables)
 

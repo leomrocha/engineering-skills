@@ -209,7 +209,7 @@ class Larger(PlaceCase):
 
             index.run = late
             started = time.monotonic()
-            found, state = search_index.match_keys(reader, EL, args, started + 0.5)
+            found, state = search_index.match_keys(reader, EL, dict(args, _page=20), started + 0.5)
             self.assertLess(time.monotonic() - started, 30)
             self.assertEqual((state['index'], state['outcome'], state['count']), ('deadline-exceeded', 'incomplete', len(found.rows)))
             self.assertIn('their order is incomplete', state['reason'])

@@ -2131,7 +2131,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             return {**dict.fromkeys(held,0),**dict.fromkeys(keys,1)}
         if mode=='typo': correct()
         if word_kinds and mode!='semantic':
-            word_args={**local_args,'mode':'auto' if mode=='hybrid' else mode}
+            word_args={**local_args,'mode':'auto' if mode=='hybrid' else mode,'_page':offset+count}
             if mode=='auto' and offset+count<2**62 and not args.get('_identities') and not exact_first(term) and not (match and match['rows']):
                 # No other list joins the word matches, so their order is the order of the reply.
                 # Each longer list holds two times the matches of the list before it, so a walk through all pages stays short.
@@ -2147,7 +2147,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                           'complete' if lexical_state.get('outcome','complete')=='complete' else 'incomplete'))
         if lexical_state.get('counted') is not None:
             # The reply holds the matches that the server found up to the time limit. Their order and their records have some more time.
-            source_deadline[0]=max(source_deadline[0],time.monotonic()+search_index.REST_SECONDS)
+            source_deadline[0]=max(source_deadline[0],time.monotonic()+db.rest_seconds/2)
             reasons['deadline-exceeded']=lexical_state['reason']
         if mode in {'auto','hybrid'} and (not word_kinds or lexical_state.get('index') in {'ready','stale-with-changes'}): correct()
         first=join() if fixed else {}
@@ -2390,8 +2390,13 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         try:
             if server is not None:
                 if term.strip(): server.searchable()
-                # The reader stops a statement at the time limit. The server stops it later, also for a reader that ended.
-                if source_deadline[0]<math.inf: server.session.within(source_deadline[0]-time.monotonic()+search_index.REST_SECONDS)
+                if deadline<math.inf and len(selected)>1:
+                    # The rest of a slow source leaves the next ones their time: it is a part of the time that no source has, or a third of its own time.
+                    left=max(0,source_deadline[0]-time.monotonic());others=len(selected)-place
+                    db.rest_most=max(left/3,(deadline-time.monotonic()-left*others)/others)
+                # The reader stops a statement at the time limit. The server stops it later, also for a reader that ended. The search asks for its rest itself.
+                left=source_deadline[0]-time.monotonic()+db.rest_seconds/10
+                if left<math.inf: server.session.within(left)
             key=stamp=None
             private_source='private_records' in info.get('tools',[])
             revision,_=catalog_revision(db,info)
@@ -2600,7 +2605,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         linked,links,link_page=expand(databases,dispatch,records,resource_sources,known,observe,start=link_offset,
                                       limit=link_count,deadline=deadline,cancel_event=cancel_event)
     related=[]
-    from rule_search import related_reply,related_rules
+    from rule_search import related_first,related_reply,related_rules
     for alias in rankings:
         found=[(key[1],key[2],record) for key,record in known.items() if key[0]==alias and key[1]!='private']
         if found:
@@ -2609,7 +2614,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 seen_here+=[(row['kind'],row['id']) for row in linked if row['kb']==alias]
             try:
                 with limited([databases[alias]],stopped):
-                    related.append((alias,related_rules(databases[alias],found,term,seen_here,stopped)))
+                    related.append((alias,related_rules(databases[alias],found,term,seen_here,stopped,related_first(args))))
             except ERRORS as error:
                 related.append((alias,'the time limit ended the read of the rules' if interrupted(error) else str(error)))
     interrupted_page=stopped() and bool(hydrate_gaps)

@@ -143,7 +143,7 @@ class ProfileState:
         passed: the clock of the computer went back."""
         outage = self.row['outage']
         following = moment_of(outage.get('next_test_at')) if outage else None
-        if following is None or not self.stored:
+        if following is None or not self.stored or not self.profile['test_first_seconds']:      # 0 asks for a test at each call, also after a stored wait
             return None
         left = (following - now()).total_seconds()
         return outage if 0 < left <= self.profile['test_most_seconds'] else None

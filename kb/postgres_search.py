@@ -14,6 +14,7 @@ import math
 import re
 
 from annotation_schema import public_annotations
+import postgres_rules
 import sqlite_forms
 from store_errors import Refused
 from word_rules import _normalize, folded, index_words, separators
@@ -32,6 +33,7 @@ FIELD_COLUMNS = {
     'fact': dict(fact_id=(0,), subject=(2, 4), predicate=(2,), object=(2,), annotations=(2,), alias=(3,))}
 FIELD_ROWS = ','.join(f"('{kind}','{field}',{column},{WEIGHTS[column]})" for kind, fields in FIELD_COLUMNS.items()
                       for field, columns in fields.items() for column in columns)
+FIELD_COUNTS = ','.join(f"('{kind}','{field}',{len(columns)})" for kind, fields in FIELD_COLUMNS.items() for field, columns in fields.items())
 LABELS = ('alias', 'statement.alias')
 WHOLE_TEXTS = ('statement_text', 'summary', 'object')
 # A row rule or an absent right on one of these tables hides a text.
@@ -165,6 +167,8 @@ COUNTING = """
 CREATE FUNCTION {0}.kb_count(kinds text[], ids text[]) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE numbers bigint[]; gone_words text[]; gone_size bigint; gone_runs bigint; gone_records bigint;
 BEGIN
+  -- Two writers change the counts of the same words. One after the other changes them, so no writer waits for a row of the other one in a circle.
+  PERFORM pg_advisory_xact_lock(hashtextextended('engineering_skills.count', '{0}.kb_word_total'::regclass::oid::bigint));
   SELECT array_agg(r.record) INTO numbers FROM {0}.kb_word_record r JOIN unnest(kinds, ids) AS n(kind, id) ON r.kind = n.kind AND r.id = n.id;
   WITH gone AS (DELETE FROM {0}.kb_word WHERE record = ANY(numbers) RETURNING word, record)
     SELECT array_agg(word) INTO gone_words FROM (SELECT DISTINCT word, record FROM gone) AS g;
@@ -231,14 +235,14 @@ CREATE FUNCTION {0}.kb_open() RETURNS boolean STABLE PARALLEL SAFE LANGUAGE sql 
 CREATE FUNCTION {0}.kb_origin_visible(origin text[]) RETURNS boolean STABLE LANGUAGE plpgsql AS $$
 BEGIN
   RETURN CASE origin[1]
-    WHEN 'term_alias' THEN EXISTS (SELECT 1 FROM {0}.term_alias a JOIN {0}.source_statement s ON s.statement_id = a.statement_id
+    WHEN 'term_alias' THEN READ(term_alias source_statement) AND EXISTS (SELECT 1 FROM {0}.term_alias a JOIN {0}.source_statement s ON s.statement_id = a.statement_id
       WHERE a.statement_id = origin[2] AND a.label = origin[3])
-    WHEN 'subject' THEN EXISTS (SELECT 1 FROM {0}.statement_subject x JOIN {0}.source_statement s ON s.statement_id = x.statement_id
+    WHEN 'subject' THEN READ(statement_subject source_statement subject) AND EXISTS (SELECT 1 FROM {0}.statement_subject x JOIN {0}.source_statement s ON s.statement_id = x.statement_id
       JOIN {0}.subject n ON n.subject_id = x.subject_id WHERE x.statement_id = origin[2] AND x.subject_id::text = origin[3])
-    WHEN 'subject_alias' THEN EXISTS (SELECT 1 FROM {0}.statement_subject x JOIN {0}.source_statement s ON s.statement_id = x.statement_id
+    WHEN 'subject_alias' THEN READ(statement_subject source_statement subject subject_alias) AND EXISTS (SELECT 1 FROM {0}.statement_subject x JOIN {0}.source_statement s ON s.statement_id = x.statement_id
       JOIN {0}.subject n ON n.subject_id = x.subject_id JOIN {0}.subject_alias a ON a.subject_id = x.subject_id
       WHERE x.statement_id = origin[2] AND x.subject_id::text = origin[3] AND a.label = origin[4])
-    WHEN 'kb_lexical_form' THEN EXISTS (SELECT 1 FROM {0}.kb_meaning m JOIN {0}.kb_meaning_form f ON f.meaning_id = m.meaning_id
+    WHEN 'kb_lexical_form' THEN READ(kb_meaning kb_meaning_form kb_lexical_form) AND EXISTS (SELECT 1 FROM {0}.kb_meaning m JOIN {0}.kb_meaning_form f ON f.meaning_id = m.meaning_id
       JOIN {0}.kb_lexical_form l ON l.form_id = f.form_id WHERE m.meaning_id = origin[2] AND l.form_id = origin[3])
     ELSE false END;
 EXCEPTION WHEN insufficient_privilege OR undefined_table THEN RETURN false;
@@ -247,10 +251,17 @@ END $$;"""
 
 def schema_text():
     """The word index of a new collection schema. {0} is the schema, and {1} its name as a text."""
-    return '\n'.join((replaced(FUNCTIONS), normalized_function(), TABLES, *(text + ';' for text in INDEXES.values()), replaced(COUNTING), TRIGGERS, replaced(RULES)))
+    return '\n'.join((replaced(FUNCTIONS), normalized_function(), TABLES, *(text + ';' for text in INDEXES.values()), replaced(COUNTING), TRIGGERS, replaced(RULES),
+                      postgres_rules.TABLES))
+
+
+def readable(table):
+    """The condition that a role has the right on a complete table. A right on some of its columns shows no text of the word index."""
+    return f"has_table_privilege('{{0}}.{table}'::regclass, 'SELECT')"
 
 
 def replaced(text):
+    text = re.sub(r'READ\(([\w ]+)\)', lambda found: ' AND '.join(map(readable, found[1].split())), text)
     for name, value in (('SEPARATORS', separator_class()), ('WORD_LENGTH', str(WORD_LENGTH)), ('VECTOR_LENGTH', str(VECTOR_LENGTH)),
                         ('FIELD_ROWS', FIELD_ROWS), ('TEXT_TABLES', ','.join(f"'{name}'" for name in TEXT_TABLES))):
         text = text.replace(name, value)
@@ -258,31 +269,34 @@ def replaced(text):
 
 
 def policies(tables):
-    """The statements of the row rules for a collection with the record tables tables. {0}: the schema."""
-    seen = ' '.join(f"WHEN '{kind}' THEN EXISTS (SELECT 1 FROM {{0}}.{table} v WHERE v.{key} = {{owner}}.id)"
+    """{table of the word index: the condition of its row rule} for a collection with the record tables tables. {0}: the schema."""
+    seen = ' '.join(f"WHEN '{kind}' THEN (SELECT {readable(table)}) AND EXISTS (SELECT 1 FROM {{0}}.{table} v WHERE v.{key} = {{owner}}.id{{limit}})"
                     for kind, (table, key) in SEARCHED.items() if table in tables)
-    record = lambda owner: f"CASE {owner}.kind {seen.replace('{owner}', owner)} ELSE false END" if seen else 'false'
+    record = lambda owner, limit='': f"CASE {owner}.kind {seen.replace('{owner}', owner).replace('{limit}', limit)} ELSE false END" if seen else 'false'
     visible = dict(
         kb_search_text=f"{record('kb_search_text')} AND CASE WHEN origin IS NULL THEN true ELSE {{0}}.kb_origin_visible(origin) END",
-        kb_word_record=record('kb_word_record'), kb_text_part=record('kb_text_part'),
+        # OFFSET 0 keeps the test at each row. Without it PostgreSQL can read all visible records first, also for a statement on a few of them.
+        kb_word_record=record('kb_word_record', ' OFFSET 0'), kb_text_part=record('kb_text_part'),
         kb_word='EXISTS (SELECT 1 FROM {0}.kb_search_text t WHERE t.text_id = kb_word.text_id)',
         kb_text_vector='EXISTS (SELECT 1 FROM {0}.kb_text_part p WHERE p.digest = kb_text_vector.digest)',
         kb_word_size='false', kb_vocabulary='false', kb_word_total='false')
-    for table, condition in visible.items():
-        for name in ('kb_visible', 'kb_insert', 'kb_update', 'kb_delete'):
-            yield f'DROP POLICY IF EXISTS {name} ON {{0}}.{table}'
-        yield f'ALTER TABLE {{0}}.{table} ENABLE ROW LEVEL SECURITY'
-        yield f'CREATE POLICY kb_visible ON {{0}}.{table} FOR SELECT USING ((SELECT {{0}}.kb_open()) OR {condition})'
-        yield f'CREATE POLICY kb_insert ON {{0}}.{table} FOR INSERT WITH CHECK (true)'
-        yield f'CREATE POLICY kb_update ON {{0}}.{table} FOR UPDATE USING (true)'
-        yield f'CREATE POLICY kb_delete ON {{0}}.{table} FOR DELETE USING (true)'
+    return {**{table: f'(SELECT {{0}}.kb_open()) OR {condition}' for table, condition in visible.items()},
+            **{table: f'(SELECT {{0}}.kb_rules_open()) OR {condition}' for table, condition in postgres_rules.visible(tables).items()}}
 
 
 def apply_rules(session, tables):
-    """Write the row rules of the texts, the words and the vectors for the present record tables of a collection."""
+    """Write the row rules of the texts, the words, the rules and the vectors for the present record tables of a collection."""
     from postgres_writer import form, quoted
-    for text in policies(tables):
-        session.run(form(text, quoted(session.schema)))
+    held = {row['name'] for row in session.run("SELECT c.relname::text AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=%s AND c.relkind='r'",
+                                               [session.schema])}
+    for table, condition in policies(tables).items():
+        if table not in held:       # the collection of an earlier program: present_form adds the table, and then its row rule
+            continue
+        for text in (*(f'DROP POLICY IF EXISTS {name} ON {{0}}.{table}' for name in ('kb_visible', 'kb_insert', 'kb_update', 'kb_delete')),
+                     f'ALTER TABLE {{0}}.{table} ENABLE ROW LEVEL SECURITY', f'CREATE POLICY kb_visible ON {{0}}.{table} FOR SELECT USING ({condition})',
+                     f'CREATE POLICY kb_insert ON {{0}}.{table} FOR INSERT WITH CHECK (true)', f'CREATE POLICY kb_update ON {{0}}.{table} FOR UPDATE USING (true)',
+                     f'CREATE POLICY kb_delete ON {{0}}.{table} FOR DELETE USING (true)'):
+            session.run(form(text, quoted(session.schema)))
 
 
 def fill_texts(session, rows):
@@ -300,22 +314,65 @@ def fill_texts(session, rows):
     session.run('ALTER TABLE kb_search_text ENABLE TRIGGER USER')
 
 
-def present_form(session, rows, tables):
-    """Give the collection of an earlier program the word index, in the transaction of the caller. True when the index was absent."""
+# The functions of a collection of an earlier program. The conditions of its tables name them.
+EARLIER_FUNCTIONS = ('kb_json_valid', 'kb_json_type', 'kb_json_array_length', 'kb_json_extract', 'kb_json_inner', 'kb_json_array', 'kb_json_each', 'kb_date', 'kb_typeof')
+
+
+def present_form(session, run, tables):
+    """Give the collection of an earlier program the word index, the words of its rules and the present conditions, in the transaction of the caller.
+
+    run executes SQL of SQLite on the records. True when a table was absent."""
     from postgres_writer import form, quoted
     from psycopg import sql
-    if session.one("SELECT to_regclass(quote_ident(%s) || '.kb_word')", [session.schema]) is not None:
+    absent = [session.one("SELECT to_regclass(quote_ident(%s) || '.' || %s)", [session.schema, table]) is None for table in ('kb_word', 'kb_rule_text')]
+    present_conditions(session, tables)
+    if not any(absent):
         return False
-    roles = session.run('SELECT DISTINCT a.grantee::regrole::text AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace, aclexplode(c.relacl) a '
-                        "WHERE n.nspname=%s AND c.relname='kb_search_text' AND a.privilege_type='SELECT' AND a.grantee<>0 AND a.grantee<>c.relowner", [session.schema])
-    session.run('DROP TABLE kb_search_text')
-    session.run(form(schema_text(), quoted(session.schema), sql.Literal(session.schema)))
+    roles = session.run("SELECT DISTINCT CASE a.grantee WHEN 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END AS name FROM pg_class c JOIN pg_namespace n "
+                        "ON n.oid=c.relnamespace, aclexplode(c.relacl) a WHERE n.nspname=%s AND c.relname='kb_search_text' AND a.privilege_type='SELECT' "
+                        'AND a.grantee<>c.relowner', [session.schema])
+    session.run(f"DROP TABLE IF EXISTS {', '.join((*(SEARCH_TABLES if absent[0] else ()), *postgres_rules.RULE_TABLES))}")
+    # A collection with the word index and without the words of its rules gets the present functions of the word index too.
+    text = schema_text() if absent[0] else postgres_rules.TABLES + '\n' + replaced(COUNTING + RULES)
+    session.run(form(text.replace('CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION'), quoted(session.schema), sql.Literal(session.schema)))
     apply_rules(session, tables)
-    fill_texts(session, rows)
+    if absent[0]:
+        fill_texts(session, search_texts(run))
+    postgres_rules.fill_rules(session, postgres_rules.rule_texts(run))
     for role in roles:
-        for table in SEARCH_TABLES:
+        for table in (*(SEARCH_TABLES if absent[0] else ()), *postgres_rules.RULE_TABLES):
             session.run(form('GRANT SELECT ON {}.{} TO ' + role['name'], quoted(session.schema), quoted(table)))
     return True
+
+
+def present_conditions(session, tables):
+    """Write each condition that names a function of an earlier program in its present form, and drop these functions.
+
+    The server tested each stored row with the earlier form, so NOT VALID asks for no second read of the rows."""
+    from postgres_writer import constraint_names, driver, form, quoted
+    from psycopg import sql
+    held = [row['name'] for row in session.run('SELECT p.oid::regprocedure::text AS name FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace '
+                                               'WHERE n.nspname=%s AND p.proname=ANY(%s)', [session.schema, list(EARLIER_FUNCTIONS)])]
+    if not held:
+        return
+    named = {row['name'] for row in session.run(
+        'SELECT DISTINCT c.conname::text AS name FROM pg_constraint c JOIN pg_depend d ON d.classid=%s::regclass AND d.objid=c.oid AND d.refclassid=%s::regclass '
+        'JOIN pg_proc p ON p.oid=d.refobjid WHERE p.oid=ANY(%s::regprocedure[])', ['pg_constraint', 'pg_proc', held])}
+    for table in tables.values():
+        for name, (kind, text) in constraint_names(table).items():
+            if kind == 'check' and name in named:
+                place, condition = (quoted(session.schema), quoted(table['name'])), sqlite_forms.check_text(text)
+                session.run(form('ALTER TABLE {}.{} DROP CONSTRAINT {}', *place, quoted(name)))
+                if condition is not None:
+                    session.run(form('ALTER TABLE {}.{} ADD CONSTRAINT {} CHECK ({}) NOT VALID', *place, quoted(name), sql.SQL(condition)))
+    session.run('SAVEPOINT earlier_functions')
+    try:
+        session.send(form('DROP FUNCTION {}', sql.SQL(', '.join(held))))
+    except driver().Error as error:
+        if error.sqlstate != '2BP01':       # an object of another program names one of the functions, so they stay
+            raise session.fault(error) from None
+        session.run('ROLLBACK TO earlier_functions')
+    session.run('RELEASE earlier_functions')
 
 
 # Full-text matches
@@ -394,6 +451,15 @@ def holds(expression, one):
     return '(' + f' {word} '.join(parts) + ')'
 
 
+def recorded(expression, sets):
+    """The numbers of the records of an expression. sets holds the numbers of each phrase."""
+    if isinstance(expression, int):
+        return sets[expression]
+    word, first, *parts = expression
+    first, parts = recorded(first, sets), [recorded(part, sets) for part in parts]
+    return first.union(*parts) if word == 'OR' else first.intersection(*parts) if word == 'AND' else first.difference(*parts)
+
+
 END = '\U0010ffff'        # it follows each word that begins with a word
 
 
@@ -403,17 +469,24 @@ class ServerIndex:
     The statements name the tables of an index file: search_meta, search_fts, search_tri, search_term, search_alias, search_state and the two
     tables of the annotation filters. relations gives a query on the server for each name."""
 
-    def __init__(self, reader, place='', stored=True):
-        """place: 'pg_temp.' for the temporary tables of a call. stored: this role reads the stored counts."""
-        self.reader, self.place, self.stored, self.handler = reader, place, stored, None
+    def __init__(self, reader, place='', stored=True, numbers=None):
+        """place: 'pg_temp.' for the temporary tables of a call. stored: this role reads the stored counts. numbers: the index holds the
+        records after the first number up to the second one, and it gives no scores."""
+        self.reader, self.place, self.stored, self.numbers, self.handler = reader, place, stored, numbers, None
         self.totals, self.facets, self.near, self.held = {}, None, None, {}
         self.translated = {}
         text, record, word = (place + name for name in ('kb_search_text', 'kb_word_record', 'kb_word'))
+        if numbers is not None:
+            inside = '{0}.record > %d AND {0}.record <= %d' % numbers
+            text = f"(SELECT t.* FROM {record} r JOIN {text} t ON t.kind = r.kind AND t.id = r.id WHERE {inside.format('r')})"
+            record, word = (f"(SELECT p.* FROM {name} p WHERE {inside.format('p')})" for name in (record, word))
         self.text, self.record, self.word = text, record, word
-        sizes = (f'SELECT record, sum(size) AS size, sum(greatest(length - 2, 0)) AS runs FROM (SELECT r.record, c.place, sum(t.tokens) AS size, '
-                 f'sum(length(t.text) + 1) - 1 AS length FROM {record} r JOIN {text} t ON t.kind = r.kind AND t.id = r.id '
-                 f'JOIN (VALUES {FIELD_ROWS}) AS c(kind, field, place, weight) ON c.kind = t.kind AND c.field = t.field GROUP BY r.record, c.place) s GROUP BY record')
-        self.size = place + 'kb_word_size' if stored else f'({sizes})'
+        joined = f'FROM {record} r JOIN {text} t ON t.kind = r.kind AND t.id = r.id JOIN'
+        # A field in two columns of the index document counts two times. The runs of three characters of a column can go from one text into the next one.
+        self.sizes = {False: f'(SELECT r.record, sum(t.tokens * c.columns) AS size {joined} (VALUES {FIELD_COUNTS}) AS c(kind, field, columns) ON c.kind = t.kind AND c.field = t.field '
+                             '/*records*/ GROUP BY r.record)',
+                      True: f'(SELECT record, sum(greatest(length - 2, 0)) AS runs FROM (SELECT r.record, sum(length(t.text) + 1) - 1 AS length {joined} (VALUES {FIELD_ROWS}) '
+                            'AS c(kind, field, place, weight) ON c.kind = t.kind AND c.field = t.field /*records*/ GROUP BY r.record, c.place) s GROUP BY record)'}
         self.vocabulary = f'(SELECT word AS term, documents FROM {place}kb_vocabulary)' if stored else (
             f'(SELECT word AS term, count(DISTINCT record) AS documents FROM {word} GROUP BY word)')
         columns = ', '.join(f"coalesce(string_agg(t.text, ' ' ORDER BY t.place, t.text_id) FILTER (WHERE c.place = {number}), '') AS {name}" for number, name in enumerate(COLUMNS))
@@ -447,6 +520,14 @@ class ServerIndex:
         return (f"(SELECT r.record AS rowid, r.kind, r.id AS ident, NULL::bigint AS revision, {f'CASE r.kind {cases} END' if cases else 'NULL::text'} AS language, "
                 f"{subject} AS subject, (SELECT a.value #>> '{{}}' FROM json_each(%(annotations)s::json) a WHERE a.key = r.record::text) AS annotations, NULL::text AS media_type "
                 f"FROM {self.record} r)")
+
+    def last_record(self):
+        """The largest number of a visible record, or 0."""
+        return (self.run(f'SELECT record FROM {self.record} r ORDER BY record DESC LIMIT 1').fetchone() or (0,))[0]
+
+    def part_with(self, first, last):
+        """The index of the records after the number first up to the number last."""
+        return ServerIndex(self.reader, self.place, False, (first, last))
 
     # The methods of a connection
 
@@ -561,13 +642,23 @@ class ServerIndex:
     def matched(self, text, runs, scored, name):
         """(query with rowid and score, its values) of the documents of a match. runs: the match names parts of three characters or more."""
         expression, phrases = parse_match(text)
-        distinct, values = list(dict.fromkeys(phrases)), {}
+        scored = scored and self.numbers is None
+        distinct, values, counted = list(dict.fromkeys(phrases)), {}, None
         numbers = [distinct.index(phrase) for phrase in phrases]
         parts, counts = [], []
         for number, phrase in enumerate(distinct):
             query, more = self.held_rows(phrase, runs, f'{name}_{number}')
             parts.append(query)
             values.update(more)
+        if not self.always(expression) and all(f'{name}_{number}_r' in values for number in range(len(distinct))):
+            # The process holds the numbers of the records of each phrase, so the server gets the records of the match only.
+            records = recorded(expression, [set(values[f'{name}_{number}_r']) for number in numbers])
+            if not scored:
+                return f'SELECT u.record AS rowid, 0.0::float8 AS score FROM unnest(%({name}_r)s::bigint[]) AS u(record)', {f'{name}_r': list(records)}
+            counted = {number: len(values[f'{name}_{number}_r']) for number in range(len(distinct))}
+            for number in counted:
+                rows = [row for row in zip(values[f'{name}_{number}_r'], values[f'{name}_{number}_w']) if row[0] in records]
+                values.update(zip((f'{name}_{number}_r', f'{name}_{number}_w'), map(list, zip(*rows)) if rows else ([], [])))
         one = lambda number: f'bool_or(p.phrase = {numbers[number]})'
         condition = '' if self.always(expression) else f' HAVING {holds(expression, one)}'
         rows = ' UNION ALL '.join(f'SELECT {number} AS phrase, record, weight FROM ({query}) AS q{number}' for number, query in enumerate(parts))
@@ -579,7 +670,7 @@ class ServerIndex:
             stored = dict(self.run(f'SELECT term, documents FROM {self.vocabulary} AS v WHERE term = ANY(%(words)s)',
                                    dict(words=[index_words(phrase.text)[0][:WORD_LENGTH] for phrase in simple])).fetchall())
         others = [number for number, phrase in enumerate(distinct) if phrase not in simple]
-        counted = {number: len(values[f'{name}_{number}_r']) for number in others if f'{name}_{number}_r' in values}
+        counted = counted or {number: len(values[f'{name}_{number}_r']) for number in others if f'{name}_{number}_r' in values}
         others = [number for number in others if number not in counted]
         counted |= dict(self.run(' UNION ALL '.join(f'SELECT {number}, count(*) FROM ({parts[number]}) AS q{number}' for number in others),
                                 {key: value for key, value in values.items() if any(key.startswith(f'{name}_{number}_') for number in others)}).fetchall()) if others else {}
@@ -596,7 +687,7 @@ class ServerIndex:
                  f"(0.25::float8 + 0.75::float8 * s.{'runs' if runs else 'size'}::float8 / %({name}_mean)s::float8)))")
         # Without a stored size the server computes the sizes of the found records only.
         rows = f'WITH p AS MATERIALIZED ({rows}) '
-        sizes = self.size if self.stored else self.size.replace('GROUP BY r.record, c.place', 'WHERE r.record IN (SELECT record FROM p) GROUP BY r.record, c.place')
+        sizes = self.place + 'kb_word_size' if self.stored else self.sizes[bool(runs)].replace('/*records*/', 'WHERE r.record IN (SELECT record FROM p)')
         if len(distinct) == 1 and not repeated:
             return f'{rows}SELECT p.record AS rowid, -1.0::float8 * ({score}) AS score FROM p JOIN {sizes} AS s ON s.record = p.record', values
         return (f"{rows}SELECT p.record AS rowid, -1.0::float8 * sum({score} ORDER BY {'o.at' if repeated else 'p.phrase'}) AS score "
@@ -628,18 +719,20 @@ class ServerIndex:
         if len(words) == 1 and not phrase.first and phrase.columns is None:
             condition, values = self.one(words[0], phrase.begins, name)
             return f'SELECT record, sum(weight)::float8 AS weight FROM {self.word} WHERE {condition} GROUP BY record', values
-        held, values = [], {}
-        for number, word in enumerate(dict.fromkeys(words)):
-            condition, more = self.one(word, phrase.begins and word == words[-1], f'{name}_{number}')
-            held.append(f'SELECT record FROM {self.word} WHERE {condition}')
-            values.update(more)
         gap, literal = separator_class(), lambda word: ''.join(char if char.isalnum() or ord(char) > 127 else '\\' + char for char in word)
         start = f'^(?:{gap})?' if phrase.first else f'(?:^|(?<={gap[:-1]}))'
         end = '' if phrase.begins else f'(?:$|{gap[:-1]})'
         # A stored word of WORD_LENGTH characters can have lost its end.
         text = gap.join(literal(word) + (f'{gap[:-1].replace("[", "[^", 1)}*' if len(word) == WORD_LENGTH else '') for word in words)
         count = ' + '.join(f'{WEIGHTS[place]} * regexp_count({COLUMNS[place]}, %(count)s)' for place in (phrase.columns or range(len(COLUMNS))))
-        rows = self.run(f"SELECT * FROM (SELECT rowid, ({count})::float8 AS weight FROM {self.columns_of(' INTERSECT '.join(held))} AS f) AS w WHERE weight > 0",
+        # A phrase begins in a text with its first word. It ends in this text, or the text ends with its first words and the next text of the column goes on.
+        condition, values = self.one(words[0], phrase.begins and len(words) == 1, name)
+        held = f'SELECT w.record FROM {self.word} w WHERE {condition}'
+        if len(words) > 1:
+            starts = '|'.join(gap.join(map(literal, words[:number])) for number in range(1, len(words)))
+            held = f'SELECT w.record FROM {self.word} w JOIN {self.text} t ON t.text_id = w.text_id WHERE w.{condition} AND t.text ~ %(start)s'
+            values['start'] = f'{text}|(?:{starts}){gap[:-1]}*$' if max(map(len, words)) < WORD_LENGTH else ''
+        rows = self.run(f"SELECT * FROM (SELECT rowid, ({count})::float8 AS weight FROM {self.columns_of(held)} AS f) AS w WHERE weight > 0",
                         dict(values, count=f'(?={start}{text}{end})')).fetchall()
         return self.listed(name, [row[0] for row in rows], [row[1] for row in rows])
 
@@ -692,21 +785,6 @@ class ServerIndex:
     def texts(self, records):
         """{row number: the five columns} of some documents."""
         return {row[0]: tuple(row[1:]) for row in self.run(f"SELECT * FROM {self.columns_of('SELECT unnest(%(records)s::bigint[])')} AS f", dict(records=list(records)))}
-
-    def first_found(self, groups, limit=100_000):
-        """The numbers of the first records with one word of each group, for a search whose time ended. No score and no order costs time."""
-        conditions, values = [], dict(limit=limit)
-        for place, group in enumerate(sorted(groups, key=len)):
-            parts = []
-            for number, (word, begins) in enumerate(group):
-                condition, more = self.one(word[:WORD_LENGTH], begins, f'w{place}_{number}')
-                parts.append(f'({condition})')
-                values.update(more)
-            conditions.append(' OR '.join(parts))
-        if not conditions:
-            return []
-        further = ''.join(f' AND EXISTS (SELECT 1 FROM {self.word} v WHERE v.record = w.record AND ({condition}))' for condition in conditions[1:])
-        return [row[0] for row in self.run(f'SELECT DISTINCT record FROM (SELECT record FROM {self.word} w WHERE ({conditions[0]}){further} LIMIT %(limit)s) AS f ORDER BY 1', values)]
 
     def near_words(self, word, distance, least=1):
         """[(word, its documents)] of the words that can be within distance edits of a word and stand in least documents or more, in their

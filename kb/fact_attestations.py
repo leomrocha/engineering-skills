@@ -389,7 +389,7 @@ def add_attestations(db, records, alias, pins=None):
 
     proof = ProofReader(db)
     schema = dict(db.execute("SELECT name,type FROM sqlite_schema WHERE name IN "
-                             "('kb_namespace','kb_entity','src_extraction_record','fact_source_passage')"))
+                             "('kb_namespace','kb_entity','src_extraction_record')"))
     use_reviewed = pins is None
     scoped_pins = tuple(pin for pin in ((*REVIEWED_SOURCES, *RDF_DECLARATION_PINS) if use_reviewed else pins) if pin.alias == alias)
     ready = bool(scoped_pins) and all(schema.get(table) == 'table'
@@ -404,7 +404,7 @@ def add_attestations(db, records, alias, pins=None):
         conflicts = proof.conflicts(fact['fact_id'])
         if conflicts:
             fact.update(conflicts=conflicts, conflict_count=len(conflicts))
-        if (derivation or fact['origin'] == 'derived') and proof.available and schema.get('fact_source_passage') == 'view':
+        if (derivation or fact['origin'] == 'derived') and proof.available:
             inferred.extend(dict(row) for row in db.execute(CITATION + """
                 WHERE p.passage_id IN (SELECT value FROM json_each(?))
                 ORDER BY p.passage_id
