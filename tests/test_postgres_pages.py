@@ -240,7 +240,7 @@ class Changes(PageCase):
         ask = lambda *kinds: self.place.ask([('search_kbs', dict(sources=[EL], term='coupling', page_size=0, **(dict(kinds=list(kinds)) if kinds else {})))])[0][0]
         found = {row['kind'] for row in ask()['matches']}
         self.assertLessEqual({'discovery', 'media'}, found)
-        for table, kind in (('media_segment', 'media'), ('discovery_record', 'discovery'), ('resource_detail', None)):
+        for table, kind in (('media_reference', 'media'), ('media_segment', 'media'), ('discovery_record', 'discovery'), ('resource_revision', 'resource'), ('resource_detail', None)):
             with self.subTest(table=table):
                 db.execute(f'REVOKE SELECT ON {schema}.{table} FROM {reader}')
                 try:

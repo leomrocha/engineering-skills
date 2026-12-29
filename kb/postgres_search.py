@@ -287,6 +287,16 @@ CREATE FUNCTION {0}.kb_open() RETURNS boolean STABLE PARALLEL SAFE LANGUAGE sql 
 CREATE FUNCTION {0}.kb_tables_open(names text[]) RETURNS boolean STABLE PARALLEL SAFE LANGUAGE sql AS $$ SELECT NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c
   WHERE c.relnamespace = (SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = {1}) AND c.relname = ANY(names)
     AND (c.relkind NOT IN ('r', 'p') OR row_security_active(c.oid) OR NOT has_table_privilege(c.oid, 'SELECT'))) $$;
+CREATE FUNCTION {0}.kb_further_visible(kind text, id text, revision bigint) RETURNS boolean STABLE LANGUAGE plpgsql AS $$
+BEGIN
+  -- A row rule that names a table needs the right on it for each statement. A role without the right on one of these tables reads the other kinds.
+  CASE kind
+    WHEN 'resource' THEN RETURN EXISTS (SELECT 1 FROM {0}.resource_revision v JOIN {0}.source_statement s ON s.statement_id = v.statement_id WHERE v.resource_id = $2 AND v.revision = $3);
+    WHEN 'media' THEN RETURN EXISTS (SELECT 1 FROM {0}.media_reference v WHERE v.media_reference_id = $2);
+    WHEN 'discovery' THEN RETURN EXISTS (SELECT 1 FROM {0}.discovery_record v WHERE v.discovery_id = $2);
+    ELSE RETURN false;
+  END CASE;
+END $$;
 CREATE FUNCTION {0}.kb_origin_visible(origin text[]) RETURNS boolean STABLE LANGUAGE plpgsql AS $$
 BEGIN
   -- PostgreSQL reads the statement of a branch at its first use, so a collection without a table of another branch raises no error.
@@ -337,12 +347,12 @@ def replaced(text):
 def policies(tables):
     """{table of the word index: the condition of its row rule} for a collection with the record tables tables. {0}: the schema."""
     import postgres_pages
-    seen = ' '.join(f"WHEN '{kind}' THEN (SELECT {readable(table)}) AND EXISTS (SELECT 1 FROM {{0}}.{table} v WHERE v.{key} = {{owner}}.id{{limit}})"
+    further = lambda table: (f"(SELECT {readable(table)}) AND CASE WHEN (SELECT {{0}}.kb_tables_open(ARRAY['{table}', 'source_statement'])) THEN true "
+                             'ELSE {0}.kb_further_visible({owner}.kind, {owner}.id, {owner}.revision) END')
+    seen = ' '.join(f"WHEN '{kind}' THEN " + (further(table) if kind in SECOND_TABLES else
+                                              f"(SELECT {readable(table)}) AND EXISTS (SELECT 1 FROM {{0}}.{table} v WHERE v.{key} = {{owner}}.id{{limit}})")
                     for kind, (table, key) in SEARCHED.items() if {table, SECOND_TABLES.get(kind, table)} <= set(tables))
-    if 'source_statement' in tables:        # a resource stands in the word index with its statement
-        seen = seen.replace('FROM {0}.resource_revision v WHERE v.resource_id = {owner}.id', 'FROM {0}.resource_revision v JOIN {0}.source_statement s '
-                            'ON s.statement_id = v.statement_id WHERE v.resource_id = {owner}.id AND v.revision = {owner}.revision')
-    page = (f"WHEN 'discovery' THEN (SELECT {readable('discovery_record')}) AND EXISTS (SELECT 1 FROM {{0}}.discovery_record v WHERE v.discovery_id = kb_text_part.id) "
+    page = (f"WHEN 'discovery' THEN {further('discovery_record')} ".replace('{owner}', 'kb_text_part')
             if 'discovery_record' in tables else '')         # a page has vectors, and its words stand in kb_page_word
     record = lambda owner, limit='': f"CASE {owner}.kind {seen.replace('{owner}', owner).replace('{limit}', limit)} ELSE false END" if seen else 'false'
     # The function reads the row of one text. A role that no rule limits on the tables of an origin needs no such read.
@@ -405,8 +415,13 @@ def present_form(session, run, tables):
                                               [session.schema, table, column]) == 0
     words, rules, pages = lacks('kb_word_record', 'revision'), lacks('kb_rule_text', 'kind'), lacks('kb_page', 'letters')
     present_conditions(session, tables)
-    if not pages and postgres_pages.earlier_triggers(session):
+    renewed = not pages and postgres_pages.earlier_triggers(session)
+    if renewed:
         postgres_pages.renew_resources(session, tables)
+    if not words and not session.one("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=%s AND p.proname='kb_further_visible'", [session.schema]):
+        session.run(form(replaced(RULES).replace('CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION'), quoted(session.schema), sql.Literal(session.schema)))
+        renewed = True
+    if renewed:
         apply_rules(session, tables)
     if not (words or rules or pages):
         return False
