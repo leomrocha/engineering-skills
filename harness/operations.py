@@ -9830,8 +9830,7 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
         """Tell that a cancellation or another claim ended this run. An unchanged journal is not read again."""
         nonlocal read
         try:
-            info = os.stat(store.base / "state.json")
-            if read == (found := (info.st_ino, info.st_mtime_ns)):
+            if read == (found := store.mark()):
                 return False
             scopes = store.snapshot()
             active = scopes["jobs"][ident]

@@ -7,7 +7,7 @@ from uuid import UUID
 
 from . import components, policy
 from .commands import unique_object, waiting_helpers, waiting_helpers_sentence
-from .state import Store, digest, project_binding, require, text
+from .state import Store, digest, local_only, project_binding, require, text
 
 EVENT = "SessionStart"
 SUBAGENT_EVENT = "SubagentStart"
@@ -50,6 +50,7 @@ NO_PERMISSION = ("This list gives no permission. Run, resume, recover or cancel 
                  "in this session.")
 
 
+@local_only()
 def recorded_work(directory, limit=None, *, caller=None, snapshot=None):
     """Summarize current session records by kind and provide scoped ordinary readers.
 
@@ -199,6 +200,7 @@ def unbound_project(directory):
     return projects[-1] if projects else directory
 
 
+@local_only()
 def subagent_context(event):
     """Answer SubagentStart of Claude Code. A switch that is off gives an empty reply. A project needs no binding."""
     directory = Path(event.get("cwd") or Path.cwd()).resolve(strict=True)
@@ -215,6 +217,7 @@ def subagent_context(event):
     return {"hookSpecificOutput": {"hookEventName": SUBAGENT_EVENT, "additionalContext": SUBAGENT_CONTEXT + log_line(store)}}
 
 
+@local_only()
 def startup_log_line(directory):
     """Give the main agent of a new session the command of the project log, as `subagent_context` gives it to a subagent."""
     directory = Path(directory).resolve(strict=True)
@@ -239,6 +242,7 @@ def render_required(references, load, *, host_context=""):
     return "\n".join(parts)
 
 
+@local_only()
 def context(root, raw, owner, version, router_sha, helper_sha):
     require(owner in {"plugin", "project"} and VERSION.fullmatch(version)
             and SHA.fullmatch(router_sha) and SHA.fullmatch(helper_sha), "invalid startup pins")

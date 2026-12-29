@@ -1,6 +1,6 @@
 """Owner setting of the event capture, and the step that turns events into entries of the project log."""
 
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import importlib.util
 import json
@@ -14,6 +14,7 @@ import sys
 
 from . import incidents
 from .reply_check import CAUSES, RULE, reply_findings
+from .state import state_database
 
 PACKAGE = Path(__file__).resolve().parents[1]
 LOGBOOK = PACKAGE / "skills/verified-improvement/logbook.py"
@@ -142,36 +143,27 @@ _FAULTS = (OSError, sqlite3.Error, TypeError, KeyError, ValueError, RuntimeError
 @contextmanager
 def _receipts(store, write=False):
     """Keep local collection metadata out of the evidence stream that it measures."""
-    from .state import private, require
+    with state_database(store.base, "collector.sqlite3", write=write, timeout=.1) as db:
+        if db is None:
+            yield None
+            return
+        with db:
+            _prepare_receipts(db, write)
+            yield db
 
-    path = store.base / "collector.sqlite3"
-    require(path.resolve() == path, "invalid collection receipt path")
-    if not write and not path.exists():
-        yield None
-        return
+
+def _prepare_receipts(db, write):
     if write:
-        private(store.base)
-        try:
-            _file(path, b"")
-        except FileExistsError:
-            pass
-    owner = store.base.stat()
-    require(owner.st_uid == os.getuid() and not owner.st_mode & 0o077, "collector state must be owner-private")
-    incidents._private_info(path.lstat())
-    with closing(sqlite3.connect(path.as_uri() + ("?mode=rw" if write else "?mode=ro"),
-                                 uri=True, timeout=.1)) as db, db:
-        if write:
-            db.execute("BEGIN IMMEDIATE")
-            db.execute("""CREATE TABLE IF NOT EXISTS receipts (
-                id TEXT PRIMARY KEY, project TEXT, trigger TEXT, submission TEXT,
-                requested TEXT, finished TEXT, state TEXT, reply TEXT,
-                collected INTEGER, waiting INTEGER, truncated INTEGER, error TEXT, linguistic_detector TEXT)""")
-            if "linguistic_detector" not in {row[1] for row in db.execute("PRAGMA table_info(receipts)")}:
-                db.execute("ALTER TABLE receipts ADD COLUMN linguistic_detector TEXT")
-            if "detector_checks" not in {row[1] for row in db.execute("PRAGMA table_info(receipts)")}:
-                db.execute("ALTER TABLE receipts ADD COLUMN detector_checks TEXT")
-        db.row_factory = sqlite3.Row
-        yield db
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS receipts (
+            id TEXT PRIMARY KEY, project TEXT, trigger TEXT, submission TEXT,
+            requested TEXT, finished TEXT, state TEXT, reply TEXT,
+            collected INTEGER, waiting INTEGER, truncated INTEGER, error TEXT, linguistic_detector TEXT)""")
+        if "linguistic_detector" not in {row[1] for row in db.execute("PRAGMA table_info(receipts)")}:
+            db.execute("ALTER TABLE receipts ADD COLUMN linguistic_detector TEXT")
+        if "detector_checks" not in {row[1] for row in db.execute("PRAGMA table_info(receipts)")}:
+            db.execute("ALTER TABLE receipts ADD COLUMN detector_checks TEXT")
+    db.row_factory = sqlite3.Row
 
 
 def collector_status(store):

@@ -1,5 +1,5 @@
 """One bounded knowledge request. Only an owner-provided adapter can dispatch externally."""
-from contextlib import contextmanager, closing
+from contextlib import contextmanager
 from contextvars import ContextVar
 from collections import Counter
 import json
@@ -11,7 +11,7 @@ import uuid
 from kb.acquisition_diagnosis import diagnose
 from . import acquisition_policy as rules, acquisition_store, incidents, policy
 from .engineering_review import project_evidence
-from .state import digest, encode, private, require, unique_object
+from .state import digest, encode, require, state_database, unique_object
 
 _WORKER = ContextVar("knowledge_worker", default=None)
 
@@ -49,21 +49,10 @@ def settings(store):
 
 @contextmanager
 def database(store, write=False):
-    path = store.base / DB
-    if write:
-        private(store.base)
-        try:
-            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-        except FileExistsError:
-            pass
-    elif not path.exists() and not path.is_symlink():
-        yield None
-        return
-    require(path.parent.resolve() == store.base and not store.base.stat().st_mode & 0o077
-            and store.base.stat().st_uid == os.getuid(), "private knowledge state required")
-    incidents._private_info(path.lstat())
-    with closing(sqlite3.connect(path.as_uri() + ("?mode=rw" if write else "?mode=ro"), uri=True,
-                                 timeout=1)) as db:
+    with state_database(store.base, DB, write=write) as db:
+        if db is None:
+            yield None
+            return
         db.row_factory = sqlite3.Row
         if write:
             db.executescript("""

@@ -9,6 +9,7 @@ from itertools import groupby
 import json
 import os
 import re
+import sqlite3
 import stat
 from pathlib import Path
 import tempfile
@@ -221,7 +222,58 @@ def project_root():
     return actual.parent.parent if actual else Path.cwd().resolve(strict=True)
 
 
+_LOCAL_ONLY = 0     # a count for the process: a hook can read the state in more than one thread
+
+
+@contextmanager
+def local_only():
+    """Ask no server for the work state inside this block. A hook waits for no server, and its change stays in the local file."""
+    global _LOCAL_ONLY
+    _LOCAL_ONLY += 1
+    try:
+        yield
+    finally:
+        _LOCAL_ONLY -= 1
+
+
+def asks_server():
+    return not _LOCAL_ONLY
+
+
+def state_connection(base, name, *, write=False, timeout=60):
+    """A connection to one SQLite state file in the private folder of a Store, or None for a read of an absent file."""
+    path = base / name
+    if write:
+        private(base)
+        os.close(os.open(path, os.O_CREAT | os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, 0o600))
+    elif not os.path.lexists(path):
+        return None
+    folder, info = base.stat(), path.lstat()
+    require(path.parent.resolve() == base and stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+            and all(row.st_uid == os.getuid() and not row.st_mode & 0o077 for row in (folder, info)),
+            "a state file must be direct and owner-private")
+    return sqlite3.connect(path.as_uri() + ("?mode=rw" if write else "?mode=ro"), uri=True, timeout=timeout)
+
+
+@contextmanager
+def state_database(base, name, **options):
+    """state_connection for one block. The caller commits."""
+    db = state_connection(base, name, **options)
+    try:
+        yield db
+    finally:
+        if db is not None:
+            db.close()
+
+
 class Store:
+    """The interface of the work state: read_state, snapshot, transaction, hold_claims, history and mark. The function
+    state_connection opens each state file of SQLite.
+
+    The state stands in the file state.json. With `work_state` `postgresql` in .engineering-skills/workspace.json, the class WorkState
+    of harness/workspace.py keeps the tasks, decisions and goals on the server, and the file keeps the settings and each private record.
+    """
+
     def __init__(self, project=None, session=None):
         self.project = Path(project).resolve(strict=True) if project is not None else project_root()
         require(self.project.is_dir(), "choose a project directory")
@@ -233,6 +285,7 @@ class Store:
         base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
         require(base.is_absolute(), "use an absolute state directory")
         self.base = base / "engineering-skills" / self.key
+        self._work = None
 
     def empty(self):
         return dict(
@@ -260,7 +313,41 @@ class Store:
             reported_work={},
         )
 
+    def work(self):
+        """The server form of this project, or None for a project whose work state stands in the file."""
+        try:
+            info = os.lstat(self.project / ".engineering-skills/workspace.json")
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        stamp = info.st_ino, info.st_mtime_ns, info.st_size
+        if self._work is None or self._work[0] != stamp:
+            from . import workspace
+
+            self._work = stamp, workspace.WorkState.of(self)
+        return self._work[1]
+
     def read_state(self):
+        try:
+            work = self.work()
+        except ImportError:     # the hook package of a client holds no harness/workspace.py: the file gives the settings
+            return dict(self.empty(), **self.read_file())
+        return self.read_file() if work is None else work.read()
+
+    def history(self, kind=None, ident=None, limit=1000):
+        """The changes of the records of this project. The file form keeps the present records only."""
+        work = self.work()
+        return dict(kept=False, rows=[], total=None, reason="state.json keeps no list of changes") if work is None else work.history(kind, ident, limit)
+
+    def mark(self):
+        """A value that changes with each change of the state. An absent state raises FileNotFoundError."""
+        work = self.work()
+        return self.file_mark() if work is None else work.mark()
+
+    def file_mark(self):
+        info = os.stat(self.base / "state.json")
+        return info.st_ino, info.st_mtime_ns
+
+    def read_file(self):
         path = self.base / "state.json"
         try:
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -343,28 +430,39 @@ class Store:
                 continue  # A process holds the lock, or the file is no lock file of this user.
 
     @contextmanager
-    def transaction(self):
+    def lock(self, name="state.lock"):
         private(self.base)
-        fd = os.open(
-            self.base / "state.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
-        )
-        with os.fdopen(fd, "r+") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            path = self.base / "state.json"
-            remove_stopped_writes(path)
+        fd = os.open(self.base / name, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "r+") as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            yield
+
+    @contextmanager
+    def transaction(self):
+        if (work := self.work()) is not None:
+            with work.transaction() as state:
+                yield state
+            return
+        with self.lock():
+            remove_stopped_writes(self.base / "state.json")
             self.remove_ended_claims()
-            state = self.read_state()
+            state = self.read_file()
             before = digest(state)
             for key in STAGE_JOURNAL:
                 state.setdefault(key, {})
             yield state
             if digest(state) != before:
-                data = encode(state)
-                try:
-                    save(path, data)
-                except OSError as error:
-                    error.journal_write = True
-                    raise
+                self.write_file(state)
+
+    def write_file(self, state):
+        data = encode(state)
+        try:
+            save(self.base / "state.json", data)
+        except OSError as error:
+            error.journal_write = True
+            raise
+
+
 RECALL_KEYS = ("object", "purpose", "stage", "input_revision")
 RECALL_CONTEXT_KEYS = ("function", "occurrence", "interface")
 

@@ -2,6 +2,7 @@
 
 import argparse
 from .boundary import Boundary, read_input
+from contextlib import ExitStack
 from contextvars import ContextVar
 from copy import deepcopy
 import json
@@ -17,7 +18,7 @@ import sys
 import time
 from . import (action_mcp, commands as catalogue, components, dispatch, dreamon, interface, local_models, operations, policy,
                providers)
-from .state import Store, digest, project_binding, require, session_option, text, unique_object
+from .state import Store, digest, local_only, project_binding, require, session_option, text, unique_object
 
 
 _PROMPT_REFRESH_STOP = ContextVar("prompt_refresh_stop", default=None)
@@ -1175,7 +1176,10 @@ def main(argv=None, *, dreamon_host=None):
     args = command_parser().parse_args(argv)
     span = token = wire = store = None
     failed = observed = False
+    contexts = ExitStack()
     try:
+        if args.action == "hook":       # a hook waits for no server
+            contexts.enter_context(local_only())
         # The contract belongs to the package. It needs no project and no journal.
         store = None if args.action == "contract" else Store(session=args.session)
         if args.action == "record" and dreamon_host is not None:
@@ -1277,6 +1281,7 @@ def main(argv=None, *, dreamon_host=None):
         if span is not None:
             span.finish(wire, failed or sys.exc_info()[0] is not None, token=token,
                         observed=observed, request_id=getattr(args, "request_id", None))
+        contexts.close()
 
 
 if __name__ == "__main__":
