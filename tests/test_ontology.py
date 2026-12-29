@@ -336,6 +336,17 @@ class ExceptionTests(unittest.TestCase):
             self.assertEqual(reasoning.explain(db, fid)['steps'][0]['rule']['version'], version)
 
 
+class ListMemberTypeTests(unittest.TestCase):
+    def test_a_member_of_a_union_gets_no_list_type(self):
+        db = new_db()
+        ontology.load(db, dict(facts=facts(
+            ('owl:unionOf', 'rdfs:range', 'rdf:List'), ('ex:Union', 'owl:unionOf', 'ex:Part'),
+            ('ex:connects', 'rdfs:range', 'ex:Part'), ('ex:bolt', 'ex:connects', 'ex:plate'))))
+        reasoning.reason(db, AS_OF)
+        self.assertIsNone(derived(db, 'ex:Part', 'rdf:type', 'rdf:List'))
+        self.assertEqual(derived(db, 'ex:plate', 'rdf:type', 'ex:Part'), 'owl2rl:prp-rng')
+
+
 class QueryAndClosureTests(unittest.TestCase):
     def setUp(self):
         self.db = new_db()
