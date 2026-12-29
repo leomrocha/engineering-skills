@@ -1160,7 +1160,8 @@ def confirm(store, ident, prompt):
     require(request(store, row, req["stage"], req["question"]) == req, "stale confirmation")
     if not prompt(req):
         return dict(status="CANCELLED")
-    with dreamon_run.dreamon.only_run(store, row["area"]), store.transaction() as state:
+    # A run that waits for a helper holds the project lock. The state transaction protects this write, as for an answer.
+    with store.transaction() as state:
         require(request(store, row, req["stage"], req["question"], state=state) == req, "permission changed")
         current = dreamon_run.evidence(store, [row["area"]], state, False, [])
         require(current.get((row["area"], row["id"]), {}).get("revision") == row["revision"], "stale finding")

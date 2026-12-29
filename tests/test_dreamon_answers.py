@@ -391,6 +391,19 @@ class AnswerTest(Project):
             self.assertEqual(search.check(row, "knowledge:control:passage_source:p-1", "another sentence here")["result"], "UNKNOWN")
         read.assert_called_once()
 
+    def test_the_owner_confirms_a_helper_question_while_a_run_holds_the_project_lock(self):
+        assistance.configure(self.store, None, "assist-investigate", "ask")
+        self.call("run")
+        row, = self.call("review")["pending"]
+        ident = row["assistance"][0]["confirmation"]
+        with runner.dreamon.only_run(self.store, "project", run="a" * 32):
+            try:
+                status = assistance.confirm(self.store, ident, lambda _: True)["status"]
+            except ValueError as error:
+                status = str(error)
+        self.assertEqual(status, "RECORDED")
+        self.assertIn(ident, self.store.snapshot()["dreamon_confirmations"])
+
     def test_peer_check_accepts_this_user_only(self):
         here, there = socket.socketpair()
         with here, there:
