@@ -998,7 +998,10 @@ def group_text(row):
     # A check of knowledge base content names one item after its own name. The item is the place, and the check is the cause.
     if row.get("documented") == "content" and (checked := CHECKED_ITEM.fullmatch(head)):
         return checked[1] + ": #"
-    return flat(GENERATED_ID.sub("#", head)) or None
+    # Another check can name its item too. The file of the finding is no check.
+    item = re.fullmatch(r"([\w.]+): \S+", head)
+    named_check = item and item[1] != PurePosixPath(str(row.get("component"))).name
+    return flat(re.sub(r"\S*\d\S*" if named_check else GENERATED_ID, "#", head)) or None
 
 
 def documented_kind(store, row):

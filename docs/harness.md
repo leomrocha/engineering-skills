@@ -785,7 +785,7 @@ The permission covers no push, no `sudo`, no deletion of a project file, no know
 
 #### One cause is one bug
 
-DreamOn consolidate groups the findings. Findings of one area with the same cause text, component, check and knowledge base are one bug. One finding stands for the bug in the queue. `review` lists the other findings under `occurrence_ids`, and `run --finding` with one of them works on the bug. A generated identifier is no part of the cause text. A number is a part of it. Only for a finding about knowledge base content, a text of the form `CHECK.NAME: ITEM` gives the check as the cause, because the item is only the place. A text that states no cause gives a bug of its own.
+DreamOn consolidate groups the findings. Findings of one area with the same cause text, component, check and knowledge base are one bug. One finding stands for the bug in the queue. `review` lists the other findings under `occurrence_ids`, and `run --finding` with one of them works on the bug. A generated identifier is no part of the cause text. A number is a part of it. Only for a finding about knowledge base content, a text of the form `CHECK.NAME: ITEM` gives the check as the cause, because the item is only the place. For another finding, only an item of one word with a digit is no part of the cause, and only when the name before it is not the file of the finding. A text that states no cause gives a bug of its own.
 
 A run leaves out two kinds of findings. `status` counts them under `documented`, and `review --documented` shows each record. The reply also lists each cause under `causes` with the ID of each of its findings, and `status` gives the number of causes under `documented_causes`:
 

@@ -111,7 +111,7 @@ class Grouping(BugTest):
                  "limit.py: error4", "limit.py: error5")
         for number, text in enumerate(texts):
             self.supply(f"finding {number}", component="pump/limit.py", cause=text)
-            self.assertEqual(dreamon_evidence.group_text(dict(cause=text)), text)
+            self.assertEqual(dreamon_evidence.group_text(dict(component="pump/limit.py", cause=text)), text)
         self.assertEqual(self.call("run", "--helpers", "0")["examined"], len(texts))
         self.assertEqual(self.call("status")["occurrences"], 0)
         # The item of a check of knowledge base content is one word or the start of a JSON value.
