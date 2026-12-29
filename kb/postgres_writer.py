@@ -319,6 +319,7 @@ class WriteSession(Session):
 
     def __init__(self, profile, collection, schema=None, generation=None):
         self.collection, self.schema, self.generation, self.broken, self.lock_seconds = collection, schema, generation, None, profile['lock_seconds']
+        self.ruled = {}         # {table: True when a row rule limits this role}
         super().__init__(profile)
         self.db.prepare_threshold = 5
         psycopg = driver()
@@ -470,10 +471,20 @@ class WriteSession(Session):
             self.lines(table, columns, part)
 
     def lines(self, table, columns, rows):
-        """Write rows with COPY. No row can come from this connection."""
+        """Write rows with COPY. No row can come from this connection.
+
+        PostgreSQL refuses COPY FROM on a table with row rules for a role that is not its owner. Such a role writes with INSERT."""
         psycopg = driver()
         if self.broken is not None:
             raise self.broken
+        name = table.as_string(None)
+        if name not in self.ruled:
+            self.ruled[name] = self.one('SELECT row_security_active(%s::regclass)', [name])
+        if self.ruled[name]:
+            from psycopg import sql
+            marks = sql.SQL(','.join(['%s'] * len(columns)))
+            self.send(form('INSERT INTO {} ({}) VALUES ({})', table, column_list(columns), marks), rows, many=True)
+            return
         self.requests += 1
         try:
             with self.watch() as ended, self.db.cursor() as cursor, cursor.copy(
@@ -1084,6 +1095,30 @@ class ServerConnection:
     # The present layer
 
     def update_layer(self, script=None):
+        """Bring the tables of the collection to the present layer, or to another script, in one transaction. A fault leaves the earlier layer in use.
+
+        Before the change: the kind and the version of the database, and the version of the layer. After it: each new table and
+        column, and the rights of the collection on each new table."""
+        import ontology
+        import server_admin
+        self.start()
+        server_admin.require_kind(self.session, 'knowledge', known=False)
+        layer = self.pragma('PRAGMA user_version').fetchone()[0]
+        if not script and layer > ontology.SCHEMA_VERSION:
+            raise StoreFault('schema', f'the collection has the layer version {layer}, and this program knows {ontology.SCHEMA_VERSION}: use the later program')
+        rights = server_admin.collection_rights(self.session, [name for name in self.tables if name not in OWN_TABLES])
+        earlier = {name: set(columns) for name, columns in self.names.items()}
+        self.change_layer(script)
+        made = {name: [column for column in columns if column not in earlier.get(name, ())] for name, columns in self.names.items()}
+        missing = server_admin.absent_parts(self.session, {name: columns for name, columns in made.items() if columns})
+        if missing:
+            raise StoreFault('schema', 'the change of the layer did not make ' + ', '.join(missing) + ': the earlier layer stays in use')
+        if server_admin.carry_rights(self.session, rights, PRIVATE_TABLES) or any(made.values()):
+            server_admin.mark(self.session, 'knowledge')
+        if not script and layer < ontology.SCHEMA_VERSION:
+            self.write_origin('pragma', 'user_version', str(ontology.SCHEMA_VERSION))
+
+    def change_layer(self, script):
         """Add the absent tables, columns, indexes and views of kb/schema.sql and kb/ontology.sql, or of another script.
 
         The server keeps the text of a word index and of a trigger for an export, and runs none of them.
@@ -1171,7 +1206,7 @@ class ServerConnection:
             if reasons:
                 raise StoreFault('schema', (
                     f"the table {name} of the collection has the form of an earlier version ({'; '.join(dict.fromkeys(reasons))}). The server takes no direct "
-                    'write to it. Export the collection, make the file the writer, run kb/ontology.py --db FILE init or load once, and stage the file again'))
+                    'write to it. Export the collection, make the file the writer, run kb/ontology.py --db FILE load RECORDS once (a file with {} is enough), and stage the file again'))
 
 
 def install(session, tables, chosen, indexes=()):

@@ -166,9 +166,9 @@ A project reads its collections from SQLite files. A project without `.engineeri
    uv run --extra postgresql python -B kb/server_admin.py setup --profile admin --kind knowledge --writer team --reader readers --save
    ```
 
-   `setup` makes the absent roles, the database, the extensions `fuzzystrmatch` and `vector` when the server has them, the schema of the profile and the table `kb_database`. It removes the right `CONNECT` of `PUBLIC` on this database and gives it to the named roles. The role of `--writer` owns the tables and gets `CREATE` on the database. `statements` names each absent part only, so a repeated call continues an interrupted one. `password_of_profile` names the profile whose password the new role gets, and the reply shows no password. A present role keeps its password. On a present database, a role that connected with the right of `PUBLIC` only loses this right: name its profile with `--reader`. The administrator needs the rights to create roles and databases. Both extensions are optional: `extensions_not_available` names an extension that the server does not have, and `extensions_without_right` one that a superuser must install (`CREATE EXTENSION vector` in the new database).
+   `setup` makes the absent roles, the database, the extensions `fuzzystrmatch` and `vector` when the server has them, the schema of the profile and the table `kb_database`. It removes the right `CONNECT` of `PUBLIC` on this database and gives it to the named roles. The role of `--writer` owns the tables and gets `CREATE` on the database. `statements` names each absent part only, so a repeated call continues an interrupted one. `password_of_profile` names the profile whose password the new role gets, and the reply shows no password. A present role keeps its password. One `setup --save` runs at a time on a server, and another call waits up to `lock_seconds` of its profile. On a present database, a role that connected with the right of `PUBLIC` only loses this right: name its profile with `--reader`. The administrator needs the rights to create roles and databases. Both extensions are optional: `extensions_not_available` names an extension that the server does not have, and `extensions_without_right` one that a superuser must install (`CREATE EXTENSION vector` in the new database).
 
-   `--kind work` makes a database for operational data (tasks, messages, queues). Give it its own database and its own roles.
+   `--kind work` makes a database for operational data (tasks, messages, queues). Give it its own database and its own roles. A command of a collection refuses a work database.
 
    c. Load a knowledge base, and give the reader its right. `--grant` takes the name of the role.
 
@@ -186,12 +186,23 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    `storage check` gives `servers`, one entry for each profile of the checked aliases. `--profile NAME` checks one profile without a route.
 
-   - `database`: `kind`, `version`, the version that this program knows, the size and the time of the last backup. A null `version` means that a program without this table made the database.
+   - `database`: `kind`, `version`, the version that this program knows, the size and the time of the last backup. A null `version` means that a program without this table made the database. The next command that makes a table of a collection writes it.
    - `collections`: the revision, the size, the version of the layer, and the profiles that can read and write. `others` counts the roles without a profile. `layer_version` is null for a role without the right to read it. The list holds the collections that this role can see.
    - `extensions`: the installed and the available version. `connections`: the open lines and the lowest limit that holds for this role. `rights` holds the rights of this role. `roles` holds the profiles that can connect, and `public_connect` is true when each role of the server can connect.
    - No text names a role: a profile stands for its role. A fault gives `cause` and `reason`.
 
    A changed password needs no new start: each connection reads the password file.
+
+   e. Change the rights later. Without `--save` the command shows the counts only.
+
+   ```sh
+   uv run --extra postgresql python -B kb/collection_load.py rights --kb software-engineering --profile team --grant team_reader --grant-write team_agent --save
+   uv run --extra postgresql python -B kb/collection_load.py rights --kb software-engineering --profile team --revoke team_agent --save
+   ```
+
+   `--grant` gives the right to read, `--grant-offline` adds the rights for an offline copy, and `--grant-write` adds the right to change records with `load`, `withdraw`, `correct-literal` and `sources`. The owner of the tables alone changes tables, gives rights and publishes. `--revoke` removes each right of a role on the collection, also on its retired copies, before the command gives the new rights. So `--revoke ROLE --grant ROLE` leaves the right to read. `still_reading` counts the roles of `--revoke` that still read the collection through `PUBLIC` or through another role. The right to connect stays: `REVOKE CONNECT` on the database removes it.
+
+   A role with the right to write changes the column `revision` of its own collections in `kb_collection`, and no other entry: the first `--grant-write` gives this list a row rule. The server refuses the write of a record text by a role with a row rule on the table of the record. A role that is not the owner of the tables gets the cause `permission` from `rights`, and no right changes.
 
    The tables of a collection:
 
@@ -256,7 +267,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    `attachments` counts the files that records name, and `without_file` names each record without its file. `--media-root DIR` gives the folder for the paths of `media_reference`. Without it these paths count as `not_tested`. The command moves no file.
 
-   `--grant ROLE` gives a role the right to read the records. It gives no right on `kb_refused`, `kb_origin`, `kb_batch` and `kb_change`. `--grant-offline ROLE` adds the rights that an offline copy needs: `SELECT` on `kb_copy`, `kb_origin` and `kb_refused`. A repeated `switch` with a right and without `--route` leaves the route of the project. `readers` names each profile of the user file whose role has this right, and `other_readers` counts the further login roles. No reply names a role.
+   `--grant ROLE` gives a role the right to read the records. It gives no right on `kb_refused`, `kb_origin`, `kb_batch` and `kb_change`. The command `rights` of item 5 gives and removes rights later. `--grant-offline ROLE` adds the rights that an offline copy needs: `SELECT` on `kb_copy`, `kb_origin` and `kb_refused`. A repeated `switch` with a right and without `--route` leaves the route of the project. `readers` names each profile of the user file whose role has this right, and `other_readers` counts the further login roles. No reply names a role.
 
    After the change, the file loses its write permission. The marker `FILE.writer.json` names the writer and its generation. Each command that writes this file refuses with the cause `writer`; item 14 names the check. The server refuses each write of an earlier generation with SQLSTATE `ES001`, also a statement in plain SQL. An interrupted `switch` continues at its next call. Until then `change_of_writer` of `status` has the value `switching`. `status` reads the writer from the server then, and `writer` is null without a server profile.
 
@@ -273,6 +284,8 @@ A project reads its collections from SQLite files. A project without `.engineeri
    ```
 
    `sources` reads the stored output of `kb/extract.py` in `--out` and extracts nothing. `vectors --index FILE` takes the vectors of a file of `kb/vector_index.py`. A vector belongs to a text by the digest of the text, and no model runs. `absent` counts the texts without a vector. `search_kbs` compares these vectors in the modes `semantic` and `hybrid`: one statement compares the vectors, joins the order of the words and orders the matches. A role with a row rule, a filter or a corrected word needs the texts of the records, so the process joins the two orders.
+
+   Each of these commands adds the absent tables and columns of the present layer in one transaction. Before the change it tests the kind and the version of the database and the version of the layer, and after the change each table and column. A fault leaves the earlier layer in use. A new table gets the rights that a role has on each table of the collection. A role with a right on some tables gets no right on the new one.
 
    The server stores no new conclusion. The stored derived facts are those of the last run on a file. `answer_goal` and `consult_case` run the rules again for one call.
 
@@ -431,7 +444,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
    uv run --extra postgresql python -B kb/server_admin.py restore --profile team_copy --from backups/team_knowledge.dump --save
    ```
 
-   `backup` runs `pg_dump` with the role that owns the tables. The archive holds the schema of the profile and the schema of each collection, also of a retired one: the records, the history, the rights and the row rules at one moment. The reply names the revision of each collection. The file gets the mode 600, and no backup replaces a file. The archive holds no role, no password and no other database.
+   `backup` runs `pg_dump` with the role that owns the tables. The archive holds the schema of the profile and the schema of each collection, also of a retired one and of one that another program loaded: the records, the history, the rights and the row rules at one moment. The reply names the revision of each collection, and `without_records` names a collection whose schema the database does not hold. The file gets the mode 600, and no backup replaces a file. An interrupted backup can leave `FILE.part`: remove it when no backup runs. The archive holds no role, no password and no other database.
 
    `restore` runs `pg_restore` in one transaction. It takes a new database: write its profile, then run `setup` with the same readers. A role that the rights of the archive name must exist on the server; `absent_roles` of a refused restore names the absent ones. A fault leaves the database empty, with its kind. Run `setup` again then, because the readers lost the right on `kb_database`. The restored database has another identity: a project that used the first one runs `storage accept`.
 

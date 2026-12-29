@@ -907,6 +907,25 @@ class DirectWrites(LoadCase):
             self.assertEqual(db.execute("SELECT count(*) FROM discovery_fts WHERE discovery_fts MATCH 'teeth'").fetchone(), (6,))
 
 
+class WriteRight(DirectWrites):
+    """The same commands with a role that has the right to write and does not own the tables. PostgreSQL refuses COPY for this role."""
+    # These tests make tables, and the owner alone makes them.
+    test_a_layer_without_a_present_column_gets_it_and_an_earlier_form_is_named = test_a_connection_that_opened_before_another_added_a_table = test_two_first_loops_at_one_time = None
+
+    def setUp(self):
+        super().setUp()
+        self.command('rights', '--grant-write', self.reader, '--save')
+        self.project.profiles(team=self.server.profile(self.project.home, self.reader))
+
+    def test_the_loop_of_the_source_batches(self):
+        """The owner makes the tables of the pages first, and the role gets its rights on them."""
+        import discovery
+        import postgres_writer
+        with closing(postgres_writer.ServerConnection(Search.session(self))) as db, db:
+            db.update_layer(discovery.SCHEMA.read_text(encoding='utf-8'))
+        super().test_the_loop_of_the_source_batches()
+
+
 class NewCollection(LoadCase):
     def test_records_and_sources_load_without_a_file(self):
         project = fixture.Project(self.folder / 'three')

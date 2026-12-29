@@ -73,6 +73,7 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 - `refresh`: brings the offline copy to the present state. State: `works`. Test: `tests/test_outage_recovery.py`, `Refresh`.
 - `settle` and `--operation-id`: the receipt of a write without an answer. State: `works` for `load`, `withdraw`, `correct-literal` and `sources` on the server; a file keeps no receipt. `stage`, `switch`, `create` and `vectors` compare the present state at a repeated call. `kb/ingest_loop.py` uses its own work state. Test: `tests/test_outage_recovery.py`, `OpenWrites`.
 - `create`: an empty collection on the server. State: `works`. Test: `NewCollection`.
+- `rights`: the rights of a role to read, to keep an offline copy and to write, and their removal. State: `works` for a server; the rights of a file belong to the system. Test: `tests/test_server_admin.py`, `Records`.
 - `load`, `withdraw`, `correct-literal`, `sources`: the rules of `kb/ontology.py` and `kb/load_sources.py`. State: `works`; equal records on both stores. On the server, triggers change the word index in the same transaction, and a `load` gives a collection of an earlier version its word index. Test: `DirectWrites`, and `tests/test_postgres_search.py`, `Earlier`.
 - `vectors`: stored vectors of a file. State: `works`. Test: `Vectors`.
 - `kb/publication.py publish`: selected records of a file or of a server collection go to a shared collection. State: `works` with a server as the destination. Test: `tests/test_publication.py`, `ReleaseTests`, `LibraryTests`.

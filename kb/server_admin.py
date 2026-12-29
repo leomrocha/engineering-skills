@@ -79,10 +79,12 @@ def database_row(session):
     return dict(kind='knowledge', version=None, backup_at=None) if 'kb_collection' in held else None
 
 
-def require_kind(session, kind):
-    """The row of the database. Another kind, or the version of a later program, gives a StoreFault."""
+def require_kind(session, kind, known=True):
+    """The row of the database. Another kind, or the version of a later program, gives a StoreFault. known False: an unreadable kind gives none."""
     row, name = database_row(session), session.profile['name']
     if row and row['kind'] is None:
+        if not known:
+            return row
         raise StoreFault('permission', f'the identity of profile {name} has no right to read the kind of the database')
     if row and row['kind'] != kind:
         raise StoreFault('schema', f"the database of profile {name} holds {row['kind']} data, and this command writes {kind} data: use a profile with another database")
@@ -98,11 +100,107 @@ def mark_statements(schema, kind):
 
 
 def mark(session, kind):
-    """State the kind in a database that does not state it. The caller holds a transaction or a lock."""
-    row = require_kind(session, kind)
-    if row is None or row['version'] is None:
+    """State the kind in a database that does not state it, when the role can create tables in the schema. The caller holds a transaction or a lock."""
+    row = require_kind(session, kind, known=False)
+    if (row is None or row['version'] is None and row['kind']) and session.one("SELECT has_schema_privilege(%s, 'CREATE')", [session.profile['schema']]):
         for statement in mark_statements(session.profile['schema'], kind):
             session.run(statement)
+
+
+# The rights on a collection
+
+WRITE = ('SELECT', 'INSERT', 'UPDATE', 'DELETE')
+TABLES = "SELECT c.relname::text AS name, c.oid::bigint AS number FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=%s AND c.relkind='r'"
+# The roles that have a right on each of the given tables: this is a right on the collection. A role with a right on some tables gets no right on a new one.
+HELD = """
+SELECT CASE a.grantee WHEN 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END AS role, a.privilege_type AS privilege
+FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace, aclexplode(c.relacl) a
+WHERE n.nspname=%s AND c.relname=ANY(%s) AND a.grantee<>c.relowner AND a.privilege_type=ANY(%s) GROUP BY 1, 2 HAVING count(DISTINCT c.oid)=%s ORDER BY 1, 2"""
+
+
+def collection_rights(session, records):
+    """(tables of the schema, rights of the collection) before a change of its tables. records: the names of its record tables."""
+    names = sorted(records)
+    return {row['number'] for row in session.run(TABLES, [session.schema])}, session.run(HELD, [session.schema, names, list(WRITE), len(names)])
+
+
+def carry_rights(session, before, private):
+    """Give the tables that a change made the rights of the collection. private: the tables that a reader does not read. True: the change made a table."""
+    from postgres_writer import form, quoted
+    from psycopg import sql
+    present, rights = before
+    writers = {row['role'] for row in rights if row['privilege'] == 'UPDATE'}
+    made = [table['name'] for table in session.run(TABLES, [session.schema]) if table['number'] not in present]
+    for name in made:
+        for row in rights:
+            if name not in private or row['role'] in writers:
+                session.run(form('GRANT {} ON {}.{} TO {}', sql.SQL(row['privilege']), quoted(session.schema), quoted(name), sql.SQL(row['role'])))
+    return bool(made)
+
+
+def absent_parts(session, wanted):
+    """The tables and columns of a layer that the server does not hold. wanted: {table: names of its columns}."""
+    held = {(row['name'], row['field']) for row in session.run(
+        'SELECT c.relname::text AS name, a.attname::text AS field FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid '
+        'WHERE n.nspname=%s AND c.relname=ANY(%s) AND a.attnum>0 AND NOT a.attisdropped', [session.schema, sorted(wanted)])}
+    return sorted(f'{table}.{column}' for table, columns in wanted.items() for column in columns if (table, column) not in held)
+
+
+def give_write(session, role):
+    """The right to change the records of the collection of the session, beside the right to read. The owner alone changes its tables."""
+    from postgres_writer import form, quoted
+    from psycopg import sql
+    lists = quoted(session.profile['schema'])
+    protect_list(session)
+    session.run(form('GRANT {} ON ALL TABLES IN SCHEMA {} TO {}', sql.SQL(', '.join(WRITE)), quoted(session.schema), quoted(role)))
+    session.run(form('GRANT UPDATE (revision) ON {}.kb_collection TO {}', lists, quoted(role)))
+    session.run(form('GRANT SELECT ON {}.kb_copy TO {}', lists, quoted(role)))
+
+
+# A writer changes the revision of its collections only. Each other right on the list stays as GRANT gives it.
+LIST_RULES = """
+CREATE POLICY kb_visible ON {0}.kb_collection FOR SELECT USING (true);
+CREATE POLICY kb_insert ON {0}.kb_collection FOR INSERT WITH CHECK (true);
+CREATE POLICY kb_delete ON {0}.kb_collection FOR DELETE USING (true);
+ALTER TABLE {0}.kb_collection ENABLE ROW LEVEL SECURITY;"""
+LIST_WRITER = """
+CREATE POLICY kb_update ON {0}.kb_collection FOR UPDATE USING (EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n LEFT JOIN pg_catalog.pg_class c
+  ON c.relnamespace = n.oid AND c.relname = 'kb_state' WHERE n.nspname = kb_collection.schema_name
+  AND (pg_has_role(n.nspowner, 'USAGE') OR has_table_privilege(c.oid, 'UPDATE'))));"""
+
+
+def protect_list(session):
+    """Write the row rules of kb_collection when they are absent. A list with row rules of its administrator gets the rule for writers only."""
+    from postgres_writer import form, quoted
+    schema = session.profile['schema']
+    held, = session.run("SELECT c.relrowsecurity AS ruled, EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid=c.oid AND p.polname='kb_update') AS writer FROM pg_class c "
+                        "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=%s AND c.relname='kb_collection'", [schema])
+    for absent, text in ((not held['writer'], LIST_WRITER), (not held['ruled'], LIST_RULES)):
+        if absent:
+            session.run(form(text, quoted(schema)))
+
+
+def take_rights(session, role, schemas):
+    """Remove each right of a role on the copies of a collection. True when the role still reads one: through PUBLIC or another role."""
+    from postgres_writer import form, quoted
+    from psycopg import sql
+    lists = quoted(session.profile['schema'])
+    for name in schemas:
+        session.run(form('REVOKE ALL ON ALL TABLES IN SCHEMA {} FROM {}', quoted(name), quoted(role)))
+        session.run(form('REVOKE ALL ON SCHEMA {} FROM {}', quoted(name), quoted(role)))
+
+    def holds(table, privilege, chosen=None):
+        """True when the role has a right on a table of a listed collection, or of the chosen schemas."""
+        return session.one(form(
+            'SELECT EXISTS (SELECT 1 FROM (SELECT schema_name FROM {0}.kb_copy UNION SELECT schema_name FROM {0}.kb_collection) k JOIN pg_namespace n ON n.nspname=k.schema_name '
+            "JOIN pg_class c ON c.relnamespace=n.oid AND c.relname=%s WHERE (%s::text[] IS NULL OR k.schema_name=ANY(%s::text[])) AND has_schema_privilege(%s, n.oid, 'USAGE') "
+            'AND has_table_privilege(%s, c.oid, %s))', lists), [table, chosen, chosen, role, role, privilege])
+
+    # The lists serve each collection: a right on them ends with the last collection that needs it.
+    for right, name, table, needed in (('UPDATE', 'kb_collection', 'kb_state', 'UPDATE'), ('ALL', 'kb_copy', 'kb_refused', 'SELECT'), ('ALL', 'kb_collection', 'source_statement', 'SELECT')):
+        if not holds(table, needed):
+            session.run(form('REVOKE {} ON {}.{} FROM {}', sql.SQL(right), lists, quoted(name), quoted(role)))
+    return holds('source_statement', 'SELECT', schemas)
 
 
 # Setup

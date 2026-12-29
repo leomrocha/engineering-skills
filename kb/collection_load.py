@@ -9,6 +9,7 @@ Commands (one JSON object on stdout; --kb ALIAS names the collection):
                    The earlier content answers until the new content is verified
   settle           read the receipts of the writes without an answer, and close the ones with a known result
   create           make an empty collection of the present layer on the server
+  rights           give and remove the rights of roles: read, offline copy, write
   load FILE        load ontology records, one savepoint for each record (as kb/ontology.py load --per-record)
   withdraw FILE    as kb/ontology.py withdraw
   correct-literal FILE   as kb/ontology.py correct-literal
@@ -16,7 +17,7 @@ Commands (one JSON object on stdout; --kb ALIAS names the collection):
   vectors          take the stored vectors of a file of kb/vector_index.py. No model runs
   status           writer, generation, revision, staged copy and refused records
 
-stage, switch, create, refresh and vectors show the plan and write nothing without --save. Exit 0: complete. Exit 1: complete, with
+stage, switch, create, rights, refresh and vectors show the plan and write nothing without --save. Exit 0: complete. Exit 1: complete, with
 refused, waiting or different records, or with an open write (settle). Exit 2: a fault, with {"error", "cause"} on stderr, and
 with "operation_id" and "state" (open or not_started) when a write command got no answer. No text names a host, a user or
 role, a database or a password: readers names profiles of the user file. kb/RESOURCES.md, section "Choose the storage of a
@@ -39,6 +40,7 @@ import uuid
 
 import collection_store as store
 import one_database
+import server_admin
 from collection_store import StoreFault, file_sha256
 from resource_store import end_stopped_write
 import storage_state
@@ -103,6 +105,7 @@ def session_of(target):
         storage_state.ProfileState(profile).denied(target.collection, refused.cause)
         raise
     try:
+        server_admin.require_kind(session, 'knowledge', known=False)
         yield session
     except StoreFault as error:
         fault = error
@@ -150,6 +153,7 @@ def prepare(session):
                           ('kb_copy', 'schema_name text PRIMARY KEY, collection_id text NOT NULL, state text NOT NULL')):
         if not present(session, name):
             session.run(form('CREATE TABLE {} (' + columns + ')', qualified(session, name)))
+    server_admin.mark(session, 'knowledge')
     session.run('SELECT pg_advisory_unlock(hashtextextended(%s, 0))', [f'prepare {schema}'])
 
 
@@ -636,19 +640,43 @@ def grant(session, roles, offline=()):
     roles = [*roles, *(role for role in offline if role not in roles)]
     schema, names = session.schema, session.run('SELECT c.relname::text AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace '
                                                 "WHERE n.nspname=%s AND c.relkind='r'", [session.schema])
-    for number, role in enumerate(roles, 1):
-        if not session.one('SELECT 1 FROM pg_roles WHERE rolname=%s', [role]):
-            raise StoreFault('permission', f'the server has no role with the name of --grant number {number}')
-        for other in (session.profile['schema'], schema):
-            session.run(form('GRANT USAGE ON SCHEMA {} TO {}', quoted(other), quoted(role)))
-        session.run(form('GRANT SELECT ON {} TO {}', qualified(session, 'kb_collection'), quoted(role)))
-        for row in names:
-            if row['name'] not in PRIVATE_TABLES:
-                session.run(form('GRANT SELECT ON {}.{} TO {}', quoted(schema), quoted(row['name']), quoted(role)))
-        if role in offline:
-            session.run(form('GRANT SELECT ON {} TO {}', qualified(session, 'kb_copy'), quoted(role)))
-            for name in OFFLINE_TABLES:
-                session.run(form('GRANT SELECT ON {}.{} TO {}', quoted(schema), quoted(name), quoted(role)))
+    with server_admin.complete_rights(session):
+        for number, role in enumerate(roles, 1):
+            if not session.one('SELECT 1 FROM pg_roles WHERE rolname=%s', [role]):
+                raise StoreFault('permission', f'the server has no role with the name of --grant number {number}')
+            for other in (session.profile['schema'], schema):
+                session.run(form('GRANT USAGE ON SCHEMA {} TO {}', quoted(other), quoted(role)))
+            for name in ('kb_collection', *([server_admin.MARK] if present(session, server_admin.MARK) else [])):
+                session.run(form('GRANT SELECT ON {} TO {}', qualified(session, name), quoted(role)))
+            for row in names:
+                if row['name'] not in PRIVATE_TABLES:
+                    session.run(form('GRANT SELECT ON {}.{} TO {}', quoted(schema), quoted(row['name']), quoted(role)))
+            if role in offline:
+                session.run(form('GRANT SELECT ON {} TO {}', qualified(session, 'kb_copy'), quoted(role)))
+                for name in OFFLINE_TABLES:
+                    session.run(form('GRANT SELECT ON {}.{} TO {}', quoted(schema), quoted(name), quoted(role)))
+
+
+def rights(target, args):
+    """Give and remove the rights of roles on a collection, in one transaction. The removal comes first, so one call can change a right."""
+    with session_of(target) as session:
+        row = active_copy(session)
+        if row is None:
+            raise StoreFault('absent', f'the server holds no active collection {target.collection}')
+        session.enter(row['schema_name'])
+        still = 0
+        if args.save:
+            with session.transaction(), server_admin.complete_rights(session):
+                for number, role in enumerate(args.revoke, 1):
+                    found = session.run("SELECT pg_has_role(r.oid, n.nspowner, 'USAGE') AS owns FROM pg_roles r, pg_namespace n WHERE r.rolname=%s AND n.nspname=%s", [role, session.schema])
+                    if not found or found[0]['owns']:
+                        raise StoreFault('permission', f'the role of --revoke number {number} ' + ('owns the tables of the collection' if found else 'is absent on the server'))
+                    still += bool(server_admin.take_rights(session, role, [copy['schema_name'] for copy in copies(session)]))
+                grant(session, [*args.grant, *(role for role in args.grant_write if role not in args.grant)], args.grant_offline)
+                for role in args.grant_write:
+                    server_admin.give_write(session, role)
+        return dict(kb=target.kb, collection=target.collection, status='complete' if args.save else 'planned', saved=args.save,
+                    granted=len({*args.grant, *args.grant_offline, *args.grant_write}), revoked=len(args.revoke), still_reading=still, **readers(session, target.storage.profiles))
 
 
 def readers(session, profiles):
@@ -1847,7 +1875,9 @@ def vectors(target, args):
         if args.save:
             with session.unlimited(), session.transaction():
                 # A collection whose layer takes no direct write gets its present word index here.
-                writer.present_form(session, db.execute, db.tables)
+                held = server_admin.collection_rights(session, [name for name in db.tables if name not in writer.OWN_TABLES])
+                if writer.present_form(session, db.execute, db.tables):
+                    server_admin.carry_rights(session, held, writer.PRIVATE_TABLES)
                 session.run('DELETE FROM kb_text_part')
                 session.lines(writer.quoted('kb_text_part'), ('kind', 'id', 'revision', 'part', 'digest', 'facts'), parts)
                 for model, size, _ in models:
@@ -1949,6 +1979,10 @@ def command_parser():
         'file of the copy, and the new offline_copy of storage.json; default: the present offline copy when an export wrote it'))), save)
     command('settle', 'read the receipts of the writes without an answer', (['--operation-id'], dict(metavar='ID', help='one write, also without a local record')))
     command('create', 'make an empty collection on the server', roles, save)
+    command('rights', 'give and remove the rights of roles on the collection', roles,
+            (['--grant-offline'], dict(action='append', default=[], metavar='ROLE', help='role that gets the rights of --grant and can keep an offline copy; repeatable')),
+            (['--grant-write'], dict(action='append', default=[], metavar='ROLE', help='role that gets the rights of --grant and can change records; repeatable')),
+            (['--revoke'], dict(action='append', default=[], metavar='ROLE', help='role that loses each right on the collection, before the new rights; repeatable')), save)
     command('load', 'load ontology records', (['file'], dict(type=Path)), log, (['--source-id'], {}),
             (['--update'], dict(action='store_true', help='change stored records, as kb/ontology.py load --update')), generation, operation)
     command('withdraw', 'remove curated records with a reason', (['file'], dict(type=Path)), generation, operation)
@@ -1989,7 +2023,7 @@ def run(args):
     if args.action in WRITES:
         reply = written(target, args)
     else:
-        reply = {'create': create, 'vectors': vectors, 'status': status}[args.action](target, args)
+        reply = {'create': create, 'vectors': vectors, 'status': status, 'rights': rights}[args.action](target, args)
     if reply.get('settled'):
         return reply, 0
     refused = args.action == 'load' and (reply['refused'] or reply['waiting']) or args.action == 'sources' and reply.get('refused')
