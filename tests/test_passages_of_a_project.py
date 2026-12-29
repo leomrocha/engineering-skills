@@ -417,6 +417,10 @@ class FunctionTests(PassageProject):
         self.assertIn("def through(path): Add the times. Writer: it opens a database file to write it, or states no read-only mode.",
                       [row["finding"] for row in rows])
         self.assertFalse([row for row in rows if row["labels"][0] in ("reads", "memory", "outer") and "Writer:" in row["finding"]])
+        for text in ("which function writes a knowledge base file", "write the name of a knowledge base file"):
+            with self.subTest(text):
+                rows = self.ask(text, source="helpers")["references"]
+                self.assertEqual({row["labels"][0] for row in rows[:3]}, {"direct", "through", "inner"})
         # Another request keeps the order of its words.
         self.assertEqual(self.ids("the name of a knowledge base file", source="helpers")[0], "depot/names.py#L1")
 

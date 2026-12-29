@@ -45,6 +45,7 @@ PROGRAMS = frozenset(
 # The label of a function that `opens_for_write` finds, and the words of a request for such functions.
 WRITER = "Writer: it opens a database file to write it, or states no read-only mode."
 WRITERS = frozenset(("writer", "writers"))
+WRITING = WRITERS | frozenset(("write", "writes", "writing"))
 DATABASE_WORDS = frozenset("base bases database databases db sqlite".split())
 LINK = re.compile(r"\]\(\s*<?([^)\s>#?]+)|^\s{0,3}\[[^\]]+\]:\s*<?([^\s>#?]+)", re.M)
 CAPITAL = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
@@ -154,7 +155,7 @@ def opens_for_write(node):
             if not any(re.search(r"mode=(?:ro|memory)\b|immutable=1|^:memory:$|^$", text) for text in texts):
                 return True
         words = set(text_words(called))
-        if "open" in words and words & {*WRITERS, "write"}:
+        if "open" in words and words & WRITING:
             return True
     return False
 
@@ -601,7 +602,7 @@ def search(index, ask):
     A line or a function that names an identifier of the request comes first, by the comparison of the recorded objects.
     With equal names, the other words of the request give the order. An identifier in more hits than the first page shows (`PAGE`) separates
     nothing when more passages hold its words than hold the rarest other subject word: its passages then come by their words.
-    Then come the writers of a database, when the request holds this word and a word for a database, outside the test folders.
+    Then come the writers of a database, when the request holds a word of `WRITING` and a word for a database, outside the test folders.
     Then come the passages by their words. First stands a passage that holds two words of the request with one third of the
     weight of all its words that the files hold, or one word with this weight when the files hold no rarer word of the request.
     Each other passage with a word of the request comes after these, and its reason names the few words.
@@ -692,7 +693,7 @@ def search(index, ask):
     def separates(match):
         return match["rank"] < 2 or match["rank"] == 2 and not common.issuperset(match["terms"])
 
-    asks_writers = index.source == "helpers" and WRITERS & set(words) and DATABASE_WORDS & set(words)
+    asks_writers = index.source == "helpers" and WRITING & set(words) and DATABASE_WORDS & set(words)
     # A range such as "bays 1 to 5" names bay 3 and does not hold the word 3. The reason of its hit gives this number.
     stated = {word for hit in named for word in text_words(hit.match["reason"])}
     hits, spread = [hit for hit in named if separates(hit.match)], set()
