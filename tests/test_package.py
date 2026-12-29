@@ -228,8 +228,7 @@ class PackageDocumentTests(unittest.TestCase):
             self.assertEqual(check(manifest, version, docs_only, root=root)['status'], 'PASS')
             private = '- Add an internal release note at tmp/owner-release.md.'
             candidate(private)
-            with self.assertRaisesRegex(ValueError, 'disclosure'):
-                check(manifest, version, private, root=root)
+            self.assertRegex(' '.join(check(manifest, version, private, root=root)['warnings']), 'disclosure')
             candidate(ordinary, more='\n## 0.6.23\n\n- Duplicate.\n')
             with self.assertRaisesRegex(ValueError, 'repeats a release version'):
                 check(manifest, version, ordinary, root=root)

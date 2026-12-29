@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from harness.checks import record_stop
 from harness import incidents, interface, procedure
 from harness.state import Store, require
 from package import unique
@@ -98,6 +99,7 @@ def main():
         sqlite3.Error,
         subprocess.SubprocessError,
     ) as exc:
+        record_stop(exc)
         print(json.dumps(dict(status="BLOCKED", reason=str(exc))), file=sys.stderr)
         return 2
     return int(interface.failed("procedure." + args.action, result))

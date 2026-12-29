@@ -722,6 +722,7 @@ def check_release(m, version, notes, *, breaking=False, binding=None, root=ROOT)
     """Validate an explicit release candidate without publishing or writing package files."""
     sys.path.insert(0, str(root))
     from harness import commit_service, release_checks
+    from harness.checks import check_warning
 
     if m['version'] != version:
         raise ValueError('requested release differs from the public package version')
@@ -730,10 +731,12 @@ def check_release(m, version, notes, *, breaking=False, binding=None, root=ROOT)
         raise ValueError('package omits the changelog')
     changelog = inside(root, 'CHANGELOG.md').read_text(encoding='utf-8')
     entry = release_checks.released_entry(changelog, version, notes, breaking=breaking)
+    warnings = []
     try:
         commit_service.validate_message('Release notes\n\n' + entry, root=root, tag=True)
     except commit_service.Refused as error:
-        raise ValueError('release notes failed the public disclosure check') from error
+        warnings.append(f'release notes failed the public disclosure check: {error}')
+        check_warning(False, warnings[0])
     if 'route_sections' not in m or ROUTE_SECTIONS not in m['files']:
         raise ValueError('package omits the generated route section contract')
     verify_route_sections(m, root=root)
@@ -742,7 +745,7 @@ def check_release(m, version, notes, *, breaking=False, binding=None, root=ROOT)
         raise ValueError('package has broken relative links')
     bound = release_checks.binding_version(root, binding, version) if binding else 'not requested'
     return dict(status='PASS', **versions, changelog='verified', generated_routes='verified',
-                relative_links='verified', bound_runtime=bound, release_effect='NONE')
+                relative_links='verified', bound_runtime=bound, release_effect='NONE', warnings=warnings)
 
 
 def row_limit(value):

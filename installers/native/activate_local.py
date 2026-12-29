@@ -17,6 +17,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from harness.checks import record_stop  # noqa: E402
 from harness.commands import slash, unique_object  # noqa: E402
 from harness.state import digest, private, require, save  # noqa: E402
 
@@ -696,6 +697,7 @@ def main():
             result = install(stage, args.approval, args.action == "rollback")
         print(json.dumps(result))
     except (OSError, ValueError, TypeError, KeyError) as exc:
+        record_stop(exc)
         parser.exit(2, f"activation: {exc}\n")
 
 

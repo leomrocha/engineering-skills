@@ -24,6 +24,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from harness.checks import record_stop  # noqa: E402
 from harness.state import Store, digest, require, save  # noqa: E402
 from installers.multiclient.adapter.bind_runtime import VERSION, read_manifest, stage_runtime, tree_hash  # noqa: E402
 from installers.native.build import ClaudeHost, PACKAGE, replace_claude  # noqa: E402
@@ -212,6 +213,7 @@ def main():
         value = (go_back(project, profile=profile) if args.back else
                  install(project, args.commit, plugin=not args.no_plugin, profile=profile))
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        record_stop(error)
         parser.exit(2, json.dumps(dict(status="BLOCKED", reason=str(error))) + "\n")
     print(json.dumps(value, indent=2))
 
