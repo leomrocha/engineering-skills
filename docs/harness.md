@@ -775,7 +775,7 @@ A run waits while another DreamOn tool holds the project lock. `status` then nam
 
 A user or a coordinating agent that starts `/eng_sk_dreamon run` permits the tasks of this run in this project: helpers, corrections, tests and local commits. DreamOn records the start one time, with the starter, the time, the scope and the number of corrections. `status` shows it under `last_run.permission`. DreamOn asks for no second permission for one patch.
 
-DreamOn proves each correction itself. The patch must fit its digest, its checkpoint and its files. The named test must fail before the patch and pass after it. DreamOn then makes the local commit and deletes its own temporary files. A refused patch gives its reason to the next helper. DreamOn tries at most three patches for one finding, and a refused patch does not count toward `--fixes`.
+DreamOn proves each correction itself. The patch must fit its digest, its checkpoint and its files. The named test must fail before the patch and pass after it. DreamOn then makes the local commit and deletes its own temporary files. DreamOn reads the added lines before the trial, as the commit check does, and names the file and the line of a private reference. A refused patch gives its reason to the next helper, also when the commit check refuses it after the trial. DreamOn tries at most three patches for one finding, and a refused patch does not count toward `--fixes`.
 
 The permission covers no push, no `sudo`, no deletion of a project file, no knowledge base content, no hidden folder, no agent instruction file and no file with open changes. A run that an event starts has no such permission.
 

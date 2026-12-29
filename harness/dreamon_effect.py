@@ -205,6 +205,8 @@ def permit_correction(store, db, run, row, permission, ident, answer):
     require(patch.is_file(), f"the correction patch tmp/{ident}.patch is missing")
     text = patch.read_text(encoding="utf-8")
     require((reason := scope_error(store, improve.parse_patch(text)["files"], text)) is None, reason)
+    place = improve.commit_service.private_line(text, store.project)
+    require(place is None, f"the commit check refuses the patch: a private reference or value at {place}")
     draft = _prepare_locked(store, db, run, f"tmp/{ident}.patch", candidate["checks"], candidate=candidate,
                             source=check["locator"], permitted=True)
     grant = dict(_scoped_grant(store, row, run["id"], draft["proposal"]), permission=permission["run"])
@@ -651,6 +653,24 @@ def validate_receipt(store, row, receipt):
     return commit
 
 
+def _end_without_effect(store, path, improve):
+    """End a correction that left no change: its files are clean and no commit has its message. A later run then repeats no
+    refused patch. Return the reason when a commit of another agent moved Git HEAD, else None."""
+    try:
+        receipt = _private_json(path)
+        files, message, checkpoint = receipt["grant"]["files"], receipt["message"], receipt["head"]
+        history = dreamon.git(store, "log", "--format=%B%x00", checkpoint + "..HEAD")
+        if (receipt["status"] != "applying" or receipt["project"] != store.key or history.returncode
+                or message in [text.strip("\n") for text in history.stdout.split("\0")]
+                or improve.dirty_error(store.project, files)):
+            return None
+        moved = _git_head(store) != checkpoint
+        path.unlink()
+    except (OSError, ValueError, TypeError, KeyError):
+        return None         # The receipt cannot show the absence of an effect.
+    return "Git HEAD changed after a correction that made no commit" if moved else None
+
+
 def _close_observations(store, row, receipt, engine, improve, custody, check):
     """Retry only the missing closure record, never repeat an earlier Git effect."""
     if not receipt.get("journal_links"):
@@ -708,6 +728,7 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
 
     engine, improve, custody = _modules()
     area = row.get("area")
+    receipt_path = None
     try:
         require(area in AREAS, "this area has no supported correction apply procedure")
         require(row.get("item") is not None and row.get("revision") is not None,
@@ -801,11 +822,9 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
         if blocked_resource is not None:
             result["resource"] = blocked_resource
         return result
-    except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError) as error:
-        result = dict(status="refused", commit=None, cause=str(error))
+    except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError, engine.Stopped, improve.Refusal) as error:
+        cause = "; ".join(error.messages) if isinstance(error, improve.Refusal) else str(error)
         if blocked_resource is not None:
-            result["resource"] = blocked_resource
-        return result
-    except (engine.Stopped, improve.Refusal) as error:
-        reason = "; ".join(error.messages) if isinstance(error, improve.Refusal) else str(error)
-        return dict(status="refused", commit=None, cause=reason)
+            return dict(status="refused", commit=None, cause=cause, resource=blocked_resource)
+        moved = receipt_path and _end_without_effect(store, receipt_path, improve)
+        return dict(status="refused", commit=None, cause=moved or cause)

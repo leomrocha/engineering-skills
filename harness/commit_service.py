@@ -206,6 +206,24 @@ class Review:
     paths: tuple
 
 
+def private_line(diff, root):
+    """Return FILE:LINE of the first private line that a unified diff adds, or None."""
+    name, number, old, new = "", 0, 0, 0
+    for line in diff.split("\n"):       # A form feed inside a line ends no line of a diff.
+        if old > 0 or new > 0:
+            if line.startswith("+") and private(line[1:], root):
+                return f"{name}:{number}"
+            if not line.startswith("\\"):
+                old -= not line.startswith("+")
+                new -= not line.startswith("-")
+                number += not line.startswith("-")
+        elif hunk := re.match(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line):
+            old, number, new = int(hunk[1] or 1), int(hunk[2]), int(hunk[3] or 1)
+        elif line.startswith("+++ "):
+            name = line[4:].split("\t")[0].strip('"').removeprefix("b/")
+    return None
+
+
 def review_index(root, *, allowed, base="HEAD", env=None, allow_empty=False, owner_readme=None):
     root = repo_root(root)
     base = git(root, "rev-parse", "--verify", base + "^{commit}", env=env).decode().strip()
@@ -217,19 +235,9 @@ def review_index(root, *, allowed, base="HEAD", env=None, allow_empty=False, own
     if not paths and not allow_empty:
         raise Refused("staged candidate is empty")
     changes = git(root, *options, "--unified=0", "--text", base, "--", env=env)
-    in_hunk, name, number = False, "", 0
-    for line in changes.decode("utf-8", "replace").splitlines():
-        if line.startswith("diff --git "):
-            in_hunk = False
-        elif line.startswith("@@ "):
-            in_hunk, number = True, int(re.search(r"\+([0-9]+)", line)[1])
-        elif in_hunk and line.startswith("+"):
-            if private(line[1:], root):
-                # The place without the text: the message can reach a log.
-                raise Refused(f"staged candidate contains a private reference or value: {name}:{number}")
-            number += 1
-        elif not in_hunk and line.startswith("+++ "):
-            name = line[4:].strip('"').removeprefix("b/")
+    if place := private_line(changes.decode("utf-8", "replace"), root):
+        # The place without the text: the message can reach a log.
+        raise Refused(f"staged candidate contains a private reference or value: {place}")
     entries = git(root, "ls-files", "--stage", "-z", env=env)
     for row in entries.split(b"\0"):
         if row and row.partition(b"\t")[0].split()[-1] != b"0":

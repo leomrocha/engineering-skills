@@ -82,6 +82,45 @@ class RunPermission(effects.Grants):
         self.patch_answer(again)
         self.assertEqual(len(self.run_again()["fixes"]), 1)
 
+    def test_a_private_line_of_a_patch_is_refused_before_the_trial(self):
+        _, packet = self.start()
+        private = engine_fixture.CODE.replace("\n", "\n# See " + "_local" + "/notes.md\n", 1)
+        self.patch_answer(packet, text=engine_fixture.diff("harness/torque.py", engine_fixture.CODE, private))
+        with mock.patch.object(dreamon_effect._modules()[1], "replay", side_effect=AssertionError("no trial")):
+            reply = self.run_again()
+        again, = [new for run in reply["iterations"] for new in run.get("pending_assignments", ())]
+        self.assertIn("harness/torque.py:2", again["question"])
+        self.unchanged()
+
+    def test_a_refused_commit_gives_its_reason_to_the_next_helper(self):
+        _, packet = self.start()
+        self.patch_answer(packet)
+        improve = dreamon_effect._modules()[1]
+        with mock.patch.object(improve, "commit_change", side_effect=ValueError("the commit check refuses it")):
+            reply = self.run_again()
+        self.unchanged()
+        self.assertEqual(reply["stops"].get("correction_refused"), 1, reply["stops"])
+        self.assertFalse(list((self.store.base / "dreamon-effects").iterdir()))
+        again, = [new for run in reply["iterations"] for new in run.get("pending_assignments", ())]
+        self.assertIn("the commit check refuses it", again["question"])
+        self.patch_answer(again)
+        self.assertEqual(len(self.run_again()["fixes"]), 1)
+
+    def test_an_interrupted_correction_continues_after_a_commit_of_another_agent(self):
+        _, packet = self.start()
+        self.patch_answer(packet)
+        improve = dreamon_effect._modules()[1]
+        with mock.patch.object(improve, "commit_change", side_effect=RuntimeError("the program ended")), \
+                mock.patch.object(dreamon_effect, "_end_without_effect", return_value=None):
+            try:
+                self.run_again()
+            except RuntimeError:
+                pass
+        self.git("checkout", "--", "harness/torque.py")
+        self.assertTrue(list((self.store.base / "dreamon-effects").iterdir()))
+        self.update_baseline("docs/other.md", "another agent")
+        self.assertEqual(len(self.run_again()["fixes"]), 1)
+
     def test_a_finished_finding_starts_no_other_helper(self):
         _, packet = self.start()
         self.patch_answer(packet, fields={})        # The other items of the finding stay missing.
