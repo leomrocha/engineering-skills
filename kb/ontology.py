@@ -2387,13 +2387,13 @@ def logged_write(operation, path, inputs=(), replaces=False):
             with closing(open_db(path, 'read')) as db:
                 return db.execute('SELECT count(*) FROM src_occurrence_review').fetchone()[0]
         except (OSError, ValueError, sqlite3.Error):
-            return 0            # no file before an init, or no table in a layer of an earlier version
+            return None         # no file before an init, or no table in a layer of an earlier version
 
     with incidents.logged_write(operation, path, inputs) as logged:
         before = undecided() if logged is not None and not replaces else 0
         yield logged
-        if logged is not None:
-            logged['undecided'] = undecided() - before
+        if logged is not None and (after := undecided()) is not None:
+            logged['undecided'] = after - (before or 0)
 
 
 def result_counts(result):
