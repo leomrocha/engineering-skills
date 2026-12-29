@@ -137,9 +137,11 @@ class StageTest(Project):
         for phase in ("dispatching", "dispatched", "executed"):
             if phase == "dispatched":
                 with self.assertRaisesRegex(ValueError, "invalid DreamOn host observation"):
-                    operations.record_work(self.store, {"dreamon_advice": dict(identity, event=phase, worker=str(self.root / "task"))})
-            event = dict(identity, event=phase, worker="observed host worker" if phase != "dispatching" else None)
-            self.assertEqual(operations.record_work(self.store, {"dreamon_advice": event})["event"], phase)
+                    operations.record_work(self.store, {"dreamon_advice": dict(identity, event=phase, worker="task", private=True)})
+            event = dict(identity, event=phase, worker="observed host worker, pass" + "word=test123" if phase != "dispatching" else None)
+            reply = operations.record_work(self.store, {"dreamon_advice": event})
+            self.assertEqual((reply["event"], [row["field"] for row in reply.get("warnings", ())]),
+                             (phase, [] if phase == "dispatching" else ["worker"]))
         with closing(runner.database(self.store, False)) as database:
             stored, = runner._runs(database, ident=run["id"])
         self.assertEqual(set(stored["pending_assignments"][0]["host_events"]),

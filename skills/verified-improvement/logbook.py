@@ -35,21 +35,18 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
-def without_private(event,withheld=None):
-    """The entry without its private values. The list withheld receives the place of each one. A copy of this skill without the privacy functions of the package keeps the entry."""
+def private_warnings(event):
+    """The places of the entry that can hold a private value, with field, line and reason. The entry stays complete."""
     path=Path(__file__).resolve().with_name('share.py')
     if not path.is_file():
-        return event
+        return []
     spec=importlib.util.spec_from_file_location('engineering_skills_share',path)
     module=sys.modules.get(spec.name)
     if module is None:
         module=importlib.util.module_from_spec(spec)
         sys.modules[spec.name]=module
         spec.loader.exec_module(module)
-    try:
-        return module.without_private(event,Path.cwd(),withheld)
-    except ImportError:
-        return event
+    return module.private_warnings(event,Path.cwd())
 
 
 def check(test, message):
@@ -311,9 +308,8 @@ class Store:
     def append(self, event, reader, collected=None):
         """Save one entry. `collected` is the position of a capture file, and one write stores it with the cursor."""
         validate_event(event)
-        withheld=[]
-        event=without_private(event,withheld)
-        warning=dict(withheld=withheld) if withheld else {}
+        warnings=private_warnings(event)
+        warning=dict(warnings=warnings) if warnings else {}
         key=event.get('event_id')
         previous=self.state.get('last_event',{})
         if key and key==previous.get('id'):

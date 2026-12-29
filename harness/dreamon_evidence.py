@@ -38,7 +38,7 @@ def _single_file(given, failures):
     if len(failures) != 1 or type(files) is not list or len(files) != 1:
         return None
     name = reported_work.readable(files[0])
-    if name and not reported_work.outside(name) and not reported_work.ACCESS_VALUE.search(name):
+    if name and not reported_work.outside(name):
         if PurePosixPath(name).name and "\\" not in name:
             return name
     return None
@@ -120,7 +120,7 @@ def _review_scope(value):
 
     if type(value) is not dict or value.keys() - SCOPE_FIELDS:
         raise ValueError("invalid observation review scope")
-    if project_evidence(value) != value:
+    if project_evidence(value, texts=False) != value:
         raise ValueError("observation review scope contains restricted evidence")
     for field in ("requirement", "revision", "component"):
         if value.get(field) is not None and not reported_work.readable(value[field]):
@@ -131,8 +131,7 @@ def _review_scope(value):
 def _review_evidence(value):
     references = value if type(value) is list else [value]
     if not references or any(not reported_work.readable(ref) or ref != ref.strip()
-                             or reported_work.outside(ref) or "://" in ref or "\\" in ref
-                             or reported_work.ACCESS_VALUE.search(ref) for ref in references):
+                             or reported_work.outside(ref) or "://" in ref or "\\" in ref for ref in references):
         raise ValueError("invalid local observation review evidence locator")
     return list(dict.fromkeys(references))
 
@@ -219,7 +218,7 @@ def observe_check(store, observation_id, scope, item, ticket_id, run_id, operati
     record = dict(version=1, principal=principal, observation=observation_id, scope=scope,
                   expected=ticket["expected"], producer="software_checks.observe",
                   operation=ticket["test"], run=run_id, ticket=ticket_id)
-    require(project_evidence(record) == record, "check registration contains restricted evidence")
+    require(project_evidence(record, texts=False) == record, "check registration contains restricted evidence")
     key = digest(record)
     with store.transaction() as state:
         require(owner(state) == principal, "check owner changed")
@@ -228,7 +227,7 @@ def observe_check(store, observation_id, scope, item, ticket_id, run_id, operati
         checks[key] = record
     require(owner(store.snapshot()) == principal, "check owner changed")
     result = software_checks.observe(item, ticket_id, run_id, key, operation)
-    if project_evidence(result) != result:
+    if project_evidence(result, texts=False) != result:
         result = {k: v for k, v in result.items() if k not in ("actual", "reason", "receipt")}
         result.update(state="withheld", reason="execution evidence unavailable")
         result["receipt"] = digest(result)
@@ -259,7 +258,7 @@ def registered_checks(store, state, observation_id=None):
             proof = {k: v for k, v in entry.items() if k != "execution"}
             if (proof.keys() != keys or entry["principal"] != [store.key, store.actor, store.session]
                     or entry["producer"] != "software_checks.observe" or type(entry["version"]) is not int
-                    or entry["version"] != 1 or project_evidence(proof) != proof or digest(proof) != key):
+                    or entry["version"] != 1 or project_evidence(proof, texts=False) != proof or digest(proof) != key):
                 continue
             scope = _review_scope(entry["scope"])
             if not all(scope.get(k) for k in REMEDY_SCOPE):
@@ -267,7 +266,7 @@ def registered_checks(store, state, observation_id=None):
             if "execution" in entry:
                 execution = entry["execution"]
                 if (not isinstance(execution, dict) or execution.get("evidence") != key
-                        or project_evidence(execution) != execution
+                        or project_evidence(execution, texts=False) != execution
                         or execution.get("receipt") != digest({k: v for k, v in execution.items() if k != "receipt"})
                         or execution.get("test") != entry["operation"] or execution.get("ticket") != entry["ticket"]
                         or execution.get("run") != entry["run"] or execution.get("revision") != scope["revision"]
@@ -370,102 +369,6 @@ NOTE = re.compile(
     r"[^.:;,]* (?:did not run|(?:was|were) not (?:run|repeated|measured))(?: (?:in|on|with|by|again|after|before)\b[^.:;]*)?\.?",
     re.IGNORECASE)
 CLOSED_FOLDERS = {"..", ".git", ".engineering-skills", ".agents", ".codex"}
-
-
-def shown(value):
-    """True for a text that the present privacy filter lets a helper read."""
-    from . import operations
-    from .engineering_review import project_evidence
-
-    return not operations.private_report(value) and project_evidence(dict(text=value)) == dict(text=value)
-
-
-OPEN_END = re.compile(r"[:=|>\\\[({\"'][ \t]*$")       # The value of such a line stands on the next lines.
-# `name: value` or `name=value`. A value such as `user:VALUE`, or one that ends in `=`, is no such line.
-KEY_LINE = re.compile(r"\s*[\w.-]+\s*(?::(?=\s|$)|=(?!=*\s*$))")
-SECRET = (r"(?i)(?:tokens?|pass(?:words?|wd|phrases?)|pwd|mot de passe|secrets?|credentials?|bearer"
-          r"|(?:api|access|private|secret|auth|encryption|signing)[ _-]?keys?)(?![a-z0-9])")
-SECRET_NAME = re.compile(SECRET)
-SECRET_END = re.compile(SECRET + r"\W*(?:(?:is|are|was|were)\W*)?$")      # A sentence or a heading that ends with the name.
-BLOCK_START, BLOCK_END = re.compile(r"-----BEGIN "), re.compile(r"-----END ")
-# One line of a key block, also as a quoted text or with the mark of a changed line.
-KEY_TEXT = re.compile(r"""[\s"'>|#*,-]*[A-Za-z0-9+/]{16,}={0,2}(?:\\n)?[\s"',\\)]*""")
-KEY_HEADER = re.compile(r"""[\s"'>|#*,+-]*(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|MessageID): .*""")
-
-
-def names_secret(line):
-    """True for a line whose protected value can stand on the next lines."""
-    return bool(SECRET_END.search(line) or OPEN_END.search(line) and (SECRET_NAME.search(line) or not shown(line)))
-
-
-def key_end(rows, number):
-    """Return the number of the last line of a key block without an end line. It starts below the line `number`."""
-    if number < len(rows) and KEY_HEADER.fullmatch(rows[number]):
-        while number < len(rows) and (KEY_HEADER.fullmatch(rows[number]) or not rows[number].strip()):
-            number += 1
-    while number < len(rows) and KEY_TEXT.fullmatch(rows[number]):
-        number += 1
-        # The last line of a key can be short.
-        if len(rows[number - 1].strip()) >= 48 and number < len(rows) and re.fullmatch(r"\s*[A-Za-z0-9+/]{1,15}={0,2}\s*", rows[number]):
-            return number + 1
-    return number
-
-
-def protected_lines(rows):
-    """Return the numbers of the lines that hold the value of a protected line before them.
-
-    The filter withholds the line with the name of a secret. Its value can stand on the next lines, also after an empty
-    line. The value ends at the first empty line after it, or at a key line that stands no deeper than the name. A key block
-    ends at its end line. Without an end line, only the lines of key text directly below the start line belong to it, so a
-    program that names the start text stays readable."""
-    found, number = set(), 0
-    while number < len(rows):
-        line, number = rows[number], number + 1
-        if start := BLOCK_START.search(line):
-            if BLOCK_END.search(line, start.end()):
-                found.add(number)
-                continue
-            end = next((place for place in range(number, len(rows)) if BLOCK_START.search(rows[place]) or BLOCK_END.search(rows[place])), None)
-            end = end + 1 if end is not None and BLOCK_END.search(rows[end]) else key_end(rows, number)
-            if end > number:
-                found.update(range(number, end + 1))
-                number = end
-        elif names_secret(line):
-            depth, value = len(line) - len(line.lstrip()), False
-            while number < len(rows) and not BLOCK_START.search(rows[number]):
-                row = rows[number]
-                if value and (not row.strip() or KEY_LINE.match(row) and len(row) - len(row.lstrip()) <= depth):
-                    break
-                number += 1
-                if row.strip():
-                    found.add(number)
-                    value = value or not names_secret(row)
-        elif "|" in line and SECRET_NAME.search(line) and (number < 2 or "|" not in rows[number - 2]):
-            # The header of a table. Each row below it can hold a value.
-            while number < len(rows) and "|" in rows[number]:
-                number += 1
-                found.add(number)
-    return found
-
-
-def shown_lines(value):
-    """Return the readable lines of a text and the count of the withheld lines."""
-    kept, withheld, rows = [], 0, value.splitlines()
-    protected = protected_lines(rows)
-    for number, line in enumerate(rows, 1):
-        if number not in protected and shown(line):
-            kept.append(line)
-        else:
-            withheld += 1
-    text = "\n".join(kept)
-    # Two readable lines can form a protected value together.
-    return (text, withheld) if shown(text) else ("", len(value.splitlines()))
-
-
-def readable_sentences(value):
-    """Return the readable sentences of a text on one line and the count of the withheld ones. The project log keeps the
-    complete text of an entry on one line, so one protected word in it would hide each sentence."""
-    return shown_lines("\n".join(re.sub(r"(?<=[.!?]) (?=\S)", "\n", line) for line in value.splitlines()))
 
 
 def flat(value):
@@ -726,11 +629,11 @@ class LocalSearch:
                        reason="the finding names no knowledge base")
         own = [records[ref] for ref in self.own_refs(row) if ref in records]
         items = [match for record in own for match in re.findall(r'"item": "([^"\\]+)"', record.get("text") or "")]
-        term = items[0] if items else flat(readable_sentences(group_text(row) or str(row.get("item") or ""))[0])
+        term = items[0] if items else flat(group_text(row) or str(row.get("item") or ""))
         query = dict(sources=sources, term=term)
-        if not term or not shown(term):
+        if not term:
             return add("knowledge bases", dict(sources=sources), result="NOT_RUN",
-                       reason="the finding gives no readable search term")
+                       reason="the finding gives no search term")
         key = digest(query)
         if key not in self.knowledge:
             if self.knowledge_left <= 0:
@@ -755,16 +658,16 @@ class LocalSearch:
     # Packet of one helper assignment
 
     def material(self, row):
-        """Return the readable evidence texts of one finding. A receipt covers none of these texts."""
+        """Return the complete evidence texts of one finding. A receipt covers none of these texts. The list `warnings` names
+        each line that can hold a private value."""
+        from .capture import private_warnings
         try:
             records = self.records(row)
         except (OSError, ValueError):
             records = {}
-        entries = []
-        for ref, record in records.items():
-            text, withheld = shown_lines(record_text(record))
-            entries.append(dict(locator="log:" + ref, kind=record.get("kind"), date=record.get("date"), text=text,
-                                withheld_lines=withheld, own=ref in self.own_refs(row)))
+        entries = [dict(locator="log:" + ref, kind=record.get("kind"), date=record.get("date"), text=record_text(record),
+                        own=ref in self.own_refs(row)) for ref, record in records.items()]
+        texts = {entry["locator"]: entry["text"] for entry in entries}
         named, files = self.named_files(row, records), []
         words = {word for text in (row.get("text"), *map(record_text, records.values())) if isinstance(text, str)
                  for word in NAMED_CODE.findall(text)}
@@ -787,31 +690,34 @@ class LocalSearch:
                     # A word on many lines is a field of a data file. The count stands without the lines.
                     picked.update(places if len(places) <= SHOWN else ())
             picked = sorted(number for number in picked if 0 < number <= len(rows) and rows[number - 1].strip())
-            protected = protected_lines(rows) if picked else ()
-            passages = [dict(locator=f"{name}:{number}", text=rows[number - 1]) for number in picked[:10 * SHOWN]
-                        if number not in protected and shown(rows[number - 1])]
+            passages = [dict(locator=f"{name}:{number}", text=rows[number - 1]) for number in picked[:10 * SHOWN]]
+            # The empty lines keep the line numbers of the file.
+            visible = set(picked[:10 * SHOWN])
+            texts[name] = "\n".join(line if number in visible else "" for number, line in enumerate(rows, 1))
             files.append(dict(file=name, lines=len(rows), sha256=digest(text.encode()), passages=passages,
                               passages_total=len(picked), named_code=named_code, rest=f"read {name} in the project"))
         public = [name for name in named if not self.private_place(name)]
         commits = {}
         for name in public if self.tracked() is not None else ():
             for commit, date, subject in self.history(name):
-                if shown(subject):
-                    commits.setdefault(commit, dict(locator="commit:" + commit, date=date, subject=subject, files=[]))
-                    commits[commit]["files"].append(name)
-        tests = {f"{name}:{line}": text for file in public for name, line, text in self.tests(file) if shown(text)}
+                commits.setdefault(commit, dict(locator="commit:" + commit, date=date, subject=subject, files=[]))
+                commits[commit]["files"].append(name)
+        tests = {f"{name}:{line}": text for file in public for name, line, text in self.tests(file)}
         knowledge = []
         for search in ((row.get("investigation") or {}).get("local_search") or {}).get("searches", ()):
             if search["search"] == "knowledge bases":
-                found = self.knowledge.get(digest(search["query"]), {}).get("matches") or [
+                knowledge = self.knowledge.get(digest(search["query"]), {}).get("matches") or [
                     dict(locator=locator) for locator in search["sources"]]
-                knowledge = [match for match in found if not match.get("text") or shown(match["text"])]
         value = dict(
             records=entries, files=files,
             commits=dict(total=len(commits), shown=list(commits.values())[:SHOWN], rest="git log -- FILE"),
             tests=dict(total=len(tests), shown=[dict(locator=name, text=text) for name, text in tests.items()][:SHOWN],
                        rest="search the tests for the file name"),
             knowledge=knowledge)
+        for entry in (*value["commits"]["shown"], *value["tests"]["shown"], *knowledge):
+            texts[entry["locator"]] = entry.get("subject") or entry.get("text") or ""
+        if warnings := private_warnings(texts, self.store.project):
+            value["warnings"] = warnings
         return value
 
     # Check of one quoted source
@@ -999,14 +905,14 @@ def recorded_facts(row, records):
         found = {}
         for ref, record in records.items():
             value = record.get(name)
-            if isinstance(value, str) and value.strip() and shown(value):
+            if isinstance(value, str) and value.strip():
                 found.setdefault(value.strip(), ref)
         return next(iter(found.items())) if len(found) == 1 else (None, None)
 
     if len(components) == 1:
         component, = components
         ref = next((ref for ref, record in records.items() if record.get("component") == component), None)
-        if ref and shown(component):
+        if ref:
             facts.append(dict(field="scope", value=dict(component=component), source="log:" + ref, quote=component))
     for name, field in (("expected_behavior", "protected_behavior"), ("first_failing_step", "first_cause")):
         value, ref = only(name)
@@ -1089,11 +995,9 @@ def _field_value(name, value):
 
 
 def check_field(search, row, name, answer, *, named=None, issued=None):
-    """Check one typed field: its form, its privacy and its quoted source."""
+    """Check one typed field: its form and its quoted source."""
     if type(answer) is not dict:
         return dict(result="UNKNOWN", reason="the field needs an object with value, source and quote")
-    if not all(shown(text) for text in _strings(answer)):
-        return dict(result="UNKNOWN", reason="the field holds a text that the privacy filter withholds")
     if reason := _field_value(name, answer.get("value")):
         return dict(result="UNKNOWN", reason=reason)
     return search.check(row, answer.get("source"), answer.get("quote"), named=named, issued=issued)

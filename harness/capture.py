@@ -38,9 +38,9 @@ def logbook():
     return _program("engineering_skills_logbook", LOGBOOK)
 
 
-def without_private(entry, project, withheld=None):
-    """Return a log entry without its private values. The list withheld receives the field, the line and the reason of each one."""
-    return _program("engineering_skills_share", LOGBOOK.with_name("share.py")).without_private(entry, project, withheld)
+def private_warnings(value, project, suspects=()):
+    """Return the field, the line and the reason of each place that can hold a private value. The value stays complete."""
+    return _program("engineering_skills_share", LOGBOOK.with_name("share.py")).private_warnings(value, project, suspects)
 
 
 def _file(path, data):
@@ -415,7 +415,7 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
 
     start, start_slot = position(_log_state(setting))
     added, conflicts, reached, due = {}, [], len(raw), False
-    delivered = []
+    delivered, warnings = [], []
 
     def open_log(work):
         with book.directory(setting["log"]) as fd:
@@ -438,24 +438,23 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
             reached = max((event_end for _, event_end in rows if event_end < end), default=start)
             break
 
-        entry = without_private(entry, Path(store.project))
-
         def add(log):
             if position(log.state) >= (end, slot):
-                return None, False      # Another call has added it.
+                return {}, False      # Another call has added it.
             log.finish_boundary()
             receipt = log.append(entry, book.tokenizer(log.state["reader"]), dict(path=place, bytes=end, slot=slot))
-            return receipt["ref"], book.compaction_due(log)
+            return receipt, book.compaction_due(log)
 
         try:
-            ref, due_now = open_log(add)
+            receipt, due_now = open_log(add)
         except ValueError as error:
             if str(error) != "retry event differs":
                 raise
             conflicts.append(entry["event_id"])
             continue
         due = due or due_now
-        if ref:
+        if ref := receipt.get("ref"):
+            warnings.extend(dict(ref=ref, **row) for row in receipt.get("warnings", ()))
             if accounting is not None:
                 delivered.append((ref, entry))
             added[entry["kind"]] = added.get(entry["kind"], 0) + 1
@@ -476,6 +475,8 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
         print(f"incident capture gap: compress an event part ({error})", file=sys.stderr, flush=True)
     if conflicts:
         result["conflicts"] = conflicts
+    if warnings:
+        result["warnings"] = warnings
     if recovery["delivered"] or recovery["pending"]:
         result["failure_recovery"] = recovery
     if accounting is not None:

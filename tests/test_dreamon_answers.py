@@ -153,63 +153,47 @@ class AnswerTest(Project):
         self.assertEqual((status["assignments"]["waiting"], status["assignments"]["off"]), (0, 1))
         self.assertIn("on agents", status["next_action"])
 
-    def test_the_value_after_a_protected_line_stays_withheld(self):
-        word = "pass" + "word"
-        head, tail = "-----BEGIN " + "PRIVATE KEY-----", "-----END " + "PRIVATE KEY-----"
-        text = "\n".join(["Readable start", word + ":", "  hunter2-plant-login", "", "Readable middle", head, "MIIEvQIBADANBg", tail,
-                          "Readable end"])
-        shown, withheld = evidence.shown_lines(text)
-        self.assertEqual(shown.splitlines(), ["Readable start", "", "Readable middle", "Readable end"])
-        self.assertEqual(withheld, 5)
-        self.write(NOTE, BENCH + "\n" + word + ":\nhunter2-plant-login\n")
+    def suspect_lines(self):
+        """Lines with an invented access value, a key start and a word. None of them is a real value."""
+        return ["pass" + 'word = "test123"', "-----BEGIN " + "PRIVATE KEY-----", "The secrets module makes the name."]
+
+    def test_the_helper_sees_each_line_and_a_warning_names_the_lines(self):
+        lines = [BENCH, *self.suspect_lines(), "The run ends here."]
+        self.write(NOTE, "\n".join(lines) + "\n")
+        self.write("pump/limit.py", "def limit(torque):\n    return torque > 60\n" + "\n".join("# " + line for line in lines) + "\n")
+        self.git("commit", "-qam", "Set " + lines[1])
         _, packet = self.start()
-        read = self.call("review", "--assignment", packet["assignment"])
-        self.assertNotIn("hunter2-plant-login", json.dumps(read))
+        read = self.call("review", "--assignment", packet["assignment"])["packet"]["material"]
+        files = {entry["file"]: [row["text"] for row in entry["passages"]] for entry in read["files"]}
+        self.assertEqual(files[NOTE], lines)
+        self.assertEqual(files["pump/limit.py"][2:], ["# " + line for line in lines])
+        self.assertIn("Set " + lines[1], [row["subject"] for row in read["commits"]["shown"]])
+        self.assertNotIn("withheld", json.dumps(read))
+        warned = {(row["field"], row["line"]) for row in read["warnings"]}
+        self.assertEqual(warned, {(NOTE, 2), (NOTE, 3), ("pump/limit.py", 4), ("pump/limit.py", 5),
+                                  ("commit:" + self.git("rev-parse", "HEAD"), 1)})
+        self.assertTrue(all(row["reason"] for row in read["warnings"]))
 
-    def test_a_protected_word_hides_only_its_sentence_of_a_complete_text(self):
-        text = "The pump stops at harness/torque.py:2. The secrets module makes the name. The test fails."
-        self.assertEqual(evidence.shown_lines(text)[0], "")
-        self.assertEqual(evidence.readable_sentences(text), ("The pump stops at harness/torque.py:2.\nThe test fails.", 1))
-        question, = assistance.investigation_questions(dict(cause=text, component="harness/torque.py"))
-        self.assertEqual(question["lookup"], "The pump stops at harness/torque.py:2. The test fails.")
+    def test_a_value_in_the_record_of_a_finding_drops_no_packet(self):
+        text = "\n".join(["The login of the bench fails with " + self.suspect_lines()[0], *self.suspect_lines(), "End"])
+        self.log(kind="failure", case="pump-7", component="pump/limit.py", outcome="not fixed", text=text)
+        packets = [packet for run in self.call("run", "--helpers", "4")["iterations"] for packet in run.get("pending_assignments") or ()]
+        self.assertEqual(len(packets), 2)
+        records = [record for packet in packets for record in
+                   self.call("review", "--assignment", packet["assignment"])["packet"]["material"]["records"]]
+        self.assertTrue(any(text in record["text"] for record in records))
+        question, = assistance.investigation_questions(dict(cause=text, component="pump/limit.py"))
+        self.assertEqual(question["lookup"], evidence.flat(text))
 
-    def test_a_key_start_without_a_key_hides_no_later_line(self):
-        head, tail = "-----BEGIN " + "PRIVATE KEY-----", "-----END " + "PRIVATE KEY-----"
-        body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"
-        self.assertEqual(evidence.shown_lines(f"START = '{head}'\ndef load(path):\n    return path\n")[0],
-                         "def load(path):\n    return path")
-        # A key block stays withheld, also after a line that only names the start text and without its end line.
-        block = f"name = '{head}'\nlimit = 60\n{head}\n{body}\n\nshort\n{tail}\nafter"
-        self.assertEqual(evidence.shown_lines(block)[0], "limit = 60\nafter")
-        self.assertEqual(evidence.shown_lines(f"{head}\n{body}\n{body}==\nafter")[0], "after")
-        # The text of a key can miss its end line.
-        for block in (f"{head}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,AB12\n\n{body}\nafter this", f"{head}\n{body * 2}\nabc123\nafter this",
-                      f'KEY = ("{head}\\n"\n    "{body}\\n")\nafter this'):
-            self.assertEqual(evidence.shown_lines(block)[0], "after this")
-        source = (PACKAGE / "harness/commit_service.py").read_text()
-        self.assertIn("def commit_paths(", evidence.shown_lines(source)[0])
-
-    def test_each_form_of_a_value_after_a_protected_line_stays_withheld(self):
-        word, value = "pass" + "word", "hunter2-plant-login"
-        forms = {
-            "base64": f"{word}:\n  c2VjcmV0{value}==", "base64 on two lines": f"{word}:\nc2VjcmV0\n{value}==",
-            "user and value": f"{word}:\n  user:{value}", "user and value, second line": f"{word}:\nadmin\nuser:{value}",
-            "empty line": f"{word}:\n\n{value}", "block text": f"{word}: |\n  key={value}",
-            "two names": f"{word}:\n  api_key:\n\n{value}", "list": f"- {word}:\n  user: {value}",
-            "sentence": f"The {word} is\n{value}", "heading": f"## P{word[1:]}\n\n{value}",
-            "table": f"user | {word}\n--- | ---\nbob | {value}", "other name": f"passphrase:\n{value}"}
-        for name, text in forms.items():
-            with self.subTest(form=name):
-                self.assertNotIn(value, evidence.shown_lines("Start\n" + text)[0])
-        after = "Start\n{0}:\n  {1}\nlimit: 60\n\n{0}:\n\n{1}\n\nEnd".format(word, value)
-        self.assertEqual(evidence.shown_lines(after)[0].split(), ["Start", "limit:", "60", "End"])
-        self.write(NOTE, BENCH + "\n" + "\n\n".join(forms.values()) + "\n")
-        self.log(kind="failure", case="pump-7", component="pump/limit.py", outcome="not fixed",
-                 text="The login of the bench fails\n" + "\n\n".join(forms.values()))
-        packets = [packet for run in self.call("run")["iterations"] for packet in run.get("pending_assignments") or ()]
-        self.assertTrue(packets)
-        for packet in packets:
-            self.assertNotIn(value, json.dumps(self.call("review", "--assignment", packet["assignment"])))
+    def test_a_typed_answer_with_a_value_passes_its_check(self):
+        _, packet = self.start()
+        line = self.suspect_lines()[0]
+        changed = dict(self.fields()["counterexample"], value="60 N m with " + line)
+        reply = self.answer(packet, self.fields(counterexample=changed), text="Items with " + line)
+        self.assertEqual(reply["fields"]["missing"], [])
+        self.assertEqual([(row["field"], row["line"]) for row in reply["warnings"]], [("text", 1), ("fields.counterexample.value", 1)])
+        saved = self.store.snapshot()["dreamon_advice"][packet["assignment"]]
+        self.assertEqual((saved["text"], saved["fields"]["counterexample"]["value"]), ("Items with " + line, "60 N m with " + line))
 
     def test_a_file_time_that_a_helper_sets_back_proves_nothing(self):
         _, packet = self.start()
@@ -306,8 +290,8 @@ class AnswerTest(Project):
         material = packet["material"]
         record, = material["records"]
         self.assertIn("leaves out the exact limit", record["text"])
-        self.assertNotIn(str(self.root), json.dumps(packet))
-        self.assertEqual(record["withheld_lines"], 1)
+        # A path of this computer hides no line of the record.
+        self.assertIn(f"The reader found it under {self.root}.", record["text"])
         files = {entry["file"]: entry for entry in material["files"]}
         self.assertIn(dict(locator="pump/limit.py:2", text="    return torque > 60"), files["pump/limit.py"]["passages"])
         self.assertIn(BENCH, [entry["text"] for entry in files[NOTE]["passages"]])

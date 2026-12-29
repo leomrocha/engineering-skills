@@ -238,8 +238,8 @@ class Investigation(unittest.TestCase):
             value = self.investigate(sources=["rated"], needed=False, reason="Existing checked evidence applies")
         self.assertEqual(value["status"], "not requested")
         reader.assert_not_called()
-        private = self.investigate(sources=["rated"], needed=False, reason="?token=fixture-restricted")
-        self.assertEqual(private, {"status": "request content restricted"})
+        value = self.investigate(sources=["rated"], needed=False, reason="?token=fixture-value")
+        self.assertEqual(value, {"status": "not requested", "reason": "?token=fixture-value"})
 
     def test_primary_search_cannot_join_a_different_source_revision(self):
         from contextlib import contextmanager

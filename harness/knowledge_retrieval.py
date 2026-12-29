@@ -55,7 +55,7 @@ def _lookup(call, args, before, catalogue, databases, remaining):
         db.set_progress_handler(None, 0)
     if catalog_revision(databases[alias], catalogue[alias])[0] != source:
         return dict(operation=operation, status="stale source revision")
-    cleaned = project_evidence(reply)
+    cleaned = project_evidence(reply, texts=False)
     if cleaned != reply:
         return dict(operation=operation, status="source content restricted")
     return dict(operation=operation, status="read", source_revision=source, reply=cleaned)
@@ -276,7 +276,7 @@ def graph_evidence(store, request):
         if request["arguments"].get("mode") == "source" or request["arguments"].get("source") is True:
             return dict(status="graph source bytes require a separate exact read")
         result = interface.call(store, tools[request["tool"]], dict(request["arguments"]), side="action_service")
-        return project_evidence(result)
+        return project_evidence(result, texts=False)
     except CATALOGUE_ERRORS as error:
         if str(error) == "project graph continuation source changed; restart this read":
             return dict(status="graph read unavailable", reason="source changed",
@@ -434,7 +434,7 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
                             if key in reply}
                 if any(before.get(alias) != revision for alias, revision in observed.items()):
                     discovery = dict(status="incomplete", reason="reader source revision differs from local scope")
-                elif project_evidence(selected) != selected:
+                elif project_evidence(selected, texts=False) != selected:
                     discovery = dict(status="source content restricted")
                 else:
                     discovery = dict(status="candidates require applicability review", **selected)
@@ -484,7 +484,7 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
                                                         access="local", time_limit=remaining(), page_size=8))
                     proposed = dict(status="candidate only", matches=candidate.get("matches", []),
                                     source_states=candidate.get("sources", []), page=candidate.get("page"))
-                    semantic = proposed if project_evidence(proposed) == proposed else dict(status="restricted")
+                    semantic = proposed if project_evidence(proposed, texts=False) == proposed else dict(status="restricted")
                 except CATALOGUE_ERRORS as error:
                     semantic = dict(status="unavailable", reason=type(error).__name__)
             else:
@@ -511,7 +511,7 @@ def investigate(store, row, *, seconds=2, stop=None):
     software = scope.get("software_inventory") if row.get("discipline", scope.get("discipline")) == "software" else None
     if type(query) is not dict or not query and type(software) is not dict:
         return dict(status="no scoped knowledge request")
-    if project_evidence(query) != query or project_evidence(software) != software:
+    if project_evidence(query, texts=False) != query or project_evidence(software, texts=False) != software:
         return dict(status="request content restricted")
     if query.get("needed") is False and type(software) is not dict:
         reason = query.get("reason")
@@ -547,7 +547,7 @@ def investigate(store, row, *, seconds=2, stop=None):
             # Preserve stable references and mandatory conflicts. Exact records stay
             # in their ordinary recall scope.
             result["recall"] = project_evidence({key: reply[key] for key in
-                                                  ("status", "references", "required", "next")})
+                                                  ("status", "references", "required", "next")}, texts=False)
         except CATALOGUE_ERRORS as exc:
             result["recall"] = dict(status="recall unavailable", error=type(exc).__name__)
     if isinstance(query.get("term"), str) and remaining() and _scope(store) == permit:
@@ -556,7 +556,7 @@ def investigate(store, row, *, seconds=2, stop=None):
             match = local_models.classify_loaded(query["term"], timeout=min(remaining(), 0.25)) if enabled else None
             result["classifier"] = dict(status="used" if match else "unavailable" if enabled else "disabled")
             if match:
-                result["classifier"]["suggestions"] = project_evidence(match)
+                result["classifier"]["suggestions"] = project_evidence(match, texts=False)
         except CATALOGUE_ERRORS as exc:
             result["classifier"] = dict(status="unavailable", error=type(exc).__name__)
     if "graph" in query:

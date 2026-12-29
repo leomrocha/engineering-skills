@@ -407,7 +407,7 @@ def log_correction(store, row, ident, kind, result, errors):
             log.finish_boundary()
             entry = dict(kind=kind, author="DreamOn", project=store.project.name, conditions="correction by DreamOn", text=text,
                          **({"case": case} if case else {}), **({"outcome": "fixed"} if kind == "correction" else {}))
-            log.append(capture.without_private(entry, store.project), book.tokenizer(log.state["reader"]))
+            log.append(entry, book.tokenizer(log.state["reader"]))
     except FAULTS as exc:
         errors.append("project log: " + str(exc))
 

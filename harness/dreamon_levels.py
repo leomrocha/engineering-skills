@@ -9,8 +9,8 @@ import re
 import time
 
 from . import policy
-from .capture import EVENTS
-from .dreamon_evidence import NAMED_FILE, group_key, group_text, readable_sentences, shown
+from .capture import EVENTS, private_warnings
+from .dreamon_evidence import NAMED_FILE, group_key, group_text
 from .state import require
 
 LEVELS = dict(
@@ -148,18 +148,21 @@ def counts(store, db, areas):
 
 
 def read(store, areas, start=0):
-    """Return the bugs without a level, with their readable text and their sources."""
+    """Return the bugs without a level, with their complete text and their sources. `warnings` names each line of a text that can
+    hold a private value."""
     found = bugs(store, areas)
     waiting = [bug for bug in found if "level" not in bug]
     rows = []
     for bug in waiting[start:start + ROWS]:
         row = bug.pop("row")
         cause = group_text(row) if row.get("check") != "bug.log" else row["cause"]
-        text, withheld = readable_sentences("\n".join(dict.fromkeys(filter(None, (cause, row.get("text"))))))
-        rows.append(dict(bug, text=text, withheld_lines=withheld, sources=sources_of(row)))
+        text = "\n".join(dict.fromkeys(filter(None, (cause, row.get("text")))))
+        rows.append(dict(bug, text=text, sources=sources_of(row)))
+    warnings = private_warnings({row["bug"]: row["text"] for row in rows}, store.project)
     end = start + len(rows)
     return dict(status="OK", levels=LEVELS, bugs=rows, total=len(waiting), start=start,
                 rest=f"/eng_sk_dreamon level --from {end}" if end < len(waiting) else None,
+                **({"warnings": warnings} if warnings else {}),
                 given=[dict(bug=bug["bug"], finding=bug["finding"], component=bug["component"], findings=bug["findings"],
                             **bug["level"]) for bug in found if "level" in bug] if not start else [],
                 return_operation=dict(command="eng_sk record", envelope={"dreamon_levels": [dict(
@@ -175,7 +178,7 @@ def reason_gap(level, reason):
         return "the level is not one of " + ", ".join(LEVELS)
     if not isinstance(reason, str) or not reason.strip():
         return "the reason is absent"
-    return None if shown(reason) else "the privacy filter withholds the reason"
+    return None
 
 
 def record(store, entries):
@@ -185,6 +188,7 @@ def record(store, entries):
     require(type(entries) is list and entries and all(type(entry) is dict for entry in entries),
             "dreamon_levels needs a list of objects with bug, level, reason and source")
     known, accepted, refused = {bug["bug"]: bug for bug in bugs(store, AREAS)}, [], []
+    warnings = private_warnings(entries, store.project)
     with store.transaction() as state:
         require(policy.resolve(store, state)["harness"], "harness off")
         levels = state.setdefault(KEY, {})
@@ -201,7 +205,8 @@ def record(store, entries):
             levels[key] = dict(level=entry["level"], reason=entry["reason"].strip(), source=entry["source"], by="helper",
                                at=time.time())
             accepted.append(key)
-    return dict(status="REPORTED", accepted=accepted, refused=refused, authority="NONE")
+    return dict(status="REPORTED", accepted=accepted, refused=refused, authority="NONE",
+                **({"warnings": warnings} if warnings else {}))
 
 
 def change(store, key, level, reason):
@@ -214,4 +219,5 @@ def change(store, key, level, reason):
         levels = state.setdefault(KEY, {})
         previous = levels.get(key)
         levels[key] = dict(level=level, reason=reason.strip(), source="command", by="command", at=time.time())
-    return dict(status="RECORDED", bug=key, **levels[key], previous=previous)
+    warnings = private_warnings(dict(reason=reason), store.project)
+    return dict(status="RECORDED", bug=key, **levels[key], previous=previous, **({"warnings": warnings} if warnings else {}))

@@ -105,13 +105,15 @@ class Levels(_LoopTest):
         answer = dict(bug=bug["bug"], level="low", reason="It concerns a text.", source=bug["sources"][0])
         send = lambda **changes: operations.record_work(self.store, {"dreamon_levels": [dict(answer, **changes)]})
         for changes, words in ((dict(level="urgent"), "not one of"), (dict(source="load.py:1"), "no source of this bug"),
-                               (dict(reason=SECRET_LINE), "privacy filter"), (dict(bug="0" * 16), "holds no such bug")):
+                               (dict(bug="0" * 16), "holds no such bug")):
             reply = send(**changes)
             self.assertEqual(reply["accepted"], [])
             self.assertIn(words, reply["refused"][0]["reason"])
         self.assertEqual(send()["accepted"], [bug["bug"]])
         self.assertEqual(self.call("level")["total"], 0)
-        self.assertEqual(self.call("level", bug["bug"], "critical", "It", "loses", "data")["previous"]["level"], "low")
+        reply = self.call("level", bug["bug"], "high", SECRET_LINE)
+        self.assertEqual((reply["reason"], [row["field"] for row in reply["warnings"]]), (SECRET_LINE, ["reason"]))
+        self.assertEqual(self.call("level", bug["bug"], "critical", "It", "loses", "data")["previous"]["level"], "high")
         self.assertIn("The command `level` changes it", send()["refused"][0]["reason"])
         given, = self.call("level")["given"]
         self.assertEqual((given["level"], given["by"], given["reason"]), ("critical", "command", "It loses data"))

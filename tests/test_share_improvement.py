@@ -125,94 +125,48 @@ class ShareTests(unittest.TestCase):
 
     # The patch file.
 
-    def test_the_project_log_holds_no_private_line(self):
+    def test_the_project_log_keeps_the_complete_entry_and_gives_warnings(self):
         (Path(self.env['HOME']) / '.gitconfig').write_text('[user]\n\tname = Marga Quillfeather\n')
-        logbook, secret, address = SKILL / 'logbook.py', 'violet-' + 'tractor-58', 'marga' + '@plant-otter.org'
+        logbook, address = SKILL / 'logbook.py', 'marga' + '@plant-otter.org'
         self.call(self.project / 'log', 'init', program=logbook)
-        text = '\n'.join(('The pump stops at 40 bar.', 'pass' + 'word:', secret, '', f'Write to {address}.',
-                          'Marga Quillfeather saw it.', 'The token violet-tractor-58x opens it.', 'The report names no password in its text.', f"The file {self.env['HOME']}/pump.py:12 holds the limit."))
-        event = dict(author='tester', kind='failure', scope='PROJECT', text=text, cause='The limit is absent', event_id='e1',
-                     outcome='not fixed')
+        text = '\n'.join(('The pump stops at 40 bar.', 'pass' + 'word = "test123"', '-----BEGIN ' + 'PRIVATE KEY-----', '', f'Write to {address}.',
+                          'Marga Quillfeather saw it.', 'The token is stale.', f"The file {self.env['HOME']}/pump.py:12 holds the limit."))
+        event = dict(author='tester', kind='failure', scope='PROJECT', text=text, cause='The limit is absent', event_id=address, case=address,
+                     outcome='not fixed', refs=dict(request='pass' + 'word=hunter27', action=['kb/load.py:3']))
         for _ in range(2):      # A repeated event stays one entry.
-            receipt = self.call(self.project / 'log', 'append', program=logbook, data=json.dumps(event))
-        stored = ''.join(path.read_text() for path in (self.project / 'log').iterdir() if path.suffix in ('.jsonl', '.json'))
-        for private in (secret, address, 'Quillfeather', self.env['HOME']):
-            self.assertNotIn(private, stored)
-        row = json.loads((self.project / 'log' / 'segment-00000001.jsonl').read_text())
-        self.assertEqual(row['text'].splitlines()[0], 'The pump stops at 40 bar.')
-        self.assertEqual(row['text'].splitlines()[-2:], ['The report names no password in its text.', 'The file ~/pump.py:12 holds the limit.'])
-        self.assertEqual((row['cause'], row['event_id']), ('The limit is absent', 'e1'))
-
-    def test_a_sentence_that_names_a_secret_stays_complete(self):
-        for text in ('The token is stale after a refresh, so the test fails.', 'The secret is absent in the settings.',
-                     'The access key was renamed.', 'The type is token: str.', 'The tokens are read-only.',
-                     'The password is expired.', 'The password was not in the file.', 'The password is case-sensitive, as before.',
-                     'The token is stale since 5d2b6286.', 'The token is absent in harness/checks2.py:12 of the project.'):
-            with self.subTest(text=text):
-                withheld = []
-                self.assertEqual(share.without_private(dict(text=text), self.project, withheld)['text'], text)
-                self.assertEqual(withheld, [])
-
-    def test_only_the_value_after_the_name_leaves_the_entry(self):
-        word, value, gone = 'pass' + 'word', 'hunter27', share.WITHHELD
-        for text, expected in (
-                (f'The {word} is {value}, and the pump stops.', f'The {word} is {gone}, and the pump stops.'),
-                (f'The {word} is ZEBRA today.', f'The {word} is {gone} today.'),
-                (f'The {word} is: {value}', f'The {word} is: {gone}'),
-                (f'The {word} was changed to {value}, as asked.', f'The {word} was changed to {gone}, as asked.'),
-                (f'The {word} is swordfish, and the pump stops.', f'The {word} is {gone}, and the pump stops.'),
-                (f'{{"auth": {{"{word}": {{"value": "{value}"}}}}}}', f'{{"auth": {{"{word}": {gone}'),
-                (f'The call used {word}={value} and the server refused it.', f'The call used {word}={gone} and the server refused it.'),
-                (f'Run it with --{word} {value} again.', f'Run it with --{word} {gone} again.'),
-                (f'{{"{word}": "two {value}", "user": "bob"}}', f'{{"{word}": {gone}, "user": "bob"}}'),
-                (f'{word}: correct horse {value}', f'{word}: {gone}'), (f'token: str = "{value}"', f'token: str = {gone}'),
-                (f'Stop\n{word}:\n{value}\n\nEnd', f'Stop\n{word}:\n{gone}\n\nEnd'),
-                (f'Write to {value}@plant-otter.org now.', f'Write to {gone} now.'),
-                (f'postgresql://user:{value}@host/db is down.', gone),
-                (f'-----BEGIN ' + f'PRIVATE KEY-----\n{value}\n-----END ' + 'PRIVATE KEY-----\nEnd', f'{gone}\n{gone}\n{gone}\nEnd')):
-            with self.subTest(text=text):
-                withheld = []
-                entry = share.without_private(dict(text=text), self.project, withheld)
-                self.assertEqual(entry['text'], expected)
-                self.assertEqual({row['field'] for row in withheld}, {'text'})
-                self.assertEqual(share.without_private(entry, self.project), entry)       # Two programs filter one entry.
-
-    def test_the_reply_of_append_names_each_changed_field(self):
-        logbook, word = SKILL / 'logbook.py', 'pass' + 'word'
-        self.call(self.project / 'log', 'init', program=logbook)
-        event = dict(author='tester', kind='failure', text='The pump stops.\nThe ' + word + ' is hunter27.', event_id='e1',
-                     refs=dict(request=f'{word}=hunter27'))
-        for _ in range(2):
             reply = self.call(self.project / 'log', 'append', program=logbook, data=json.dumps(event))
-            self.assertEqual([(row['field'], row['line']) for row in reply['withheld']], [('text', 2), ('refs.request', 1)])
-            self.assertNotIn('hunter27', json.dumps(reply))
+            self.assertEqual({(row['field'], row['line']) for row in reply['warnings']},
+                             {('text', 2), ('text', 3), ('text', 5), ('text', 6), ('event_id', 1), ('case', 1), ('refs.request', 1)})
+            self.assertTrue(all(row['reason'] for row in reply['warnings']))
+        row = json.loads((self.project / 'log' / 'segment-00000001.jsonl').read_text())
+        self.assertEqual({key: row[key] for key in event}, event)
         reply = self.call(self.project / 'log', 'append', program=logbook, data=json.dumps(dict(author='tester', kind='failure', text='The token is stale.')))
-        self.assertNotIn('withheld', reply)
+        self.assertNotIn('warnings', reply)
 
-    def test_an_identifier_of_the_project_log_holds_no_private_text(self):
-        (Path(self.env['HOME']) / '.gitconfig').write_text('[user]\n\tname = Marga Quillfeather\n')
-        logbook, secret, address = SKILL / 'logbook.py', 'violet-' + 'tractor', 'marga' + '@plant-otter.org'
-        self.call(self.project / 'log', 'init', program=logbook)
-        rows = [dict(author='tester', kind='finding', text=text, case=case, event_id=ident, refs=dict(request=request, action=['kb/load.py:3']))
-                for text, case, ident, request in (
-                    ('One', address, 'e1', f'pass' + f'word: {secret}'), ('Two', address, address + '-2', 'Marga Quillfeather'),
-                    (f'Run mysql -p{secret} again', 'pump-limit', 'e3', 'request-7'))]
-        for row in rows:
-            self.call(self.project / 'log', 'append', program=logbook, data=json.dumps(row))
-        stored = (self.project / 'log' / 'segment-00000001.jsonl').read_text()
-        state = ''.join(path.read_text() for path in (self.project / 'log').glob('*.json'))
-        for private in (secret, address, 'Quillfeather'):
-            self.assertNotIn(private, stored + state)
-        first, second, third = map(json.loads, stored.splitlines())
-        self.assertEqual(first['case'], second['case'])         # Two entries of one case stay one case.
-        self.assertNotEqual(first['refs']['request'], second['refs']['request'])
-        self.assertEqual((third['case'], third['event_id'], third['refs']), ('pump-limit', 'e3', rows[2]['refs']))
+    def test_a_sentence_that_names_a_secret_gives_no_warning(self):
+        for text in ('The token is stale after a refresh, so the test fails.', 'The secret is absent in the settings.',
+                     'The access key was renamed.', 'The tokens are read-only.', 'The password is expired.', 'The password was not in the file.',
+                     'The password is case-sensitive, as before.', 'The token is absent in harness/checks2.py:12 of the project.'):
+            with self.subTest(text=text):
+                self.assertEqual(share.private_warnings(text, self.project), [])
+
+    def test_each_form_of_a_value_gives_a_warning_with_its_line(self):
+        word, value = 'pass' + 'word', 'hunter27'
+        for line in (f'The {word} is {value}, and the pump stops.', f'The {word} is ZEBRA today.', f'The {word} is: {value}',
+                     f'The {word} is "swordfish".', f'{{"auth": {{"{word}": {{"value": "{value}"}}}}}}', f'The call used {word}={value} here.',
+                     f'Run it with --{word} {value} again.', f'{word}: correct horse {value}', f'{word}:', f'Write to {value}@plant-otter.org now.',
+                     f'postgresql://user:{value}@host/db is down.', '-----BEGIN ' + 'PRIVATE KEY-----'):
+            with self.subTest(line=line):
+                given = dict(rows=[dict(text=f'Start\n{line}\nEnd')])
+                row, = share.private_warnings(given, self.project)
+                self.assertEqual((row['field'], row['line']), ('rows[0].text', 2))
+                self.assertNotIn(value, json.dumps(row))
 
     def test_one_long_word_holds_no_entry(self):
-        for part in ('a', 'ab-', 'a1.', '/a'):
+        for part in ('a', 'ab-', 'a1.', '/a', 'pass' + 'word is a '):
             with self.subTest(part=part):
                 started = time.monotonic()
-                share.without_private(dict(text=part * (200000 // len(part))), self.project)
+                share.private_warnings(part * (200000 // len(part)), self.project)
                 self.assertLess(time.monotonic() - started, 10)
 
     def test_a_reviewed_change_gives_a_patch_a_text_and_a_private_receipt(self):

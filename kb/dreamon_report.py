@@ -343,7 +343,7 @@ def _normalize(runs):
 
     iterations = []
     for index, original in enumerate(runs):
-        run = project_evidence(original)
+        run = project_evidence(original, texts=False)
         if not isinstance(run, dict):
             continue
         row = _project(run)

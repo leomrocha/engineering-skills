@@ -141,30 +141,22 @@ class RunPermission(effects.Grants):
             "\n    def test_zz_end(self):\n        import os\n        os._exit(1)\n"))
         self.assertIn("the test process gave no outcome", proof["cause"])
 
-    def test_a_word_refuses_no_answer_and_a_value_leaves_it(self):
+    def test_a_word_and_a_value_stay_in_the_answer_and_give_a_warning(self):
         _, packet = self.start()
-        word = "pass" + "word"
-        reply = self.patch_answer(packet, counterexample=f"The secrets module stays. The {word} is hunter27 here.")
-        self.assertEqual({(row["field"], row.get("word")) for row in reply["warnings"]}, {("counterexample", "secrets"), ("counterexample", None)})
+        given = dict(counterexample="The secrets module stays.\nThe call has pass" + 'word = "test123" in it.\n-----BEGIN ' + "PRIVATE KEY-----",
+                     model_id="pass" + "word=hunter27")
+        reply = self.patch_answer(packet, **given)
+        self.assertEqual([(row["field"], row["line"], row.get("word")) for row in reply["warnings"]],
+                         [("counterexample", 1, "secrets"), ("counterexample", 2, None), ("counterexample", 3, None), ("model_id", 1, None)])
+        self.assertTrue(all(row["reason"] for row in reply["warnings"]))
         saved = self.store.snapshot()["dreamon_advice"][packet["assignment"]]
-        self.assertEqual(saved["counterexample"], f"The secrets module stays. The {word} is [withheld: private text] here.")
+        self.assertEqual((saved["counterexample"], saved["other_fields"]), (given["counterexample"], dict(model_id=given["model_id"])))
         self.assertEqual(len(self.run_again()["fixes"]), 1)
 
-    def test_an_access_value_leaves_a_text_and_refuses_another_field(self):
-        _, packet = self.start()
-        with self.assertRaisesRegex(ValueError, "in the field model_id"):
-            self.patch_answer(packet, model_id="pass" + "word=hunter27")
-        reply = self.patch_answer(packet, counterexample="The bearer token stays. The call has pass" + "word=hunter27 in it.")
-        saved = self.store.snapshot()["dreamon_advice"][packet["assignment"]]["counterexample"]
-        self.assertEqual(saved, "The bearer token stays. The call has pass" + "word=[withheld: private text] in it.")
-        self.assertEqual({row["field"] for row in reply["warnings"]}, {"counterexample"})
-        self.assertEqual(len(self.run_again()["fixes"]), 1)
-
-    def test_a_private_path_in_an_error_text_keeps_the_names_of_the_tests(self):
-        reason = "the patch breaks 1 tests: test_a.B.test_c: passed without the patch, FileNotFoundError: '/private/var/x'"
+    def test_the_next_question_holds_the_complete_error_text(self):
+        reason = "the patch breaks 1 tests: test_a.B.test_c: FileNotFoundError: '/private/var/x', pass" + 'word = "test123"'
         text = assistance.correction_question(self.store, dict(corrections={"a": dict(reason=reason)}))
-        self.assertIn("test_a.B.test_c: passed without the patch, FileNotFoundError: [withheld]", text)
-        self.assertNotIn("/private/", text)
+        self.assertTrue(text.endswith(reason), text)
 
     def test_a_warning_names_the_error_of_each_failed_subtest(self):
         old = ("\n    def test_old(self):\n        for limit in (60, 61):\n            with self.subTest(limit=limit):\n"
@@ -227,7 +219,8 @@ class RunPermission(effects.Grants):
             time.sleep(0.1)
             names = runner.command(self.store, ["status"])["helper_assignments"]
         packet = runner.command(self.store, ["review", "--assignment", names[0]])["packet"]
-        self.patch_answer(packet, engine_fixture.diff("harness/torque.py", engine_fixture.CODE, private))
+        unrepaired = engine_fixture.CODE.replace("\n", "\n# The limit stays.\n", 1)
+        self.patch_answer(packet, engine_fixture.diff("harness/torque.py", engine_fixture.CODE, unrepaired))
         worker.join()
         self.assertEqual(replies[0]["stops"].get("correction_refused"), 1)
         names = runner.command(self.store, ["status"])["helper_assignments"]

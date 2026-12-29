@@ -172,124 +172,56 @@ def private_text(files, project, terms=()):
     return rows
 
 
-WITHHELD = '[withheld: private text]'
-KEPT_FIELDS = ('same_cause_as', 'date')        # The logbook permits no free text in these two fields.
-IDENTIFIERS = ('event_id', 'case', 'refs')      # A program compares these values.
+SECRET = (r'(?i)(?:tokens?|pass(?:words?|wd|phrases?)|pwd|mot de passe|secrets?|credentials?|bearer'
+          r'|(?:api|access|private|secret|auth|encryption|signing)[ _-]?keys?)(?![a-z0-9])')
+# The name of an access value and its value in a sentence, such as `the password is X7` or `--password X7a9b2`, or a name whose value
+# can stand on the next line. The word `stale` in `the token is stale` is no value.
+NAMED_VALUE = re.compile(SECRET + r"""[\\"'`]*(?:\s*[:=]\s*(?:$|[\[{][\[{\s]*[\\"'])|\s+(?:(?:is|are|was|were|est|sont)\b[\s:=]*(?:["'`]\S"""
+                         r"""|(?-i:(?=[^\s/.]*[^\sa-z'’/.,;:!?)\]}-])[^\s/.]{3}))|(?=[^\s/.]*\d)(?=[^\s/.]*[a-z])[^\s/.]{6}))""")
 
 
-TYPES = r'(?:string|str|bytes|int|integer|number|float|bool|boolean|object|array|any|none|null|true|false)'
-QUOTED = r"""(?P<sign>\\*["'`])(?:(?!(?P=sign)).)+(?:(?P=sign)|$)"""
-# A word that looks like a value: it holds a digit, a sign or a capital letter. `stale` and `read-only` do not.
-VALUE_WORD = r"""(?-i:(?=\S*[^\sa-z'’/,.;:!?)\]}"-]|\S*[a-z][.:@]\w)\S*[^\s.,;:!?)\]}"'`])"""
-# A word of 8 or more characters with a letter and a digit. A commit ID, a file name and the name of a test are no such word.
-STRONG_WORD = r"""(?-i:(?=[^\s\d]*\d)(?=\S*[A-Za-z])(?![0-9a-f]{7,12}(?![\w-]))[^\s.,;:!?()\[\]{}"'`/_]{8,})(?=[\s.,;:!?)\]}"'`]|$)"""
-# The words after `the password is` that state a condition. Another single word there can be the password.
-STATE_WORD = (r'(?:[a-z-]*(?:ed|ing|ble|less|ent|ant|al|ic|id|ful|ous|ive|own|ary|ory|ly|en|ct|ng|ty|only)'
-              r'|default|random|unique|secret|always|private|simple|separate|before|inside|outside|unsafe|insecure|secure|obsolete)')
-KEY_FORM = re.compile(r'\b(?:eyJ|AKIA|gh[oprsu]_|github_pat_|glpat[_-]|xox[abprs]-|(?:sk|pk|rk)-)[\w.-]{6,}')
+def private_warnings(value, project, suspects=()):
+    """Return one row with field, line and reason for each line of a text that can hold a private value. The function changes no
+    text and refuses nothing: the caller keeps the complete value and gives the rows to the writer or the reader as warnings.
+    value: a text, or an object or a list with texts. The field names the place of a text, such as `refs.request` or `sources[0]`.
+    suspects: more patterns. A match on a line without another reason gives a row with the found word."""
+    fields = []
 
+    def collect(part, field):
+        if isinstance(part, str):
+            fields.append((field, part))
+        elif isinstance(part, dict):
+            for key, entry in part.items():
+                collect(entry, f'{field}.{key}' if field else str(key))
+        elif isinstance(part, (list, tuple)):
+            for place, entry in enumerate(part):
+                collect(entry, f'{field}[{place}]')
 
-def value_patterns(secret):
-    """The patterns of an access value after its name. secret: the pattern of the names. The group value holds the value."""
-    name = secret + r"""[\\"'`]*"""
-    typed = rf'(?:{TYPES}\s*=+\s*)?'
-    return (re.compile(name + rf"""(?P<sign_of_value>\s*[:=]+)(?!\s*{typed}\[withheld)(?!\s*{TYPES}\b[\s"'`]*(?:[.,;)\]}}]|$))\s*{typed}"""
-                       rf'(?P<value>{QUOTED}|\S.*)'),
-            re.compile(name + rf'\s+(?:is|are|was|were|est|sont)\b[\s:=]+(?!\[withheld)(?P<value>{QUOTED}|{VALUE_WORD}(?:\s+{VALUE_WORD})*)'),
-            re.compile(name + rf"\s+(?:is|are|was|were|est|sont)\s+(?:[a-z'’-]+\s+){{1,6}}?(?P<value>{STRONG_WORD})"),
-            re.compile(rf"""(?i)(?:pass(?:word|wd|phrase)|pwd)(?![a-z0-9])[\\"'`]*\s+(?:is|was)\s+(?!{STATE_WORD}(?![\w-]))"""
-                       r"""(?P<value>[a-z][a-z-]{5,})(?=\s*(?:[.,;:!?)\]}]|$))"""),
-            re.compile(name + r'\s+(?P<value>(?=\S*\d)\S{8,})'),
-            re.compile(r'\bmysql\w*\s(?:.*?\s)?-p(?P<value>[^\s\[]\S*)'))
-
-
-def hide_values(line, patterns):
-    """Return the line with WITHHELD in place of each access value after its name. The other text of the line stays."""
-    for number, pattern in enumerate(patterns):
-        kept, place = [], 0
-        while found := pattern.search(line, place):
-            start, end = found.span('value')
-            if number == 0 and line[start] in '{[' and (closed := re.compile(r'.*[}\]]').match(line, start)):
-                end = closed.end()        # The value is an object or a list.
-            elif number == 0 and not found['sign']:
-                # A line of a settings file holds only the name and the value. In a sentence, the value ends before the next clause.
-                if not re.fullmatch(r"""[\s"'`{,>#*-]*[\w.-]*""", line[:found.start()][-200:]) or place:
-                    tight = '=' in found['sign_of_value'] and not line[found.end('sign_of_value')].isspace()
-                    end = re.compile(r'\s|$' if tight else r"""[.,;:!?)\]}"'`]+(?=\s|$)|$""").search(line, start + 1).start()
-            kept += [line[place:start], WITHHELD]
-            place = end
-        line = ''.join(kept) + line[place:]
-    return line
-
-
-def without_private(event, project, withheld=None):
-    """Return a log entry without its private values. A path below the home folder starts with ~. The text WITHHELD replaces
-    an access value after its name, a key and an email address, and the sentence around it stays. It replaces the complete line for
-    a line below the name of an access value, for a key block and for a private text without a known end. An identifier
-    with private text becomes a digest, so equal identifiers stay equal and different ones stay different. The list withheld
-    receives the field, the line and the reason of each replaced text. An ImportError names the absent privacy functions of the package."""
-    if not (ROOT / 'harness/dreamon_evidence.py').is_file():
-        raise ImportError('harness/dreamon_evidence.py is absent')
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
-    from harness.dreamon_evidence import SECRET, protected_lines
-    from harness.library import EMAIL, LOCAL, OWN
-    # A sentence that only names a secret holds no value.
-    patterns = value_patterns(SECRET)
-    home, texts, fields = re.compile(re.escape(str(Path.home())) + r'(?![\w.-])'), [], []
-
-    def visit(value, change, field=''):
-        if isinstance(value, str):
-            return change(value, field)
-        if isinstance(value, dict):
-            return {key: visit(entry, change, f'{field}.{key}' if field else str(key)) for key, entry in value.items()}
-        return [visit(entry, change, f'{field}[{place}]') for place, entry in enumerate(value)] if isinstance(value, list) else value
-
-    def collect(text, field):
-        texts.append(home.sub('~', text))
-        fields.append(field)
-        return text
-
-    def private_lines(texts):
-        found = {}
-        # `token: str.` ends a sentence. With a comma, the check of the package reads the type name.
-        texts = [re.sub(rf'(?i)(:\s*{TYPES})\.(?=\s|$)', r'\1,', text) for text in texts]
-        for row in private_text({str(index): text for index, text in enumerate(texts)}, project):
-            if row['rule'] not in places:
-                found.setdefault((int(row['file']), row['line']), row['rule'])
-        return found
-
-    open_fields = {key: value for key, value in event.items() if key not in KEPT_FIELDS + IDENTIFIERS}
-    visit(open_fields, collect)
-    identifiers = {key: event[key] for key in IDENTIFIERS if key in event}
-    first = len(texts)
-    visit(identifiers, collect)
-    # A path of the project says where the fault is. The review of an extract decides on a network address.
-    places = (LOCAL, OWN, 'the name of the project folder', 'a network address')
-    found, reasons, rows = private_lines(texts), {}, []
-    for index, text in enumerate(texts):
-        lines = text.split('\n')
-        below = protected_lines(lines)
-        for number, line in enumerate(lines, 1):
-            rule = found.get((index, number))
-            changed = WITHHELD if number in below else hide_values(line, patterns)
-            if rule and changed != WITHHELD:
-                changed = EMAIL.sub(WITHHELD, KEY_FORM.sub(WITHHELD, changed))
-            if changed != line:
-                reasons[index, number] = rule or ('a line below the name of an access value' if number in below else 'an access value')
-            lines[number - 1] = changed
-        rows.append(lines)
-    # A private text that no pattern finds alone takes its complete line.
-    for (index, number), rule in (private_lines(['\n'.join(lines) for lines in rows]) if found else {}).items():
-        rows[index][number - 1], reasons[index, number] = WITHHELD, rule
-    cleaned = ['\n'.join(lines) for lines in rows]
-    if withheld is not None:
-        withheld.extend(dict(field=fields[index], line=number, reason=rule) for (index, number), rule in sorted(reasons.items()))
-    for index in range(first, len(texts)):
-        if cleaned[index] != texts[index]:
-            cleaned[index] = 'withheld-' + digest(texts[index].encode())[:16]
-    rest = iter(cleaned)
-    return {**event, **visit(open_fields, lambda *_: next(rest)), **visit(identifiers, lambda *_: next(rest))}
+    collect(value, '')
+    # The test reads a Python source by its syntax, so it needs the end of the file name.
+    names = {f'{index}.py' if field.endswith('.py') else str(index): (field, text) for index, (field, text) in enumerate(fields)}
+    # A path below the home folder names the user. It says where a fault is, so the search reads `~` in its place.
+    home, found = re.compile(re.escape(str(Path.home())) + r'(?![\w.-])'), {}
+    try:
+        rows = private_text({name: home.sub('~', text) for name, (_, text) in names.items()}, project)
+        from harness.library import LOCAL, OWN
+        for row in rows:
+            # A path or an address says where a fault is, and each entry of a project can name the project.
+            if row['rule'] not in (LOCAL, OWN, 'the name of the project folder', 'a network address'):
+                found.setdefault((names[row['file']][0], row['line']), dict(reason=row['rule']))
+    except (ImportError, OSError) as error:
+        found[None, None] = dict(reason=f'the search for private texts did not run: {error}')
+    for field, text in fields:
+        for number, line in enumerate(text.split('\n'), 1):
+            if (field, number) in found:
+                continue
+            if NAMED_VALUE.search(line):
+                found[field, number] = dict(reason='an access value can stand after its name')
+            elif word := next((match[0].strip() for pattern in suspects if (match := pattern.search(line))), None):
+                found[field, number] = dict(reason='a word or a path that can belong to a private value', word=word)
+    order = {field: index for index, (field, _) in enumerate(fields)}
+    return [dict(field=field, line=line, **row) for (field, line), row in
+            sorted(found.items(), key=lambda item: (order.get(item[0][0], -1), item[0][1] or 0))]
 
 
 def refuse_private(files, project, terms, accept):
