@@ -1608,12 +1608,27 @@ class BuilderChangeTest(MeasureRepoTestCase):
         self.assertEqual(self.git('status', '--porcelain'), '')
         self.assertFalse((self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.apply/tree').exists())
 
-    def test_apply_command_gives_a_warning_for_an_older_failure(self):
-        self.run_change(demo_patch('self.assertTrue(number)  # See _loc' + 'al/notes.md'))
+    def add_older_failure(self):
         head = 'class DemoTest(unittest.TestCase):\n'
         (self.repo.root / DEMO_FILE).write_text(
             DEMO_TESTS.replace(head, head + "    def test_old(self):\n        self.fail('the old fault')\n\n"), encoding='utf-8')
         self.git('commit', '-qam', 'An older fault')
+
+    def test_apply_changes_true_applies_with_a_warning_for_an_older_failure(self):
+        change, = self.run_change(demo_patch('self.assertTrue(number)'), options=('--apply-changes',), prepare=self.add_older_failure)
+        self.assertEqual((change['status'], change['kept_as_proposal']), ('applied', []))
+        self.assertEqual([(row['test'], row['with_patch']) for row in change['warnings']],
+                         [('test_demo.DemoTest.test_old', 'AssertionError: the old fault')])
+        self.assertIn('test_demo.DemoTest.test_old', (self.repo.root / 'tmp/loop/iteration-1/to-review.md').read_text(encoding='utf-8'))
+
+    def test_a_named_test_that_did_not_run_refuses_a_change(self):
+        for outcomes in ({'test_demo.A.setUpClass': 'error'}, {}):
+            result = dict(passed=False, passed_count=1, returncode=1, reason='the tests failed', outcomes=dict(outcomes, **{'test_x.B.test_y': 'passed'}))
+            self.assertEqual(improve.change_failures(self.repo.root, None, [], ['test_demo.A.test_z'], result, None), ([], 'the tests failed'))
+
+    def test_apply_command_gives_a_warning_for_an_older_failure(self):
+        self.run_change(demo_patch('self.assertTrue(number)  # See _loc' + 'al/notes.md'))
+        self.add_older_failure()
         code, out, err = self.apply(self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.json')
         self.assertEqual(code, 0, err)
         self.assertIn('applied, commit', out)

@@ -3476,6 +3476,26 @@ def older_failures(root, patch, files, result, folder):
     return warnings, f'the patch breaks {len(broken)} tests that pass or do not exist without it: {"; ".join(broken)}' if broken else None
 
 
+def change_failures(root, patch, files, tests, result, folder):
+    """Judge result, the run of the tests of a change with the complete patch. Return the warnings for the older failures
+    (older_failures) and the cause of a refusal, or None. The test of the finding and each test of tests have to pass. Another
+    test can hold an older failure, also in a module or a class that tests names."""
+    if result['passed']:
+        return [], None
+    outcomes = result.get('outcomes') or {}
+
+    def group(name):
+        """True for a module or a class: the outcomes hold a test below it, or the error of its import."""
+        names = {benchmark.LOADER_TEST.sub('', key): key for key in outcomes}
+        return names.get(name, name) != name or any(key.startswith(name + '.') for key in names)
+
+    named = [benchmark.test_outcome(outcomes, name) for name in tests if not group(name)]
+    needed = {*named, *(result.get('finding_test') or {}).values()}
+    if not result.get('passed_count') or needed & {*FAILED_OUTCOMES, 'did not run'}:
+        return [], result['reason']
+    return older_failures(root, patch, files, result, folder)
+
+
 def replay(root, patch, files, tests, folder):
     """Run the tests of a change two times on a copy of HEAD (trial): with the test files of the patch only, then with
     the complete patch. When another test than the named ones fails with the patch, run this test again without the patch
@@ -3904,12 +3924,18 @@ def process_change(context, number, finding, target_files):
         dirty = dirty_error(root, files)
         if dirty:
             keep.append(dirty)
-    tried = trial(root, patch, files, change['tests'], folder / 'trials' / str(number), test_items(keys))
+    trials = folder / 'trials' / str(number)
+    tried = trial(root, patch, files, change['tests'], trials, test_items(keys))
     if not tried['check']:
         return failed(f'git apply --check of {patch} failed on a copy of the tracked files: {tried["check_output"]}')
     result['test_result'] = tried['test_result']
-    if not tried['test_result']['passed']:
-        cause = tried['test_result']['reason']
+    warnings, cause = change_failures(root, patch, files, change['tests'], tried['test_result'], trials / 'without')
+    if warnings:
+        result['warnings'] = warnings
+        append_review(review_file(context), f'Step builder-change: older failures of change {number}', ' '.join(
+            f'{row["test"]}: {row["reason"]}. Without the patch: {row["without_patch"]}. With the patch: {row["with_patch"]}.'
+            for row in warnings))
+    if cause:
         keep.append(cause)
         append_review(review_file(context), f'Step builder-change: tests of change {number}',
                       f'Iteration {iteration}, finding `{finding["check"]}`: {cause}. The change stays a proposal. '
@@ -4129,17 +4155,10 @@ def apply_proposal(root, path, findings=(), *, before_effect=None):
         else:
             tried = trial(root, patch, files, proposal['tests'], folder, test_items(keys))
             result['test_result'] = tried['test_result']
-            tests = tried['test_result'] or {}
-            # The test of the finding and a test that the proposal names have to pass. For another test an older failure is possible.
-            named = {**{name: (tests.get('outcomes') or {}).get(name) for name in proposal['tests']}, **tests.get('finding_test', {})}
             if not tried['check']:
                 cause = f'git apply --check on a copy: {tried["check_output"]}'
-            elif tests['passed']:
-                cause = None
-            elif not tests.get('passed_count') or set(FAILED_OUTCOMES) & set(named.values()):
-                cause = tests['reason']
             else:
-                warnings, cause = older_failures(root, patch, files, tests, folder / 'without')
+                warnings, cause = change_failures(root, patch, files, proposal['tests'], tried['test_result'], folder / 'without')
                 result.update({'warnings': warnings} if warnings else {})
         if cause:
             result.update(status='refused', cause=cause)
