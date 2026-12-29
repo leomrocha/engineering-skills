@@ -51,6 +51,20 @@ class LogbookHostTests(unittest.TestCase):
     def database(self,name,locator):
         return citation_database(self.base/name,locator)
 
+    @unittest.skipIf(os.getuid()==0,'the superuser reads each folder')
+    def test_a_folder_above_the_log_needs_no_permission_to_list_its_names(self):
+        above=self.base/'above'
+        (above/'project').mkdir(parents=True)
+        above.chmod(0o300)
+        self.addCleanup(above.chmod,0o700)
+        for create in (True,False):
+            with log.directory(above/'project/log',create=create) as fd:
+                self.assertEqual(os.listdir(fd),[])
+        (self.base/'link').symlink_to(above)
+        with self.assertRaises(OSError):
+            with log.directory(self.base/'link/project/log'):
+                self.fail('the way to the log holds a link')
+
     def test_source_resolution_reads_the_file_that_passed_the_digest_check(self):
         path=self.database('kb.sqlite3','checked')
         other=self.database('other.sqlite3','replaced')

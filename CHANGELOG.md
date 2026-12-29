@@ -16,6 +16,7 @@
 - DreamOn accepts a helper answer only from [a source that is older than the assignment](docs/dreamon-effects.md#answer-each-missing-item). It opens the sources of a complete proposal again before a correction, uses no saved answer after `off agents` and withholds the value that follows a protected line. `status` names `on agents` when the setting holds the assignments.
 - A refused correction names each test that fails after the patch. A patch that the commit check refuses gives its reason to the next helper and holds no later run.
 - A helper can name [the commit and the test that already corrected a finding](docs/harness.md#permission-of-a-run). DreamOn proves the claim with two test runs and closes the finding.
+- The project log opens each folder above it without a list of its names, so the tests of a correction can use a project log in the trial sandbox.
 - The trial copy of a correction holds [no settings file](kb/IMPROVEMENT-LOOP.md) `.env` or `.env.*`, so a tracked `.env` stops no test of a correction.
 - A test or a script that starts from the source files of a project with an installed runtime writes [no event and no entry](docs/harness.md#capture-workflow-evidence) into the project log.
 - DreamOn takes [the bug with the highest level](docs/harness.md#level-of-a-bug) first. One helper gives each cause a level with a reason and a source, and `/eng_sk_dreamon level` changes it. The [bug log](docs/harness.md#bug-log-of-the-project) of a project is an input of DreamOn, and a finding without its source leaves the queue.

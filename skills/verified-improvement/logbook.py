@@ -85,13 +85,16 @@ def directory(path, create=False):
     check('..' not in path.parts, 'parent traversal')
     path = path.absolute()
     flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
-    fd = os.open('/', flags)
+    # A folder above is only a way to the log. This opening needs no permission to list its names.
+    through = os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, 'O_SEARCH', getattr(os, 'O_PATH', os.O_RDONLY))
+    read_from = len(path.parts) - (2 if create else 1)  # fsync of the parent of a new folder needs a readable one.
+    fd = os.open('/', through if read_from > 0 else flags)
     try:
         for i, part in enumerate(path.parts[1:], 1):
             if create and i == len(path.parts) - 1:
                 os.mkdir(part, mode=0o700, dir_fd=fd)
                 os.fsync(fd)
-            child = os.open(part, flags, dir_fd=fd)
+            child = os.open(part, flags if i >= read_from else through, dir_fd=fd)
             os.close(fd)
             fd = child
         info = os.fstat(fd)
