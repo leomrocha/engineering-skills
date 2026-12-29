@@ -35,6 +35,7 @@ class LauncherFixtureTest(unittest.TestCase):
         self.env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1',
                         GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
                         UV_OFFLINE='1', UV_PYTHON_DOWNLOADS='never', UV_CACHE_DIR=str(self.repo / '_local/uv-cache'))
+        self.env.pop('PYTHONPATH', None)     # The copy reads its own programs only.
         if sys.prefix != sys.base_prefix:
             self.env['VIRTUAL_ENV'] = sys.prefix
         self.git('init', '-q', '-b', 'master')
@@ -97,7 +98,7 @@ class LauncherFixtureTest(unittest.TestCase):
         command = [sys.executable, '-B', str(self.repo / LAUNCHER), *args]
         result = subprocess.run(command, cwd=directory or self.repo, env=self.env, capture_output=True,
                                 text=True, input=json.dumps(payload) if payload is not None else None,
-                                timeout=60)
+                                timeout=300)     # One call of a round took more than 60 s on a computer with a high load.
         self.assertEqual(result.returncode, code, (command, result.stdout, result.stderr))
         return result.stdout.strip()
 
