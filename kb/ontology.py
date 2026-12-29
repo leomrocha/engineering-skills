@@ -1847,6 +1847,10 @@ def _literal_correction_index(db):
     return by_tuple
 
 
+# The states of src_occurrence_review. A row without a stated reason holds its state as the reason: nobody read the text.
+REVIEW_STATES = ('pending_context', 'ambiguous', 'unresolved')
+
+
 def _occurrence_review(db, occurrence, oid, fid):
     candidates = occurrence.get('candidate_meaning_ids')
     if candidates is None:
@@ -3148,6 +3152,8 @@ def closure(db, rules=()):
     decision_without_review: each form decision with no tmp_build_decision_review row, other than a rule decision.
     shared_reason: each reason text that 20 or more form decisions other than rule decisions share, with the count
     of these decisions.
+    ambiguous_occurrence: the occurrences that no agent read. review.occurrence_without_choice: the occurrences that an
+    agent read and that keep no meaning, each with its stored reason (src_occurrence_review). This list changes no status.
     """
     question_date(db)
     views = schema_views(db)
@@ -3181,7 +3187,13 @@ def closure(db, rules=()):
             if row not in given:
                 shared[row[5]] = shared.get(row[5], 0) + 1
         out['shared_reason'] = _items(sorted(([k, v] for k, v in shared.items() if v >= 20), key=lambda r: (-r[1], r[0])))
+    reasons = dict(db.execute('SELECT occurrence_id,reason FROM src_occurrence_review')) if _columns(
+        db, 'src_occurrence_review') else {}
+    read = {key: reason for key, reason in reasons.items() if reason not in REVIEW_STATES}
+    ambiguous = out['ambiguous_occurrence'].get('items', [])
+    out['ambiguous_occurrence'].update(_items([row for row in ambiguous if row[0] not in read]))
     out['status'] = 'CLOSED' if all(v['count'] == 0 for k, v in out.items() if k != 'status') else 'OPEN'
+    out['review'] = dict(occurrence_without_choice=_items([[*row, read[row[0]]] for row in ambiguous if row[0] in read]))
     if views:
         out['schema_views'] = views
     return out
