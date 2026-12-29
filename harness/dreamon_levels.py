@@ -90,6 +90,13 @@ def rank(state, rows, joined):
     return result
 
 
+def first_place(state, rows):
+    """The place of the highest level in rows. A smaller number goes first."""
+    from kb.dreamon_analysis import level_place
+
+    return min((level_place((level_of(state, bug_key(row), row) or {}).get("level")) for row in rows), default=None)
+
+
 def order(state, group, row, findings):
     """The sort key of a waiting assignment: the level of its bug, then the number of its findings."""
     from kb.dreamon_analysis import level_place

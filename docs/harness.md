@@ -797,7 +797,7 @@ A run takes the most important bug first. The report of a bug can state its leve
 
 `eng_sk /eng_sk_dreamon level` lists the bugs without a level with their text and sources, 200 in one reply, and the levels that exist. `level --from 200` gives the next ones. The helper returns `{"dreamon_levels": [{"bug": "ID", "level": "high", "reason": "...", "source": "..."}]}` through `eng_sk record`. DreamOn refuses a source that the bug does not name, a reason with private text and a second level from a helper. `eng_sk /eng_sk_dreamon level ID critical REASON` sets the level by command and replaces the level of a helper.
 
-The order is: an interrupted correction, `critical`, `high`, the bugs without a level, `medium`, `low`. Inside one level the bug with more findings goes first. Bugs without a level keep the order of their recorded risk and their count. The same order decides which waiting assignment gets the next helper. A level that arrives during a run changes the order of the findings that the run did not examine. `status` counts the bugs of each level under `levels`.
+The order is: an interrupted correction, `critical`, `high`, the bugs without a level, `medium`, `low`. Inside one level the bug with more findings goes first. Bugs without a level keep the order of their recorded risk and their count. The same order decides which waiting assignment gets the next helper. A run holds a place for a helper when it did not yet examine a bug with a higher level. A level that arrives during a run changes the order of the findings that the run did not examine. `status` counts the bugs of each level under `levels`.
 
 #### Bug log of the project
 

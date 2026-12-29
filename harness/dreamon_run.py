@@ -1361,7 +1361,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     if permitted_fixes:
         summary["permission"] = dict(run=summary["id"], started_by=summary.get("started_by"), at=summary["started_at"],
                                      project=str(store.project), scope=SCOPE, fixes=permitted_fixes)
-    head_attempts, answers_mark, levels_mark = Counter(), None, None
+    head_attempts, answers_mark, levels_mark, held_place = Counter(), None, None, None
 
     def record_dispatch(receipt):
         if isinstance(receipt, dict) and isinstance(receipt.get("id"), str):
@@ -1431,10 +1431,15 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                               if (packet := assistance.delivery(store, pinned, request, state=state))}
         return [packet for packet in prior["pending_assignments"] if packet["receipt"] in permitted_receipts]
 
-    def issue(room, skip=frozenset()):
+    def issue(room, skip={}):
         """Give an iteration record to each waiting assignment within the room for helper starts. This run examines
-        each finding of `skip` again, so its present question can end."""
-        state, packets = store.snapshot(), []
+        each finding of `skip` again, so its present question can end. A finding of `skip` with a higher level gets the
+        place first."""
+        nonlocal held_place
+        from .dreamon_levels import first_place
+
+        state, packets, held_place = store.snapshot(), [], None
+        first = first_place(state, skip.values()) if skip else None
         if host_available:
             # A lookup of an earlier launch is no new start.
             for prior in reversed(reconnect):
@@ -1454,6 +1459,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                     or digest([row["area"], row["id"], row["revision"]]) in stopped
                     or not assistance._matches_finding(row, live.get((row["area"], row["id"])))):
                 continue
+            if first is not None and (place := first_place(state, [row])) > first:
+                held_place = place
+                break
             earlier = _request_of(row, "awaiting_agent")
             # The assignment ID binds a session. The current session gets its own ID for the same question.
             request = assistance.request(store, row, earlier["stage"], earlier["question"], state=state)
@@ -1480,7 +1488,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         """The helpers that can start now. An assignment without an answer holds one place."""
         return helpers - len(own_assignments(store, db, store.snapshot())) if helpers else 0
 
-    def start_waiting(skip=frozenset()):
+    def start_waiting(skip={}):
         nonlocal started
         packets = issue(room(), skip) if helpers else []
         started += sum("dispatching" not in packet.get("host_events", {}) for packet in packets)
@@ -1503,6 +1511,12 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         nonlocal answers_mark
         mark = (store.base / "state.json").stat().st_mtime_ns if (store.base / "state.json").exists() else None
         if mark == answers_mark:
+            if held_place is not None:
+                from .dreamon_levels import first_place
+
+                left = {(row["area"], row["id"]): row for row in candidates if row}
+                if not left or first_place(store.snapshot(), left.values()) >= held_place:
+                    start_waiting(left)
             return
         answers_mark, state = mark, store.snapshot()
         take_levels(state)
@@ -1520,7 +1534,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 candidates.append(row)
                 summary["total"] += 1
         if complete:
-            start_waiting({(row["area"], row["id"]) for row in candidates if row})
+            start_waiting({(row["area"], row["id"]): row for row in candidates if row})
 
     def more_answers():
         """Wait in an own process for the open helpers. Return the end of the run, or None when a finding is ready."""
@@ -1845,7 +1859,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 candidates.append(dict(row, position=2))
         if not auto:
             # The assignments of earlier runs start first. This run can work for hours after this step.
-            start_waiting({(row["area"], row["id"]) for row in candidates})
+            start_waiting({(row["area"], row["id"]): row for row in candidates})
             reconnect.clear()
     if reconnect and not complete and (selected or host_available and not candidates):
         # Keep independent work eligible. Reconnect only a live, still authorized request.

@@ -44,6 +44,21 @@ class Levels(_LoopTest):
         packet, = self.call("run", "--helpers", "1")["pending_assignments"]
         self.assertEqual(self.rows()["gamma"]["id"], packet["finding_id"])
 
+    def test_a_new_bug_with_a_higher_level_gets_the_helper_before_a_waiting_one(self):
+        self.supply("old", text="[high] The sum is wrong", component="load.py")
+        self.supply("next", text="[high] The unit is wrong", component="load.py")
+        self.supply("small", text="[low] The label is wrong", component="load.py")
+        self.call("run", "--helpers", "0")
+        self.bugs("worst")
+        self.call("consolidate")
+        self.give(worst="critical")
+        reply = self.call("run", "--helpers", "2")
+        packets = [*reply["iterations"][0].get("pending_assignments", ()), *reply["pending_assignments"]]
+        started = [packet["finding_id"] for packet in packets]
+        self.assertEqual(started[0], self.rows()["worst"]["id"])
+        self.assertEqual(len(started), 2)
+        self.assertIn(started[1], [self.rows()[name]["id"] for name in ("old", "next")])
+
     def test_the_level_that_a_report_states_needs_no_helper(self):
         self.supply("plain", cause="A fault", component="load.py")
         self.supply("range", cause="[low to medium] Another fault", component="load.py")
