@@ -31,7 +31,7 @@ class RunPermission(effects.Grants):
         binding = {key: packet[key] for key in ("assignment_version", "assignment", "revision", "receipt")}
         return assistance.receive(self.store, dict(
             binding, outcome="answer", source="harness/torque.py", text="Include the boundary",
-            counterexample="A value below the limit stays false",
+            counterexample=changes.pop("counterexample", "A value below the limit stays false"),
             correction=dict(patch_sha256=digest(path.read_bytes()), checkpoint=changes.pop("checkpoint", self.head),
                             checks=checks), **changes))
 
@@ -74,6 +74,20 @@ class RunPermission(effects.Grants):
         self.assertEqual(set(permission["scope"]), {"helpers", "corrections", "tests", "local commits"})
         self.assertIn("It committed 1 correction: " + fix["commit"][:8], status["text"])
         self.assertEqual(self.run_again()["fixes"], [])
+
+    def test_a_word_refuses_no_answer_and_a_value_leaves_it(self):
+        _, packet = self.start()
+        word = "pass" + "word"
+        reply = self.patch_answer(packet, counterexample=f"The secrets module stays. The {word} is hunter27 here.")
+        self.assertEqual({(row["field"], row.get("word")) for row in reply["warnings"]}, {("counterexample", "secrets"), ("counterexample", None)})
+        saved = self.store.snapshot()["dreamon_advice"][packet["assignment"]]
+        self.assertEqual(saved["counterexample"], f"The secrets module stays. The {word} is [withheld: private text] here.")
+        self.assertEqual(len(self.run_again()["fixes"]), 1)
+
+    def test_a_refused_answer_names_the_field_of_an_access_value(self):
+        _, packet = self.start()
+        with self.assertRaisesRegex(ValueError, "in the field counterexample"):
+            self.patch_answer(packet, counterexample="pass" + "word=hunter27")
 
     def test_a_patch_without_a_failing_test_gives_its_reason_to_the_next_helper(self):
         _, packet = self.start()

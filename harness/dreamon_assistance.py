@@ -265,7 +265,9 @@ def contribution(store, row, pending, answer, *, delegated=None):
     require("fields" not in answer or type(typed) is dict, "the answer fields need an object")
     # The check of each field withholds a restricted field alone.
     plain = {key: value for key, value in answer.items() if key != "fields"}
-    require(project_evidence(plain) == plain, "restricted agent response")
+    restricted = [key for key, value in plain.items() if project_evidence({key: value}) != {key: value}]
+    require(project_evidence(plain) == plain, "restricted agent response: an access value, a private path or a private mark in "
+            + (f"the field {', '.join(restricted)}" if restricted else "the fields together"))
     from . import reported_work
 
     refs = answer.get("references", [])
@@ -293,9 +295,17 @@ def contribution(store, row, pending, answer, *, delegated=None):
                     and not reported_work.outside(source), "invalid discovered source")
             fields += ("source",)
         fields += tuple(k for k in ("model", "counterexample") if k in answer)
-    from . import operations
-    require(all(isinstance(answer[k], str) and not operations.private_report(answer[k])
-                and not reported_work.outside(answer[k]) for k in fields), "restricted advisory text")
+    from . import capture, operations
+    require(not (absent := [k for k in fields if not isinstance(answer[k], str)]), "the answer needs a text in the field " + ", ".join(absent))
+    # A word such as `token` is no private value, so it refuses nothing. The filter of the project log takes out each value.
+    warnings = [dict(field=k, word=found.group().strip(), reason="a word or a path that the privacy filter names. DreamOn stores the text")
+                for k in fields if (found := operations.PRIVATE_TEXT.search(answer[k]) or reported_work.OUTSIDE.search(answer[k]))]
+    warnings += [dict(field=k, reason="a path out of the project. DreamOn stores the text")
+                 for k in fields if reported_work.outside(answer[k]) and k not in {row["field"] for row in warnings}]
+    withheld = []
+    texts = capture.without_private({k: answer[k] for k in fields if k not in ("outcome", "source")}, store.project, withheld)
+    answer = dict(answer, **texts)
+    warnings += withheld
     if "correction" in answer:
         from .dreamon_effect import HEX, _check_roles
         candidate = answer["correction"]
@@ -332,7 +342,7 @@ def contribution(store, row, pending, answer, *, delegated=None):
                 status="requires independent check", **{k:answer[k] for k in fields},
                 **({"delivery_receipt": packet["receipt"], "gap_revision": packet["gap_revision"],
                     "receiver": packet["receiver"]} if packet else {}),
-                **checks)
+                **checks, **({"warnings": warnings} if warnings else {}))
 
 
 def issued_position(store, ident):
@@ -1129,6 +1139,8 @@ def receive(store, answer, *, host=None):
                       independent_check="required before use")
     if "field_checks" in checked:
         status["fields"] = field_report(checked)
+    if "warnings" in checked:
+        status["warnings"] = checked["warnings"]
     return status
 
 
