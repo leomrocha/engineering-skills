@@ -522,6 +522,13 @@ class BuildTest(unittest.TestCase):
         self.assertFalse(build.entry_complete({'reason': 'r'}, 'entity_without_relation'))
         self.assertTrue(build.entry_complete({'reason': 'r'}, 'shared_canonical_label'))
 
+    def test_a_reason_without_a_passage_covers_no_ambiguous_occurrence(self):
+        checked = {'lists': {'closure.ambiguous_occurrence': [['occ-1', 'psg:a:1', 'form-1', 2], ['occ-2', 'psg:a:1', 'form-1', 2]]}}
+        marker = {'open_work': [{'check': 'ambiguous_occurrence', 'item': 'occ-1', 'reason': 'a sample of 12 shows no choice'},
+                                {'check': 'ambiguous_occurrence', 'item': 'occ-2', 'reason': 'no meaning fits',
+                                 'passages': ['psg:a:1']}]}
+        self.assertEqual(build.remaining_items(checked, marker), {'closure.ambiguous_occurrence': [['occ-1', 'psg:a:1', 'form-1', 2]]})
+
     def test_entry_for_one_edition_leaves_the_other_edition(self):
         checked = {'lists': {'coverage.document_without_extraction': [['doc:a', 'ed:a1', 3], ['doc:a', 'ed:a2', 2]],
                              'structure.rule_filter_warning': [['rule:r', 1, 'w1'], ['rule:r', 1, 'w2']]}}

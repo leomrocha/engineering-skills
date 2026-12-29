@@ -1335,11 +1335,11 @@ def entry_key(entry, name):
 
 def entry_complete(entry, name=None):
     """True when the open_work entry names the reason (non-empty string) or the passages read (non-empty list). For
-    the list name of a structure item (STRUCTURE_ITEM_LISTS), True only when the entry names the passages read (a
-    non-empty list), as skills/knowledge-curation/agents/checks.md requires."""
+    the list name of a structure item (STRUCTURE_ITEM_LISTS) and for ambiguous_occurrence, True only when the entry names
+    the passages read (a non-empty list), as the files checks.md and meanings.md of skills/knowledge-curation/agents require."""
     reason, read = entry.get('reason'), entry.get('passages')
     passages_read = isinstance(read, list) and bool(read)
-    if name in STRUCTURE_ITEM_LISTS:
+    if name in STRUCTURE_ITEM_LISTS or name == 'ambiguous_occurrence':
         return passages_read
     return (isinstance(reason, str) and bool(reason.strip())) or passages_read
 
