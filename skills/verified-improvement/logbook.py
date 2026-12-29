@@ -35,6 +35,23 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
+def without_private(event):
+    """The entry without its private text. A copy of this skill without the privacy functions of the package keeps the entry."""
+    path=Path(__file__).resolve().with_name('share.py')
+    if not path.is_file():
+        return event
+    spec=importlib.util.spec_from_file_location('engineering_skills_share',path)
+    module=sys.modules.get(spec.name)
+    if module is None:
+        module=importlib.util.module_from_spec(spec)
+        sys.modules[spec.name]=module
+        spec.loader.exec_module(module)
+    try:
+        return module.without_private(event,Path.cwd())
+    except ImportError:
+        return event
+
+
 def check(test, message):
     if not test:
         raise ValueError(message)
@@ -291,6 +308,7 @@ class Store:
     def append(self, event, reader, collected=None):
         """Save one entry. `collected` is the position of a capture file, and one write stores it with the cursor."""
         validate_event(event)
+        event=without_private(event)
         key=event.get('event_id')
         previous=self.state.get('last_event',{})
         if key and key==previous.get('id'):

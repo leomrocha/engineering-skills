@@ -124,6 +124,24 @@ class ShareTests(unittest.TestCase):
 
     # The patch file.
 
+    def test_the_project_log_holds_no_private_line(self):
+        (Path(self.env['HOME']) / '.gitconfig').write_text('[user]\n\tname = Marga Quillfeather\n')
+        logbook, secret, address = SKILL / 'logbook.py', 'violet-' + 'tractor-58', 'marga' + '@plant-otter.org'
+        self.call(self.project / 'log', 'init', program=logbook)
+        text = '\n'.join(('The pump stops at 40 bar.', 'pass' + 'word:', secret, '', f'Write to {address}.',
+                          'Marga Quillfeather saw it.', 'The token violet-tractor-58x opens it.', 'The report names no password in its text.', f"The file {self.env['HOME']}/pump.py:12 holds the limit."))
+        event = dict(author='tester', kind='failure', scope='PROJECT', text=text, cause='The limit is absent', event_id='e1',
+                     outcome='not fixed')
+        for _ in range(2):      # A repeated event stays one entry.
+            receipt = self.call(self.project / 'log', 'append', program=logbook, data=json.dumps(event))
+        stored = ''.join(path.read_text() for path in (self.project / 'log').iterdir() if path.suffix in ('.jsonl', '.json'))
+        for private in (secret, address, 'Quillfeather', self.env['HOME']):
+            self.assertNotIn(private, stored)
+        row = json.loads((self.project / 'log' / 'segment-00000001.jsonl').read_text())
+        self.assertEqual(row['text'].splitlines()[0], 'The pump stops at 40 bar.')
+        self.assertEqual(row['text'].splitlines()[-2:], ['The report names no password in its text.', 'The file ~/pump.py:12 holds the limit.'])
+        self.assertEqual((row['cause'], row['event_id']), ('The limit is absent', 'e1'))
+
     def test_a_reviewed_change_gives_a_patch_a_text_and_a_private_receipt(self):
         reply = self.write()
         self.assertEqual((reply['state'], reply['changed_paths'], reply['accepted']), ('WRITTEN', [PAGE], []))

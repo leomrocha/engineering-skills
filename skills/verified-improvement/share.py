@@ -183,8 +183,11 @@ def without_private(event, project):
         raise ImportError('harness/dreamon_evidence.py is absent')
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from harness.dreamon_evidence import SECRET_NAME, protected_lines, shown
+    from harness.dreamon_evidence import SECRET, protected_lines
     from harness.library import LOCAL, OWN
+    # A sentence that only names a secret holds no value.
+    given = re.compile(SECRET + r"""["'`]?\s*(?:[:=]|(?:is|are|was|were)\b)\s*\S|"""
+                       + SECRET.removeprefix('(?i)') + r"""\s+(?=\S*\d)\S{8}""")
     home, texts = re.compile(re.escape(str(Path.home())) + r'(?![\w.-])'), []
 
     def visit(value, change):
@@ -200,14 +203,15 @@ def without_private(event, project):
 
     open_fields = {key: value for key, value in event.items() if key not in KEPT_FIELDS}
     visit(open_fields, collect)
-    places = (LOCAL, OWN, 'the name of the project folder')     # A path of the project says where the fault is.
+    # A path of the project says where the fault is. The review of an extract decides on a network address.
+    places = (LOCAL, OWN, 'the name of the project folder', 'a network address')
     found = {(int(row['file']), row['line']) for row in private_text(
         {str(index): text for index, text in enumerate(texts)}, project) if row['rule'] not in places}
     cleaned = []
     for index, text in enumerate(texts):
         lines = text.split('\n')
         hidden = {line for place, line in found if place == index} | protected_lines(lines)
-        cleaned.append('\n'.join(WITHHELD if number in hidden or SECRET_NAME.search(line) and not shown(line) else line
+        cleaned.append('\n'.join(WITHHELD if number in hidden or given.search(line) else line
                                  for number, line in enumerate(lines, 1)))
     rest = iter(cleaned)
     return {**event, **visit(open_fields, lambda text: next(rest))}
