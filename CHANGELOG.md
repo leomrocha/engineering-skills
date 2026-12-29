@@ -8,6 +8,7 @@
 
 ### 0.6.030
 
+- PostgreSQL [searches and ranks a server collection](kb/RESOURCES.md#choose-the-storage-of-a-project). The knowledge server keeps no copy of its tables. A search that reaches `time_limit` gives matches of its mode for up to `rest_seconds` more, and row rules cover the word index and the vectors. The next `load` of `kb/collection_load.py` gives an earlier collection its word index.
 - Install [one commit with one command](installers/native/README.md#install-one-commit). The installed version names the commit, and `--return` installs the version that was active before.
 - Set no hook time limit of this package in a [Claude Code build](installers/native/README.md).
 - DreamOn searches the local evidence of a finding before it asks a helper, gives the helper the readable evidence and checks the source of each typed answer field. A [plain DreamOn run](docs/harness.md) examines each eligible finding, stores an incomplete finding and continues.
