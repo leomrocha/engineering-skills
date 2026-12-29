@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 from harness import dreamon_assistance as assistance, dreamon_effect, dreamon_run as runner
+from harness.dreamon_evidence import LocalSearch
 from harness.state import digest
 import test_dreamon_effect as effects
 import test_engine_loop as engine_fixture
@@ -56,6 +57,11 @@ class RunPermission(effects.Grants):
         self.assertFalse([run for run in reply["iterations"] if run.get("pending_assignments")])
         self.assertEqual((fix["result"], fix["tests"]), ("PASSED", dict(failure=effects.CHECKS["failure"])))
         self.assertEqual(self.git("rev-parse", "HEAD^"), self.head)
+        with runner.dreamon.open_log(self.store) as (_, log):
+            entry = [record for _, record in log.after(None) if record["author"] == "DreamOn"][-1]
+        self.assertEqual((entry["kind"], entry["outcome"]), ("correction", "fixed"))
+        self.assertIn(fix["commit"], entry["text"])
+        self.assertIn("Method: Include the boundary", entry["text"])
         self.assertEqual(self.git("show", "HEAD:harness/torque.py"), engine_fixture.FIXED.rstrip())
         # DreamOn deletes only its own temporary files.
         left = {path.name for path in (self.root / "tmp").iterdir()}
@@ -114,6 +120,20 @@ class RunPermission(effects.Grants):
         again, = names
         self.assertNotEqual(again, packet["assignment"])
         self.assertIn("DreamOn refused correction 1", runner.command(self.store, ["review", "--assignment", again])["packet"]["question"])
+
+    def test_each_tried_correction_enters_the_project_log_with_its_case(self):
+        with runner.dreamon.open_log(self.store) as (book, log):
+            ref = log.append(dict(kind="failure", author="agent", case="limit", component="harness/torque.py",
+                                  text="harness/torque.py excludes the limit"), book.tokenizer(log.state["reader"]))["ref"]
+        row, errors = dict(self.row, refs=[ref], cause="wrong comparison"), []
+        before = runner.groups(self.store, self.store.snapshot(), errors)
+        runner.log_correction(self.store, row, "a" * 64, "test", "Refused: no test fails before", errors)
+        runner.log_correction(self.store, row, "a" * 64, "correction", "Proof: commit 1", errors)
+        self.assertEqual((errors, runner.groups(self.store, self.store.snapshot(), errors)), ([], before))
+        texts = [record["text"] for record in LocalSearch(self.store).material(row)["records"]]
+        self.assertEqual(len(texts), 3)
+        self.assertIn("Refused: no test fails before", texts[1])
+        self.assertIn("wrong comparison", texts[2])
 
     def earlier_answer(self, packet, commit, test):
         binding = {key: packet[key] for key in ("assignment_version", "assignment", "revision", "receipt")}

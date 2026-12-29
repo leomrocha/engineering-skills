@@ -96,6 +96,14 @@ class HookEventTests(Project):
             self.assertIn(word, text)
         self.assertLess(len(text.encode()), 1200)
 
+    def test_subagent_start_names_the_command_of_the_project_log(self):
+        capture.turn_on(self.store)
+        text = json.loads(self.hook(self.payload("SubagentStart")))["hookSpecificOutput"]["additionalContext"]
+        command = text.split("standard input to `")[1].split("`")[0]
+        entry = '{"kind":"failure","author":"agent","case":"gate","component":"src/gate.py","text":"tried a tolerance, failed"}'
+        done = subprocess.run(command, shell=True, input=entry, text=True, capture_output=True, cwd=self.project)
+        self.assertEqual(json.loads(done.stdout)["ref"], "1:1", done.stderr)
+
     def test_subagent_start_is_silent_when_a_switch_is_off(self):
         for group, key in (("hook", components.HOOK), ("hook", components.SESSION_HOOK),
                            ("skills", components.ROUTER), (None, "harness")):

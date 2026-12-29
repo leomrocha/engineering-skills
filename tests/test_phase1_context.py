@@ -676,7 +676,7 @@ class Phase1Context(unittest.TestCase):
                 self.assertIn("trusted", source)
                 self.assertIn("evidence", source)
                 failure_check = (
-                    "stop the dependent operation"
+                    "get its verified section another way"
                     if relative.endswith("engineering-router/SKILL.md")
                     else "fallback"
                 )

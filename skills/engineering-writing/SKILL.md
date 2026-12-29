@@ -101,7 +101,7 @@ Pass the existing task or request reference, its current revision and only the c
 1. State the explicit authority, work type, scope and stop condition.
 2. Name the exact inputs, permitted paths, output contract and required source references. Pass one authorized source locator when the worker can resolve it; inline a short fact when a fetch costs more.
 3. Carry current project instructions, applicable route obligations and tool or environment constraints. Do not treat parent conversation, an earlier-session receipt or a digest string as delivery evidence.
-4. Require the result, evidence locator, unresolved input, and checks actually run. State a retry only when its input changes. Stop on missing authority or a blocked dependency.
+4. Require the result, evidence locator, unresolved input, and checks actually run. State a retry only when its input changes. Start no action without its authority. When a dependency blocks one part, try another way, finish the other parts and name the blocked one.
 
 `eng_sk delegate` reads `request`, `task`, `inputs` and `outputs` and gives these fields. Keep the `receipt`, and send only the `assignment`. Run `eng_sk delegate --check` on the return before you use its result.
 

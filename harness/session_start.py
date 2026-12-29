@@ -15,7 +15,8 @@ SUBAGENT_CONTEXT = (
     "Engineering Skills is installed. For an engineering decision, review, calculation or source-backed claim, load the "
     "skill engineering-router before other Engineering Skills. The MCP server engineering-knowledge gives the knowledge "
     "tools search_kbs, find_rules and get; load a deferred tool schema before the call. Other work needs no route. The "
-    "task and the limits that the caller gave come first. This text gives no permission.")
+    "task and the limits that the caller gave come first. When something blocks the work, try another way within these limits. "
+    "Then deliver the part that works and name the rest. This text gives no permission.")
 SOURCES = {"startup", "resume", "clear", "compact", "fork"}
 ROUTER = Path("skills/engineering-router/SKILL.md")
 HELPER = Path("installers/multiclient/adapter/run.py")
@@ -119,6 +120,23 @@ def recorded_work(directory, limit=None, *, caller=None, snapshot=None):
     return text if limit is None or len(text.encode("utf-8")) <= limit else ""
 
 
+def log_line(store):
+    """Name the command that writes one entry into the project log. Without a log, return an empty text."""
+    try:
+        from . import dreamon, incidents
+
+        setting = incidents.settings(store, validate_destination=False)
+        if not (setting["enabled"] and setting["log"]):
+            return ""
+        command = dreamon.log_command(store, "append")
+    except (ImportError, OSError, ValueError):
+        return ""
+    return ("\nProject log: write each problem, failed try and fix when it happens. Send one JSON object on standard input to `"
+            + command + """`. Problem or failed try: {"kind":"failure","author":"agent","case":"SHORT-NAME","component":"FILE",\
+"outcome":"not fixed","text":"goal, exact error, tried way, result"}. Fix, with the same case: {"kind":"correction","author":"agent",\
+"case":"SHORT-NAME","component":"FILE","outcome":"fixed","text":"cause, how the fix works, test and its result"}.""")
+
+
 def parse_event(raw):
     event = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object, parse_constant=invalid_constant)
     require(type(event) is dict and event.get("hook_event_name") == EVENT and event.get("source") in SOURCES,
@@ -194,7 +212,7 @@ def subagent_context(event):
     state = store.snapshot()
     if not permission(store, state) or not components.effective(store, state, "hook", components.HOOK):
         return {}
-    return {"hookSpecificOutput": {"hookEventName": SUBAGENT_EVENT, "additionalContext": SUBAGENT_CONTEXT}}
+    return {"hookSpecificOutput": {"hookEventName": SUBAGENT_EVENT, "additionalContext": SUBAGENT_CONTEXT + log_line(store)}}
 
 
 def render_required(references, load, *, host_context=""):
@@ -239,6 +257,7 @@ def context(root, raw, owner, version, router_sha, helper_sha):
         recovery = recorded_work(directory, caller=store, snapshot=state)
         if recovery:
             body += "\n" + recovery
+    body += log_line(store)
     observe_session_start(store, state, raw, session)
     return {"hookSpecificOutput": {"hookEventName": EVENT, "additionalContext": body}}
 

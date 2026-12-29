@@ -391,6 +391,27 @@ def answer_arrived(store, db, summary, result, seconds):
     return False
 
 
+def log_correction(store, row, ident, kind, result, errors):
+    """Write one tried correction into the project log at once, with the case of its finding.
+
+    The field `conditions` keeps the entry out of the group of the finding, so the finding keeps its revision."""
+    try:
+        if not (dreamon.log_folder(store) / "state.json").is_file():
+            return
+        method = store.snapshot().get("dreamon_advice", {}).get(ident, {}).get("text")
+        text = f"Finding {row['id']}. Cause: {row.get('cause') or 'not stated'}. Method: {method or 'not stated'}. {result}"
+        with dreamon.open_log(store) as (book, log):
+            case = next((record["case"] for ref, record in log.after(None)
+                         if ref in (row.get("refs") or ()) and record.get("case")), None)
+            log.recover()
+            log.finish_boundary()
+            entry = dict(kind=kind, author="DreamOn", project=store.project.name, conditions="correction by DreamOn", text=text,
+                         **({"case": case} if case else {}), **({"outcome": "fixed"} if kind == "correction" else {}))
+            log.append(capture.without_private(entry, store.project), book.tokenizer(log.state["reader"]))
+    except FAULTS as exc:
+        errors.append("project log: " + str(exc))
+
+
 def _request_of(row, *outcomes):
     return next((req for req in row.get("assistance") or () if req.get("outcome") in outcomes), None)
 
@@ -2404,6 +2425,11 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         keep(row, 2)
                     candidates.appendleft(dict(row, position=2))
                     summary["total"] += 1
+                if ends or reason == "already_corrected":
+                    proof = row.get("closure") or dict(commit=(row.get("receipt") or {}).get("commit"),
+                                                       tests=(run.get("correction") or {}).get("checks"))
+                    log_correction(store, row, ident, "test" if refusal else "correction",
+                                   f"Refused: {refusal}" if refusal else f"Proof: {encode(proof).decode()}", errors)
                 if not applied:
                     run.pop("scoped_effect", None)
                 try:
