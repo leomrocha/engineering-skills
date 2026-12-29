@@ -1316,6 +1316,8 @@ class ContentChangeTest(MeasureRepoTestCase):
 
 
 DEMO_FILE = 'tests/test_demo.py'
+# The commit function names the component of the files (docs/local-generated-commits.md).
+CHANGE_SUBJECT = 'fix(tests): repair demo tests'
 FILES_TARGET = [{'kind': 'files', 'paths': [DEMO_FILE]}]
 SOURCE_INPUT = [{'kind': 'sources', 'ids': ['S-1']}]
 FIX_REASON = 'demo test checks a positive number\n\nThe test compared each number with 0.'
@@ -1447,8 +1449,7 @@ class BuilderChangeTest(MeasureRepoTestCase):
         head = self.git('rev-parse', 'HEAD')
         self.assertNotEqual(head, self.repo.head)
         self.assertEqual(changes[0]['commit'], head)
-        self.assertEqual(self.git('log', '-1', '--format=%s'), 'fix(tests): iteration 1, demo test checks a positive '
-                                                               'number')
+        self.assertEqual(self.git('log', '-1', '--format=%s'), CHANGE_SUBJECT)
         self.assertEqual(self.git('show', '--name-only', '--format=', 'HEAD'), DEMO_FILE)
         self.assertEqual(self.git('status', '--porcelain'), 'A  other.txt')
         self.assertIn('self.assertTrue(number)', (self.repo.root / DEMO_FILE).read_text(encoding='utf-8'))
@@ -1498,7 +1499,7 @@ class BuilderChangeTest(MeasureRepoTestCase):
         changes = self.run_change(demo_patch('self.assertTrue(number)'), options=('--apply-changes',),
                                   prepare=self.failing_hook)
         self.assertEqual(changes[0]['status'], 'proposal')
-        self.assertIn('git commit', changes[0]['kept_as_proposal'][0])
+        self.assertIn('Git refused commit', changes[0]['kept_as_proposal'][0])
         self.assertIn('the command reversed the patch', changes[0]['kept_as_proposal'][0])
         self.assertEqual(self.git('status', '--porcelain'), '')
         self.assertEqual(self.git('rev-parse', 'HEAD'), self.repo.head)
@@ -1581,8 +1582,7 @@ class BuilderChangeTest(MeasureRepoTestCase):
         self.assertEqual(code, 0, err)
         head = self.git('rev-parse', 'HEAD')
         self.assertIn(f'applied, commit {head}', out)
-        self.assertEqual(self.git('log', '-1', '--format=%s'), 'fix(tests): iteration 1, demo test checks a positive '
-                                                               'number')
+        self.assertEqual(self.git('log', '-1', '--format=%s'), CHANGE_SUBJECT)
         self.assertEqual(self.git('status', '--porcelain'), '')
         result = self.repo.read('tmp/loop/iteration-1/proposals/P-1.apply.json')
         self.assertEqual((result['status'], result['commit'], result['test_result']['passed']), ('applied', head, True))
@@ -1644,7 +1644,7 @@ class BuilderChangeTest(MeasureRepoTestCase):
         self.failing_hook()
         code, _, err = self.apply(self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.json')
         self.assertEqual(code, 1)
-        self.assertIn('nothing applied: git commit', err)
+        self.assertIn('nothing applied: Git refused commit', err)
         self.assertIn('the command reversed the patch', err)
         self.assertEqual(self.git('rev-parse', 'HEAD'), self.repo.head)
         self.assertEqual(self.git('status', '--porcelain'), '')
@@ -2729,7 +2729,7 @@ class IterationWorkflowTest(MeasureRepoTestCase):
 
 
 GENERALIZATION = {'targets': ['kb/demo/sources.jsonl'], 'out': 'generalization'}
-REVERT_SUBJECT = 'revert(tests): iteration 1, the generalization check failed, demo test checks a positive number'
+REVERT_SUBJECT = 'revert(tests): restore prior demo tests'
 
 
 def benchmark_stub(values, seen, returncodes=None):
@@ -2805,8 +2805,7 @@ class GeneralizationCheckTest(MeasureRepoTestCase):
         self.assertGreater(counts['before']['failures'], 0)
         head = self.git('rev-parse', 'HEAD')
         self.assertEqual(self.git('log', '-1', '--format=%s', head), REVERT_SUBJECT)
-        self.assertEqual(self.git('log', '-1', '--format=%s', 'HEAD^'), 'fix(tests): iteration 1, demo test checks '
-                                                                        'a positive number')
+        self.assertEqual(self.git('log', '-1', '--format=%s', 'HEAD^'), CHANGE_SUBJECT)
         self.assertEqual(self.git('show', '--name-only', '--format=', 'HEAD'), DEMO_FILE)
         self.assertEqual((self.repo.root / DEMO_FILE).read_text(encoding='utf-8'), DEMO_TESTS)
         self.assertEqual(self.git('status', '--porcelain'), '')
@@ -2996,7 +2995,7 @@ class GeneralizationCheckTest(MeasureRepoTestCase):
         self.assertEqual((self.repo.root / DEMO_FILE).read_text(encoding='utf-8'), DEMO_TESTS)
         self.assertEqual(self.git('status', '--porcelain'), '')
         subjects = self.git('log', '-2', '--format=%s').splitlines()
-        self.assertEqual(subjects, [improve.revert_message(1, changes[0]), improve.revert_message(1, changes[1])])
+        self.assertEqual(subjects, [REVERT_SUBJECT] * 2)
         written = json.loads(summary.read_text(encoding='utf-8'))['changes']
         self.assertEqual([change['status'] for change in written], ['proposal', 'proposal'])
         for number in (1, 2):

@@ -104,8 +104,8 @@ check: failed with a probe set or a test comparison with the move worse; else pa
 test comparison has a result; else unavailable (no revert). The key without_result and one entry in to-review.md name
 each part without a result. A failed check
 K below ROUND_CHECKS reverts the newest generic change that still stands (revert_generic_change: the reverse diff of
-its commit, apply_to_repo under COMMIT_LOCK with an explicit path list, message revert(SCOPE): round N, the
-generalization check failed, SUBJECT), writes the proposal RDIR/round-N/proposals/P-K.json with P-K.patch (the diff of
+its commit, apply_to_repo under COMMIT_LOCK with an explicit path list, message of public_change_message), writes the
+proposal RDIR/round-N/proposals/P-K.json with P-K.patch (the diff of
 the commit, the subject as the reason, the test modules of its files in the key tests, the scope keys, the round, the
 check, the commit and the revert commit) and starts check K+1 with a new side after. A failed check ROUND_CHECKS
 reverts each remaining generic change, newest first, and runs no other check. A failed check below ROUND_CHECKS
@@ -302,8 +302,8 @@ writes the proposal DIR/iteration-N/proposals/P-K.json with the patch P-K.patch 
 records the reasons in the key kept_as_proposal. Code writes the keys scope and kb of the proposal from the files of the
 patch (patch_scope), target_name, finding_keys (kb, check, item and cause of the finding of the brief, finding_keys_of)
 and cause (the key cause of the change file). The commit stages only the files of the patch (explicit path list, git
-commit --only) under the commit lock of the process (COMMIT_LOCK), with the message fix(SCOPE): iteration N, CHANGE
-(SCOPE: the first part of the path of the first file; CHANGE: the first line of the reason). The command writes the
+commit --only) under the commit lock of the process (COMMIT_LOCK), with the message of public_change_message:
+it names the component of the files. The command writes the
 result of each change into changes/K.result.json and the summary into
 DIR/iteration-N/builder-change/builder-change.json. A resume takes the stored result of a change; a result with the
 status applying (an interruption during the apply) gives the status applied when a commit since the tag holds the change
@@ -365,8 +365,8 @@ folders (move absent) blocks no result; the key not_measured of OUT/generalizati
 kb/build.py only: the check measures no change of a skill, an instruction or a prompt file.
 A failed check turns each applied change of the
 iteration into a proposal (revert_applied_changes), from the newest commit to the oldest commit: the command applies the reverse diff of the commit of the change
-and commits it (commit lock, explicit path list, message revert(SCOPE): iteration N, the generalization check failed,
-CHANGE), writes the proposal DIR/iteration-N/proposals/P-K.json with P-K.patch, sets the status proposal in
+and commits it (commit lock, explicit path list, message of public_change_message),
+writes the proposal DIR/iteration-N/proposals/P-K.json with P-K.patch, sets the status proposal in
 builder-change.json and changes/K.result.json, sets the result proposal of the task builder-change.K and adds the task
 builder-change.K.revert (kind commit, level 1). The command writes OUT/generalization.json with the status failed
 before the reverts; a resume of step measure-after with this file runs no benchmark again and takes a revert commit
@@ -3608,7 +3608,8 @@ def message_parts(files, reason):
 
 
 def commit_message(iteration, files, reason, round_number=None):
-    """The commit message TYPE(SCOPE): CHANGE of a change: type fix, the scope and the title of message_parts and the
+    """The commit message of an earlier version, only to find its commits (public_change_message writes the present one).
+    TYPE(SCOPE): CHANGE of a change: type fix, the scope and the title of message_parts and the
     iteration, or the round of a proposal of a round check that names no iteration."""
     scope, title = message_parts(files, reason)
     origin = f'round {round_number}' if iteration is None and round_number is not None else f'iteration {iteration}'
@@ -4402,8 +4403,8 @@ def write_test_counts(measures_file, folder):
 
 
 def revert_message(iteration, change):
-    """The commit message of the revert of an applied change: revert(SCOPE): iteration N, the generalization check
-    failed, CHANGE (message_parts)."""
+    """The commit message of the revert of an applied change in an earlier version, only to find its commits:
+    revert(SCOPE): iteration N, the generalization check failed, CHANGE (message_parts)."""
     scope, title = message_parts(change['files'], change.get('reason'))
     return f'revert({scope}): iteration {iteration}, {GENERALIZATION_REASON}, {title}'
 
@@ -5716,10 +5717,12 @@ def foreign_text(state):
 
 def generic_changes(root, start, number):
     """The generic changes of round number: the commits of git rev-list --reverse START..HEAD that change a file whose
-    path_scope is None, oldest first. Code skips a revert commit of the command round-check of the round (message
-    revert(SCOPE): round N, the generalization check failed, SUBJECT) and the newest earlier commit with the subject
-    SUBJECT. Code compares SUBJECT with the title of message_parts of the subject of the earlier commit, without its final full
-    stop. Result: one record per change (commit, subject, files, generic_files)."""
+    path_scope is None, oldest first. Code skips each change that a later commit reverts, and this revert commit: the
+    commit has the message of a revert (public_change_message) and holds the reverse diff of the change (commit_of_patch).
+    A revert commit of an earlier version has the message revert(SCOPE): round N, the generalization check failed, SUBJECT.
+    For round N, code skips it and the newest earlier commit with the subject SUBJECT. Code compares SUBJECT with the title
+    of message_parts of the subject of the earlier commit, without its final full stop.
+    Result: one record per change (commit, subject, files, generic_files)."""
     listed = git(root, 'rev-list', '--reverse', f'{start}..HEAD' if start else 'HEAD')
     if listed.returncode != 0:
         raise ValueError(f'git rev-list: {listed.stderr.strip()}')
@@ -5739,7 +5742,19 @@ def generic_changes(root, start, number):
         if generic:
             changes.append(dict(commit=commit, subject=subject, files=files, generic_files=generic, reverted=False,
                                 revert_commit=None, proposal=None, revert_error=None))
-    return changes
+    subjects, skipped = {change['subject'] for change in changes}, set()
+    for change in reversed(changes):        # Two equal changes: the newest one belongs to the newest revert.
+        commit, files = change['commit'], change['files']
+        message = public_change_message(reverting=True, files=files)
+        if commit in skipped or message.splitlines()[0] not in subjects:
+            continue
+        with tempfile.TemporaryDirectory() as folder:
+            patch = Path(folder) / 'reverse.patch'
+            made = git(root, 'diff', '--binary', f'--output={patch}', commit, f'{commit}^', '--', *files)
+            revert = commit_of_patch(root, patch, files, message, commit, skipped) if made.returncode == 0 else None
+        if revert:
+            skipped |= {commit, revert}
+    return [change for change in changes if change['commit'] not in skipped]
 
 
 def read_builds(path):
@@ -6047,8 +6062,8 @@ def original_change(record):
 
 def revert_generic_change(root, rdir, state, change, check_number):
     """Revert the generic change change: the reverse diff of its commit (revert_patch on a failure), a commit under
-    COMMIT_LOCK with an explicit path list and the message revert(SCOPE): round N, the generalization check failed,
-    SUBJECT (apply_to_repo). Then write the proposal RDIR/round-N/proposals/P-K.json with P-K.patch (the diff of the
+    COMMIT_LOCK with an explicit path list and the message of public_change_message (apply_to_repo).
+    Then write the proposal RDIR/round-N/proposals/P-K.json with P-K.patch (the diff of the
     commit, write_proposal: the subject as the reason, the keys of original_change, the tests of the original change and
     the test modules of its files in the key tests, the scope keys).
     Result: the change with the keys reverted, revert_commit and proposal."""

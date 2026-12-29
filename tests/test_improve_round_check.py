@@ -419,8 +419,7 @@ class RoundCheckTest(unittest.TestCase):
         self.assertEqual((self.root / 'lib' / 'quality.txt').read_text(encoding='utf-8'), '1\n')
         self.assertTrue((self.root / 'lib' / 'helper.txt').is_file())
         self.assertTrue((self.root / 'kb' / 'notes.md').is_file())
-        self.assertEqual(self.git('log', '-1', '--format=%s'),
-                         'revert(lib): round 1, the generalization check failed, feat(lib): lower the quality')
+        self.assertEqual(self.git('log', '-1', '--format=%s'), 'revert(lib): restore prior quality')
         self.assertEqual(sorted(self.builds), [('after', '1'), ('after', '2'), ('before', '1')])
         self.assertEqual(self.git('status', '--porcelain', '--', 'lib', 'kb/notes.md'), '')
 
@@ -588,10 +587,21 @@ class RoundCheckTest(unittest.TestCase):
         self.close_positions()
         code, value, _ = self.check()
         self.assertEqual((code, value['status']), (0, 'passed'))
-        self.assertEqual(self.git('log', '-1', '--format=%s'),
-                         'revert(lib): round 1, the generalization check failed, feat(lib): lower the quality')
+        self.assertEqual(self.git('log', '-1', '--format=%s'), 'revert(lib): restore prior quality')
         changes = improve.generic_changes(self.root, self.generalization()['start'], 1)
         self.assertEqual([change['commit'] for change in changes], [helper])
+
+    def test_generic_changes_find_a_revert_by_its_content_and_keep_a_change_after_it(self):
+        self.round()
+        start = self.git('rev-parse', 'HEAD')
+        revert = 'revert(lib): restore prior quality'
+        (self.root / 'lib/quality.txt').write_bytes(b'caf\xe9\n')        # The text of a change can have another encoding.
+        self.git('commit', '-q', '-m', 'feat(lib): lower the quality', '--', 'lib/quality.txt')
+        self.commit('lib/quality.txt', '1\n', revert)
+        again = self.commit('lib/quality.txt', '3\n', 'feat(lib): lower the quality')
+        other = self.commit('lib/quality.txt', '4\n', revert)
+        changes = improve.generic_changes(self.root, start, 1)
+        self.assertEqual([change['commit'] for change in changes], [again, other])
 
 
 class Stop(Exception):
