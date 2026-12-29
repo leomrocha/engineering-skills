@@ -36,9 +36,9 @@ The key `work_waiting` of `state.json` holds each work record that the server do
 
 ## A server without an answer
 
-- A hook asks no server. It reads `work-cache.json`, the copy of the last read, and leaves its change in `state.json`. The next command sends the change.
+- A hook asks no server. It reads `work-cache.json`, the copy of the last read, and leaves its change in `state.json`. The next command that writes a record sends the change. A command that only reads leaves it in the file, and `show` counts it in `not_sent`.
 - Each other command does the same after an outage. It names the cause and the age of the copy on standard error.
-- A command writes each change into `state.json` first. After a stop at any point, the next command sends it.
+- A command writes each change into `state.json` first. After a stop at any point, the next command that writes a record sends it.
 
 ## A conflict between the file and the server
 
@@ -50,7 +50,7 @@ When a hook changes a record during a command that changes the same record, the 
 
 The board of a workspace holds tasks, decisions, handoffs and messages. A project shares the types that `share` names. Its form of the work state can be `local` or `postgresql`.
 
-1. **Give the rights.** An administrator runs `harness/workspace.py member ROLE --profile NAME --workspace ID --permission read --save` for each right. `--start` and `--until` set its time, and `--end` ends it.
+1. **Give the rights.** An administrator runs `harness/workspace.py member ROLE --profile NAME --workspace ID --permission read --save` for each right. ROLE is the login role on the server, and `notice` names a role that the server does not have. `--start` and `--until` set its time, and `--end` ends it.
    - `read`: read the board.
    - `contribute`: keep the work state on the server, and send tasks and messages.
    - `assign`: send handoffs.
@@ -85,6 +85,7 @@ The file `board-cache.json` in the private state folder holds the rows of the la
 ## Limits of the protection
 
 - The owner of the tables and a superuser of the server pass each row rule. Give their passwords to no member.
+- The check of the knowledge sources is a check of the program. The row rules of the server know no knowledge right: a member with the right `read` can read a text of `held` with an own SQL statement. Send no text to a workspace whose members must not see it.
 - A member who read a text can keep it outside the program. The end of a right removes the copy of this program only.
 - `private_findings` finds the forms of private text that it knows. Read the reply of a command without `--save` before you send a text.
 

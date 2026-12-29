@@ -94,6 +94,9 @@ class Board(WorkCase):
                 self.refused("no right", workspace.send, second, kind, value, save=True)
                 self.give("second", right)
                 self.assertEqual(workspace.send(second, kind, value, save=True)["status"], "saved")
+        words = "--profile", "first", "--workspace", self.space, "--permission", "read"
+        self.assertIn("has no role nobody", self.command("harness/workspace.py", "member", "nobody", *words)["notice"])
+        self.assertNotIn("notice", self.command("harness/workspace.py", "member", self.settings["third"]["user"], *words))
         refused = self.command("harness/workspace.py", "member", "other", "--profile", "second", "--workspace", self.space, "--permission", "read", "--save", code=2,
                                project=self.main)
         self.assertEqual(refused["cause"], "permission")

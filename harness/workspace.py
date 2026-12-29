@@ -937,8 +937,10 @@ def member(args):
         elif args.save:
             session.run("INSERT INTO member(workspace, member, permission, starts_at, ends_at) VALUES (%s, %s, %s, coalesce(%s::timestamptz, now()), %s)",
                         [*values, args.start, args.until])
+        known = session.one("SELECT count(*) FROM pg_roles WHERE rolname=%s", [name])
         rows = session.run("SELECT member, permission, starts_at, ends_at, granted_by FROM member WHERE workspace=%s ORDER BY member, permission, starts_at", [args.workspace])
-    return dict(status="saved" if args.save else "planned", workspace=args.workspace, members=rows)
+    notice = {} if known else dict(notice=f"the server has no role {name}. The right works only for a login with exactly this name")
+    return dict(status="saved" if args.save else "planned", workspace=args.workspace, members=rows, **notice)
 
 
 def send_command(args, store):
