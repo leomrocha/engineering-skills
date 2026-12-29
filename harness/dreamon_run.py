@@ -1,5 +1,5 @@
 """One DreamOn iteration per invocation. A terminal may grant repetition for this call only."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from collections import Counter, deque
 from decimal import Decimal
@@ -1424,6 +1424,71 @@ def _capture_wave(store, run, known):
 def checkpoint(db, run):
     with db:
         db.execute("INSERT OR REPLACE INTO runs VALUES(?,?)", (run["id"], encode(run)))
+
+
+def archive(store):
+    """Compress each closed log segment that DreamOn compact has passed, and remove each file whose checked copy stays.
+
+    The raw segment goes after its gzip file gave equal bytes. A joined compact result goes after the live result held each of
+    its references. An error stands in `errors`, and the other step still works."""
+    result = dict(compressed=0, removed=0, bytes=0, kept={}, errors=[])
+
+    def step(name, work):
+        try:
+            work()
+        except FAULTS + (EOFError,) as error:
+            result["errors"].append(f"{name}: {error if str(error) else type(error).__name__}")
+
+    def compress():
+        with dreamon.open_log(store) as (book, log):
+            log.recover()
+            done = book.compress_closed(log)
+            log.finish_boundary()
+            result["compressed"] = len(done["compressed"])
+
+    def remove():
+        with dreamon.open_log(store) as (_, log):
+            plan = log.preview()
+            result["kept"] = dict(Counter(row["reason"] for row in plan["blocked"]))
+            if plan["items"]:
+                with open_file_limit(len(plan["items"]) + 256):
+                    done = log.apply(plan)
+                result.update(removed=len(done["removed"]), bytes=done["bytes"])
+
+    if capture.LOGBOOK.is_file() and incidents.settings(store, validate_destination=False)["log"]:
+        step("compress the project log", compress)
+        step("remove the archived files", remove)
+    return result
+
+
+@contextmanager
+def open_file_limit(count):
+    """The cleanup holds each file of its plan open at one time. Give the process this number of open files until its end."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    wanted = count if hard == resource.RLIM_INFINITY else min(count, hard)
+    if soft == resource.RLIM_INFINITY or soft >= wanted:
+        yield
+        return
+    resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
+def archive_after_run(store, db, summary):
+    """Archive at the end of a manual DreamOn run and keep the result with the run. No error reaches the run."""
+    try:
+        found = archive(store)
+    except Exception as error:
+        found = dict(errors=[str(error) or type(error).__name__])
+    summary["archive"] = found
+    try:
+        with db:
+            save_pass(db, summary)
+    except sqlite3.Error as error:
+        found["errors"].append(f"record the archive: {error}")
+    return found
 
 
 def collect_once(store, *, before_write=None):
@@ -2886,6 +2951,8 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
                                              wait_seconds=wait_seconds)
                             if not selected or not answer_arrived(store, db, summary, result, wait_seconds):
                                 break
+                        if action == "run" and not automatic and summary["ended_by"] != "user_stop":
+                            result["archive"] = archive_after_run(store, db, summary)
                     except Exception as error:
                         if action == "run":
                             fail_pass(db, summary, error)

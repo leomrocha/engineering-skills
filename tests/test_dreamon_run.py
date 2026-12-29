@@ -1,13 +1,14 @@
 """Launch the same commands as the operator in disposable projects."""
 from contextlib import closing
+import gzip
 import json
 import os
 from unittest import mock
 
 try:
-    from .test_dreamon import Project
+    from .test_dreamon import LOGBOOK, Project
 except ImportError:
-    from test_dreamon import Project
+    from test_dreamon import LOGBOOK, Project
 
 from harness import capture, dreamon, dreamon_run as runner
 from harness.state import Store
@@ -1308,3 +1309,104 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
             public = json.dumps(self.call("report"))
             for private in ("private fault", "private cause", "private remedy", "drawing#1"):
                 self.assertNotIn(private, public)
+
+
+class ArchiveTest(Project):
+    """The end of a manual DreamOn run archives the project log."""
+    call = StageTest.call
+
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ, self.env)
+        env.start()
+        self.addCleanup(env.stop)
+        self.store = Store(self.root)
+        capture.turn_on(self.store)
+        self.book, self.log = capture.logbook(), self.root / capture.LOG
+        self.refs = []
+
+    def segment(self, count=3, close=True):
+        with self.book.directory(self.log) as fd:
+            log = self.book.load(fd)
+            for _ in range(count):
+                entry = dict(kind="finding", author="tester", component="pump/limit.py", outcome="not fixed",
+                             text=f"Measured value {len(self.refs)} of the pump. " + "Detail. " * 40)
+                self.refs.append(log.append(entry, self.book.tokenizer(log.state["reader"]))["ref"])
+            if close:
+                log.new_segment()
+
+    def bytes_of(self, ref):
+        number, line = map(int, ref.split(":"))
+        with self.book.directory(self.log) as fd:
+            return self.book.load(fd).segment(number).splitlines(keepends=True)[line - 1]
+
+    def names(self):
+        return {path.name for path in self.log.iterdir()}
+
+    def filled(self):
+        """Four closed segments that compact has passed in five results, one closed segment after them and an active one."""
+        for _ in range(4):
+            self.segment()
+            self.book.compact(self.log)
+        self.segment()
+        self.segment(1, close=False)
+        return {ref: self.bytes_of(ref) for ref in self.refs}
+
+    def test_the_archive_keeps_each_reference_and_the_segment_that_compact_has_not_passed(self):
+        before, files = self.filled(), self.names()
+        size = sum(path.stat().st_size for path in self.log.iterdir())
+        groups = json.loads(self.run_program(LOGBOOK, "_local/project-log", "groups", "--limit", "all").stdout)["groups"]
+        found = runner.archive(self.store)
+        self.assertEqual((found["errors"], found["compressed"]), ([], 4))
+        self.assertEqual({ref: self.bytes_of(ref) for ref in self.refs}, before)
+        after = self.names()
+        self.assertEqual({name for name in after if name.startswith("segment-") and name.endswith(".jsonl")},
+                         {self.book.seg(5), self.book.seg(6)})
+        joined = {name for name in files if name.startswith("compaction-L")} - after
+        self.assertEqual((len(joined), found["removed"]), (4, 8))
+        self.assertLess(sum(path.stat().st_size for path in self.log.iterdir()), size)
+        self.assertEqual(json.loads(self.run_program(LOGBOOK, "_local/project-log", "groups", "--limit", "all").stdout)["groups"], groups)
+        again = runner.archive(self.store)
+        self.assertEqual((again["errors"], again["compressed"], again["removed"]), ([], 0, 0))
+
+    def test_a_manual_run_archives_the_log_and_records_the_result(self):
+        before = self.filled()
+        found = self.call("run")["archive"]
+        self.assertEqual((found["errors"], found["compressed"]), ([], 5))       # The run compacts segment 5 first.
+        self.assertEqual({ref: self.bytes_of(ref) for ref in self.refs}, before)
+        with closing(runner.database(self.store, False)) as db:
+            self.assertEqual(runner.last_pass(db, "run")["archive"], found)
+
+    def test_no_other_command_archives(self):
+        self.filled()
+        files = self.names()
+        with mock.patch.object(runner, "archive", side_effect=AssertionError("only a manual run archives")):
+            for words in (["capture"], ["consolidate"], ["analyse"], ["status"], ["review"]):
+                self.call(*words)
+        self.assertLessEqual(files, self.names())
+
+    def test_a_changed_archive_keeps_its_original_and_an_error_stops_no_run(self):
+        before = self.filled()
+        with self.book.directory(self.log) as fd:
+            self.book.compress_closed(self.book.load(fd))
+        packed = self.log / (self.book.seg(2) + ".gz")
+        packed.write_bytes(gzip.compress(b"other"))
+        found = self.call("run")["archive"]
+        self.assertTrue((self.log / self.book.seg(2)).is_file())
+        self.assertFalse((self.log / self.book.seg(1)).exists())
+        self.assertEqual(found["kept"].get("archive changed"), 1)
+        with self.book.directory(self.log) as fd:
+            self.assertEqual(self.book.load(fd).committed(2)[0], before["2:1"])
+        (self.log / "foreign.txt").write_text("x")
+        reply = self.call("run")
+        self.assertIn(reply["status"], ("COMPLETE", "IDLE", "PARTIAL"))
+        self.assertTrue(any("foreign.txt" in text for text in reply["archive"]["errors"]), reply["archive"])
+
+    def test_the_cleanup_works_with_a_low_limit_of_open_files(self):
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, (soft, hard))
+        resource.setrlimit(resource.RLIMIT_NOFILE, (64, hard))
+        with runner.open_file_limit(300):
+            self.assertEqual(resource.getrlimit(resource.RLIMIT_NOFILE)[0], 300)
+        self.assertEqual(resource.getrlimit(resource.RLIMIT_NOFILE)[0], 64)
