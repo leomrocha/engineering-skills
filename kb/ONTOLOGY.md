@@ -301,6 +301,7 @@ A record can lack a value, or have a value that a rule of its table does not per
 
 - **Absent or wrong value.** A fact with two terms gets an empty `object`. A meaning with an unreadable list `definitions` keeps its text in `definition`. A status outside the permitted list stays in the row with its reason.
 - **Rule with an unreadable pattern.** The row has no `body_sql`, and the reason contains the given pattern. No run evaluates this rule.
+- **Exception of a rule as a text.** The text is the description of the exception. The reason names the absent `negated_predicate`.
 - **Correction.** Load the same record with the correct value. The row takes the value, and its reason goes out.
 
 `load` still refuses these records:

@@ -285,14 +285,20 @@ def insert(db, table, values, defaults=()):
     """Insert a row. A plain connection keeps the rule of relational.insert. A connection of open_db in mode load
     skips a row whose key exists and counts it (db.skipped). In mode update the row with the key takes each value
     that is not None; a column with the value None keeps the stored value. defaults: the columns whose value the
-    record did not give (the caller filled a default value); mode update keeps the stored value of these columns."""
+    record did not give (the caller filled a default value); mode update keeps the stored value of these columns.
+    A stored row with a reason in ERROR_COLUMN takes the values that it waits for (insert_or_fill)."""
     mode = getattr(db, 'write_mode', None)
-    key = _primary_key(db, table) if mode in ('load', 'update') else None
+    waits = mode != 'update' and table not in FILLABLE and error_list(db, table) is not None
+    key = _primary_key(db, table) if waits or mode in ('load', 'update') else None
     if not key:
         return insert_legacy(db, table, values)
     columns = value_columns(db, table, values)
     where = ' AND '.join(f'{k}=?' for k in key)
     key_values = [values[columns.index(k)] for k in key]
+    if waits and db.execute(f'SELECT 1 FROM {table} WHERE {where} AND {ERROR_COLUMN} IS NOT NULL', key_values).fetchone():
+        return insert_or_fill(db, table, values)
+    if mode not in ('load', 'update'):
+        return insert_legacy(db, table, values)
     if db.execute(f'SELECT 1 FROM {table} WHERE {where}', key_values).fetchone() is None:
         write(db, table, values, columns=columns)
     elif mode == 'load':
@@ -1534,7 +1540,7 @@ def insert_or_fill(db, table, values, defaults=(), counted=None):
     load keeps the stored value; it counts the row as skipped (db.skipped) when the call fills no column. Mode
     update writes the values (insert). defaults: see insert. counted: the table name for db.skipped, default table.
     """
-    keys, fillable = FILLABLE[table]
+    keys, fillable = FILLABLE.get(table) or (_primary_key(db, table), ())
     columns = value_columns(db, table, values)
     key_values = [values[columns.index(k)] for k in keys]
     where = ' AND '.join(f'{k}=?' for k in keys)
@@ -1885,11 +1891,18 @@ def _checked_rule(db, rule):
     return r
 
 
+def rule_exceptions(record):
+    """The exceptions of a rule record as objects. A text is the description of an exception without negated_predicate."""
+    given = record.get('exceptions') or []
+    return [e if isinstance(e, dict) else {'description': e} for e in (given if isinstance(given, list) else [given])]
+
+
 def load_rules(db, rules):
     """Insert rule records. A version with valid_from closes each earlier open version of the same rule
     (valid_until = that date). Without valid_from, `structure` lists the earlier open versions. A rule with a body that no
     run can evaluate goes in without a body, with its reason: no run evaluates it."""
     for rule in rules:
+        rule = dict(rule, exceptions=rule_exceptions(rule))
         errors, pattern = error_list(db, 'kb_inference_rule'), ('body', 'head', 'negated', 'filters', 'body_pattern', 'body_sql')
         r = readable_value(errors, 'body_sql', {key: rule[key] for key in pattern if key in rule},
                            'a pattern or a SELECT that a run can evaluate', lambda: _checked_rule(db, rule),
@@ -1902,7 +1915,7 @@ def load_rules(db, rules):
         if r.get('valid_from'):
             write(db, 'kb_inference_rule', changes={'valid_until': r['valid_from']},
                   where='rule_id=? AND version<? AND valid_until IS NULL', params=(r['rule_id'], r['version']))
-        for i, e in enumerate(r.get('exceptions', [])):
+        for i, e in enumerate(r['exceptions']):
             insert(db, 'kb_rule_exception', (r['rule_id'], r['version'], i, e.get('negated_predicate'), e.get('description'),
                                           e.get('passage_id')))
 

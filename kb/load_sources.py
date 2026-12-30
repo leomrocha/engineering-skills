@@ -397,7 +397,7 @@ def _check_record_keys(records, refused=()):
                         if not str(error).startswith(('CHECK constraint', 'NOT NULL constraint')):
                             continue
                         text = str(error)
-                    except (ValueError, TypeError, sqlite3.Error):
+                    except (*ontology.RECORD_ERRORS, sqlite3.Error):
                         continue
                     refused.append(dict(list=field, index=index, record_id=ontology.RecordLoader._ident(field, record),
                                         field=name, error=text, waiting=False))
@@ -1679,7 +1679,7 @@ def _contributions(db, phase, source, spans, section, data, media, media_root):
     for row in data.get('rules', []):
         key = row['rule_id'], row['version']
         yield 'kb_inference_rule', key
-        for index, _ in enumerate(row.get('exceptions', [])):
+        for index, _ in enumerate(ontology.rule_exceptions(row)):
             yield 'kb_rule_exception', (*key, index)
     for row in data.get('decisions', []):
         yield 'tmp_build_form_decision', ontology.decision_key(row)
