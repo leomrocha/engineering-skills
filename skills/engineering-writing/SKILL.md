@@ -58,6 +58,16 @@ When the client has not installed `engineering-controlled-language` and cannot r
 
 Start with the result that the user can see or use. The first step delivers a part of it. The user looks at it before the next steps start, unless the user authorized those steps. A plan is a list of the work. Write no history: no earlier plan, no removed point, no answered question, and no account of who said, did or measured something.
 
+Apply the minimum work, maximum impact principle.
+
+- Define the exact problem and requested result.
+- Include only the actions necessary to achieve that result.
+- Reuse existing implementations, tools, evidence and tests.
+- Select the smallest sufficient set of verification steps.
+- Remove unnecessary steps, dependencies and assignments.
+- Record additional findings as bug candidates.
+- Never expand the plan because of an additional finding.
+
 Give each proposal subject a numbered heading using the two-empty-line rule in “Format the content”. Under it, use these six unnumbered field headings in this order: What, Why, Goal, Inputs, How, Expected output. Leave one blank line before and after each unnumbered field heading. Do not apply numbered-title spacing to unnumbered field headings. Leave a field empty when no content exists for it.
 
 **What**
@@ -102,7 +112,7 @@ Keep proposals separate from decisions of the project owner and from executed wo
 
 Pass the existing task or request reference, its current revision and only the changed decision to the worker. Use these fields when the caller can resolve them:
 
-1. State the explicit authority, work type, scope and stop condition. Change nothing outside the scope. Write another defect as one entry in the project log and leave it.
+1. State the explicit authority, work type, scope and stop condition. Assign only the work necessary to produce the requested result. Specify the minimum sufficient verification. Record additional findings as bug candidates. Never investigate, implement or delegate additional work outside the assignment.
 2. Name the exact inputs, permitted paths, output contract and required source references. Pass one authorized source locator when the worker can resolve it; inline a short fact when a fetch costs more.
 3. Carry current project instructions, applicable route obligations and tool or environment constraints. Do not treat parent conversation, an earlier-session receipt or a digest string as delivery evidence.
 4. Require the result, evidence locator, unresolved input, and checks actually run. State a retry only when its input changes. Start no action without its authority. When a dependency blocks one part, try another way, finish the other parts and name the blocked one.

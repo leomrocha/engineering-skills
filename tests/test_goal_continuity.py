@@ -54,6 +54,35 @@ class Fixture(unittest.TestCase):
 
 
 class GoalContinuityTests(Fixture):
+    def test_service_comparison_keeps_three_goals_through_question_and_plan_revision(self):
+        prompt = ("Compare a modular monolith with microservices for orders, stock and billing. "
+                  "Recommend a service architecture. Give an implementation plan.")
+        temporary = self.project / "volatile.json"
+        path = temporary.with_suffix(".advice")
+        with patch.object(disclosure, "_runtime", return_value=temporary):
+            text = self.hook(prompt)["hookSpecificOutput"]["additionalContext"]
+            route = json.loads(text.split("Routing decision: ")[-1])
+            goals = route["goal_routes"]
+            self.assertEqual([row["activity"] for row in goals], ["comparison", "architecture_design", "planning"])
+            self.assertEqual(len({row["goal_id"] for row in goals}), 3)
+            self.assertEqual(route["work"]["authority"], "NONE")
+            self.assertNotIn("execution", route["work"]["kinds"])
+            original = path.read_bytes()
+            before = json.loads(original)["tasks"][route["task_id"]]
+
+            side = self.hook("What does atomic mean here?")["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("no new assignment", side)
+            self.assertEqual(path.read_bytes(), original)
+
+            text = self.hook("Revise only the implementation plan to include rollback checks.")[
+                "hookSpecificOutput"]["additionalContext"]
+            work = json.loads(text.split("Work instructions: ")[1].splitlines()[0])
+            self.assertEqual((work["kinds"], work["authority"]), (["writing"], "NONE"))
+            after = json.loads(path.read_bytes())["tasks"][route["task_id"]]
+            self.assertEqual(after["goals"].keys(), before["goals"].keys())
+            changed = [key for key, row in before["goals"].items() if after["goals"][key] != row]
+            self.assertEqual(changed, [goals[2]["goal_id"]])
+
     def test_change_only_plan_preserves_siblings_and_rejects_stale_advice(self):
         temporary = self.project / "volatile.json"
         amendment = "Change only the implementation plan to include migration."

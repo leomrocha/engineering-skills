@@ -44,6 +44,10 @@ node_modules/
 .DS_Store
 Thumbs.db
 
+# engineering skills complete installation
+.engineering-skills
+
 # Knowledge base database above the file size limit of the remote: it stays on this computer
+
 /kb/software-engineering/ontology.sqlite3*
 

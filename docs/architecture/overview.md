@@ -71,6 +71,8 @@ python -B .engineering-skills/run.py scripts/eng_sk.py status REQUEST_ID --detai
 
 The first command reports the local configuration. The second shows the request's recorded state, relevant references and recovery information. The third lists each decision behind the request with its reason, and each source. Reading status never resumes execution. A plain chat turn may have no launcher request.
 
+When source dimensions are missing, an authorized reconstruction can use a documented image-derived estimate where the available calibration and intended use support it. The result identifies the source, calculation, assumptions and unresolved uncertainty; it does not turn a comparable object into a measurement of the target.
+
 If a command is absent from the chat menu, check the [operator controls](https://github.com/leomrocha/engineering-skills/blob/master/docs/harness.md#installation-and-controls). The launcher provides a terminal path independent of menu discovery. If evidence is missing, check which collection the project exposes and whether the reader reached the original source. Preserve existing results while resolving the affected input.
 
 ## Read workflow evidence

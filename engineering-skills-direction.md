@@ -23,7 +23,7 @@ The owner’s current direction governs the historical proposals and examples be
 
 ## Current priority · improve Engineering Skills during its own development
 
-**Owner direction.** Use Engineering Skills for every Engineering Skills development task. Work only in this repository. Begin with the current state of the software, knowledge and history. No other project supplies required work. The Wave 10 plan defines the next delivery after the Waves 4–9 plan within the implementation checkpoints. The measurement requirements define what ordinary work can show. These plans govern earlier experiments, examples and proposals below.
+**Owner direction.** Use Engineering Skills for every Engineering Skills development task. Keep generic methods and corrections in this repository; keep engineering-case designs, source records and results in their owning project. A separately authorized engineering case can supply the operation that demonstrates a reusable improvement without transferring its private source material here. Begin with the current state of the software, knowledge and history. The owner retired the handover documents. Improve the documentation incrementally, then plan one development point from the available requirements and evidence. No component needs complete coverage before independent work can proceed. The measurement requirements define what ordinary work can show. These plans govern earlier experiments, examples and proposals below.
 
 **Every iteration must target a concrete improvement.** Reduce total cost per verified success first where quality and required performance hold. Also track time to success at equal cost and success rate, and success at equal cost or time. Use the actual work once. An absent baseline limits the claim. It never justifies a second job. A failed trial stays in the record. Select the next smallest correction from the first missing effect or the most expensive demonstrated repetition.
 
@@ -45,7 +45,7 @@ The DreamOn plan defines mandatory verbs and stage boundaries. Continuous ON req
 
 Keep original evidence distinct from compacted observations, ranked findings, investigated proposals and verified changes. Compression belongs to storage management. Verify and account for every stage. Trace each observation through import to its exact finding and proposal. Establish the correction checkpoint before obtaining the exact grant. Only the guarded DreamOn handler may apply or reconcile a live correction. Keep operational expenditure separate from improvement expenditure and disclose incomplete measurements.
 
-## Current delivery · Wave 10
+## Historical delivery · Wave 10
 
 The Wave 10 implementation plan extends the six completed wave reports and the original proposal. Its eight steps form one wave. Repair privacy, engineering decision and recovery defects first. Capture and reuse the original evidence while work proceeds. Preserve each review finding and require its check through the real caller. The review register and later owner directions in the plan govern this wave.
 

@@ -37,3 +37,9 @@ Route ordinary repair requests through their discipline. Only explicit DreamOn c
 - Give each unknown case to an agent.
 - Never make the work wait for an automation.
 - Leave each thing better than before. A small improvement counts.
+
+### Minimum work, maximum impact
+
+Stay strictly within the defined scope. Minimize unnecessary work and maximize impact. Select the solution that satisfies the requirements with the lowest justified total cost, including implementation, verification and maintenance. Never sacrifice correctness, completeness or maintainability to reduce the size of a change.
+
+Verify only what the correction requires. Record every additional finding in the bug candidates list for later review and verification. Never expand the current assignment because of incidental findings. Apply this principle to planning, development, testing, audits and delegated assignments. See [Recording bug candidates](references/bug-candidates.md) when work reveals a finding outside its scope.

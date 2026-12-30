@@ -13,6 +13,8 @@
 
 We advance, we improve, we automate one thing at a time. Agents first do the work in a simple way. When a case is known and comes back, we automate it. Agents keep every other case. We force nothing.
 
+Stay within scope. Minimize unnecessary work and maximize impact. Optimize total engineering cost while preserving correctness, completeness and maintainability.
+
 ## Communication with the author
 
 Exact vocabulary, explicit context and unambiguous communication are functional

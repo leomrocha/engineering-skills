@@ -53,6 +53,19 @@ class HookEvidenceTests(unittest.TestCase):
         self.assertEqual(recovered["stages"]["source"], "CURRENT")
         self.assertEqual(recovered["invocation_records"], result["invocation_records"])
 
+    def test_stale_inventory_policy_does_not_hide_invocation(self):
+        capture.turn_on(self.store)
+        payload = dict(hook_event_name="UserPromptSubmit", prompt="Discuss sensor placement.",
+                       session_id=self.store.session, event_id="stale-inventory-policy")
+        self.invoke("hook", data=json.dumps(payload))
+        before = json.loads(self.invoke("project-hook-evidence", "UserPromptSubmit"))
+        self.assertEqual(before["stages"]["source"], "CURRENT")
+        save(self.scope, encode(dict(version=1, include=["harness"], exclude=["harness/unused.py"])))
+        after = json.loads(self.invoke("project-hook-evidence", "UserPromptSubmit"))
+        self.assertEqual(after["stages"]["source"], "UNKNOWN")
+        self.assertEqual(after["stages"]["invoked"], "OBSERVED")
+        self.assertEqual(after["invocation_records"], before["invocation_records"])
+
     def invoke(self, *args, data=None, session=None):
         call = [sys.executable, "-B", str(ROOT / "scripts" / "eng_sk.py"), "--session",
                 session or self.store.session, *args]
