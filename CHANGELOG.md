@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### 0.6.031
+
+- A knowledge base record that breaks a rule of its table keeps each broken rule in the column `check_errors`. `create`, `load`, a row copy and the media writer keep this column, and the tools `statements`, `passages` and `facts` show the reason. The programs work with a file with or without the column.
+
+- The programs in [`scripts/analysis/`](scripts/analysis/README.md) find two reports of one bug, count the DreamOn records, measure the speed of corrections and study groups.
+
+- A DreamOn correction names a commit of another agent that takes the patch of a trial into Git `HEAD`. A commit that changes tests only closes its finding, and the reply says that it proves no change of a program. DreamOn asks the next question after a refusal that follows another commit.
+
 - DreamOn costs fewer tokens for each finding. An assignment holds only [the named line of a `.jsonl` file](docs/dreamon-effects.md#answer-each-missing-item). [One helper takes all assignments of one group](docs/dreamon-effects.md#start-the-helpers-after-a-typed-run), one after the other, and the field `helper_groups` of `status` names each group with its reason: the same message, function, file or report. A finding whose code a commit deleted waits in [the group `code deleted`](docs/harness.md), and `review --documented` names the commit. No finding closes because of this group.
 
 - A DreamOn assignment holds [each named function complete and the five most probable tests](docs/dreamon-effects.md#answer-each-missing-item). `/eng_sk_dreamon review --focus TEXT --material` gives [one sheet for each group of findings](docs/dreamon-effects.md#choose-a-focus-for-a-run) before a run. An answer that names an earlier correction quotes the line of code that stops the failure of its finding. Without this line DreamOn warns, names the finding and goes on.
