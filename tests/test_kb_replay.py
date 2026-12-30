@@ -20,6 +20,7 @@ import ontology
 import owl2rl
 import passages
 import reasoning
+import table_rules
 import test_ontology
 
 
@@ -805,9 +806,11 @@ class Replay(unittest.TestCase):
         (batch / 'media.jsonl').write_text(json.dumps(media))
         load_sources.mark_batch_ready(batch)
         target, independent = self.root / 'first/kb.db', self.root / 'second/kb.db'
-        for path in (target, independent):
-            path.parent.mkdir()
-            ontology.open_db(path, 'init').close()
+        target.parent.mkdir()
+        with patch.object(ontology, 'cover_new_tables'):        # the file of a program of before the column check_errors
+            ontology.open_db(target, 'init').close()
+        independent.parent.mkdir()
+        ontology.open_db(independent, 'init').close()
         args = batch, target, 'revA'
         with patch.object(ontology.RecordLoader, 'load', side_effect=RuntimeError('interrupt')):
             with self.assertRaisesRegex(RuntimeError, 'interrupt'):
@@ -824,6 +827,8 @@ class Replay(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'target_missing: records-loaded'):
             load_sources.import_batch(*args)
         load_sources.import_batch(*args, restore_missing=True)
+        self.assertTrue(table_rules.add_to_file(target)['written'])
+        load_sources.import_batch(*args)        # the digests of the first import stay valid
         load_sources.import_batch(batch, independent, 'revA')
         cmd = ['import-batch', '--batch', str(batch), '--db', str(target), '--kb-revision', 'revA']
         with closing(self.connection(target)) as db:

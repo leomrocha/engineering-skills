@@ -13,6 +13,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from checks import check_warning, record_stop  # noqa: E402
+from table_rules import cover_new_tables  # noqa: E402
 
 MEDIA_TYPES = {'image','audio','video','document','drawing','transcript','other'}
 SEGMENT_TYPES = {'transcript','caption','chapter','description','page','figure'}
@@ -299,6 +300,7 @@ def _ensure_schema(db):
     _migrate_passage_provenance(db,create_sql)
     for statement in statements:
         db.execute(statement)
+    cover_new_tables(db)
 
 
 def add_reference(db,reference,media_root=None):

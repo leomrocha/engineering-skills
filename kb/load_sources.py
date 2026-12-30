@@ -83,6 +83,7 @@ import ontology  # noqa: E402
 import passages  # noqa: E402
 import paths  # noqa: E402
 from ontology import insert, insert_or_fill  # noqa: E402
+from row_write import ERROR_COLUMN  # noqa: E402
 
 KB_FILE = 'kb.json'
 # Name of the root of the map index (step spans): the --out folder. kb/ontology.py gate takes --map-root out=OUT.
@@ -1617,7 +1618,7 @@ def _keep_stored_evidence(db, records):
         return {}
     stored = dict(zip(columns, row))
     records['edition_evidence'] = [stored]
-    return {k: dict(stored=stored[k], batch=evidence[k]) for k in columns if stored[k] != evidence[k]}
+    return {k: dict(stored=stored[k], batch=evidence[k]) for k in columns if k in evidence and stored[k] != evidence[k]}
 
 
 def _target_key(manifest, db_path):
@@ -1730,12 +1731,16 @@ def _verify_contributions(db, phase, inputs, saved=None, restore_missing=False):
                 columns.remove('resolution')
             if source_span:
                 columns = ['passage_id', 'section_id', 'ordinal', 'locator', 'span_sha256']
-            queries[query_key] = ('SELECT ' + ','.join(columns) + ' FROM ' + table + ' WHERE ' +
-                              ' AND '.join(k + '=?' for k in keys)) if keys else None
-        row = db.execute(queries[query_key], key).fetchone() if queries[query_key] else None
+            columns.sort(key=ERROR_COLUMN.__eq__)       # last, so that an empty value can stay out
+            queries[query_key] = columns, ('SELECT ' + ','.join(columns) + ' FROM ' + table + ' WHERE ' +
+                                           ' AND '.join(k + '=?' for k in keys)) if keys else None
+        columns, query = queries[query_key]
+        row = db.execute(query, key).fetchone() if query else None
+        if row is not None and columns[-1] == ERROR_COLUMN and row[-1] is None:     # a file keeps its digests when it gets this column
+            row = row[:-1]
         ident = hashlib.sha256(_canonical_json([table, key]).encode()).hexdigest()
         if row is not None and table == 'kb_fact':
-            row = _stated_fact(db, ontology._columns(db, table), row, passages[key])
+            row = _stated_fact(db, columns, row, passages[key])
         if row is None:
             missing.append(table)
             continue
@@ -2370,7 +2375,7 @@ def _load_source(db, out, item, file, text, registration):
             if note:
                 evidence['acquisition_json'] = _canonical_json(
                     dict(json.loads(evidence['acquisition_json']), earlier_passages=note))
-            insert(db, 'src_edition_evidence', tuple(evidence[column] for column in columns))
+            insert(db, 'src_edition_evidence', tuple(evidence[column] for column in columns if column != ERROR_COLUMN))
     return absent, kept, note
 
 

@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from row_write import TIME_COLUMNS, add_time_columns, content_columns, value_columns, write
 from database import open_database
-from table_rules import change_texts, needs_value
+from table_rules import change_texts, cover_new_tables, needs_value
 
 ROOT = Path(__file__).resolve().parent
 KINDS = dict.fromkeys(('ECSS-VCD','IAEA-GOV','NSPE-COMP'),'requirement')
@@ -206,6 +206,7 @@ def save_run(project,source,result):
         with closing(open_database(part)) as db, db:
             db.executescript((ROOT/'schema.sql').read_text())
             db.executescript((ROOT/'project.sql').read_text())
+            cover_new_tables(db,new=True)
             db.execute('PRAGMA foreign_keys=OFF')
             _copy_used_rows(db,source,result)
             case=result['inputs']

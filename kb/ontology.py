@@ -142,8 +142,9 @@ from passages import NO_DATE, check_options, spans as cut_spans, valid_as_of
 from relational import allow_empty_kinds, identity, insert as insert_legacy
 import reasoning
 from resource_store import ONTOLOGY_TABLES, canonical, public_only
-from row_write import ERROR_COLUMN, add_time_columns, all_columns, content_columns, has_times, utc_now, value_columns, write
+from row_write import ERROR_COLUMN, add_time_columns, all_columns, content_columns, digest_columns, has_times, utc_now, value_columns, write
 import marks
+from table_rules import column_of, cover_new_tables
 import triage
 from database import open_database, warn_sqlite_write
 
@@ -201,6 +202,7 @@ def _create_file(path, lock_seconds=None):
     db.writes = True
     try:
         db.executescript((ROOT / 'schema.sql').read_text())
+        cover_new_tables(db, new=True)
         create(db)
     except BaseException:
         db.close()
@@ -214,6 +216,7 @@ def _replace_content(db, path):
     db.begin_whole()
     first = one_database.replace_content(db, one_database.file_sha256(db, path))
     db.executescript((ROOT / 'schema.sql').read_text())
+    cover_new_tables(db, new=True)
     create(db)
 
     def settle():
@@ -1287,6 +1290,7 @@ def create(db, sources=None):
     # A table of a database of before the row time columns gets them (row_write.add_time_columns).
     add_time_columns(db)
     allow_empty_kinds(db)
+    cover_new_tables(db)
     if db.execute('PRAGMA user_version').fetchone()[0] < SCHEMA_VERSION:
         db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
     with db:
@@ -2243,8 +2247,9 @@ class RecordLoader:
         if isinstance(error, ValueError) and field in ('facts', 'rules') and text.endswith(' is not stored'):
             return ('triple' if field == 'facts' else 'body'), text
         named = re.search(r'constraint failed: (?:\w+\.)?(\w+)', text)
-        if named and isinstance(record, dict) and named[1] in _columns(self.db, RECORD_LISTS[field]):
-            return named[1], text
+        named = column_of(text) or named and named[1]
+        if named and isinstance(record, dict) and named in _columns(self.db, RECORD_LISTS[field]):
+            return named, text
         return None, text
 
     # One file
@@ -3884,8 +3889,8 @@ def rows_digest(db):
         if table in LATER_TABLES and not (db.execute("SELECT 1 FROM sqlite_schema WHERE name=?", (table,)).fetchone()
                                           and db.execute(f'SELECT 1 FROM {table}').fetchone()):
             continue
-        # The digest covers the content columns: the row time columns stay out.
-        cols = _columns(db, table)
+        # The digest covers the content columns: the row time columns and an empty ERROR_COLUMN stay out.
+        cols = digest_columns(db, table)
         state.update(canonical(table) + b'\n')
         for row in db.execute(f'SELECT {",".join(cols)} FROM {table} ORDER BY ' + ','.join(cols)):
             state.update(canonical(list(row)) + b'\n')
@@ -3901,7 +3906,7 @@ def table_digests(db):
                                           and db.execute(f'SELECT 1 FROM {table}').fetchone()):
             continue
         state = hashlib.sha256()
-        cols = _columns(db, table)
+        cols = digest_columns(db, table)
         for row in db.execute(f'SELECT {",".join(cols)} FROM {table} ORDER BY ' + ','.join(cols)):
             state.update(canonical(list(row)) + b'\n')
         out[table] = state.hexdigest()

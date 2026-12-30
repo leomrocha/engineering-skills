@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'kb'))
@@ -54,7 +55,8 @@ class RowWriteTests(unittest.TestCase):
         self.assertIn('kb_meaning', tables)
         for table in tables:
             with self.subTest(table=table):
-                self.assertEqual(row_write.all_columns(self.db, table)[-2:], list(row_write.TIME_COLUMNS))
+                names = [name for name in row_write.all_columns(self.db, table) if name != row_write.ERROR_COLUMN]
+                self.assertEqual(names[-2:], list(row_write.TIME_COLUMNS))
 
     def test_insert_sets_both_columns_and_update_sets_the_last_update(self):
         with self.db:
@@ -70,10 +72,10 @@ class RowWriteTests(unittest.TestCase):
 
     def test_insert_of_a_query_result_and_delete(self):
         with self.db:
-            row_write.write(self.db, 'source_document', select="SELECT 'D',?,'title'", params=('issuer',),
+            row_write.write(self.db, 'source_document', select="SELECT 'D',?,'title',NULL", params=('issuer',),
                             times=(BEFORE, BEFORE))
         self.assertEqual(self.db.execute('SELECT * FROM source_document').fetchall(),
-                         [('D', 'issuer', 'title', BEFORE, BEFORE)])
+                         [('D', 'issuer', 'title', BEFORE, BEFORE, None)])
         with self.db:
             row_write.write(self.db, 'source_document', delete=True, where='document_id=?', params=('D',))
         self.assertIsNone(self.db.execute('SELECT 1 FROM source_document').fetchone())
@@ -111,6 +113,9 @@ class RowWriteTests(unittest.TestCase):
         self.assertEqual((ontology.rows_digest(self.db), resource_store.distribution_digest(self.db)), first)
 
     def test_the_column_of_the_broken_rules_changes_no_load_and_no_digest_while_it_is_empty(self):
+        with mock.patch.object(ontology, 'cover_new_tables'):       # the file of a program of before this column
+            self.db = ontology.open_db(self.dir / 'earlier.sqlite3', 'init')
+        self.addCleanup(self.db.close)
         self.db.executescript((ROOT / 'kb' / 'resources.sql').read_text())
         self.db.execute((ROOT / 'kb' / 'source_representation.sql').read_text())
         with self.db:

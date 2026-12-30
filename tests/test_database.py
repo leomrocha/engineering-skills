@@ -129,6 +129,7 @@ class Settings(Case):
         reply, printed = self.write([WHOLE, WRONG, dict(statement_id='st-short', statement_text='Short.'), dict(WHOLE, statement_id='st-ref', section_id='absent')])
         self.assertEqual((reply['written'], reply['kept'], [row['row'] for row in reply['refused']]), (3, 0, [3]))
         self.assertIn('statement_kind breaks the rule', printed)
+        self.assertIn('section_id has no value', printed)
         found = self.project.call('statement_source', dict(kb=KB, id='st-wrong'))['result']
         self.assertEqual([(entry['column'], entry['value']) for entry in found['check_errors']], [('statement_kind', 'x')])
         short = self.project.call('statement_source', dict(kb=KB, id='st-short'))['result']['check_errors']

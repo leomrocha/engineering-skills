@@ -17,6 +17,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT / 'kb'),) if entry not in sys.path]
@@ -51,11 +52,14 @@ cli.main(words)
 
 
 def knowledge_base(path, subject, rows):
-    """One ontology file with a statement, a passage and a fact for each row (key, statement, fact object)."""
+    """One ontology file with a statement, a passage and a fact for each row (key, statement, fact object). The file has no
+    column check_errors, as the files of the earlier versions."""
     import ontology
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(ontology.open_db(path, 'init')) as db:
+    with mock.patch.object(ontology, 'cover_new_tables'):
+        db = ontology.open_db(path, 'init')
+    with closing(db):
         def put(table, *values):
             names = TABLES[table].split()[:len(values)]
             db.execute(f"INSERT INTO {table}({','.join(names)}) VALUES({','.join('?' * len(values))})", values)

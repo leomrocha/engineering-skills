@@ -155,6 +155,26 @@ The package gives each knowledge base as one SQLite file. The user chooses SQLit
 
    `export` writes a new SQLite file with the tables, indexes, views and triggers of the first file. It writes over no file. When a row has a reason in `check_errors`, the file gets this column and the rules that accept a reason. `refused` names each row that the file does not take, for example two entities with one IRI (Internationalized Resource Identifier).
 
+## Give a SQLite file the column check_errors
+
+A knowledge base record can break a rule of its table: a value is absent, or a word stands outside the permitted list. The column `check_errors` names each broken rule of the record, and the table then takes the record. A new knowledge base file has this column in each table. A file of an earlier version gets it with one command:
+
+```sh
+uv run python -B kb/table_rules.py --db FILE add-error-column
+```
+
+The command changes the file itself, in one transaction. It writes no copy. It changes no value of a record. Before the end of the transaction, it compares the rows of each table, the result of `quick_check` and the references with the state before the change. After a failed check, the file has its earlier content.
+
+- `changed_tables` names each table that got the column or a new rule text. A second call names no table.
+- `written` is true after the change. The exit code is 0.
+- `error` gives the reason when the command writes nothing. The exit code is 2.
+
+A record without a reason still needs a correct value. The rules for JSON (JavaScript Object Notation) text stay as they are: the program leaves a damaged JSON value empty and writes its text into the reason.
+
+The command refuses a file with the table `snapshot_export_seal`, for example `kb/engineering/engineering.sqlite3`. The seal contains a digest of the columns, and an earlier program version stops at a file with a further column.
+
+Install the present programs before this change. An earlier program version reads the changed file. Its command `load` stops at a file whose table `kb_entity` has the rule of an even earlier version, for example `kb/controlled-language/ontology.sqlite3`, with `unsupported kb_entity kind constraint`.
+
 ## Query several knowledge bases through one MCP server
 
 

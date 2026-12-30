@@ -26,6 +26,7 @@ import launcher_phase_git  # noqa: E402
 import one_database  # noqa: E402
 import ontology  # noqa: E402
 import row_write  # noqa: E402
+import table_rules  # noqa: E402
 
 HEADER = b'SQLite format 3\0'
 # Run one program with one fault: a stop of the process in the middle or before the last step, or a full disk.
@@ -229,6 +230,10 @@ class RunFile(Folder):
         program('knowledge.py', '--db', self.live, 'build', '--seed', KB / 'seed.json')
         with closing(sqlite3.connect(self.live)) as db, db:
             db.executemany('INSERT INTO source_document(document_id,issuer,title) VALUES(?,?,?)', [(name, 'x', 'unused') for name in NAMES])
+        table_rules.add_to_file(self.live)
+        reason = table_rules.error_text([('limits', 'NOT NULL', None, 'the source states no limit')])
+        with closing(sqlite3.connect(self.live)) as db, db:
+            db.execute('UPDATE source_statement SET limits=NULL,check_errors=?', (reason,))
         before, run = self.live.read_bytes(), self.dir / 'run.sqlite3'
         done = program('knowledge.py', '--db', self.live, 'infer', KB / 'example.json', '--project-run', run)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -241,6 +246,7 @@ class RunFile(Folder):
         self.assertEqual(rows(run, "SELECT count(*) FROM source_document WHERE title='unused'"), [(0,)])
         self.assertGreater(rows(self.live, 'SELECT count(*) FROM source_statement')[0][0], rows(run, 'SELECT count(*) FROM source_statement')[0][0])
         self.assertTrue(rows(run, 'SELECT * FROM project_observation'))
+        self.assertEqual(rows(run, 'SELECT DISTINCT limits,check_errors FROM source_statement'), [(None, reason)])
         # The name of a run belongs to one run.
         kept = run.read_bytes()
         self.assertNotEqual(program('knowledge.py', '--db', self.live, 'infer', KB / 'example.json', '--project-run', run).returncode, 0)

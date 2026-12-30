@@ -1,5 +1,6 @@
 """Rules of the tables of a knowledge base file and the reason of a row that breaks one (kb/table_rules.py)."""
-from contextlib import closing
+from contextlib import closing, redirect_stdout
+import io
 import json
 from pathlib import Path
 import shutil
@@ -7,10 +8,14 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / 'kb'), str(ROOT / 'tests')]
+import catalog  # noqa: E402
+import improve  # noqa: E402
 import ingestion  # noqa: E402
+import media_reference  # noqa: E402
 import merge_kbs  # noqa: E402
 import ontology  # noqa: E402
 import relational  # noqa: E402
@@ -36,6 +41,16 @@ def store(db, table, *entries, **values):
     if entries:
         values[ERROR_COLUMN] = table_rules.error_text(entries)
     write(db, table, list(values.values()), columns=list(values))
+
+
+def build_earlier(path):
+    """The file that a program of before ERROR_COLUMN makes."""
+    with mock.patch.object(ontology, 'cover_new_tables'):
+        build(path, 'p-1', dict(entities=[dict(entity_id='a:x', kind='class')]))
+
+
+def lacking(db):
+    return [table for table in table_rules.reason_tables(db) if ERROR_COLUMN not in all_columns(db, table)]
 
 
 class RuleTextTests(unittest.TestCase):
@@ -85,7 +100,7 @@ class RowTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.dir = Path(temp.name)
         self.earlier, self.changed = self.dir / 'earlier.sqlite3', self.dir / 'changed.sqlite3'
-        build(self.earlier, 'p-1', dict(entities=[dict(entity_id='a:x', kind='class')]))
+        build_earlier(self.earlier)
         shutil.copyfile(self.earlier, self.changed)
         self.assertIn('kb_fact', add_column(self.changed))
 
@@ -192,6 +207,122 @@ class RowTests(unittest.TestCase):
             for table in present:
                 self.assertEqual(set(TIME_COLUMNS) & set(all_columns(db, table)), set(), table)
             resource_store.public_only(db)
+
+
+class FileTests(unittest.TestCase):
+    """The column in a new file and in a file of an earlier version."""
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+        self.path = self.dir / 'ontology.sqlite3'
+
+    def test_a_new_file_has_the_column_and_each_later_table_gets_it(self):
+        with closing(ontology.open_db(self.path, 'init')) as db:
+            self.assertEqual(lacking(db), [])
+            with db:
+                media_reference._ensure_schema(db)
+            self.assertEqual((lacking(db), 'media_segment' in table_rules.reason_tables(db)), ([], True))
+        with closing(ontology.open_db(self.path, 'overwrite')) as db:
+            db.end_whole()
+            self.assertEqual(lacking(db), [])
+            resource_store.public_only(db)
+        earlier = self.dir / 'earlier.sqlite3'
+        build_earlier(earlier)
+        with closing(ontology.open_db(earlier, 'load')) as db:
+            ontology.create(db)
+            self.assertEqual(lacking(db), table_rules.reason_tables(db))
+
+    def digests(self):
+        with closing(sqlite3.connect(self.path)) as db, closing(improve.RecordIndex(self.path)) as index:
+            return ontology.rows_digest(db), ontology.table_digests(db), index.record_digests()
+
+    def test_the_command_changes_a_file_and_the_file_then_takes_wrong_rows(self):
+        build_earlier(self.path)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute('DROP TABLE src_review_gap')
+            before = {t: db.execute(f'SELECT * FROM {t}').fetchall() for t in time_tables(db)}
+        digests = self.digests()
+        for changed in (len(before), 0):
+            with redirect_stdout(io.StringIO()) as reply:
+                self.assertEqual(table_rules.main(['--db', str(self.path), 'add-error-column']), 0)
+            reply = json.loads(reply.getvalue())
+            self.assertEqual((len(reply['changed_tables']), reply['written'], reply['foreign_key_problems']), (changed, True, []))
+        self.assertEqual(self.digests(), digests)
+        with closing(ontology.open_db(self.path, 'load')) as db:
+            self.assertEqual({t: [row[:-1] for row in db.execute(f'SELECT * FROM {t}')] for t in before}, before)
+            ontology.create(db)
+            self.assertIn('src_review_gap', table_rules.reason_tables(db))
+            self.assertEqual(lacking(db), [])
+            refused = lambda *entries, **values: self.assertRaises(sqlite3.IntegrityError, store, db, 'kb_fact', *entries, **values)
+            fact = {**FACT, 'passage_id': 'p-17'}
+            refused(**fact)
+            absent = [(c, 'NOT NULL', None, 'no source gives this passage') for c in ('section_id', 'locator')]
+            store(db, 'src_source_passage', *absent, passage_id='p-17', ordinal=0, section_id=None, locator=None)
+            store(db, 'kb_fact', **fact)
+            store(db, 'kb_fact', ('annotations', 'json_valid(annotations)', '{bad', 'damaged JSON'), **{**fact, 'fact_id': 'f2', 'object': 'a:z'})
+            unknown = {**fact, 'fact_id': 'f3', 'object': 'a:w', 'object_kind': 'thing'}
+            refused(**unknown)
+            store(db, 'kb_fact', ('object_kind', LIST, 'thing', 'unknown word'), **unknown)
+            write(db, 'src_source_passage', changes=dict(section_id='S1', locator='page 4', **{ERROR_COLUMN: None}),
+                  where='passage_id=?', params=('p-17',))
+            db.commit()
+            self.assertEqual((db.execute('PRAGMA quick_check').fetchall(), db.execute('PRAGMA foreign_key_check').fetchall()), ([('ok',)], []))
+
+    def test_a_failed_check_gives_the_earlier_content_back(self):
+        build_earlier(self.path)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            write(db, 'kb_fact', list(FACT.values()), columns=list(FACT))
+        before, original = self.path.read_bytes(), table_rules.with_reasons
+
+        def other_text(old, new):
+            """with_reasons with a further change of the table texts: each check must see it before the end of the transaction."""
+            return mock.patch.object(table_rules, 'with_reasons', lambda sql, keys: original(sql, keys).replace(old, new))
+
+        with other_text("'class'", "'other'"), self.assertRaisesRegex(ValueError, 'CHECK constraint failed in kb_entity'):
+            table_rules.add_to_file(self.path)
+        self.assertEqual(self.path.read_bytes(), before)
+        with other_text('REFERENCES src_source_passage', 'REFERENCES source_document'):
+            result = table_rules.add_to_file(self.path)
+        self.assertFalse(result['written'])
+        self.assertIn('kb_fact -> source_document', result['error'])
+        self.assertEqual(self.path.read_bytes(), before)
+
+        def with_a_changed_row(db, tables):
+            write(db, 'kb_entity', changes=dict(kind='individual'), where="entity_id='a:x'")
+        with mock.patch.object(table_rules, 'add_error_column', with_a_changed_row), \
+                self.assertRaisesRegex(ValueError, 'the rows of kb_entity changed'):
+            table_rules.add_to_file(self.path)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_the_command_leaves_a_file_with_a_seal(self):
+        build_earlier(self.path)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute('CREATE TABLE snapshot_export_seal(snapshot_id TEXT PRIMARY KEY)')
+        before = self.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'has a seal'):
+            table_rules.add_to_file(self.path)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def catalog(self, path, *args):
+        with mock.patch.object(sys, 'argv', ['catalog.py', '--db', str(path), *map(str, args)]):
+            catalog.main()
+
+    def test_an_export_and_a_restore_keep_the_reason(self):
+        build(self.path, 'p-1', {})
+        with closing(sqlite3.connect(self.path)) as db, db:
+            store(db, 'document_section', ('locator', 'NOT NULL', None, 'the source names no locator'), section_id='S2', edition_id='E1', locator=None)
+        stream, restored = self.dir / 'records.jsonl', self.dir / 'other' / 'restored.sqlite3'
+        restored.parent.mkdir()
+        with redirect_stdout(io.StringIO()) as records:
+            self.catalog(self.path, 'jsonl')
+        stream.write_text(records.getvalue())
+        with redirect_stdout(io.StringIO()), mock.patch.object(catalog, 'require_no_copy'):
+            self.catalog(restored, 'restore', stream)
+        with closing(sqlite3.connect(restored)) as db:
+            text, = db.execute(f"SELECT {ERROR_COLUMN} FROM document_section WHERE section_id='S2'").fetchone()
+            self.assertEqual(json.loads(text)[0]['column'], 'locator')
+            self.assertEqual(lacking(db), [])
 
 
 if __name__ == '__main__':

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- [`kb/table_rules.py --db FILE add-error-column`](kb/RESOURCES.md#give-a-sqlite-file-the-column-check_errors) gives each table of a SQLite knowledge base the column `check_errors`. The file then takes a record that breaks a rule, with its reason. The command compares each row before and after the change, and a failed check leaves the file as before. It refuses a file with a seal, for example `kb/engineering/engineering.sqlite3`.
+
+- A new knowledge base file has the column `check_errors` in each table. A table that a later load adds to such a file gets the column too. `kb/catalog.py restore` and the run file of a case keep the reason of a record. The digests of the source batches, of the ontology rows and of the improvement loop leave an empty `check_errors` out, so they stay equal when a file gets the column.
+
 - The tools `meanings`, `discover`, `get`, `source`, `select`, `evaluate`, `find_rules`, `impact`, `media_record` and `discovery_record` [read a knowledge base in PostgreSQL](kb/RESOURCES.md#keep-a-knowledge-base-in-postgresql). `answer_goal`, `consult_case` and `search_autocomplete` read SQLite only.
 
 - A search in PostgreSQL finds resources, media records and page texts. It finds a statement by its alias, subject, scope, limits and kind, and it takes the filter `language`. A copy of an earlier version gets this with the next `migrate` or `write`.

@@ -11,7 +11,8 @@ from urllib.parse import quote
 
 from relational import ROOT, allow_empty_kinds, insert, rebuild_index
 from resource_store import BASE_TABLES as TABLES, MERGE_RECEIPT, TABLES as RESOURCE_TABLES, merge_receipt_contract, public_only, rebuild_resource_index, verify_common
-from row_write import add_time_columns, content_columns
+from row_write import ERROR_COLUMN, add_time_columns, content_columns
+from table_rules import cover_new_tables
 from database import open_database
 
 def tokens(s):
@@ -200,8 +201,11 @@ def main():
                     continue
                 if t not in TABLES+RESOURCE_TABLES:raise ValueError('unknown table')
                 if t=='source_representation':db.execute((ROOT/'source_representation.sql').read_text())
-                cols=content_columns(db,t)
-                insert(db,t,tuple(row['fields'][c] for c in cols))
+                cols,fields=content_columns(db,t),row['fields']
+                if ERROR_COLUMN in fields and ERROR_COLUMN not in cols:     # the records of a file with this column
+                    cover_new_tables(db,new=True)
+                    cols=content_columns(db,t)
+                insert(db,t,tuple(fields.get(c) if c==ERROR_COLUMN else fields[c] for c in cols))
             rebuild_index(db)
             if has_resources:
                 verify_common(db)

@@ -67,8 +67,8 @@ class SssomImportTest(unittest.TestCase):
         with closing(ontology.open_db(self.db, 'load')) as db, db:
             db.execute("INSERT INTO kb_domain(domain_id,label) VALUES ('general','general')")
             db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES ('doc:t','x','t')")
-            db.execute("INSERT INTO document_edition VALUES ('ed:t','doc:t','1','dataset','u',NULL,NULL)")
-            db.execute("INSERT INTO document_section VALUES ('sec:t','ed:t','whole document',NULL,NULL)")
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) VALUES ('ed:t','doc:t','1','dataset','u')")
+            db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES ('sec:t','ed:t','whole document')")
         self.out = self.tmp / 'out'
 
     def extract(self, name, text=None):

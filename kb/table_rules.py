@@ -8,14 +8,22 @@ column of the broken rule. The text of each rule then has the form
 A NOT NULL of a column outside the key gets the same form. A rule of the complete table has the column name "". A rule on
 the form of a JSON text stays as it is, because one damaged JSON text stops a query over all rows: the program leaves the
 column of such a row empty and writes the damaged text into the reason.
+
+A new file has the column in each table. A file of an earlier version gets it with this command only:
+
+  uv run python -B kb/table_rules.py --db FILE add-error-column
 """
 from collections import Counter
 from contextlib import closing
+import hashlib
 import json
+from pathlib import Path
 import re
+import sqlite3
+import sys
 
 from database import UNSTORED, open_database
-from one_database import plain
+from one_database import broken_references, finish, open_whole, plain
 from row_write import ERROR_COLUMN, HISTORY_TABLE, TIME_COLUMN_EXCLUDED_TABLES, all_columns, time_tables
 
 # The parts of a CREATE TABLE text. A text in quotes and a comment can contain each other part.
@@ -107,6 +115,12 @@ def entries_of(value):
     return [] if value is None else [dict(column=ERROR_COLUMN, rule='a list of entries', value=value, reason='the value has another form')]
 
 
+def column_of(rule):
+    """The column that a rule with a reason names (accepts), or None for another rule or a rule of the complete table."""
+    named = re.search(r'instr\(' + ERROR_COLUMN + r""", *'"column": "([^"]+)"'""", rule)
+    return named and named[1]
+
+
 def with_reasons(sql, keys):
     """The CREATE TABLE text whose rules also accept a row with a reason. keys: the columns of the primary key; their
     NOT NULL stays. A text in this form stays equal."""
@@ -145,7 +159,7 @@ def give_reasons(sql, columns, lines):
                 rule = rule[len(added):-1] if rule.startswith(added) else rule
                 for row, in db.execute(f'SELECT _rowid_ FROM line WHERE NOT ({rule})'):
                     broken.setdefault(row - 1, []).append((column, rule))
-    place = names.index(ERROR_COLUMN)
+    place, needed = names.index(ERROR_COLUMN), {column[1] for column in columns if column[3] or column[5]}
     for number, found in broken.items():
         line = lines[number]
         entries = entries_of(line[place])
@@ -160,6 +174,8 @@ def give_reasons(sql, columns, lines):
                                     reason='the record gives no value' if value is None else 'the value breaks the rule'))
             if value is not None:
                 counts[f"{column or 'the row'} breaks the rule {rule}: the row goes in with this reason"] += 1
+            elif column not in needed:          # database.fitted names the others
+                counts[f'{column} has no value'] += 1
         line[place] = error_text(entries)
     return counts
 
@@ -211,13 +227,106 @@ def reason_tables(db):
 def add_error_column(db, tables):
     """Add ERROR_COLUMN to each of these tables without it, and let the rules of each table accept a row with a reason. The
     caller holds the transaction. Return the names of the changed tables."""
-    texts = {}
+    texts, added = {}, []
     for table in tables:
         if ERROR_COLUMN not in all_columns(db, table):
+            added.append(table)
             db.execute(f'ALTER TABLE main."{table}" ADD COLUMN {ERROR_COLUMN} TEXT')
         sql, = db.execute("SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?", (table,)).fetchone()
         text = with_reasons(sql, {row[1] for row in db.execute(f'PRAGMA main.table_info("{table}")') if row[5]})
         if text != sql:
             texts[table] = text
     change_texts(db, texts)
-    return list(texts)
+    return [table for table in tables if table in texts or table in added]
+
+
+def cover_new_tables(db, new=False):
+    """Give each further table of a file ERROR_COLUMN when a table of this file has it. Another file stays as it is.
+    new: True for a file that the program makes now, so each table gets it. An open transaction of the caller stays open."""
+    tables = reason_tables(db)
+    lacking = [table for table in tables if ERROR_COLUMN not in all_columns(db, table)]
+    if not lacking or len(lacking) == len(tables) and not new:
+        return
+    own = not db.in_transaction
+    if own:
+        db.execute('BEGIN IMMEDIATE')
+    try:
+        add_error_column(db, lacking)
+        if own:
+            db.commit()
+    except BaseException:
+        if own:
+            db.rollback()
+        raise
+
+
+def row_digests(db, columns):
+    """The SHA-256 of the rows of each table. columns: table -> the names of its columns."""
+    found, factory = {}, db.text_factory
+    db.text_factory = bytes         # also reads a text that is no valid UTF-8
+    try:
+        for table, names in columns.items():
+            state = hashlib.sha256()
+            for row in db.execute(f'SELECT {",".join(map(quoted, names))} FROM main.{quoted(table)} NOT INDEXED'):
+                state.update(repr(tuple(row)).encode())
+            found[table] = state.hexdigest()
+    finally:
+        db.text_factory = factory
+    return found
+
+
+def faults(db):
+    """The count of each finding of quick_check: a damaged page, or a row that breaks a rule."""
+    return Counter(text for text, in db.execute(f'PRAGMA main.quick_check({2 ** 31 - 1})'))
+
+
+def quoted(name):
+    return '"' + name.replace('"', '""') + '"'
+
+
+def add_to_file(path, lock_seconds=None):
+    """Give each table of the knowledge base file at path ERROR_COLUMN in one transaction, without a copy and without a rebuild.
+
+    The command compares each row with the row before. A changed row, a further finding of quick_check or a further broken
+    reference gives the earlier content back. A later load adds absent tables, and cover_new_tables gives them the column."""
+    with closing(open_whole(path, lock_seconds=lock_seconds)) as db:
+        if db.execute("SELECT 1 FROM sqlite_schema WHERE name='snapshot_export_seal'").fetchone():
+            raise ValueError(f'{path} has a seal over the definition of its tables (snapshot_export_seal). An earlier program version '
+                             'refuses this file with a further column, so the file stays as it is')
+        references, earlier = broken_references(db), faults(db)
+        tables = reason_tables(db)
+        columns = {table: all_columns(db, table) for table in tables}
+        rows = row_digests(db, columns)
+        result = dict(changed_tables=add_error_column(db, tables), tables=len(tables))
+        if changed := [table for table, digest in row_digests(db, columns).items() if digest != rows[table]]:
+            raise ValueError(f'the rows of {", ".join(changed)} changed, so the file stays as it is')
+        if added := faults(db) - earlier - Counter(['ok']):
+            raise ValueError(f'quick_check finds {", ".join(added)}, so the file stays as it is')
+        finish(db, path, None, result, '', references)
+    return result
+
+
+def main(argv=None):
+    import argparse
+    from collection_store import lock_option
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--db', type=Path, required=True, help='database file')
+    commands = parser.add_subparsers(dest='action', required=True)
+    commands.add_parser('add-error-column', help='add the column check_errors to each table, and let each rule accept a row with a reason')
+    lock_option(parser)
+    args = parser.parse_args(argv)
+    if not args.db.is_file():
+        raise ValueError(f'{args.db}: no such file')
+    result = add_to_file(args.db, args.lock_seconds)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if result['written'] else 2
+
+
+if __name__ == '__main__':
+    from checks import record_stop
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, sqlite3.Error) as error:
+        record_stop(error)
+        print(json.dumps({'error': str(error)}, ensure_ascii=False), file=sys.stderr)
+        sys.exit(2)

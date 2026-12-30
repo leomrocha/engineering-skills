@@ -503,6 +503,7 @@ import passages
 import paths
 import project_catalog
 import settings
+from row_write import ERROR_COLUMN
 import triage
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -2206,13 +2207,15 @@ class RecordIndex:
         names = [row[1] for row in self.con.execute(f'PRAGMA table_info("{table}")')]
         if column not in names:
             return {}
-        content = [name for name in names if name not in ROW_TIME_COLUMNS
+        # The reasons of a row (check_errors) stand last, and an empty value stays out: a file keeps its digests when it gets this column.
+        content = [name for name in sorted(names, key=ERROR_COLUMN.__eq__) if name not in ROW_TIME_COLUMNS
                    and (table not in DIGEST_COLUMNS or name in DIGEST_COLUMNS[table])]
         sql = f'SELECT "{column}",{",".join(chr(34) + name + chr(34) for name in content)} FROM "{table}"'
         rows = self.con.execute(sql + f' WHERE "{column}"=?', (key,)) if key is not None else self.con.execute(sql)
         grouped = {}
         for row in rows:
-            grouped.setdefault(row[0], []).append(json.dumps(list(row[1:]), ensure_ascii=False, default=str))
+            values = list(row[1:-1] if content[-1:] == [ERROR_COLUMN] and row[-1] is None else row[1:])
+            grouped.setdefault(row[0], []).append(json.dumps(values, ensure_ascii=False, default=str))
         return {f'{table}:{value}': hashlib.sha256('\n'.join(sorted(texts)).encode('utf-8')).hexdigest()
                 for value, texts in grouped.items()}
 
