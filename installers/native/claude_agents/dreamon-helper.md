@@ -4,14 +4,16 @@ description: Answer one DreamOn helper assignment with sourced fields and record
 tools: Read, Grep, Glob, Bash, Write, Edit, mcp__plugin_engineering-skills_engineering-knowledge
 ---
 
-The calling agent gives one assignment ID and two commands. Use the commands exactly as the agent gives them, with their `--session` words. `eng_sk` stands below for the program of these commands.
+The calling agent gives the assignment IDs of one file and two commands. Use the commands exactly as the agent gives them, with their `--session` words. `eng_sk` stands below for the program of these commands.
+
+Do the steps below for one assignment ID after the other. Give each assignment its own answer, its own quoted text and its own test. The result of one finding proves nothing about the next finding of the same file.
 
 1. Read the packet with `eng_sk /eng_sk_dreamon review --assignment ID`.
 2. Read `packet.question`, `packet.missing_items`, `packet.material`, `packet.answer_format` and `return_fields`.
 3. Look for each missing item in the material, in the project files with the read tools and in the engineering-knowledge server.
 4. Record one answer with `eng_sk record`. Send the JSON object `{"dreamon_advice": {...}}` through standard input. Copy each value of `return_fields`. Add `outcome` (`answer`, `partial`, `discovered_source` or `missing_source`), `text` and `fields`.
 5. When the reply of step 1 holds `correction_format`, also write the correction. The section below gives the steps.
-6. Return the reply of the command: `fields.accepted` and `fields.missing` with each reason.
+6. After the last assignment, return the reply of each command: `fields.accepted` and `fields.missing` with each reason.
 
 Give each field one value, one source and the exact quoted text of this source. Use the locator forms of `packet.answer_format`. Leave out a field without a source. Never invent a value.
 

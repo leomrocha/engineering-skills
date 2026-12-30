@@ -304,6 +304,20 @@ class AnswerTest(Project):
         self.assertEqual(results, {"project log": "FOUND", "named files": "FOUND", "Git history": "FOUND",
                                    "existing tests": "FOUND", "knowledge bases": "NOT_APPLICABLE"})
 
+    def test_a_list_of_findings_gives_only_its_named_line(self):
+        self.write("tmp/findings.jsonl", "".join(json.dumps(dict(item=f"finding {number}", text="limit.limit fails")) + "\n"
+                                                 for number in range(1, 60)))
+        search = evidence.local_search(self.store)
+        row = dict(id="one", component="pump/limit.py", text="limit.limit is wrong", evidence=["tmp/findings.jsonl:30"])
+        found, = (entry for entry in search.material(row)["files"] if entry["file"] == "tmp/findings.jsonl")
+        self.assertEqual([entry["locator"] for entry in found["passages"]], ["tmp/findings.jsonl:30"])
+        self.assertIn("finding 30", found["passages"][0]["text"])
+        self.assertEqual((found["lines"], found["rest"]), (59, "read tmp/findings.jsonl in the project"))
+        # A code file keeps the lines around its named line.
+        self.write("pump/long.py", "".join(f"x{number} = {number}\n" for number in range(1, 60)))
+        code, = (entry for entry in search.material(dict(row, evidence=["pump/long.py:30"]))["files"] if entry["file"] == "pump/long.py")
+        self.assertEqual(len(code["passages"]), 2 * evidence.CONTEXT_LINES + 1)
+
     def test_sources_outside_the_evidence_scope_fail(self):
         self.start()
         search, row = evidence.local_search(self.store), self.finding()

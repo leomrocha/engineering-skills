@@ -842,10 +842,11 @@ The permission covers no push, no `sudo`, no deletion of a project file, no know
 
 DreamOn consolidate groups the findings. Findings of one area with the same cause text, component, check and knowledge base are one bug. One finding stands for the bug in the queue. `review` lists the other findings under `occurrence_ids`, and `run --finding` with one of them works on the bug. A generated identifier is no part of the cause text. A number is a part of it. Only for a finding about knowledge base content, a text of the form `CHECK.NAME: ITEM` gives the check as the cause, because the item is only the place. For another finding, only an item of one word with a digit is no part of the cause, and only when the name before it is not the file of the finding. A text that states no cause gives a bug of its own.
 
-A run leaves out three kinds of findings. `status` counts them under `documented`, and `review --documented` shows each record. The reply also lists each cause under `causes` with the ID of each of its findings, and `status` gives the number of causes under `documented_causes`:
+A run leaves out four kinds of findings. `status` counts them under `documented`, and `review --documented` shows each record. The reply also lists each cause under `causes` with the ID of each of its findings, and `status` gives the number of causes under `documented_causes`:
 
 - `content`: a finding of a check about the data inside a knowledge base, with the origin `loop-finding-` or with the field `kb` of a base under `kb/`. It waits for the analysis of the owner. A fault in the code of `kb/` is no such finding.
 - `note`: a sentence of a workflow report that states only a check that did not run, a question to the owner or the state of a tag.
+- `code deleted`: a finding whose code a commit deleted. Each file of its component is absent, or half of the functions in the brackets after the files are absent. `review --documented` names the commit of each deleted name under `deleted`. A file that the commit moved and a function that stands in another file keep the finding in the queue. DreamOn closes no finding of this kind. A restored file brings its finding back into the queue.
 - `permitted`: the permitted stops of one function. The error is an `OSError`, also a `PermissionError`, or `harness.checks.Stopped`. Or an earlier log entry with the outcome `obsolete` names a stop with the same reason.
 
 #### Level of a bug

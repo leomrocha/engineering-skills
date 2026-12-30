@@ -121,6 +121,74 @@ class Content(BugTest):
         self.assertEqual(self.call("status")["documented"], [dict(kind="note", component="workflow report", count=5)])
 
 
+class DeletedCode(BugTest):
+    CODE = "def read_limit():\n    return 60\n\n\ndef save_limit(value):\n    return value\n"
+
+    def setUp(self):
+        super().setUp()
+        self.write("pump/reader.py", self.CODE)
+        self.repository()
+
+    def commit(self, text):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", text)
+        return self.git("rev-parse", "HEAD")
+
+    def groups(self):
+        """Return the item and the deleted names of each finding that waits in its own group."""
+        self.call("run", "--helpers", "0")
+        return {row["item"]: row.get("deleted") for row in self.call("review", "--documented")["documented"]}
+
+    def test_a_finding_of_a_deleted_file_waits_in_its_own_group(self):
+        self.supply("file", component="pump/reader.py", cause="The limit has no unit")
+        self.supply("function", component="pump/limit.py (old_limit, limit)", cause="The old limit is wrong")
+        self.supply("other", component="pump/limit.py (limit)", cause="The limit itself is absent")
+        self.supply("never", component="pump/unknown.py", cause="No commit deleted this file")
+        self.supply("data", component="pump/reader.json", cause="A name with another ending is another file")
+        self.write("pump/limit.py", "def old_limit():\n    return 50\n\n\ndef limit(torque):\n    return torque > 60\n")
+        self.commit("second")
+        self.assertEqual(self.groups(), {})
+        (self.root / "pump/reader.py").unlink()
+        self.write("pump/limit.py", "def limit(torque):\n    return torque > 60\n")
+        # A deletion without a commit moves no finding.
+        self.assertEqual(self.groups(), {})
+        commit = self.commit("delete the reader")
+        self.assertEqual(self.groups(), dict(file={"pump/reader.py": commit}, function={"old_limit": commit}))
+        self.assertEqual(self.rows().keys(), {"other", "never", "data"})
+        status = self.call("status")
+        self.assertIn(dict(kind="code deleted", component="pump/reader.py", count=1), status["documented"])
+        self.assertIn("2 findings name code that a commit deleted. No run takes them.", status["text"])
+        self.assertEqual(self.positions()["file"], runner.DOCUMENTED)
+
+    def test_a_moved_function_keeps_its_finding_in_the_queue(self):
+        self.supply("named", component="pump/reader.py (read_limit)", cause="The limit has no unit")
+        self.supply("in the text", component="pump/reader.py", cause="read_limit gives no unit")
+        (self.root / "pump/reader.py").unlink()
+        self.write("pump/values.py", "import json\n\nLIMITS = json.loads('[60, 70]')\n\n\ndef read_limit():\n    return LIMITS[0]\n")
+        self.commit("move one function")
+        self.assertEqual(self.groups(), {})
+        # A test with a stub of the same name holds no code of the finding.
+        (self.root / "pump/values.py").unlink()
+        self.write("tests/test_values.py", "def read_limit():\n    return 0\n")
+        self.commit("delete the function")
+        self.assertEqual(self.groups().keys(), {"named", "in the text"})
+
+    def test_a_moved_file_keeps_its_finding_in_the_queue(self):
+        self.supply("file", component="pump/reader.py", cause="The limit has no unit")
+        self.git("mv", "pump/reader.py", "pump/limits.py")
+        self.commit("move the file")
+        self.assertEqual(self.groups(), {})
+
+    def test_a_restored_file_brings_its_finding_back(self):
+        self.supply("file", component="pump/reader.py", cause="The limit has no unit")
+        (self.root / "pump/reader.py").unlink()
+        self.commit("delete the reader")
+        self.assertEqual((self.groups().keys(), self.rows().keys()), ({"file"}, set()))
+        self.write("pump/reader.py", self.CODE)
+        self.commit("restore the reader")
+        self.assertEqual((self.groups(), self.rows().keys()), ({}, {"file"}))
+
+
 class Grouping(BugTest):
     def test_one_cause_is_one_bug_with_each_occurrence(self):
         self.supply("a", "b", "c", cause="The limit has no unit", component="limit.py")

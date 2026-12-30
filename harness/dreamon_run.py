@@ -368,6 +368,22 @@ def own_assignments(store, db, state, *, held=False, items=None):
         if ident in waiting and not stops.get(run) and (items is None or item in items)))
 
 
+def by_file(db, assignments):
+    """Group helper assignments by the first file that their finding names. An assignment without a file is a group with its
+    own ID as the name. The order stays."""
+    from .dreamon_evidence import file_of
+
+    names, found = {}, {}
+    if assignments:
+        for ident, *fields in db.execute("SELECT json_extract(r.value,'$.assignment'),json_extract(w.body,'$.component'),"
+                                         f"json_extract(w.body,'$.cause'),json_extract(w.body,'$.text') {_AWAITING}"):
+            if ident in assignments:
+                names.setdefault(ident, file_of(dict(zip(("component", "cause", "text"), fields))))
+    for ident in assignments:
+        found.setdefault(names.get(ident) or ident, []).append(ident)
+    return found
+
+
 def answer_arrived(store, db, summary, result, seconds):
     """Wait for an answer to the assignments of a run for one finding. Return False after a stop or `seconds`."""
     wanted = {packet["assignment"] for part in (result, *result.get("iterations", ()))
@@ -603,6 +619,8 @@ def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, ac
         queue += f" {_plural(kinds['content'], 'finding')} about knowledge base content wait for the owner's analysis. No run takes them."
     if kinds["note"]:
         queue += f" {_plural(kinds['note'], 'note')} of reports state no bug."
+    if kinds["code deleted"]:
+        queue += f" {_plural(kinds['code deleted'], 'finding')} {'name' if kinds['code deleted'] > 1 else 'names'} code that a commit deleted. No run takes them."
     if kinds["permitted"]:
         queue += f" {_plural(kinds['permitted'], 'function')} stopped in a permitted case. No run takes them."
     helpers = (f"{_plural(waiting['waiting'], 'helper assignment')} without a start, {waiting['open']} started without an "
@@ -709,7 +727,7 @@ def _inspect(store, action, area, selector):
                         assistance_saved=state.get("dreamon", {}).get("agent_assistance", {}),
                         assistance_channel="DreamOn run or review, then host dispatch and record",
                         assistance_usage=counts["requests"], assignments=waiting,
-                        helper_assignments=own_assignments(store, db, state), blocked=blocked,
+                        helper_assignments=(own := own_assignments(store, db, state)), helper_files=by_file(db, own), blocked=blocked,
                         automatic_full=unattended, legacy=dreamon.settings(state),
                         source="project journal and area overrides", readers=readers, missing=missing,
                         documented=kept, documented_causes=causes, occurrences=joined,
@@ -721,9 +739,11 @@ def _inspect(store, action, area, selector):
             decisions = [stage for run in _runs(db, area) for stage in run["stages"]
                          if stage["stage"] == "implement"]
             if selector == "--documented":
-                return dict(status="OK", causes=documented_causes(db, areas), documented=[json.loads(body) for body, place in db.execute(
-                    "SELECT body,area FROM work WHERE position=? ORDER BY rowid", (DOCUMENTED,)) if place in areas]
-                    if _table(db, "work") else [])
+                rows = [json.loads(body) for body, place in db.execute(
+                    "SELECT body,area FROM work WHERE position=? ORDER BY rowid", (DOCUMENTED,)) if place in areas] if _table(db, "work") else []
+                from .dreamon_evidence import local_search
+                return dict(status="OK", causes=documented_causes(db, areas), documented=[
+                    dict(row, deleted=local_search(store).deleted_code(row)) if row["documented"] == "code deleted" else row for row in rows])
             others = occurrences(db, areas)
             rows = [dict(row, occurrence_ids=others[row["area"], row["id"]]) if (row["area"], row["id"]) in others else row
                     for row in pending(db, areas)]

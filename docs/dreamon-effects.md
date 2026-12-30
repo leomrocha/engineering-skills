@@ -106,7 +106,7 @@ For the worker return, copy `assignment_version`, `assignment`, `revision` and `
 
 ### Answer each missing item
 
-`review --assignment ID` returns `packet.missing_items` with a definition and an answer field for each item. `packet.material` holds the readable evidence texts, the named passages, the commits, the tests and the search results. The privacy filter withholds protected lines, and `withheld_lines` gives their count. Add a `fields` object to the return, with one entry for each item that has a source:
+`review --assignment ID` returns `packet.missing_items` with a definition and an answer field for each item. `packet.material` holds the readable evidence texts, the named passages, the commits, the tests and the search results. Of a `.jsonl` file it holds only the named line, because each line there is another record. The privacy filter withholds protected lines, and `withheld_lines` gives their count. Add a `fields` object to the return, with one entry for each item that has a source:
 
 ```json
 {"outcome": "answer", "text": "The comparison excludes the limit.",
@@ -162,7 +162,7 @@ flowchart LR
 
 ### Start the helpers after a typed run
 
-The prompt hook starts `/eng_sk_dreamon run` as its own process and gives the client agent the run ID and the commands. The agent reads the waiting assignment IDs in the field `helper_assignments` of `/eng_sk_dreamon status`. For each ID, up to the `--helpers` number, the agent starts the plugin agent `engineering-skills:dreamon-helper`. A client without this agent uses a subagent, or does the work itself. The helper reads the packet, records its typed answer with `eng_sk record` and returns the accepted and missing fields. The run takes the answer and saves the next assignment while it works. After the end of the run, the agent runs the command again only for a later answer. The agent definition names no model. Its instructions limit the writes to the patch file and to `tmp/ASSIGNMENT_ID/`. The tool list of the definition does not enforce this limit.
+The prompt hook starts `/eng_sk_dreamon run` as its own process and gives the client agent the run ID and the commands. The agent reads the waiting assignment IDs in the field `helper_assignments` of `/eng_sk_dreamon status`. The field `helper_files` groups the same IDs by the first file that each finding names. An assignment without a file stands under its own ID. For each entry, up to the `--helpers` number, the agent starts one plugin agent `engineering-skills:dreamon-helper` and gives it the IDs of this file. So one helper reads a file one time for all its findings. It takes one assignment after the other. Each assignment gets its own answer and its own test, and DreamOn runs each test. A free helper takes the next assignments of its file or the next file. After a correction with many turns, a new helper starts, because the earlier texts of the old one cost more than a start. A client without this agent uses a subagent, or does the work itself. The helper reads each packet, records its typed answer with `eng_sk record` and returns the accepted and missing fields. The run takes the answer and saves the next assignment while it works. After the end of the run, the agent runs the command again only for a later answer. The agent definition names no model. Its instructions limit the writes to the patch file and to `tmp/ASSIGNMENT_ID/`. The tool list of the definition does not enforce this limit.
 
 ```mermaid
 sequenceDiagram
@@ -176,7 +176,7 @@ sequenceDiagram
     H->>A: Run ID, commands
     A->>R: status
     R->>A: Assignment IDs
-    A->>W: One helper for each assignment
+    A->>W: One helper for each file, with its assignment IDs
     W->>W: review --assignment ID
     W->>R: eng_sk record (dreamon_advice)
     R->>R: Test the patch before and after, commit

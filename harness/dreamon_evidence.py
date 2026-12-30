@@ -354,6 +354,7 @@ KNOWLEDGE_REF = re.compile(r"knowledge:([^:\s]+):([a-z_]+):(\S+)")
 FILE_REF = re.compile(r"(.+?)(?::([1-9][0-9]*)|#([1-9][0-9]*))?")
 NAMED_FILE = re.compile(r"(?<![\w./~-])((?:[\w.-]+/)*[\w-][\w.-]*\.[A-Za-z][\w]*|(?:[\w.-]+/)+[\w.-]+)(?:[:#]([1-9][0-9]*))?")
 NAMED_CODE = re.compile(r"(?<![\w./-])[A-Za-z_]\w*(?:[._]\w+)+(?![\w/])")
+CODE_PLACE = re.compile(NAMED_FILE.pattern + r"(?:\s*\(([^)]*)\))?")      # A file, its line and its functions in brackets.
 SEGMENT = re.compile(r"segment-([0-9]{8})\.jsonl")
 RECORD_TEXT = ("subject", "text", "first_failing_step", "expected_behavior", "cause", "repair", "signal", "outcome",
                "component", "case", "same_cause_as")
@@ -375,6 +376,10 @@ CLOSED_FOLDERS = {"..", ".git", ".engineering-skills", ".agents", ".codex"}
 
 def flat(value):
     return " ".join(value.split())
+
+
+def is_test(name):
+    return re.fullmatch(r"test_.+|.+[_.]test\.\w+", PurePosixPath(name).name) is not None
 
 
 def quote_gap(quote, original=None):
@@ -431,7 +436,7 @@ class LocalSearch:
         self.knowledge_left = knowledge_seconds
         self.stopped = None         # A DreamOn run gives the function that reads its stop order.
         self.knowledge = {}
-        self.texts, self.histories, self.test_lines = {}, {}, {}
+        self.texts, self.histories, self.test_lines, self.deletions = {}, {}, {}, {}
         self._log = self._log_key = self._tracked = self._git_key = self._git_folder = None
 
     # Sources
@@ -470,7 +475,7 @@ class LocalSearch:
             except OSError:
                 key.append(None)
         if self._git_key != key:
-            self._git_key, self.histories, self.test_lines = key, {}, {}
+            self._git_key, self.histories, self.test_lines, self.deletions = key, {}, {}, {}
             names = self.git("ls-files", "-z")
             self._tracked = None if names is None else frozenset(filter(None, names.split("\0")))
         return self._tracked
@@ -600,9 +605,51 @@ class LocalSearch:
             self.histories[name] = [tuple(line.split("\t", 2)) for line in (log or "").splitlines()]
         return self.histories[name]
 
+    def deleted_code(self, row):
+        """Return each deleted name of the component of a finding with the commit that deleted it, or None when the code stands.
+
+        The component names files and, in brackets, functions. The code is absent when each file is absent, or when the files
+        hold at most half of the functions. A file that a commit moved and a function that stands in another file keep the
+        finding in the queue. A name without a commit that deleted it proves nothing."""
+        from .passages import PROGRAMS
+
+        component = str(row.get("component") or "").replace(f"{self.store.project}/", "")
+        places = [(name, words) for name, _, words in CODE_PLACE.findall(component) if PurePosixPath(name).suffix in PROGRAMS]
+        if not places or not self.tracked():
+            return None
+        names, commits = list(dict.fromkeys(name for name, _ in places)), {}
+        texts = [text for name in names if (text := self.text(name)) is not None]
+        functions = [word for _, words in places for word in NAMED_CODE.findall(words)]
+        if not texts:       # A function that the text of the finding names can stand in a new file.
+            functions += [word for name in ("text", "cause") for word in NAMED_CODE.findall(str(row.get(name) or ""))
+                          if "_" in word.partition(".")[0]]
+        absent = [part for word in functions for part in [next((part for part in word.split(".") if not any(
+            re.search(rf"\b{part}\b", text) for text in texts)), None)] if part]
+        if texts and (not absent or len(absent) * 2 < len(functions)):
+            return None
+        stands = re.compile("|".join(rf"\b(?:def|class|function) {part}\b|^{part} *=" for part in dict.fromkeys(absent)), re.M)
+        # A test can define a stub with the name of the function, so only the test of a finding about a test counts.
+        kinds = {is_test(name) for name in names}
+        if absent and any(any(part in text for part in absent) and stands.search(text) for name in self.tracked()
+                          if PurePosixPath(name).suffix in PROGRAMS and is_test(name) in kinds and (text := self.text(name))):
+            return None
+        for name in dict.fromkeys(absent) if texts else names:
+            key = tuple(names), name
+            if key not in self.deletions:
+                held = [text for file in (names if texts else [name]) if (text := self.git("show", f"HEAD:{file}")) is not None]
+                if any(name in text for text in held) if texts else held:
+                    return None     # No commit holds this deletion.
+                found = ("-S" + name, "--", *names) if texts else ("--diff-filter=D", "--no-renames", "--", name)
+                commit = (self.git("log", "-1", "--format=%H", *found) or "").strip()
+                moved = self.git("show", "--format=", "--name-status", "-M", "--diff-filter=R", commit) if commit and not texts else None
+                self.deletions[key] = None if f"\t{name}\t" in (moved or "") else commit
+            if not self.deletions[key]:
+                return None
+            commits[name] = self.deletions[key]
+        return commits
+
     def test_files(self):
-        return [name for name in sorted(self.tracked() or ())
-                if re.fullmatch(r"test_.+|.+[_.]test\.\w+", PurePosixPath(name).name)]
+        return [name for name in sorted(self.tracked() or ()) if is_test(name)]
 
     def tests(self, name):
         """Return the lines of the tracked tests that name one file or its module."""
@@ -682,7 +729,9 @@ class LocalSearch:
                 files.append(dict(file=name, folder=(self.store.project / name).is_dir()))
                 continue
             rows = text.splitlines()
-            picked = {number for line in lines for number in range(line - CONTEXT_LINES, line + CONTEXT_LINES + 1)}
+            # Each line of a `.jsonl` file is another record, so a named line has no context there.
+            around = 0 if name.endswith(".jsonl") else CONTEXT_LINES
+            picked = {number for line in lines for number in range(line - around, line + around + 1)}
             # A record often names a function. Its lines show the decision without a line number.
             named_code = {}
             for word in sorted(words):
@@ -690,7 +739,7 @@ class LocalSearch:
                     places = [number for number, line in enumerate(rows, 1) if word in line]
                     named_code[word] = len(places)
                     # A word on many lines is a field of a data file. The count stands without the lines.
-                    picked.update(places if len(places) <= SHOWN else ())
+                    picked.update(places if len(places) <= SHOWN and (around or not lines) else ())
             picked = sorted(number for number in picked if 0 < number <= len(rows) and rows[number - 1].strip())
             passages = [dict(locator=f"{name}:{number}", text=rows[number - 1]) for number in picked[:10 * SHOWN]]
             # The empty lines keep the line numbers of the file.
@@ -949,6 +998,7 @@ def documented_kind(store, row):
 
     `content` is a finding of a check about the data inside a knowledge base. Its origin and its knowledge base name it.
     `note` is a sentence of a workflow report that states no bug.
+    `code deleted` is a finding whose file or functions a commit deleted.
     """
     def base(name):
         found = PurePosixPath(name).name if isinstance(name, str) and re.fullmatch(r"(?:kb/)?[^/]+/?", name) else ""
@@ -962,7 +1012,17 @@ def documented_kind(store, row):
         return "content"
     if row.get("component") == "workflow report" and (text := group_text(row)) and NOTE.fullmatch(text):
         return "note"
-    return None
+    return "code deleted" if local_search(store).deleted_code(row) else None
+
+
+def file_of(row):
+    """Return the first file that the component of a finding names, or the first program that its text names, or None."""
+    from .passages import PROGRAMS
+
+    if found := NAMED_FILE.search(str(row.get("component") or "")):
+        return found[1]
+    return next((name for field in ("cause", "text") for name, _ in NAMED_FILE.findall(str(row.get(field) or ""))
+                 if PurePosixPath(name).suffix in PROGRAMS), None)
 
 
 def group_key(row):
