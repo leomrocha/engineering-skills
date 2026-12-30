@@ -115,9 +115,12 @@ assignments.
     unless the author requests another period. Use exactly these columns:
     “Wave”, “Name”, “What it is”, “Tasks executed here”, “Plan”, “Model”,
     “Status”. Use observed states: DONE, RUNNING, WAITING, READY, BACKLOG,
-    BLOCKED, STOPPED, FAILED or UNKNOWN. READY: the plan is complete and an
-    agent can start. BACKLOG: the plan is incomplete or absent. The status
-    states the condition of the work and never refers to the reader.
+    BLOCKED, STOPPED, FAILED, SUPERSEDED, DEPRECATED or UNKNOWN. READY: the
+    plan is complete and an agent can start. BACKLOG: the plan is incomplete
+    or absent. SUPERSEDED: a later task took the place of this task, and its
+    result is no longer in use. DEPRECATED: the result still exists, and new
+    work no longer uses it. The status states the condition of the work and
+    never refers to the reader.
     Give one table for each group: Running, Ready, Waiting, Backlog, Done.
     A cell without a value contains only a dash.
     Each known error is an assignment. Each READY assignment has an agent.
