@@ -382,6 +382,7 @@ class CaptureTests(unittest.TestCase):
     def test_worker_failure_and_ownership_changes_leave_independent_collection_available(self):
         from unittest.mock import patch
         from harness import capture
+        from harness.checks import collected_warnings
         from harness.state import Store
 
         self.launcher("capture", "on")
@@ -402,10 +403,19 @@ class CaptureTests(unittest.TestCase):
             capture.turn_on(store)
             self.assertEqual(capture.run(store, "collect")["collected"], 1)
             receipts = store.base / "collector.sqlite3"
+            # The reader corrects open file rights with a warning (harness/state.py, state_connection).
             receipts.chmod(0o644)
+            with collected_warnings() as notice:
+                self.assertEqual(capture.status(store)["collector"]["failed"], 2)
+            self.assertIn("collector.sqlite3 had the rights 0644. It has 0600 now", "".join(notice))
+            self.assertEqual(receipts.stat().st_mode & 0o777, 0o600)
+            # A damaged file stays unreadable, and the collection goes on without it.
+            kept = receipts.rename(receipts.with_suffix(".kept"))
+            receipts.write_bytes(b"damaged" * 100)
+            receipts.chmod(0o600)
             self.assertEqual(capture.status(store)["collector"]["unreadable"], 1)
             self.assertEqual(capture.run(store, "collect")["collected"], 0)
-            receipts.chmod(0o600)
+            kept.replace(receipts)
             self.assertEqual(capture.collector_status(store)["failed"], 2)
 
     def test_parallel_collectors_report_each_launch_and_one_delivery(self):
