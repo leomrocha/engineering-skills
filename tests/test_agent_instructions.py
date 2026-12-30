@@ -10,11 +10,6 @@ class AgentInstructions(unittest.TestCase):
         lines = (ROOT / "CLAUDE.md").read_text(encoding="utf-8").splitlines()
         self.assertIn("@AGENTS.md", lines, "CLAUDE.md names AGENTS.md and does not load it")
 
-    def test_the_vpn_rule_belongs_to_the_live_setup(self):
-        text = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
-        self.assertIn("The author sets the VPN once, in the live discussion", text)
-        self.assertIn("No background process asks about the VPN or waits for it.", text)
-
 
 if __name__ == "__main__":
     unittest.main()

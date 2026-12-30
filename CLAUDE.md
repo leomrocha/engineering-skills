@@ -6,11 +6,13 @@ The next line loads the complete rules of the repository. Each agent follows all
 
 ## Work files
 
-Every work file of the KB and ontology work goes into `./tmp/` of this repository. Examples: build scripts such as `classify_rules.py`, maps, intermediate outputs, logs, copies of databases, agent work directories. `./tmp/` is git-ignored.
+Each program that an agent writes goes into `_local/tools/`, also a program for a plan or a check, and the agent commits it there. Every other work file goes into `./tmp/<task>/`: maps, intermediate outputs, logs, copies of databases. Git ignores both folders.
 
 Never use the session scratchpad (`/private/tmp/claude-.../...`) for these files. The owner cannot read files there, and a reboot or a cleanup deletes them.
 
-Every brief for an agent or a workflow names `./tmp/<task>/` as the work directory and the output location. Each report to the owner gives the full path of each file written.
+Every brief for an agent or a workflow names `./tmp/<task>/` as the work directory and the output location, and `_local/tools/` as the folder for programs. Each report to the owner gives the full path of each file written.
+
+Rate the function that you used: `_local/tools/self-use/eng TASK verdict CALL used|partly|not-used "REASON" "FILE#LINE"`.
 
 ## Knowledge base database commits
 

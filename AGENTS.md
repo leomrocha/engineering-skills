@@ -184,7 +184,7 @@ assignments.
 
 5. Inspect existing files, scripts, models, findings and plans before
    proposing replacements. Reuse existing work and preserve unrelated
-   changes, concurrent work, source material and retained results.
+   changes, concurrent work, source material and retained results. Before you write a function or a program, run `.venv/bin/python -B scripts/eng_sk.py recall "WHAT IT DOES" --source helpers`.
 
 
 6. A verification reports findings. Changes arising from those findings
@@ -231,11 +231,6 @@ For every change follow the [documentation procedure](docs/architecture/agent-gu
 
 
 1. External searches and web research require the author's authorization.
-   The author sets the VPN once, in the live discussion before the launch of
-   processes: with a sentence, with a confirmation, or with `/eng_sk_vpn on`
-   or `/eng_sk_vpn off`. When the author set nothing, the agent of the live
-   discussion asks once. Each process that starts afterwards uses this setting.
-   No background process asks about the VPN or waits for it.
 
 
 2. Assign authorized external searches to small-model agents.

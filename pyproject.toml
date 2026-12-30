@@ -5,30 +5,34 @@ requires-python = ">=3.12"
 license = "LicenseRef-MITNC-1.1"
 license-files = ["LICENSE"]
 dependencies = [
-    "docling>=2.157.0",
-    "markdown-it-py>=4.4.0",
-    "openpyxl>=3.1",
-    "owlrl==7.6.2",
-    "pyarrow>=18",
-    "pypdfium2==5.15.2",
-    "pyyaml>=6.0.5",
-    "rdflib>=7.6.0",
-    "tree-sitter>=0.26.1",
-    "tree-sitter-bash>=0.25.1",
-    "tree-sitter-javascript>=0.25.0",
-    "tree-sitter-sql>=0.3.13",
-    "tree-sitter-typescript>=0.23.2",
-    "xlrd>=2.0",
+    "docling>=2.157.0",  # Text, tables and layout of PDF and office files
+    "markdown-it-py>=4.4.0",  # Parser of Markdown
+    "openpyxl>=3.1",  # XLSX files
+    "owlrl==7.6.2",  # OWL and RDFS reasoning over RDF graphs
+    "pyarrow>=18",  # Parquet and Arrow tables
+    "pypdfium2==5.15.2",  # Pages, text and images of PDF files
+    "pyyaml>=6.0.5",  # YAML files
+    "rdflib>=7.6.0",  # RDF graphs, Turtle files and SPARQL
+    "tree-sitter>=0.26.1",  # Parser of program code
+    "tree-sitter-bash>=0.25.1",  # Grammar of Bash for tree-sitter
+    "tree-sitter-javascript>=0.25.0",  # Grammar of JavaScript for tree-sitter
+    "tree-sitter-sql>=0.3.13",  # Grammar of SQL for tree-sitter
+    "tree-sitter-typescript>=0.23.2",  # Grammar of TypeScript for tree-sitter
+    "xlrd>=2.0",  # XLS files
 ]
 
 [project.optional-dependencies]
-ui = ["mcp==1.29.0", "starlette>=0.37", "uvicorn>=0.30"]
-nlp = [
-    "en-core-web-md",
-    "fr-core-news-md",
-    "spacy==3.8.21",
+ui = [
+    "mcp==1.29.0",  # Server and client of the Model Context Protocol
+    "starlette>=0.37",  # Web application of the user interface
+    "uvicorn>=0.30",  # HTTP server of the web application
 ]
-postgresql = ["psycopg[binary]>=3.3,<4"]
+nlp = [
+    "en-core-web-md",  # English language model of spaCy
+    "fr-core-news-md",  # French language model of spaCy
+    "spacy==3.8.21",  # Analysis of English and French text
+]
+postgresql = ["psycopg[binary]>=3.3,<4"]  # Connection to PostgreSQL
 
 [tool.uv.sources]
 en-core-web-md = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_md-3.8.0/en_core_web_md-3.8.0-py3-none-any.whl" }
