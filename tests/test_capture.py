@@ -52,6 +52,8 @@ class CaptureTests(unittest.TestCase):
                                 (self.config.parent / "runtime/1", "RECORDED")):
             for name in ("harness", "skills/verified-improvement"):
                 shutil.copytree(PACKAGE / name, place / name, ignore=shutil.ignore_patterns("__pycache__", "benchmark"))
+            (place / "kb").mkdir(exist_ok=True)
+            shutil.copy(PACKAGE / "kb/database.py", place / "kb")        # harness/state.py opens each database with it
             result = subprocess.run([sys.executable, "-B", "-c", program, str(self.root)], cwd=place, env=self.env,
                                     text=True, capture_output=True)
             self.assertEqual(result.stdout.strip(), expected, result.stderr)

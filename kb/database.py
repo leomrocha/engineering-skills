@@ -39,13 +39,18 @@ def open_database(place, mode='rwc', *, wait=None, flags='', **options):
     return sqlite3.connect(Path(place).absolute().as_uri() + f'?mode={mode}{flags}', uri=True, **options)
 
 
+def _cause(error):
+    """The text of an error for a user. The text of a KeyError alone is a name without a meaning."""
+    return str(error) if isinstance(error, (OSError, ValueError)) else f'{type(error).__name__}: {error}'
+
+
 def storage_settings(project):
     """The values main, read and profile of a project, or None without the file storage.json."""
     try:
         found = json.loads((Path(project) / '.engineering-skills/storage.json').read_text(encoding='utf-8'))
     except FileNotFoundError:
         return None
-    except ValueError:
+    except (ValueError, RecursionError):
         raise ValueError('storage.json holds no valid JSON') from None
     main = found.get('main', 'sqlite') if isinstance(found, dict) else None
     read, profile = (found.get('read', [main]), found.get('profile')) if main in DATABASES else (None, None)
@@ -60,24 +65,29 @@ def this_project():
     """The project of the working directory, as the knowledge server finds it."""
     import checks       # it puts the folder of harness/ on the path
     from harness.state import project_root
-    return project_root()
+    try:
+        return project_root()
+    except Exception as error:
+        raise ValueError(f'.engineering-skills/binding.json of this project has an error: {_cause(error)}') from error
 
 
 def storage_warning(project):
     """The warning about two active databases for the start of a session and for the status, or an empty text."""
     try:
         found = storage_settings(project)
-    except (OSError, ValueError) as error:
-        return f'WARNING: {error}. SQLite alone answers.'
+    except Exception as error:
+        return f'WARNING: {_cause(error)}. SQLite alone answers.'
     return WARNING if found and len({found['main'], *found['read']}) > 1 else ''
 
 
 def warn_sqlite_write(path):
-    """The warning of a load program: it has its own SQLite statements and writes into the file, whatever main names."""
+    """The warning of a load program: it has its own SQLite statements and writes into the file, whatever main names.
+
+    An error in the files of the project stops no write: the program then gives no warning."""
     from checks import check_warning
     try:
         found = storage_settings(this_project())
-    except (ImportError, OSError, ValueError):
+    except Exception:
         return
     check_warning(not found or found['main'] == 'sqlite', f'this program writes into the SQLite file {path}, and main of storage.json is postgresql')
 
@@ -162,8 +172,8 @@ def answer(project, tool, args, call, permitted):
     stands there two times. databases names each database with its count, or with the reason why it gives no row."""
     try:
         chosen = storage_settings(project)
-    except (OSError, ValueError) as error:
-        return marked(call(tool, args), [_state('sqlite'), _state('postgresql', 'unavailable', reason=str(error))])
+    except Exception as error:
+        return marked(call(tool, args), [_state('sqlite'), _state('postgresql', 'unavailable', reason=_cause(error))])
     if chosen is None or 'postgresql' not in chosen['read']:
         return call(tool, args)
     if tool not in SHARED or args.get('access') not in (None, 'local'):
@@ -178,9 +188,9 @@ def answer(project, tool, args, call, permitted):
                 from postgres_database import PostgresDatabase
                 part = PostgresDatabase(chosen['profile'])
             reply = getattr(part, SHARED[tool])(tool, args)
-        except (OSError, ValueError, sqlite3.Error) as error:
+        except Exception as error:       # the other database still answers
             faults.append(error)
-            states.append(_state(name, 'no result', reason=str(error)))
+            states.append(_state(name, 'no result', reason=_cause(error)))
             continue
         page = reply.get('page', {}) if isinstance(reply, dict) else {}
         states.append(_state(name, **{key: page[key] for key in ('total', 'next_offset') if page.get(key) is not None},

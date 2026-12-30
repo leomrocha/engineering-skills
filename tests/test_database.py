@@ -66,7 +66,7 @@ class Settings(Case):
         self.assertIn(database.WARNING, status.stdout)
 
     def test_settings_with_an_error_leave_sqlite_available(self):
-        for text in ('{', '[]', '{"main": "other"}', '{"main": "postgresql"}', '{"read": []}'):
+        for text in ('{', '[]', '[' * 100000, '{"main": "other"}', '{"main": "postgresql"}', '{"read": []}'):
             self.project.settings.write_text(text)
             self.assertIn('SQLite alone answers', database.storage_warning(self.project.root))
             reply = database.answer(self.project.root, 'statements', {}, lambda tool, args: dict(result=[1]), None)
@@ -99,6 +99,21 @@ class Settings(Case):
             done = self.project.run('kb/ontology.py', '--db', str(self.project.complete), 'load', str(records))
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual(f'writes into the SQLite file {self.project.complete}' in done.stderr, expected, done.stderr)
+
+
+    def test_a_load_writes_its_rows_with_a_damaged_binding_or_settings_file(self):
+        records, binding = self.project.home / 'records.json', self.project.settings.with_name('binding.json')
+        for number, (bound, stored) in enumerate((('{}', None), ('{', None), ('[]', '{'), (None, '[' * 100000))):
+            for file, text in ((binding, bound), (self.project.settings, stored)):
+                file.unlink(missing_ok=True)
+                if text is not None:
+                    file.write_text(text)
+            records.write_text(json.dumps({'domains': [{'domain_id': f'test-{number}', 'label': 'Test'}]}))
+            done = self.project.run('kb/ontology.py', '--db', str(self.project.complete), 'load', str(records))
+            self.assertEqual((done.returncode, json.loads(done.stdout or '{}').get('inserted')), (0, {'kb_domain': 1}), done.stderr)
+        binding.write_text('{}')
+        records.write_text('[]')
+        self.assertIn('binding.json of this project has an error: KeyError', self.command('write', str(records), '--table', 'kb_domain', code=2)[0])
 
 
 @unittest.skipIf(server_reason(), server_reason())
