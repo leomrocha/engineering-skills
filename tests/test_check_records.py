@@ -7,8 +7,11 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / 'kb'))
+sys.path[:0] = [str(ROOT / 'kb'), str(ROOT / 'tests')]
 import check_records  # noqa: E402
+import reasoning  # noqa: E402
+from test_consult import P as STORED  # noqa: E402
+from test_consult_fresh import kb as fresh_kb  # noqa: E402
 
 P = 'psg:S1:page-000001'
 PAGES = {P: dict(passage_id=P, section_id='sec:S1', ordinal=1, locator='PDF physical page 1',
@@ -155,6 +158,30 @@ class CheckRecords(unittest.TestCase):
         self.assertEqual(kept['exceptions'], [dict(negated_predicate='ex:partOf', description='d')])
         self.assertFalse(set(check_records.PATTERN) & kept.keys())
         self.assertEqual((waiting, [e['status'] for e in rejected]), ([], ['field_changed']))
+
+    def test_a_rule_with_an_incomplete_exception_is_a_case_that_no_program_applies(self):
+        pattern = dict(body=[['?x', 'ex:partOf', 'ex:Wheel']], head=['?x', 'rdf:type', 'ex:Gear'],
+                       negated=[[['?x', 'ex:partOf', 'ex:Gear']]], stratum=1)
+        complete = dict(negated_predicate='ex:partOf', description='d')
+        for given, texts, kept in (
+                ([dict(description='the gear is new')], ['the gear is new'], []),
+                ([dict(negated_predicate='ex:partOf')], ['{"negated_predicate": "ex:partOf"}'], []),
+                ([dict(description='first'), dict(complete, passage_id='absent'), 'last'], ['first', 'last'], [complete]),
+                ('the gear is new', ['the gear is new'], [])):
+            with self.subTest(given=given):
+                accepted, waiting, rejected = self.check(rules=[rule(**pattern, exceptions=given)])
+                found, = accepted['rules']
+                self.assertEqual((found['kind'], found['condition']), ('case', ' '.join(['c', *(f'Exception: {text}' for text in texts)])))
+                self.assertEqual(found.get('exceptions', []), kept)
+                self.assertEqual(waiting, [])
+                self.assertIn('exceptions', [row['field'] for row in rejected if row['status'] == 'field_changed'])
+                self.assertIsNone(reasoning.rule_record(found).get('body_sql'))
+        # The complete rule gives a conclusion, and the rule with the incomplete exception gives none.
+        for exceptions, conclusions in (([complete], [('ex:Axle', 'rdf:type', 'ex:Gear')]), ([dict(description='the gear is new')], [])):
+            found, = self.check(rules=[rule(**pattern, exceptions=exceptions)])[0]['rules']
+            db = fresh_kb([dict(triple=['ex:Axle', 'ex:partOf', 'ex:Wheel'], passage_id=STORED)], [dict(found, passage_id=STORED)])
+            self.addCleanup(db.close)
+            self.assertEqual(db.execute("SELECT subject,predicate,object FROM kb_fact WHERE origin='derived'").fetchall(), conclusions)
 
     def test_command(self):
         with tempfile.TemporaryDirectory() as folder:

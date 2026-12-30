@@ -8,6 +8,7 @@ import sqlite3
 import stat
 from tempfile import NamedTemporaryFile
 
+from checks import check_warning
 from one_database import project_graph_path, readable_database
 from resource_store import read_json
 
@@ -36,9 +37,11 @@ def read_project_data(owner_file):
     if owner_file.is_symlink() or not owner_file.is_file():
         raise ValueError('project data.json must be a regular file')
     data = read_json(owner_file, 'project data.json')
-    if not isinstance(data, dict) or data.keys() - {'data_root','catalog','inputs','download_root','providers'}:
+    if not isinstance(data, dict):
         raise ValueError('invalid project data.json fields')
-    paths = [v for k,v in data.items() if k not in {'inputs','providers'}]
+    unknown = data.keys() - {'data_root','catalog','inputs','download_root','providers'}
+    check_warning(not unknown, f'project data.json: no program reads the fields {sorted(unknown)}')
+    paths = [v for k,v in data.items() if k not in {'inputs','providers', *unknown}]
     inputs = data.get('inputs', [])
     if not isinstance(inputs, list) or any(not isinstance(v,str) or not v.strip() for v in paths+inputs):
         raise ValueError('project data.json requires nonempty paths')
@@ -138,7 +141,7 @@ def project_targets(project):
     kbs and targets hold each SQLite file inside the project with the ontology tables, one time. The alias of the catalogue
     names it, else the name of the discovery. left_out names each other alias with its reason. The aliases of the package stand
     in no list. The function writes nothing, contacts no server and opens no knowledge base outside the project."""
-    from mcp_catalog import CANONICAL_FILE, mini_file, read_config
+    from mcp_catalog import CANONICAL_FILE, mini_file, project_aliases, read_config
 
     project = Path(project).resolve(strict=True)
     data = read_project_data(project_binding(project))
@@ -146,7 +149,7 @@ def project_targets(project):
     base = project/data['data_root'] if 'data_root' in data else None
     shipped = {path.resolve() for name in canonical.values() if base for path in (base/name,mini_file(base/name))}
     config = project/data['catalog'] if 'catalog' in data else None
-    aliases = {name: Path(os.path.abspath(config.parent/file)) for name,file in read_config(config).items()} if config else {}
+    aliases = {name: Path(os.path.abspath(config.parent/file)) for name,file in project_aliases(config,canonical).items()} if config else {}
     kbs, targets, left_out, seen = [], [], [], {}
 
     def leave(name, reason):

@@ -11,7 +11,7 @@ import sys
 from threading import Lock
 import traceback
 
-from checks import collected_warnings
+from checks import collected_warnings, marked, usable
 from collection_store import open_collection
 from resource_store import parse_json, read_json
 
@@ -271,6 +271,7 @@ def case_query(db, name, args, revision, today=None):
 
     The rules need temporary tables, and the connection of the server refuses them. The function opens the file a second
     time in the read-only mode of SQLite, which refuses each write to the file and permits temporary tables.
+    A wrong observation stays out, and missing of the reply names it with the reason. Two observations with one id stop the call.
     A call without a date has no date of the question. today is the date for the key ended of a call with one."""
     from catalog_search import _token
     from passages import valid_as_of
@@ -289,15 +290,22 @@ def case_query(db, name, args, revision, today=None):
     snapshot = _token([name, dict(request, as_of=day), today if day else None, before])      # ended compares with today
     if (offset or 'snapshot' in args) and args.get('snapshot') != snapshot:
         raise ValueError(f'missing or stale {name} snapshot, restart at offset 0 without snapshot')
+
+    def checked(case):
+        if case['observations'] or name == 'consult_case':      # answer_goal answers without observations too
+            consult.read_observations(case['observations'])
+        return case['observations']
+
+    rows, gaps = usable(checked, dict(observations=args.get('observations') or []))
     with closing(open_collection(file, 'case')) as own:
         if name == 'answer_goal':
-            with consult.Case(own, day, args.get('observations') or None, proofs=True) as case:
+            with consult.Case(own, day, rows or None, proofs=True) as case:
                 result = explain.answer(case, args['triple'], today)
         else:
-            result = consult.consult(own, args['observations'], day, today)
+            result = consult.consult(own, rows, day, today)
     if revision() != before:
         raise ValueError('database changed during the call, restart at offset 0 without snapshot')
-    return case_page(name, result, limit, offset, snapshot)
+    return case_page(name, marked(result, gaps), limit, offset, snapshot)
 
 
 REFUSALS=(OSError,ValueError,TypeError,KeyError,OverflowError,sqlite3.Error)      # their text is the reason for the caller

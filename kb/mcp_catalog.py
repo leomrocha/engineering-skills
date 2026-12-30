@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 
+from checks import check_warning
 from collection_store import is_sample, open_collection
 import excerpts
 from external_sources import registered_sources
@@ -949,13 +950,19 @@ def installed_file(path):
     return mini_file(path) if not os.path.lexists(path) and mini_file(path).is_file() else path
 
 
+def project_aliases(config, canonical):
+    """The aliases of a project catalogue. The package owns the names of canonical: such an entry stays out with a warning."""
+    entries = read_config(config)
+    taken = {alias for alias in entries if alias.casefold() in {*canonical, 'engineering-resources'}}
+    check_warning(not taken, f'{catalog_file(config)}: the package owns the names {sorted(taken)}, so these entries of the project stay out')
+    return {alias: rel for alias, rel in entries.items() if alias not in taken}
+
+
 def catalog_metadata(config, data_root=None, *, project=None, compact=False):
     """The aliases, files and discovered files of a project."""
     canonical = read_config(CANONICAL_FILE)
-    extra = read_config(config) if config else {}
-    extensions = read_annotation_extensions(config)
-    if (set(canonical) | {'engineering-resources'}) & {alias.casefold() for alias in extra}:
-        raise ValueError('project catalog cannot redefine a canonical or retired KB alias')
+    extra = project_aliases(config, canonical) if config else {}
+    extensions = {alias: value for alias, value in read_annotation_extensions(config).items() if alias in extra}
     complete = [data_root / rel for rel in canonical.values()] if data_root else []
     paths = {name: installed_file(data_root / rel) if data_root else None for name, rel in canonical.items()}
     unused = {mini_file(path) for path in complete if installed_file(path) == path}

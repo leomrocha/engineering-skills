@@ -12,8 +12,9 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'kb'))
-from mcp_catalog import catalog_dispatch, open_catalog
-from project_catalog import add_path, paths_under
+from checks import collected_warnings
+from mcp_catalog import catalog_dispatch, catalog_metadata, open_catalog
+from project_catalog import add_path, paths_under, project_targets
 from resource_private import SCHEMA
 from resources import query
 
@@ -68,6 +69,30 @@ class DiscoveryTests(TestCase):
                 with self.subTest(group=group):
                     self.assertEqual([path.name for path, _ in paths_under(self.local, group, inspect_headers=False)], expected)
         self.assertEqual({'page.md', 'two.sqlite3.txt'} & set(looked), set())
+
+    def test_a_wrong_alias_and_an_unknown_field_warn_and_the_other_entries_stay(self):
+        control, config = self.project/'.engineering-skills/data.json', self.project/'catalogue.json'
+        control.parent.mkdir()
+        control.write_text(json.dumps(dict(catalog='catalogue.json',inputs=['references'],colour=7)))
+        visible = dict(shade=dict(type='string',visible=True))
+        config.write_text(json.dumps({'Engineering':'a.sqlite3','engineering':dict(path='b.sqlite3',annotation_extensions=visible)}))
+        with self.assertRaisesRegex(ValueError,'differ only in case'):
+            catalog_metadata(config,project=self.project)
+        config.write_text(json.dumps({'engineering':dict(path='own.sqlite3',annotation_extensions=visible),'mosses':'mosses.sqlite3'}))
+        with collected_warnings() as warnings, patch('sys.stderr'):
+            canonical, paths, extensions, _, data = catalog_metadata(config,project=self.project)
+        self.assertEqual((paths['mosses'],paths['engineering']),(self.project/'mosses.sqlite3',None))
+        self.assertIn('engineering',canonical)
+        self.assertEqual(extensions,{})         # the extension of the project changes no knowledge base of the package
+        self.assertEqual(data['inputs'],['references'])
+        alias, field = sorted(warnings)
+        self.assertIn("the catalogue file catalogue.json: the package owns the names ['engineering']",alias)
+        self.assertIn("project data.json: no program reads the fields ['colour']",field)
+        self.assertNotIn(str(self.project),alias+field)
+        with patch('sys.stderr'):
+            reply = project_targets(self.project)
+        names = [row['name'] for row in reply['left_out']]
+        self.assertEqual(('mosses' in names,'engineering' in names,reply['kbs']),(True,False,[]))
 
     def test_command_registers_root_once_and_cross_project_private_query_fails(self):
         external = self.project/'references'

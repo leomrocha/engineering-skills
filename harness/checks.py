@@ -6,6 +6,7 @@ function that the owner turned off, an input that the program cannot read, and a
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from copy import deepcopy
 from pathlib import Path
 import sys
 
@@ -92,3 +93,120 @@ def _record(kind, place, reason, **fields):
                 char if printable(char) else char.encode("unicode_escape").decode("ascii") for char in reason))
     except Exception as error:
         _print(f"WARNING: the check of {place} left no event: {type(error).__name__}: {error}")
+
+
+class Stopped(ValueError):
+    """A stop of one of the four cases that a program raises without `require`. `usable` never goes around it."""
+
+
+FAULTS = (ValueError, KeyError, TypeError, AttributeError, IndexError)
+
+
+def _final(error):
+    """True for a stop of the four cases: `Stopped` or a false `require`, also as the cause of another error."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        trace = error.__traceback__
+        while trace is not None and trace.tb_frame.f_code is not require.__code__:
+            trace = trace.tb_next
+        if trace is not None or isinstance(error, Stopped):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
+def usable(check, request):
+    """Give (value of the check, gaps). `check` writes nothing and raises for a wrong request.
+
+    The records are the objects in the lists of the request. A gap names the place of the record that stays out, the record and the
+    reason. The original error stays for a stop of the four cases, when no list explains it, or when two records only disagree
+    with each other."""
+    try:
+        return check(deepcopy(request)), []
+    except FAULTS as error:
+        if _final(error):
+            raise
+        for path in sorted(_lists(request), key=len, reverse=True):
+            found = _split(check, request, path)
+            if found:
+                return found
+        raise
+
+
+def _split(check, request, path):
+    rows = _at(request, path)
+
+    def attempt(keep):
+        """(value of the check,) for these records, or the error."""
+        try:
+            return (check(deepcopy(_with(request, path, [rows[number] for number in sorted(keep)]))),)
+        except FAULTS as error:
+            if _final(error):
+                raise
+            return error
+
+    def extended(keep, more):
+        """keep with each record of more that the check takes. Halves of the list find a few wrong records in few calls."""
+        if not more or isinstance(attempt(keep + more), tuple):
+            return keep + more
+        if len(more) == 1:
+            return keep
+        half = len(more) // 2
+        return extended(extended(keep, more[:half]), more[half:])
+
+    keep, before = extended([], list(range(len(rows)))), None
+    while keep != before:                   # a record can need a later one
+        before = keep
+        keep = extended(keep, [number for number in range(len(rows)) if number not in set(keep)])
+    value, gaps = attempt(keep), []
+    if not isinstance(value, tuple):
+        return None
+    for number in sorted(set(range(len(rows))) - set(keep)):
+        if isinstance(attempt([number]), tuple):
+            return None                     # two records disagree: no program chooses one of them
+        error = attempt([*keep, number])
+        gaps.append(dict(record=f"{_name(path)}[{number}]", value=rows[number], reason=f"{type(error).__name__}: {error}"))
+    return value[0], gaps
+
+
+def _with(value, path, rows):
+    """The value with these rows in the list at the path. The given value stays unchanged."""
+    if not path:
+        return rows
+    copy = value.copy()
+    copy[path[0]] = _with(value[path[0]], path[1:], rows)
+    return copy
+
+
+def _lists(value, path=()):
+    """The path of each list that holds only objects or a wrong record between objects."""
+    if isinstance(value, list) and any(isinstance(row, dict) for row in value):
+        yield path
+    for key, row in value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ():
+        yield from _lists(row, (*path, key))
+
+
+def _at(value, path):
+    for key in path:
+        value = value[key]
+    return value
+
+
+def _name(path):
+    return "".join(f"[{key}]" if isinstance(key, int) else f".{key}" for key in path).lstrip(".")
+
+
+DONE = ("pass", "complete", "completed", "verified", "ready")
+
+
+def marked(value, gaps):
+    """The reply with its gaps. A word of DONE at the top becomes UNKNOWN, because a record that stays out can change it."""
+    if not gaps:
+        return value
+    reply = dict(value) if isinstance(value, dict) else dict(value=value)
+    for key in ("result", "status", "outcome"):
+        if str(reply.get(key)).casefold() in DONE:
+            reply[key] = "UNKNOWN"
+    return dict(reply, information="INCOMPLETE", missing=[
+        dict(field=gap["record"], reason=gap["reason"], affects="each conclusion and status of this reply that this record can change") for gap in gaps])

@@ -104,6 +104,76 @@ class ChecksTest(unittest.TestCase):
             done = subprocess.run([sys.executable, "-B", "-c", code], cwd=Path(folder) / "kb", capture_output=True, text=True)
         self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "False True\n", "WARNING: the value is absent\n"))
 
+    def usable(self, rows, check=None):
+        def read(request):
+            seen = set()
+            for row in request["rows"]:
+                if row["id"] in seen:
+                    raise ValueError("each row needs a unique id")
+                seen.add(row["id"])
+                if check:
+                    check(row)
+                row["value"] + 0
+            return sorted(seen)
+
+        return checks.usable(read, dict(rows=rows))
+
+    def test_a_wrong_record_stays_out_and_the_gap_names_it(self):
+        rows = [dict(id=number, value=number) for number in range(40)]
+        self.assertEqual(self.usable(rows), (list(range(40)), []))
+        rows[7], rows[30], rows[39] = dict(id=7), dict(id=30, value="x"), "text"
+        value, gaps = self.usable(rows)
+        self.assertEqual(value, [number for number in range(40) if number not in (7, 30, 39)])
+        self.assertEqual([(gap["record"], gap["value"]) for gap in gaps], [("rows[7]", rows[7]), ("rows[30]", rows[30]), ("rows[39]", "text")])
+        self.assertEqual(gaps[0]["reason"], "KeyError: 'value'")
+        self.assertEqual(rows[7], dict(id=7))
+
+    def test_two_records_that_disagree_stop_with_the_original_error(self):
+        for rows in ([dict(id=1, value=1), dict(id=1, value=2)], [dict(id=1, value=1), dict(id=1, value=2), dict(id=2)],
+                     [dict(id=1, value=1), dict(id=1, value=2), dict(id=2, value=1), dict(id=1, value=3)]):
+            with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, "unique id"):
+                self.usable(rows)
+        # One wrong record alone: the check of the caller decides about an empty list.
+        self.assertEqual([len(part) for part in self.usable([dict(id=1)])], [0, 1])
+        with self.assertRaises(KeyError):
+            checks.usable(lambda request: min(row["value"] for row in request["rows"]), dict(rows=[dict(id=1)]))
+
+    def test_a_permission_stop_and_a_function_that_is_off_pass_through(self):
+        store, _ = self.project()
+        shared = store.project / "shared"
+        shared.mkdir(mode=0o755)
+
+        def permission(row):
+            if row["id"] == 2:
+                state.private(shared)       # the folder gives rights to other users
+
+        def off(row):
+            checks.require(row["id"] != 2, "engineering-actions MCP is disabled")
+
+        def raised(row):
+            if row["id"] == 2:
+                raise checks.Stopped("the owner gave no permission")
+
+        def wrapped(row):
+            try:
+                off(row)
+            except ValueError as error:
+                raise KeyError("the row is not usable") from error
+
+        rows = [dict(id=1, value=1), dict(id=2, value=2), dict(id=3)]
+        for check, error, text in ((permission, ValueError, "owner-private"), (off, ValueError, "is disabled"),
+                                   (raised, checks.Stopped, "no permission"), (wrapped, KeyError, "not usable")):
+            with self.subTest(text), self.assertRaisesRegex(error, text):
+                self.usable(rows, check)
+
+    def test_a_reply_with_a_gap_never_says_complete(self):
+        gaps = [dict(record="rows[1]", value={}, reason="KeyError: 'value'")]
+        self.assertEqual(checks.marked(dict(status="complete"), []), dict(status="complete"))
+        for word, expected in (("PASS", "UNKNOWN"), ("complete", "UNKNOWN"), ("FAIL", "FAIL")):
+            reply = checks.marked(dict(status=word, rows=[1]), gaps)
+            self.assertEqual((reply["status"], reply["information"], reply["rows"]), (expected, "INCOMPLETE", [1]))
+            self.assertEqual([(row["field"], row["reason"]) for row in reply["missing"]], [("rows[1]", "KeyError: 'value'")])
+
     def test_a_server_reply_holds_the_warnings_of_its_call(self):
         sys.path.insert(0, str(ROOT / "kb"))
         self.addCleanup(sys.path.remove, str(ROOT / "kb"))

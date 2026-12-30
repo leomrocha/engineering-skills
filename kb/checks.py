@@ -9,8 +9,14 @@ if str(ROOT) not in sys.path:
     sys.path.append(str(ROOT))
 
 try:
-    from harness.checks import check_warning, collected_warnings, record_stop
+    from harness.checks import check_warning, collected_warnings, marked, record_stop, usable
 except ImportError:
+    def usable(check, request):
+        return check(request), []
+
+    def marked(value, gaps):
+        return value
+
     def check_warning(condition, reason):
         """Return the truth of the condition, and print a warning for a false one. This folder holds no log to write."""
         if not condition:

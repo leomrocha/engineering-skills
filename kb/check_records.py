@@ -544,13 +544,21 @@ class Checker:
         self.passage(record)
         if self.rules_as_case:
             self.as_case(record)
-        for exception in record.get('exceptions') or []:
+        given, incomplete = record.get('exceptions') or [], False
+        if not isinstance(given, list):
+            given = record['exceptions'] = [given]
+            self.changed.append(('exceptions', 'exceptions is no list: its value becomes the only exception'))
+        for exception in given:
             if isinstance(exception, dict) and exception.get('passage_id') not in (None, *self.pages):
                 self.removed.append(('exceptions', f"passage_id {exception['passage_id']!r} is no passage of the source"))
                 exception.pop('passage_id')
             if not isinstance(exception, dict) or not all(
                     isinstance(exception.get(k), str) and exception[k] for k in ('negated_predicate', 'description')):
-                raise RecordError('an exception needs negated_predicate and description', 'exceptions')
+                incomplete = True
+        if incomplete:
+            # The rule keeps the text of the exception in its condition. No program applies the rule without the exception.
+            self.changed.append(('exceptions', 'an exception needs negated_predicate and description, so its text goes into the condition'))
+            self.as_case(record)
         if record['kind'] == 'kb' and 'body' not in record and not record.get('body_sql'):
             # The schema stores a rule with a condition and an action, and without a pattern, as kind case.
             record['kind'] = 'case'
@@ -568,7 +576,7 @@ class Checker:
 
     def as_case(self, record):
         """Keep the condition and the action of a rule, and drop its pattern: kind case. The text of an exception
-        without a negated predicate goes into the condition."""
+        without a negated predicate goes into the condition, and its complete JSON when it has no description."""
         if record['kind'] == 'case' and not any(record.get(field) for field in PATTERN):
             before = None
         else:
@@ -586,8 +594,7 @@ class Checker:
                     continue
             else:
                 text = exception
-            if isinstance(text, str) and text.strip():
-                texts.append(text.strip())
+            texts.append(text.strip() if isinstance(text, str) and text.strip() else json.dumps(exception, ensure_ascii=False))
         if kept:
             record['exceptions'] = kept
         if texts:
