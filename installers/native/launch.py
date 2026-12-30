@@ -11,7 +11,8 @@ def arguments(operation, remaining, cwd, selected=None):
     """Return the command of one operation.
 
     `selected` is the runtime that the caller approved: the SHA-256 of a binding file, or `none` for this package. Without it,
-    the binding of the project selects the runtime.
+    the binding of the project selects the runtime. A damaged binding selects none: this package then answers with a warning. A
+    hook call and a call with an approved runtime stop with the text of this warning.
     """
     paths = {
         'mcp': ('kb/resources.py', 'mcp'),
@@ -21,7 +22,8 @@ def arguments(operation, remaining, cwd, selected=None):
         'writing-brief': ('kb/writing_profile.py',),
     }
     sys.path.insert(0, str(ROOT))
-    from harness.state import digest, project_binding
+    from harness.checks import check_warning
+    from harness.state import binding_command, binding_damage, digest, project_binding
     if operation in ('mcp', 'actions') and remaining:
         from harness.incidents import _identifier
         if (len(remaining) != 2 or remaining[0] != '--session'
@@ -41,10 +43,17 @@ def arguments(operation, remaining, cwd, selected=None):
         data = candidate.read_bytes()
         if selected is not None and digest(data) != selected:
             raise ValueError('the project binding changed after its approval')
+        damage = binding_damage(candidate)
+        if damage and (selected is not None or operation == 'harness' and remaining[-1:] == ['hook']):
+            raise ValueError(damage)
+        if damage:      # the programs of the other operations give this warning themselves
+            check_warning(operation not in ('route', 'writing-brief'), damage)
+            candidate = None
+    if candidate:
         binding = json.loads(data)
         if (runner.resolve() != runner or not runner.is_file()
                 or digest(runner.read_bytes()) != binding.get("runtime_helper_sha256")):
-            raise ValueError('project Engineering Skills binding is unavailable')
+            raise ValueError(f'{runner} differs from its digest in {candidate}. {binding_command(candidate, binding)}')
         return [sys.executable, '-B', str(runner), *paths[operation], *remaining]
     path, *flags = paths[operation]
     if operation == 'writing-brief':

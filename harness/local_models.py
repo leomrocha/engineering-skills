@@ -273,7 +273,7 @@ def bound_classifier_identity():
                 or any(hashlib.sha256((ROOT / path).read_bytes()).hexdigest() != pins.get(path)
                        for path in ('harness/local_models.py', 'kb/model_worker.py', *CLASSIFIER_FILES))):
             return None
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):     # a damaged binding verifies nothing
         return None
     return hashlib.sha256(os.fsencode(ROOT) + code_version().encode()).hexdigest()
 

@@ -9,10 +9,12 @@ from itertools import groupby
 import json
 import os
 import re
+import shlex
 import stat
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unicodedata
 
 from .checks import check_warning, require
@@ -193,32 +195,99 @@ def project_binding(directory):
     return None
 
 
+# The fields of a binding that select and check the runtime, with their types.
+BINDING_FIELDS = dict(package_version=str, runtime_path=str, code_binding_version=int, runtime_helper_sha256=str, scope=str,
+                      code_sha256=dict)
+BINDER = "installers/multiclient/adapter/bind_runtime.py"
+
+
+def binding_damage(binding, without=()):
+    """The damage of a binding file with the command that writes it again, or an empty text. without: fields that the caller never needs.
+
+    A folder without a binding and without run.py belongs to no bound project. A binding of a package before the code binding
+    names its database and no code_binding_version, and its own runtime checks it."""
+    data = None
+    try:
+        data = json.loads(binding.read_bytes())
+    except FileNotFoundError:
+        damage = "the file is absent" if binding.with_name("run.py").is_file() else ""
+    except (OSError, ValueError, RecursionError) as error:
+        damage = f"no program can read the file as JSON: {error}"
+    else:
+        if not isinstance(data, dict):
+            damage = "the file holds no JSON object"
+        elif "code_binding_version" not in data and data.keys() & {"installed_kb_sha256", "database_sha256"}:
+            damage = ""
+        else:       # an earlier installer wrote no code_sha256
+            damage = ", ".join(f"the field {name} {'has a wrong type' if name in data else 'is absent'}"
+                               for name, kind in BINDING_FIELDS.items() if name not in without and type(data.get(name, {})) is not kind)
+    return f"{binding}: {damage}. {binding_command(binding, data)}" if damage else ""
+
+
+def binding_command(binding, data):
+    """The sentences with the command that writes a binding again. They choose a version only when the file or the folder proves it.
+
+    installers/*/adapter/run.py stand alone in a project and give the same command."""
+    runtimes = sorted((path for path in binding.with_name("runtime").glob("*") if (path / BINDER).is_file()),
+                      key=lambda path: path.stat().st_mtime)
+    recorded = data.get("runtime_path") if isinstance(data, dict) else None
+    proved = [path for path in runtimes if f".engineering-skills/runtime/{path.name}" == recorded] or runtimes
+    name = proved[0].name if len(proved) == 1 else "VERSION"
+    runtime = f".engineering-skills/runtime/{name}" if runtimes else str(Path(__file__).resolve().parents[1])
+    kept = f".engineering-skills/replaced-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
+    files = [f".engineering-skills/{path.name}" for path in (binding, binding.with_name("run.py")) if path.is_file()]
+    command = " && ".join([shlex.join(["cd", str(binding.parent.parent)]), shlex.join(["mkdir", kept]), shlex.join(["mv", *files, kept]),
+                           shlex.join([sys.executable, "-B", f"{runtime}/{BINDER}", "--project", ".", "--runtime", runtime])])
+    choice = "" if name != "VERSION" else (
+        f"VERSION in the command is the runtime of this project. The binding does not name it, and {len(runtimes)} runtimes stand in "
+        f"{binding.with_name('runtime')}. The newest one is {runtimes[-1].name}. " if runtimes else
+        f"No runtime stands in {binding.with_name('runtime')}, so the command installs the package of this program. ")
+    return f"{choice}This command keeps the present files in {kept} and writes binding.json again: {command}"
+
+
+def damaged_binding(directory):
+    """The binding with damage that belongs to the project of a folder, or None. An absent binding belongs to the folder of run.py."""
+    directory = Path(directory).resolve(strict=True)
+    actual = project_binding(directory)
+    places = [actual] if actual else [folder / ".engineering-skills/binding.json" for folder in (directory, *directory.parents)]
+    return next((place for place in places if binding_damage(place)), None)
+
+
 def project_root():
     declared = os.environ.get("ENGINEERING_SKILLS_BINDING")
-    actual = project_binding(Path.cwd())
+    here = Path.cwd().resolve(strict=True)
+    actual = project_binding(here)
     if declared:
         explicit = Path(declared)
         require(explicit.is_absolute() and project_binding(explicit.parent.parent) == explicit
                 and (actual is None or actual == explicit), "ambiguous project binding")
         actual = explicit
-    if actual:
-        data = json.loads(actual.read_bytes())
-        relative = Path(data["runtime_path"])
-        project = actual.parent.parent
-        runtime = (project / relative).resolve()
-        runner = actual.with_name("run.py")
-        require(data.get("scope") == "project" and data.get("code_binding_version") == 1
-                and not relative.is_absolute() and ".." not in relative.parts
-                and runtime.is_relative_to(project), "invalid project runtime binding")
-        require(runner.resolve() == runner and runner.is_file()
-                and digest(runner.read_bytes()) == data.get("runtime_helper_sha256"),
-                "unverified project runtime helper")
-        require(not declared or os.environ.get("ENGINEERING_SKILLS_RUNTIME") == str(runtime),
-                "project runtime identity mismatch")
-        # TODO: the code after this check must handle the missing value
-        check_warning(json.loads((runtime / "engineering-package.json").read_bytes())["version"]
-                      == data["package_version"], "project runtime version mismatch")
-    return actual.parent.parent if actual else Path.cwd().resolve(strict=True)
+    actual = actual or damaged_binding(here)
+    if actual is None:
+        return here
+    project = actual.parent.parent
+    needed = binding_damage(actual, without=("scope",))
+    # A process of the bound runtime needs these fields. Another package needs the folder of the project only.
+    require(not (declared and needed), needed)
+    damage = binding_damage(actual)
+    check_warning(not damage, damage)
+    if needed:
+        return project
+    data = json.loads(actual.read_bytes())
+    relative = Path(data["runtime_path"])
+    runtime = (project / relative).resolve()
+    runner = actual.with_name("run.py")
+    require((damage or data.get("scope") == "project") and data.get("code_binding_version") == 1
+            and not relative.is_absolute() and ".." not in relative.parts
+            and runtime.is_relative_to(project), "invalid project runtime binding")
+    verified = runner.resolve() == runner and runner.is_file() and digest(runner.read_bytes()) == data.get("runtime_helper_sha256")
+    require(verified, verified or f"unverified project runtime helper {runner}. {binding_command(actual, data)}")
+    require(not declared or os.environ.get("ENGINEERING_SKILLS_RUNTIME") == str(runtime),
+            "project runtime identity mismatch")
+    # TODO: the code after this check must handle the missing value
+    check_warning(json.loads((runtime / "engineering-package.json").read_bytes())["version"]
+                  == data["package_version"], "project runtime version mismatch")
+    return project
 
 
 # The variable that gives the path of the workspace settings of a project, and its default value.

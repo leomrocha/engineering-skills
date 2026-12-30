@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The knowledge server and the commands [start with a damaged `binding.json`](installers/multiclient/README.md#correct-a-damaged-binding). The package of the client answers with the settings of `data.json`, and each reply warns with the file, the damage and the command that writes the file again. The project runtime and a `run.py` with another digest do not start.
+
 - DreamOn [proves and commits a patch in the files of the project](docs/dreamon-effects.md#prove-a-patch-in-the-files-of-the-project), without a copy. It takes back only this patch when the test does not pass, leaves a file with an open change as it is and goes on with the next bug. The next start takes back the patch of a process that ended in the middle.
 
 - DreamOn [counts the stops and the warnings of each function](docs/harness.md) and takes the function with the most stops first. No run takes a permitted stop, such as a missing permission. A log entry ends the count of a function. A refused call of the knowledge server, a refused command of the project log and a file type without a reader count too.

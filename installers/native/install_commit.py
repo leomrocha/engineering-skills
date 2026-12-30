@@ -25,7 +25,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from harness.checks import record_stop  # noqa: E402
-from harness.state import Store, digest, require, save  # noqa: E402
+from harness.state import Store, binding_damage, digest, require, save  # noqa: E402
 from installers.multiclient.adapter.bind_runtime import VERSION, read_manifest, stage_runtime, tree_hash  # noqa: E402
 from installers.native.build import ClaudeHost, PACKAGE, replace_claude  # noqa: E402
 
@@ -87,7 +87,10 @@ def stamp(folder, commit):
 
 def active(project):
     """Return the version, the commit and the runtime folder that the binding of the project names."""
-    binding = json.loads((project / ".engineering-skills" / "binding.json").read_text(encoding="utf-8"))
+    path = project / ".engineering-skills" / "binding.json"
+    damage = binding_damage(path)
+    require(not damage, damage)
+    binding = json.loads(path.read_text(encoding="utf-8"))
     version = binding["package_version"]
     return dict(version=version, commit=version.partition("-")[2] or None, runtime=binding["runtime_path"])
 

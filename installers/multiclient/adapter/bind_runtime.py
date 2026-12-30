@@ -248,6 +248,17 @@ def write_new(path, data):
         os.fsync(f.fileno())
 
 
+def registered(home):
+    """The clients and the skills that the project setup recorded, for a binding that somebody writes again."""
+    try:
+        clients = json.loads((home / 'registry.json').read_text())['clients']
+        return dict(clients=sorted(clients), selected_skills=sorted({name for row in clients.values() for name in row['selected_skills']}))
+    except FileNotFoundError:
+        return dict(clients=[], selected_skills=[])
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise BindError(f'no program can read the clients in {home / "registry.json"}: {type(error).__name__}: {error}')
+
+
 def bind(project, source):
     project = project.resolve()
     if not project.is_dir():
@@ -282,7 +293,7 @@ def bind(project, source):
                        installed_at=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                        scope='project',
                        runtime_helper_sha256=helper_sha, code_sha256=code_digests(stage, files),
-                       clients=[], selected_skills=[])
+                       **registered(home))
         if existing is not None:
             if any(existing.get(k) != binding[k] for k in ('package_version', 'runtime_path', 'code_binding_version')):
                 raise BindError(other_runtime(project, existing, binding, source))

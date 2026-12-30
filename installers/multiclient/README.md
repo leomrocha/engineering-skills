@@ -91,6 +91,16 @@ The Pi package `@earendil-works/pi-coding-agent` version `1.12.0` declares the `
 
 The bundled subagent example records child usage in its own tool result but does not add it to the parent Pi session totals. Load [subagent-usage.ts](adapter/pi/subagent-usage.ts) with that example to append every child assistant response through Pi `appendUsage`; Pi and `pi_view.py` then count the child usage in the parent session. A child launched by that example has its own Pi process and session behavior. Engineering Skills must not claim a checked delegation, runtime trust or action-service access without separate observed integration evidence.
 
+## Correct a damaged binding
+
+A binding is damaged when `binding.json` is absent beside `run.py`, holds no JSON object, or lacks `package_version`, `runtime_path`, `code_binding_version`, `runtime_helper_sha256` or `scope`. A wrong type of one of these fields or of `code_sha256` is damage too. Then no program selects the project runtime.
+
+1. `installers/native/launch.py`, the start of the client plugins, runs its own package. The knowledge server reads the knowledge bases that `.engineering-skills/data.json` names. Each reply holds a warning with the file, the damage and the command that writes the file again.
+2. `.engineering-skills/run.py` stops with exit code 3 and the same command, because it has no other package.
+3. A hook call gives the text in `systemMessage` and blocks nothing. A call with `--binding SHA256` and a `run.py` whose digest differs from the binding stop.
+
+The command moves the present `binding.json` and `run.py` into the folder `.engineering-skills/replaced-TIME`, and `bind_runtime.py` writes both again from an installed runtime. When several runtimes stand in the project and the file does not name one, the command holds the word `VERSION`, and the user names the runtime. Start the server again after the repair.
+
 ## Recover an interrupted setup
 
 `apply` writes `.engineering-skills/setup-journal.json` before its first change and deletes it after its last one. When the process stops between them, a second `apply` with the same plan restores the earlier files and applies the plan again. The command `recover` restores the earlier files only:

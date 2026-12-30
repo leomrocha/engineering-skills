@@ -190,6 +190,7 @@ class HookEventTests(Project):
         runner = private / "run.py"
         runner.write_text("import sys\nprint('bound ' + sys.stdin.read())\nsys.exit(0)\n")
         (private / "binding.json").write_text(json.dumps(dict(
+            scope="project", code_binding_version=1, package_version="old",
             runtime_path=(private / "runtime/old").relative_to(self.project).as_posix(), runtime_helper_sha256=digest(runner.read_bytes()))))
 
     def test_subagent_start_of_a_project_bound_to_an_older_runtime(self):

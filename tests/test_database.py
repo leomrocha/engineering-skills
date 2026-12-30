@@ -114,8 +114,9 @@ class Settings(Case):
             done = self.project.run('kb/ontology.py', '--db', str(self.project.complete), 'load', str(records))
             self.assertEqual((done.returncode, json.loads(done.stdout or '{}').get('inserted')), (0, {'kb_domain': 1}), done.stderr)
         binding.write_text('{}')
+        self.project.settings.unlink()
         records.write_text('[]')
-        self.assertIn('binding.json of this project has an error: KeyError', self.command('write', str(records), '--table', 'kb_domain', code=2)[0])
+        self.assertIn('binding.json: the field package_version is absent', self.command('write', str(records), '--table', 'kb_domain')[1])
 
 
 class SilentLine:

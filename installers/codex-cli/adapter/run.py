@@ -1,9 +1,25 @@
 #!/usr/bin/env python3
 """Run one file from the project-pinned common runtime."""
-import json,os,subprocess,sys
+import json,os,shlex,subprocess,sys,time
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 BINDING=HERE/'binding.json'
+BINDER='installers/multiclient/adapter/bind_runtime.py'
+def damaged(reason,data=None):
+    """Name the damage of the binding and the command that writes it again. harness/state.py gives the same command."""
+    folder='.engineering-skills/runtime/'
+    runtimes=sorted((p for p in (HERE/'runtime').glob('*') if (p/BINDER).is_file()),key=lambda p:p.stat().st_mtime)
+    recorded=data.get('runtime_path') if isinstance(data,dict) else None
+    proved=[p for p in runtimes if folder+p.name==recorded] or runtimes
+    name=proved[0].name if len(proved)==1 else 'VERSION'
+    kept='.engineering-skills/replaced-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())
+    files=['.engineering-skills/'+p.name for p in (BINDING,HERE/'run.py') if p.is_file()]
+    lines=[['cd',str(HERE.parent)],['mkdir',kept],['mv',*files,kept],
+           [sys.executable,'-B',folder+name+'/'+BINDER,'--project','.','--runtime',folder+name]]
+    choice='' if name!='VERSION' else f'VERSION in the command is the runtime of this project. The binding does not name it, and {len(runtimes)} runtimes stand in {HERE/"runtime"}. '
+    if choice and runtimes: choice+=f'The newest one is {runtimes[-1].name}. '
+    print(f'{BINDING}: {reason}. {choice}This command keeps the present files in {kept} and writes binding.json again: '+' && '.join(map(shlex.join,lines)),file=sys.stderr)
+    return 3
 def main(argv):
     if not argv: return 2
     if (HERE / 'update-journal.json').exists():
@@ -11,10 +27,17 @@ def main(argv):
         return 3
     try:
         b=json.loads(BINDING.read_text())
-    except (OSError,ValueError) as e:
-        print(f'project runtime binding unavailable at {BINDING}: {e}',file=sys.stderr);return 3
+    except FileNotFoundError:
+        return damaged('the file is absent')
+    except (OSError,ValueError,RecursionError) as e:
+        return damaged(f'no program can read the file as JSON: {e}')
+    if not isinstance(b,dict): return damaged('the file holds no JSON object')
+    fields=dict(package_version=str,runtime_path=str,code_binding_version=int,code_sha256=dict)
+    wrong=[f"the field {name} {'has a wrong type' if name in b else 'is absent'}" for name,kind in fields.items()
+           if type(b.get(name,{})) is not kind]    # an earlier installer wrote no code_sha256
+    if wrong: return damaged(', '.join(wrong),b)
     try:
-        if not isinstance(b, dict) or b.get('code_binding_version') != 1:
+        if b['code_binding_version'] != 1:
             raise ValueError('expected a project code binding version 1')
         rel=Path(b['runtime_path'])
         if rel.is_absolute() or '..' in rel.parts:

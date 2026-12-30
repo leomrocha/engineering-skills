@@ -141,12 +141,12 @@ def verify_hook_ownership(project, record, *, allow_legacy=False):
     except (OSError, ValueError):
         # The installed copy has no checkout virtual environment. Only the exact
         # owning project's verified runtime may examine the checkout's launcher.
-        from harness.state import project_binding, project_root
+        from harness.state import binding_damage, project_binding, project_root
 
         binding = project_binding(project)
         if binding is None or binding.parent.parent != project or not ROOT.is_relative_to(binding.parent):
             raise
-        require(project_root() == project, "project prompt launcher requires a verified project binding")
+        require(project_root() == project and not binding_damage(binding), "project prompt launcher requires a verified project binding")
         data = json.loads(binding.read_bytes())
         require((project / data["runtime_path"]).resolve(strict=True) == ROOT,
                 "project prompt launcher requires the loaded bound runtime")

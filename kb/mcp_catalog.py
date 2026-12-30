@@ -1,6 +1,7 @@
 """Serve only the named SQLite files in the operator's MCP catalog."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager, suppress
+from functools import lru_cache
 import gc
 import hashlib
 import importlib
@@ -1413,8 +1414,20 @@ def compact_inventory_result(catalog, databases, aliases, total, page, wire_limi
     return compact_page(base, rows, 'aliases', wire_limit=wire_limit, diagnostic_tool='list_kbs')
 
 
+@lru_cache(maxsize=None)
+def damaged_binding(directory):
+    """The damaged binding of a folder, as this process found it first. A repair does not move a running server to other files."""
+    try:
+        from harness.state import damaged_binding as found
+    except ImportError:     # a folder with the programs of kb/ only
+        return None
+    return found(directory)
+
+
 def launch_paths(config, data_root):
     binding = os.environ.get('ENGINEERING_SKILLS_BINDING')
+    if not binding and config is None and data_root is None:
+        binding = damaged_binding(Path.cwd())       # its damage changes nothing in data.json
     if binding:
         if config is not None or data_root is not None:
             raise ValueError('bound launcher uses project data.json for catalog configuration')
@@ -1993,7 +2006,7 @@ def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None, package=Non
     """Own a lazy reader on the serving thread for each permitted connection interval."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from harness import components, incidents
-    from harness.state import Store
+    from harness.state import Store, binding_damage
 
     store = Store(session=session)
     if package is not None:
@@ -2010,6 +2023,8 @@ def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None, package=Non
 
         def dispatch(db, name, args):
             nonlocal handler
+            damage = binding_damage(store.project / '.engineering-skills/binding.json')
+            check_warning(not damage, f'Start this server again after the repair. {damage}')      # in the reply of each call until the repair
             if name == 'meanings' and args.get('definition_source') == 'contract':
                 from harness import policy
                 from vocabulary_projection import lookup

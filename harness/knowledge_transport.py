@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from . import components, policy
-from .state import digest
+from .state import binding_damage, digest
 
 MAX_REQUEST = 128 * 1024
 MAX_REPLY = 4 * 1024 * 1024
@@ -123,7 +123,9 @@ def project_mcp(store, remaining):
     opened = None
     reason = "project has no verified installed MCP binding"
     try:
-        if binding.is_file() and binding.resolve() == binding:
+        if damage := binding_damage(binding):
+            reason = damage
+        elif binding.is_file() and binding.resolve() == binding:
             if not components.effective(store, store.snapshot(), "mcp", components.KNOWLEDGE):
                 reason = "project MCP disabled by current controls"
             elif remaining() > 0:
