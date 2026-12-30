@@ -206,7 +206,7 @@ def permit_correction(store, db, run, row, permission, ident, answer):
     text = patch.read_text(encoding="utf-8")
     require((reason := scope_error(store, improve.parse_patch(text)["files"], text)) is None, reason)
     draft = _prepare_locked(store, db, run, f"tmp/{ident}.patch", candidate["checks"], candidate=candidate,
-                            source=check["locator"], permitted=True)
+                            source=check["locator"], permitted=True, answer=answer)
     grant = dict(_scoped_grant(store, row, run["id"], draft["proposal"]), permission=permission["run"])
     path = _scoped_authority(store, run["id"])
     private(path.parent)
@@ -317,7 +317,7 @@ def _same_files(store, checkpoint, head, files):
             and dreamon.git(store, "diff", "--quiet", checkpoint, head, "--", *files).returncode == 0)
 
 
-def _prepare_locked(store, db, run, patch_path, checks, *, candidate=None, source=None, permitted=False):
+def _prepare_locked(store, db, run, patch_path, checks, *, candidate=None, source=None, permitted=False, answer=None):
     _, improve, custody = _modules()
     iteration = run["id"]
     row = _scoped_row(store, db, run)
@@ -359,7 +359,8 @@ def _prepare_locked(store, db, run, patch_path, checks, *, candidate=None, sourc
     change = dict(finding=[key], tests=list(checks.values()), reason=reason, evidence=row.get("evidence", []))
     path = improve.write_proposal(folder, number, 1, change, files, text, None, store.project, None, [key],
                                   dreamon_runner=run["id"], dreamon_checks=checks, checkpoint=head,
-                                  journal_links=row.get("journal_links"))
+                                  journal_links=row.get("journal_links"),
+                                  **(dict(dreamon_answer={key: answer[key] for key in ("counterexample", "text")}) if answer else {}))
     # The reusable proposal writer emits an absolute patch locator. Store the sibling name in new proposals.
     proposal = json.loads(path.read_bytes(), object_pairs_hook=unique_object)
     proposal["patch"] = path.with_suffix(".patch").name
@@ -638,6 +639,18 @@ def read_receipt(store, row):
     return _private_json(store.base / "dreamon-effects" / _receipt_name(row["area"], row))
 
 
+def correction_message(store, improve, files, proposal):
+    """The commit message of a correction. The answer of the helper gives the wrong behavior and the change. An answer with a
+    private text or with another defect of a commit message stays out."""
+    plain, answer = improve.public_change_message(files=files), proposal.get("dreamon_answer")
+    if not answer:
+        return plain
+    subject, _, body = plain.partition("\n\n")
+    full = "\n\n".join((subject, answer["counterexample"].strip(), answer["text"].strip(), body))
+    return full if commit_service.message_warnings(full, root=store.project) == commit_service.message_warnings(
+        plain, root=store.project) else plain
+
+
 def _commit_matches(store, commit, checkpoint, patch, files, subject, improve):
     require(isinstance(commit, str) and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", commit),
             "effect receipt lacks a correction commit")
@@ -858,7 +871,7 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
                                           verification=proof["replay"], isolation=proof["test_result"]["isolation"],
                                           reservation=row.get("reservation"), runner=row.get("runner"),
                                           branch=branch, project=store.key,
-                                          message=improve.public_change_message(files=files),
+                                          message=correction_message(store, improve, files, proposal),
                                           identity=_receipt_identity(row),
                                           journal_links=row.get("journal_links"), scope=row.get("scope"),
                                           finding_revision=row.get("finding_revision"), cause_key=row.get("cause_key"))))
@@ -875,7 +888,7 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
                                     and name not in proof["cause"] and name not in [older["test"] for older in proof["warnings"]])
                     cause = proof["cause"].partition(" (exit code")[0] if failed else proof["cause"]
                     raise ValueError(cause + (f". {len(failed)} tests: " + ", ".join(failed) if failed else ""))
-                subject = improve.public_change_message(files=files)
+                subject = correction_message(store, improve, files, proposal)
                 verification = dict(replay={key: proof[key] for key in ("before", "after")},
                                     test_result=proof["test_result"])
                 failure, first = grant["checks"]["failure"], path.with_suffix(".scoped-trial") / "before"
