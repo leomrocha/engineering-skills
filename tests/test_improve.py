@@ -1617,6 +1617,14 @@ class BuilderChangeTest(MeasureRepoTestCase):
             result = dict(passed=False, passed_count=1, returncode=1, reason='the tests failed', outcomes=dict(outcomes, **{'test_x.B.test_y': 'passed'}))
             self.assertEqual(improve.change_failures(self.repo.root, None, [], ['test_demo.A.test_z'], result, None), ([], 'the tests failed'))
 
+    def test_the_reason_of_a_refusal_names_the_error_of_the_fixture(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / 'tests.txt'
+            output.write_text('E\n' + '=' * 70 + '\nERROR: setUpClass (test_demo.A)\n' + '-' * 70 + '\nTraceback (most recent call last):\n'
+                              '  File "test_demo.py", line 3, in setUpClass\nValueError: the build failed\n\n' + '-' * 70 + '\nRan 0 tests\n')
+            cause = improve.no_pass_after({'test_demo.A.test_z': 'error'}, dict(output=str(output), outcomes={'test_demo.A.setUpClass': 'error'}))
+        self.assertIn('test_demo.A.test_z: error, test_demo.A.setUpClass: ValueError: the build failed', cause)
+
     def test_apply_command_gives_a_warning_for_an_older_failure(self):
         self.run_change(demo_patch('self.assertTrue(number)  # See _loc' + 'al/notes.md'))
         self.add_older_failure()

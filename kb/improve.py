@@ -3457,10 +3457,11 @@ def test_errors(text):
 
 def error_text(result, name):
     """The error lines of the test name in the output of a result of run_tests, one for each failed subtest with another error,
-    or a statement that the output holds none."""
+    or a statement that the output holds none. An error in setUpClass or setUpModule stops the test and counts for it."""
     text = Path(result['output']).read_text(encoding='utf-8', errors='replace')
-    return ' | '.join(dict.fromkeys(error for _, test, error, _ in test_errors(text) if test == name)) or (
-        f'{result["outcomes"][name]}, and the output holds no error text')
+    return ' | '.join(dict.fromkeys(error if test == name else f'{test}: {error}' for _, test, error, _ in test_errors(text)
+                                    if test == name or re.fullmatch(r'(.+)\.setUp(?:Class|Module)', test) and name.startswith(test.rpartition('.')[0] + '.'))) or (
+        f'{result["outcomes"].get(name, "no outcome")}, and the output holds no error text')
 
 
 def older_failures(root, patch, files, result, folder):
@@ -3549,7 +3550,7 @@ def no_failure_before(before):
 
 def no_pass_after(after, result):
     """The cause of a refusal when a named test does not pass after the change, with its error, else None."""
-    absent = [f'{name}: {outcome}' + (f', {error_text(result, name)}' if name in result['outcomes'] and outcome in FAILED_OUTCOMES else '')
+    absent = [f'{name}: {outcome}' + (f', {error_text(result, name)}' if outcome in FAILED_OUTCOMES else '')
               for name, outcome in after.items() if outcome != 'passed']
     return f'a named test does not pass after the change ({", ".join(absent)})' if absent else None
 

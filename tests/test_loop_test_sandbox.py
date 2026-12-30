@@ -718,21 +718,25 @@ class TestTrialSettings(unittest.TestCase):
         self.assertTrue(result['passed'], result)
 
     def test_a_test_in_place_reads_the_project_and_writes_its_temporary_folder_only(self):
-        for name in ('tmp/work.txt', '_local/log.txt', 'kb/pumps/pumps.sqlite3', 'kb/pumps/private.sqlite', 'open.txt'):
+        for name in ('tmp/work.txt', '_local/log.txt', 'kb/pumps/pumps.sqlite3', 'kb/pumps/large.sqlite3', 'kb/pumps/private.sqlite', 'open.txt'):
             (self.project / name).parent.mkdir(parents=True, exist_ok=True)
             (self.project / name).write_text(name)
         (self.project / '.gitignore').write_text('tmp/\n_local/\n.env.local\n*.sqlite3\n')
+        self.git('add', '-f', 'kb/pumps/pumps.sqlite3')
         self.git('rm', '-q', '--cached', '.env.local')
         (self.project / 'tests/test_settings.py').write_text(
             'import json, tempfile, unittest\nfrom pathlib import Path\nROOT = Path(__file__).resolve().parents[1]\n\n\n'
             'class Place(unittest.TestCase):\n    def test_rights(self):\n        found = {}\n'
             "        for name in ('note.txt', 'open.txt', '.env', '.env.local', 'sub/secret.pem', '.git/config', 'tmp/work.txt',\n"
-            "                     '_local/log.txt', 'kb/pumps/pumps.sqlite3', 'kb/pumps/private.sqlite'):\n"
+            "                     '_local/log.txt', 'kb/pumps/pumps.sqlite3', 'kb/pumps/large.sqlite3', 'kb/pumps/private.sqlite'):\n"
             '            for mode in "ra":\n                try:\n                    (ROOT / name).open(mode).close()\n'
             '                    found.setdefault(name, []).append(mode)\n                except OSError:\n                    pass\n'
             "        with self.assertRaises(OSError):\n            (ROOT / 'new.txt').write_text('x')\n"
             '        with tempfile.TemporaryFile() as file:\n            file.write(b"x")\n'
-            "        self.assertEqual(found, {name: ['r'] for name in ('note.txt', 'open.txt', '.env', 'kb/pumps/pumps.sqlite3')})\n")
+            "        self.assertEqual(found, {name: ['r'] for name in ('note.txt', 'open.txt', '.env', 'kb/pumps/pumps.sqlite3')})\n"
+            '        # On macOS, a path that Git ignores is absent, as in a new clone.\n'
+            "        self.assertEqual([name for name in ('.git', 'tmp', '_local/log.txt', 'kb/pumps/large.sqlite3') if (ROOT / name).exists()],\n"
+            "                         ['.git'] if __import__('sys').platform == 'darwin' else ['.git', 'tmp', '_local/log.txt', 'kb/pumps/large.sqlite3'])\n")
         before = self.git('status', '--short')
         with improve.child_context(sandbox=True):
             result = improve.run_tests(self.project, ['test_settings.Place.test_rights'], self.base / 'tests.txt', in_place=True)

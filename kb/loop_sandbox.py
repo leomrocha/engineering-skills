@@ -5,6 +5,7 @@ libraries. It writes the disposable tree and its own temporary folder. It has no
 disposable tree. A child process stays in the same sandbox. Linux translates the policy to Bubblewrap mounts and
 namespaces. macOS translates it to a Seatbelt profile of sandbox-exec. Each other host raises SandboxUnavailable.
 With in_place, the tree is the project itself (a trial of DreamOn): the test process then writes its temporary folder only.
+On macOS it sees each path that Git ignores as absent, as in a new clone.
 """
 from contextlib import contextmanager, suppress
 import ctypes
@@ -140,11 +141,11 @@ def run_mark(scratch):
     return 'loop-test-run.' + hashlib.sha256(os.fsencode(scratch)).hexdigest()
 
 
-def seatbelt_args(directories=(), writable=(), masks=(), tree=None, mark=None):
+def seatbelt_args(directories=(), writable=(), masks=(), tree=None, mark=None, absent=()):
     """Translate the policy for sandbox-exec. Each path is a profile parameter, so a path needs no quoting.
 
     Seatbelt matches resolved paths, and a later rule replaces an earlier one. A process has no network, Mach service or
-    signal to a process outside the sandbox under (deny default). Path metadata stays readable."""
+    signal to a process outside the sandbox under (deny default). Path metadata stays readable, but not for the paths absent."""
     if not SEATBELT.is_file() or not os.access(SEATBELT, os.X_OK):
         raise SandboxUnavailable(f'missing executable {SEATBELT}')
     worker = worker_policy()
@@ -180,6 +181,8 @@ def seatbelt_args(directories=(), writable=(), masks=(), tree=None, mark=None):
         # A rename of a parent folder would give a private file a path that no rule names.
         parents = sorted({parent for mask in masks for parent in mask.parents if parent.is_relative_to(tree)})
         profile.append(f"(deny file-write-unlink {rules('literal', parents)})")
+    if absent:
+        profile.append(f"(deny file-read* file-read-metadata {rules('subpath', absent)} (with errno ENOENT))")
     return [str(SEATBELT), *parameters, '-p', '\n'.join(profile)]
 
 
@@ -419,7 +422,8 @@ def command(args, tree, ids, verbose, *, scratch=None, masks=(), token='outcomes
         home = scratch / 'home'
         home.mkdir(exist_ok=True)
         profile = seatbelt_args([base/'bin', base/'lib', packages, *([tree] if in_place else [])],
-                                [scratch] if in_place else [tree, scratch], masks, tree, run_mark(scratch))
+                                [scratch] if in_place else [tree, scratch], masks, tree, run_mark(scratch),
+                                [path for path in masks if path.name != '.git'] if in_place else ())
         path = '/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin:/sbin'
         return [*profile, '--', '/usr/bin/env', '-i', f'PATH={path}', 'LANG=C.UTF-8',
                 f'HOME={home}', f'TMPDIR={scratch}', f'PYTHONPATH={site}', *python]  # -I ignores it; a child reads it.
@@ -500,7 +504,7 @@ def private_paths(tree):
 def project_masks(root):
     """Return the paths of the project root that its tests cannot read in place: the folder .git, each path that Git ignores
     and each file with a private name. These paths stay readable: the installed packages, a compiled Python file, the databases of the
-    knowledge bases (kb/**/*.sqlite3) and a settings file .env that Git tracks."""
+    knowledge bases (kb/**/*.sqlite3) and a settings file .env that Git tracks. A new clone lacks a database that Git ignores."""
     def listed(*options):
         found = subprocess.run(['git', '-C', str(root), 'ls-files', '-z', *options], capture_output=True)
         if found.returncode:
@@ -513,7 +517,7 @@ def project_masks(root):
     if Path('.env') not in tracked:
         named.add(Path('.env'))
     return sorted(root / name for name in {Path('.git'), *ignored, *named}
-                  if name.name != '__pycache__' and not (name.parts[0] == 'kb' and name.suffix == '.sqlite3')
+                  if name.name != '__pycache__' and not (name in tracked and name.parts[0] == 'kb' and name.suffix == '.sqlite3')
                   and os.path.lexists(root / name) and not packages.is_relative_to((root / name).resolve()))
 
 
