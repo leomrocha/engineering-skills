@@ -32,6 +32,13 @@ In this project, the owner's EXECUTE or APPLY for a plan authorizes every agent 
 - A reply that stops at a default or at a requested limit states the total count and how to get the rest.
 - Agent counts and round counts of a workflow stay fixed.
 
+## DreamOn names
+
+- A DreamOn run is the full, complete run: `/eng_sk_dreamon run`. The owner or the coordinating agent starts it by hand.
+- Each other DreamOn tool has its own name: DreamOn compact, DreamOn capture, DreamOn consolidate, DreamOn analyse, DreamOn propose, DreamOn implement. No report calls one of them a run.
+- Each log and each report says exactly which tool worked, when, on what and with which result. The words "background work" and "automatic run" name no tool.
+- Logging and DreamOn compact always work, also during a DreamOn run.
+
 ## Settled points
 
 Never bring back a point that a project rule, `AGENTS.md`, this file or an owner decision already settles. Apply it.
