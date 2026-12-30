@@ -138,9 +138,11 @@ The package gives each knowledge base as one SQLite file. The user chooses SQLit
    - One record: `statement_source`, `passage_source`, `fact_record`, `media_record`, `discovery_record`, `get`, `source`.
    - Methods and rules: `select`, `evaluate`, `find_rules`, `impact`.
 
-   Each row names its `database`. A record of both databases stands in the reply two times. `page_size` and `limit` count the rows of one database, and `page.total` counts the rows of both. `databases` gives the count of each database, or the reason for no result. `answer_goal`, `consult_case` and `search_autocomplete` read SQLite only, and `databases` in their replies says so. With `read` set to `postgresql` alone, the search of the harness for a method or a source also reads PostgreSQL.
+   Each row names its `database`. A record of both databases stands in the reply two times. `page_size` and `limit` count the rows of one database, and `page.total` counts the rows of both. `databases` gives the count of each database, or the reason for no result. `answer_goal`, `consult_case` and `search_autocomplete` read SQLite only, and `databases` in their replies says so.
 
-   A search in PostgreSQL finds statements, passages, facts, resources, media records and page texts. It finds a statement also by its alias, subject, scope, limits and kind. PostgreSQL ranks the matches, so their order can differ from SQLite. The search takes the filter `language`. It uses no vectors. For another filter or the kind `rule`, `reason` in `databases` names the filter or the kind. A `snapshot` or a `source_revision` belongs to one database, and the other database gives no result for it. `eng_sk recall` and the local browser page read SQLite.
+   A search in PostgreSQL finds statements, passages, facts, resources, media records and page texts. It finds a statement also by its alias, subject, scope, limits and kind. PostgreSQL ranks the matches, so their order can differ from SQLite. The search takes the filter `language`. It uses no vectors. For another filter or the kind `rule`, `reason` in `databases` names the filter or the kind. A `source_revision` belongs to one database, and the other database gives no result for it. A `snapshot` of a reply with both databases gives the next page of both.
+
+   With `read` set to `postgresql` alone, `eng_sk recall`, the searches of the harness and the local browser page read PostgreSQL through the same tools. With both databases, these three read SQLite, and `databases` in the reply of `eng_sk recall` says so.
 
    With two active databases, the start of a session and `/eng_sk_status` show `WARNING: 2 databases active. Expect duplicates. Migrate to one.`
 

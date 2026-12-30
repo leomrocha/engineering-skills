@@ -6,7 +6,9 @@
 
 - A search in PostgreSQL finds resources, media records and page texts. It finds a statement by its alias, subject, scope, limits and kind, and it takes the filter `language`. A copy of an earlier version gets this with the next `migrate` or `write`.
 
-- With `read` set to `postgresql` alone, the search of the harness for a method or a source reads PostgreSQL.
+- With `read` set to `postgresql` alone, `eng_sk recall`, the searches of the harness and the local browser page read PostgreSQL.
+
+- With two active databases, page 2 of a search holds the rows of both. Before, PostgreSQL gave no row for a page with a `snapshot`.
 
 - [`kb/database.py write`](kb/RESOURCES.md#keep-a-knowledge-base-in-postgresql) tests the rules of a table and writes each broken rule into the column `check_errors` of the row. Each table in PostgreSQL has this column. A SQLite file takes such a row when its table has the column. `migrate` and `export` carry the reasons. `refused` names a row whose value the file permits one time, for example a second entity with one IRI. Before, `export` lost this row without a word.
 

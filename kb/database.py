@@ -177,16 +177,20 @@ class SqliteDatabase:
         return dict(written=len(lines) - kept - len(refused), kept=kept, refused=refused, lacks=lacks)
 
 
-def server_only(project):
-    """The PostgreSQL part of a project that reads PostgreSQL alone, or None."""
+def reads_server_alone(project):
     try:
         chosen = storage_settings(project)
     except Exception:       # SQLite alone answers then, as in answer
-        return None
-    if chosen is None or 'sqlite' in chosen['read']:
+        return False
+    return chosen is not None and 'sqlite' not in chosen['read']
+
+
+def server_only(project):
+    """The PostgreSQL part of a project that reads PostgreSQL alone, or None."""
+    if not reads_server_alone(project):
         return None
     from postgres_database import PostgresDatabase
-    return PostgresDatabase(chosen['profile'])
+    return PostgresDatabase(storage_settings(project)['profile'])
 
 
 def answer(project, tool, args, call, permitted):
@@ -203,15 +207,16 @@ def answer(project, tool, args, call, permitted):
     if tool not in SHARED or args.get('access') not in (None, 'local'):
         return marked(call(tool, args), [_state('sqlite'), _state('postgresql', 'not read', reason='this call reads SQLite only')])
     permitted()
-    replies, states, faults = [], [], []
-    for name in chosen['read']:
+    replies, states, faults, snapshots = [], [], [], str(args.get('snapshot') or '').split(':')
+    for place, name in enumerate(chosen['read']):
+        given = dict(args, snapshot=snapshots[place]) if 1 < len(snapshots) == len(chosen['read']) else args
         try:
             if name == 'sqlite':
                 part = SqliteDatabase(call)
             else:
                 from postgres_database import PostgresDatabase
                 part = PostgresDatabase(chosen['profile'])
-            reply = getattr(part, SHARED[tool])(tool, args)
+            reply = getattr(part, SHARED[tool])(tool, given)
         except Exception as error:       # the other database still answers
             faults.append(error)
             states.append(_state(name, 'no result', reason=_cause(error)))
@@ -248,6 +253,8 @@ def joined(replies, states, key):
         return marked(dict(first, **{key: rows}), states)
     following = [page['next_offset'] for page in pages if page.get('next_offset') is not None]
     page = dict(pages[0], has_more=any(page['has_more'] for page in pages), next_offset=min(following, default=None))
+    if len(pages) == len(states) > 1 and all(page.get('snapshot') for page in pages):       # answer gives each database its own part back
+        page['snapshot'] = ':'.join(page['snapshot'] for page in pages)
     if all('total' in page for page in pages):
         page['total'] = sum(page['total'] for page in pages)
     if 'outcome' in first and any('reason' in state for state in states):

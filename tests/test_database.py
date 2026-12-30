@@ -268,7 +268,11 @@ class Server(Case):
             one = call('passage_source', kb=KB, id='psg-pool')
             found = [call('search_kbs', term='open connections', sources=[KB], **more) for more in ({}, dict(detail='references'))]
             inventory = call('list_kbs')
-            rest = call('statements', kb=KB, limit=4, offset=listed['page']['next_offset'])
+            following = lambda reply: dict(offset=reply['page']['next_offset'], **{key: reply['page'][key] for key in ('snapshot',) if reply['page'].get(key)})
+            rest = call('statements', kb=KB, limit=4, **following(listed))
+            search = dict(term='', sources=[KB], kinds=['statement'], page_size=4)
+            second = call('search_kbs', **search, **following(call('search_kbs', **search)))
+        self.assertEqual([len({row['id'] for row in second['matches'] if row['database'] == name}) for name in database.DATABASES], [2, 2], second['databases'])
         rows = {name: [{k: v for k, v in row.items() if k != 'database'} for row in listed['result'] if row['database'] == name] for name in database.DATABASES}
         self.assertEqual(rows['sqlite'], rows['postgresql'])
         self.assertEqual((len(listed['result']), listed['page']['total'], len(rest['result']), rest['page']['next_offset']), (8, 12, 4, None))
@@ -276,6 +280,18 @@ class Server(Case):
         for reply in found:
             self.assertEqual({row['database'] for row in reply['matches'] if row['id'] == 'st-pool'}, set(database.DATABASES))
         self.assertEqual([row['database'] for row in inventory if row['kb'] == KB], list(database.DATABASES))
+
+    def test_the_recall_reads_postgresql_when_the_project_reads_it_alone(self):
+        self.choose('postgresql', 'postgresql')
+        self.assertEqual(self.write(dict(WHOLE, statement_text='The breaker opens the circuit.'))[0]['written'], 1)
+        search = 'Which statement names the breaker?', '--source', 'knowledge'
+        found = self.project.recall(*search)
+        self.assertEqual([row['reference']['id'] for row in found['references']], [f'{KB}/statement/st-new'], found)
+        source, = (row for row in found['sources'] if row['source'] == 'knowledge')
+        self.assertEqual((source['outcome'], [row['database'] for row in source['databases']]), ('complete_with_results', ['postgresql']))
+        self.choose('postgresql', 'sqlite', 'postgresql')
+        source, = (row for row in self.project.recall(*search)['sources'] if row['source'] == 'knowledge')
+        self.assertEqual([(row['database'], row['outcome'] == 'not read') for row in source['databases']], [('sqlite', False), ('postgresql', True)])
 
     def test_the_search_words_of_postgresql(self):
         self.choose('postgresql', 'postgresql')

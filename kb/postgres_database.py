@@ -15,6 +15,7 @@ from collections import Counter, namedtuple
 from contextlib import closing, contextmanager
 import functools
 import hashlib
+import json
 from pathlib import Path
 import re
 import sqlite3
@@ -433,6 +434,10 @@ class PostgresDatabase:
             held = self.aliases(session)
             asked = args.get('sources') or ([] if compact else held)        # a compact search names its sources
             readers = {alias: self.opened(session, alias) for alias in asked if alias in held}
+            snapshot = hashlib.sha256(json.dumps([
+                {alias: reader.revision for alias, reader in readers.items()}, term, mode, kinds, args.get('language')]).encode()).hexdigest()
+            if args.get('snapshot') not in (None, snapshot):
+                raise ValueError('search snapshot changed; restart at offset 0')
             total, found = 0, []
             for rule, condition, given, typed, ranked in tests(term, mode) if readers else ():
                 union = sql.SQL(' UNION ALL ').join(
@@ -456,10 +461,10 @@ class PostgresDatabase:
         hits = [dict(kb=row['kb'], kind=row['kind'], id=row['id'], revision=row['shown'], record=row['record'],
                      match_explanation=dict(method=f'PostgreSQL full text: {rule}', matched_fields=[])) for row in found]
         more = offset + len(hits) < total
-        reply = dict(requested=asked, selected=asked, sources=[dict(kb=alias, outcome='complete', index='ready') if alias in readers else dict(
+        reply = dict(requested=asked, selected=asked, sources=[dict(kb=alias, outcome='complete', index='ready', revision=readers[alias].revision) if alias in readers else dict(
             kb=alias, outcome='unavailable', reason=f'PostgreSQL holds no knowledge base {alias}') for alias in asked], linked=[], links=[],
             outcome='complete' if len(readers) == len(asked) else 'incomplete',
-            page=dict(offset=offset, page_size=size or 0, total=total, has_more=more, next_offset=offset + len(hits) if more and hits else None, snapshot=None))
+            page=dict(offset=offset, page_size=size or 0, total=total, has_more=more, next_offset=offset + len(hits) if more and hits else None, snapshot=snapshot))
         if not compact:
             return dict(reply, matches=hits)
         patterns, length = _patterns(term), excerpt_size(args)

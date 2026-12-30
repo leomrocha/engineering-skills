@@ -13054,9 +13054,11 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
         gaps += [row["reference"]["id"] + " (record unavailable)" for row in page
                  if row["source"] == "knowledge" and row["reference"]["digest"] is None]
         outcome("knowledge", count, gaps, state_name == "unavailable")
-        # The recall reads the SQLite files. A project that also reads PostgreSQL gets the state of each database.
-        from database import answer
-        if databases := answer(store.project, "recall", {}, lambda *_: {}, None).get("databases"):
+        # The recall reads PostgreSQL when the project reads it alone, else the SQLite files. A project with both gets the state of each one.
+        from database import answer, reads_server_alone
+        databases = [dict(database="postgresql")] if reads_server_alone(store.project) else answer(
+            store.project, "recall", {}, lambda *_: {}, None).get("databases")
+        if databases:
             states["knowledge"]["databases"] = [dict(databases[0], outcome=states["knowledge"]["outcome"]), *databases[1:]]
     reachable = total if snapshot else local
     rest = offset + len(page) - unsteady - len(head) - (count if snapshot else 0)

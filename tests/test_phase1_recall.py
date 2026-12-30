@@ -1713,6 +1713,8 @@ class SourceRecallTests(RecallProject):
 
         self.assertNotIn("databases", state())
         self.put(".engineering-skills/storage.json", json.dumps(dict(main="postgresql", read=["postgresql"], profile="desk")))
+        self.assertEqual([(row["database"], row["outcome"]) for row in state()["databases"]], [("postgresql", "unavailable")])
+        self.put(".engineering-skills/storage.json", json.dumps(dict(main="postgresql", read=["sqlite", "postgresql"], profile="desk")))
         found = state()
         self.assertEqual([(row["database"], row["outcome"]) for row in found["databases"]],
                          [("sqlite", found["outcome"]), ("postgresql", "not read")])

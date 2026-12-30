@@ -1885,10 +1885,11 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             return dict(args, _until=started + search_seconds(args))
 
         def dispatch(_, name, args, observe=None):
-            """The reply of one call. The knowledge server asks each database of the project. Each other program reads the files."""
-            from database import answer
+            """The reply of one call. The knowledge server asks each database of the project. Each other program reads one: PostgreSQL
+            when read names it alone, else the files."""
+            from database import answer, reads_server_alone
             files = lambda name, args: file_dispatch(name, args, observe)
-            return answer(project, name, args, files, compact_permission) if enforce_mcp else files(name, args)
+            return answer(project, name, args, files, compact_permission) if enforce_mcp or reads_server_alone(project) else files(name, args)
 
         def file_dispatch(name, args, observe):
             """The reply of one call from the SQLite files."""
