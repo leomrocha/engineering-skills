@@ -75,20 +75,25 @@ class HookTest(BASE):
         self.assertIn("Assignment IDs without an answer now: " + ident, text)
 
     def test_the_run_asks_for_one_helper_for_each_file(self):
-        for number, name in ((2, "pump/limit.py"), (3, "pump/start.py"), (4, "agent reply")):
+        self.write("pump/start.py", "def start():\n    return True\n")
+        self.git("add", "pump/start.py")
+        self.git("commit", "-qm", "start")
+        for number, name in ((2, "pump/limit.py"), (3, "pump/start.py"), (4, "pump/start.py"), (5, "agent reply")):
             self.log(kind="failure", case=f"pump-{number}", component=name, outcome="not fixed", text=f"The value {number} has no unit.")
         self.ended(re.search(r"\b[a-f0-9]{32}\b", self.context(self.prompt("/eng_sk_dreamon run")))[0])
         status = runner.command(self.session, ["status"])
-        alone, = [name for name in status["helper_files"] if not name.startswith("pump/")]
-        self.assertEqual({name: len(idents) for name, idents in status["helper_files"].items()}, {"pump/limit.py": 2, "pump/start.py": 1, alone: 1})
-        self.assertEqual(status["helper_files"][alone], [alone])
-        self.assertEqual(sorted(sum(status["helper_files"].values(), [])), sorted(status["helper_assignments"]))
+        groups = status["helper_groups"]
+        alone, = [name for name in groups if not name.startswith("same file: ")]
+        self.assertEqual({name: len(idents) for name, idents in groups.items()},
+                         {"same file: pump/limit.py": 2, "same file: pump/start.py": 2, alone: 1})
+        self.assertEqual(groups[alone], [alone])
+        self.assertEqual(sorted(sum(groups.values(), [])), sorted(status["helper_assignments"]))
         text = self.context(self.prompt("/eng_sk_dreamon run"))
-        for part in ("For each entry, start one `" + AGENT, "one assignment after the other", "own answer and its own test"):
+        for part in ("For each group, start one `" + AGENT, "one assignment after the other", "own answer and its own test"):
             self.assertIn(part, text)
         self.assertNotIn("For each assignment ID, start one", text)
         named = re.search("without an answer now: (.*)[.] A semicolon", text)[1]
-        self.assertEqual(sorted(len(part.split()) for part in named.split("; ")), [1, 1, 2])
+        self.assertEqual(sorted(len(part.split()) for part in named.split("; ")), [1, 2, 2])
         self.assertNotIn("pump/", text)
 
     def test_helper_limit_of_the_caller_bounds_the_started_helpers(self):

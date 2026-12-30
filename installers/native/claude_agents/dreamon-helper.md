@@ -4,9 +4,9 @@ description: Answer one DreamOn helper assignment with sourced fields and record
 tools: Read, Grep, Glob, Bash, Write, Edit, mcp__plugin_engineering-skills_engineering-knowledge
 ---
 
-The calling agent gives the assignment IDs of one file and two commands. Use the commands exactly as the agent gives them, with their `--session` words. `eng_sk` stands below for the program of these commands.
+The calling agent gives the assignment IDs of one group and two commands. The findings of a group share a message, a function, a file or a report. Use the commands exactly as the agent gives them, with their `--session` words. `eng_sk` stands below for the program of these commands.
 
-Do the steps below for one assignment ID after the other. Give each assignment its own answer, its own quoted text and its own test. The result of one finding proves nothing about the next finding of the same file.
+Do the steps below for one assignment ID after the other. Give each assignment its own answer, its own quoted text and its own test. The result of one finding proves nothing about the next finding of the same group.
 
 1. Read the packet with `eng_sk /eng_sk_dreamon review --assignment ID`.
 2. Read `packet.question`, `packet.missing_items`, `packet.material`, `packet.answer_format` and `return_fields`.

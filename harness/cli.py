@@ -172,7 +172,7 @@ def dreamon_prompt_run(store, command):
         state = store.snapshot()
         with closing(dreamon_run.database(store, False)) as db:
             named = dreamon_run.own_assignments(store, db, state)
-            files = dreamon_run.by_file(db, named)
+            groups = dreamon_run.by_group(store, db, named)
     except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as exc:
         return hook_reply(dict(status="BLOCKED", reason=str(exc)))
     first = (f"The DreamOn run {ident} works already. This prompt started no second run." if not new else
@@ -187,12 +187,12 @@ def dreamon_prompt_run(store, command):
              "The run saves helper assignments while it works. The field `helper_assignments` of the status names the "
              f"assignments of this session. This run permits {limit} helpers at one time. It takes each answer and saves the "
              "next assignment. Read the status again after each answer.",
-             "Do the complete process. The field `helper_files` of the status names the assignments of each file. An "
-             "assignment without a file stands under its own ID. For each entry, "
+             "Do the complete process. The field `helper_groups` of the status names the assignments of each group "
+             "and its reason: the same message, function, file or report. For each group, "
              f"start one `{DREAMON_AGENT}` agent. "
              "Use a subagent when the client has no such agent. When you can start no subagent, do this work yourself. "
-             "Give it the IDs of its file and the two commands. It takes one assignment after the other. Each assignment gets its "
-             "own answer and its own test. Give a free agent the next assignments of its file or the next file. After a "
+             "Give it the IDs of its group and the two commands. It takes one assignment after the other. Each assignment gets its "
+             "own answer and its own test. Give a free agent the next assignments of its group or the next group. After a "
              "correction with many turns, start a new agent.",
              "The start of this run permits its helpers, corrections, tests and local commits in this project. A helper writes "
              "a correction only as the patch file that the packet names. DreamOn tests it and commits it.",
@@ -203,8 +203,8 @@ def dreamon_prompt_run(store, command):
              "`dreamon_levels` JSON envelope on standard input. The run takes the highest level first.",
              f"When an answer comes after the end of the run, resume: `{program} {resume}`."]
     if named:
-        lines.append("Assignment IDs without an answer now: " + "; ".join(map(" ".join, files.values()))
-                     + ". A semicolon stands between two entries.")
+        lines.append("Assignment IDs without an answer now: " + "; ".join(map(" ".join, groups.values()))
+                     + ". A semicolon stands between two groups.")
     return operations.hook_context("\n".join(lines))
 
 

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- DreamOn costs fewer tokens for each finding. An assignment holds only [the named line of a `.jsonl` file](docs/dreamon-effects.md#answer-each-missing-item). [One helper takes all assignments of one file](docs/dreamon-effects.md#start-the-helpers-after-a-typed-run), one after the other, and the field `helper_files` of `status` names them. A finding whose code a commit deleted waits in [the group `code deleted`](docs/harness.md), and `review --documented` names the commit. No finding closes because of this group.
+- DreamOn costs fewer tokens for each finding. An assignment holds only [the named line of a `.jsonl` file](docs/dreamon-effects.md#answer-each-missing-item). [One helper takes all assignments of one group](docs/dreamon-effects.md#start-the-helpers-after-a-typed-run), one after the other, and the field `helper_groups` of `status` names each group with its reason: the same message, function, file or report. A finding whose code a commit deleted waits in [the group `code deleted`](docs/harness.md), and `review --documented` names the commit. No finding closes because of this group.
 
 - The knowledge server and the commands [start with a damaged `binding.json`](installers/multiclient/README.md#correct-a-damaged-binding). The package of the client answers with the settings of `data.json`, and each reply warns with the file, the damage and the command that writes the file again. The project runtime and a `run.py` with another digest do not start.
 

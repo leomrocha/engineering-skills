@@ -42,13 +42,13 @@ DREAMON_PROCESS = (
     "2. Read the assignment IDs under `helper_assignments` in the status or under `pending_assignments` in the result. "
     "`--helpers N` is the number of helpers that work at one time. The default is 10. The run waits for the answers, takes "
     "each one and saves the next assignment. Read the status again after each answer.",
-    "3. The field `helper_files` of the status names the assignments of each file. An assignment without a file "
-    "stands under its own ID. For each entry, up to the limit, start one "
+    "3. The field `helper_groups` of the status names the assignments of each group and its reason: the same message, "
+    "function, file or report. For each group, up to the limit, start one "
     "helper: the plugin agent `engineering-skills:dreamon-helper`, "
     "or a subagent when the client has no such agent. When you can start no subagent, do the work of the helper "
-    "yourself. Give it the assignment IDs of its file and the exact "
+    "yourself. Give it the assignment IDs of its group and the exact "
     "commands of the result, with their `--session` words. The helper takes one assignment after the other, and each "
-    "assignment gets its own answer and its own test. Give a free helper the next assignments of its file or the next file. "
+    "assignment gets its own answer and its own test. Give a free helper the next assignments of its group or the next group. "
     "After a correction with many turns, start a new helper.",
     "4. The helper reads the packet with `eng_sk /eng_sk_dreamon review --assignment ID` and returns a typed "
     "answer with `eng_sk record` in the `dreamon_advice` envelope. Each field needs one source and one quoted "

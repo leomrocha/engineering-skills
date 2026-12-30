@@ -1,5 +1,6 @@
 """Resolve captured finding references to private journal observations and search the local evidence of a finding."""
 
+import ast
 from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
 import re
@@ -347,6 +348,7 @@ def verify_route_observations(store, row, *, permit=None):
 SHOWN = 100
 STORED = 10     # The database keeps the first locators and the total. The packet of an assignment lists the sources.
 CONTEXT_LINES = 20
+FILE_FINDINGS = 40      # A file with more findings joins none of them. The function or the report then decides.
 KNOWLEDGE_SECONDS = 10**7     # No limit of this package. A limit of the caller replaces this number.
 RECORD_REF = re.compile(r"(?:log:)?([1-9][0-9]*):([1-9][0-9]*)")
 COMMIT_REF = re.compile(r"commit:([0-9a-f]{7,64})")
@@ -363,6 +365,7 @@ FACT = ("subject", "predicate", "object")
 GENERATED_ID = re.compile(r"\S*(?<![0-9A-Za-z])(?=[0-9a-f-]*\d)[0-9a-f]{8}[0-9a-f-]*(?![0-9A-Za-z])\S*")
 # The name of a check and its item: one word, or the start of a JSON list or object. The log cuts a long item.
 CHECKED_ITEM = re.compile(r'(\w+(?:\.\w+)+): (?:\S+|[\[{]["\d\[{].*)', re.DOTALL)
+MESSAGE = re.compile(r"observer for \S+ reports|^The writer reported|^A user message gives the signals")     # It states no cause.
 UNKNOWN_CAUSE = re.compile(r"observer for \S+ reports \w+\. Evidence event")     # The text states no cause.
 # A sentence of a workflow report about a check that did not run, or a question or a tag for the owner. It states no bug.
 NOTE = re.compile(
@@ -437,7 +440,8 @@ class LocalSearch:
         self.stopped = None         # A DreamOn run gives the function that reads its stop order.
         self.knowledge = {}
         self.texts, self.histories, self.test_lines, self.deletions = {}, {}, {}, {}
-        self._log = self._log_key = self._tracked = self._git_key = self._git_folder = None
+        self._log = self._log_key = self._tracked = self._git_key = self._git_folder = self._programs = None
+        self.definitions = {}
 
     # Sources
 
@@ -607,6 +611,84 @@ class LocalSearch:
             log = self.git("log", "--format=%H%x09%cI%x09%s", "--", name) if known else None
             self.histories[name] = [tuple(line.split("\t", 2)) for line in (log or "").splitlines()]
         return self.histories[name]
+
+    def code_files(self, row):
+        """Return the tracked programs that a finding names, those of its component first. A name without its folder counts when
+        one file of the project has it. A test is no program here."""
+        from .passages import PROGRAMS
+
+        tracked = self.tracked() or frozenset()
+        if self._programs is None or self._programs[0] is not tracked:
+            places = defaultdict(list)
+            for name in tracked:
+                places[PurePosixPath(name).name].append(name)
+            self._programs = tracked, places
+        found = {}
+        for text in (row.get("component"), row.get("cause"), row.get("text")):
+            for name, _ in NAMED_FILE.findall(str(text or "").replace(f"{self.store.project}/", "")):
+                same = [name] if name in tracked else self._programs[1].get(PurePosixPath(name).name, ())
+                if len(same) == 1 and PurePosixPath(same[0]).suffix in PROGRAMS and not is_test(same[0]):
+                    found.setdefault(same[0])
+        return list(found)
+
+    def functions(self, name):
+        """Return the line numbers of each function of one Python file by its name. Another name is no function."""
+        text = self.text(name) if name.endswith(".py") else None
+        if self.definitions.get(name, (None,))[0] != text or name not in self.definitions:
+            found = {}
+            try:
+                for node in ast.walk(ast.parse(text or "")):
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        found[node.name] = node.lineno, node.end_lineno
+            except SyntaxError:
+                pass
+            self.definitions[name] = text, found
+        return self.definitions[name][1]
+
+    def named_functions(self, row, files):
+        """Return the functions of these files that a finding names as code: with an underscore, in backticks, before brackets or
+        before its line. A column or a program such as `eng_sk` is no function: no file that the finding names defines it."""
+        text, found = finding_text(row), []
+        for word in dict.fromkeys(re.findall(r"(?<![\w/.-])(?:\w+\.)?([A-Za-z_]\w{2,})\b(?!\.(?:py|md|json)|/)", text)):
+            inside = [name for name in files if word in self.functions(name)]
+            if len(inside) == 1 and ("_" in word or re.search(
+                    rf"`(?:[\w.]*\.)?{word}(?:\([^`]*\))?`|\b{word}\(|\b{word}\b(?=.{{0,12}}\((?:line|lines))", text)):
+                found.append((inside[0], word))
+        return found
+
+    def work_groups(self, rows, among=None):
+        """Put each finding into one group and give the reason: (reason, name, findings). A finding without a partner is alone.
+
+        A reason joins the reading only. Each finding keeps its own answer, its own test and its own commit. `among` holds the
+        findings that decide which file has too many of them for a group."""
+        files = [self.code_files(row) for row in rows]
+        crowded = Counter(names[0] for names in (files if among is None else map(self.code_files, among)) if names)
+
+        def message(place):
+            text = finding_text(rows[place])
+            return [flat(re.split(r"Evidence event|(?<=signals) |Check the journal", text)[0])[:60]] if MESSAGE.search(text) else []
+
+        def report(place):
+            case = next((entry.get("case") for entry in rows[place].get("defects") or () if isinstance(entry, dict)), None)
+            return re.findall(r"^workflow-wf_[0-9a-f-]+?(?=-[0-9a-f]{12}$)", str(case or ""))
+
+        reasons = (("same message", message),
+                   ("same function", lambda place: [":".join(found) for found in self.named_functions(rows[place], files[place])]),
+                   ("same file", lambda place: [name for name in files[place][:1] if crowded[name] <= FILE_FINDINGS]),
+                   ("same report", report))
+        left, found = range(len(rows)), []
+        for reason, names in reasons:
+            groups, joined = defaultdict(list), set()
+            for place in left:
+                for name in names(place):
+                    groups[name].append(place)
+            for name, members in sorted(groups.items(), key=lambda group: -len(group[1])):
+                if len(members := [place for place in members if place not in joined]) > 1:
+                    joined.update(members)
+                    found.append((members[0], reason, name, [rows[place] for place in members]))
+            left = [place for place in left if place not in joined]
+        found.extend((place, "alone", (files[place] or [None])[0], [rows[place]]) for place in left)
+        return [group[1:] for group in sorted(found, key=lambda group: group[0])]
 
     def deleted_code(self, row):
         """Return each deleted name of the component of a finding with the commit that deleted it, or None when the code stands.
@@ -1019,14 +1101,10 @@ def documented_kind(store, row):
     return "code deleted" if local_search(store).deleted_code(row) else None
 
 
-def file_of(row):
-    """Return the first file that the component of a finding names, or the first program that its text names, or None."""
-    from .passages import PROGRAMS
-
-    if found := NAMED_FILE.search(str(row.get("component") or "")):
-        return found[1]
-    return next((name for field in ("cause", "text") for name, _ in NAMED_FILE.findall(str(row.get(field) or ""))
-                 if PurePosixPath(name).suffix in PROGRAMS), None)
+def finding_text(row):
+    """Return the cause and the text of a finding without the place of its source."""
+    cause = row.get("cause") if row.get("cause") not in (None, "builder", "content", "test", "tool") else ""
+    return re.split(r"\s+Source\s+\S*\d", " ".join(filter(None, (cause, row.get("text")))), maxsplit=1)[0]
 
 
 def group_key(row):

@@ -189,6 +189,41 @@ class DeletedCode(BugTest):
         self.assertEqual((self.groups(), self.rows().keys()), ({}, {"file"}))
 
 
+class WorkGroups(BugTest):
+    def setUp(self):
+        super().setUp()
+        self.write("scripts/pump_tool.py", "def main():\n    return 0\n")
+        self.write("pump/reader.py", "def read_limit():\n    return 60\n")
+        self.write("pump/bench.py", "def pump_tool():\n    return 0\n")
+        self.write("pump/writer.py", "def save(value):\n    return value\n")
+        self.repository()
+
+    def groups(self, *rows, among=None):
+        rows = [dict(id=str(number), **row) for number, row in enumerate(rows)]
+        return [(reason, name, "".join(row["id"] for row in members))
+                for reason, name, members in dreamon_evidence.LocalSearch(self.store).work_groups(rows, among)]
+
+    def test_findings_of_one_file_stand_together_with_their_reason(self):
+        case = "workflow-wf_1234abcd-e10-66337822f9b"
+        self.assertEqual(self.groups(
+            dict(component="pump/writer.py", cause="The value has no unit"), dict(component="agent reply", cause="The reader is slow", defects=[dict(case=case + "1")]),
+            dict(component="notes", cause="writer.py drops a value"), dict(component="workflow report", cause="The bench is absent", defects=[dict(case=case + "2")]),
+            dict(component="pump/reader.py", cause="`read_limit` gives no unit"), dict(component="agent reply", cause="A label is wrong"),
+            dict(component="pump/writer.py, pump/reader.py", cause="read_limit() fails for the writer")),
+            [("same file", "pump/writer.py", "02"), ("same report", "workflow-wf_1234abcd-e10", "13"),
+             ("same function", "pump/reader.py:read_limit", "46"), ("alone", None, "5")])
+
+    def test_a_program_name_is_no_function(self):
+        # The column `flow_rate` and the program `pump_tool` are no functions of the file that the finding names.
+        rows = [dict(component=f"area {number}", cause=f"`{name}` in pump/reader.py is wrong") for number, name in enumerate(("pump_tool", "flow_rate"))]
+        self.assertEqual(self.groups(*rows), [("same file", "pump/reader.py", "01")])
+
+    def test_a_file_with_many_findings_joins_none_of_them(self):
+        rows = [dict(component="pump/reader.py", cause=f"cause {number}") for number in range(2)]
+        many = [dict(component="pump/reader.py")] * (dreamon_evidence.FILE_FINDINGS + 1)
+        self.assertEqual(self.groups(*rows, among=many), [("alone", "pump/reader.py", "0"), ("alone", "pump/reader.py", "1")])
+
+
 class Grouping(BugTest):
     def test_one_cause_is_one_bug_with_each_occurrence(self):
         self.supply("a", "b", "c", cause="The limit has no unit", component="limit.py")

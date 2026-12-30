@@ -368,20 +368,20 @@ def own_assignments(store, db, state, *, held=False, items=None):
         if ident in waiting and not stops.get(run) and (items is None or item in items)))
 
 
-def by_file(db, assignments):
-    """Group helper assignments by the first file that their finding names. An assignment without a file is a group with its
-    own ID as the name. The order stays."""
-    from .dreamon_evidence import file_of
+def by_group(store, db, assignments):
+    """Return the helper assignments of each group with the reason of the group as its name. An assignment without a partner
+    stands under its own ID."""
+    from .dreamon_evidence import local_search
 
-    names, found = {}, {}
-    if assignments:
-        for ident, *fields in db.execute("SELECT json_extract(r.value,'$.assignment'),json_extract(w.body,'$.component'),"
-                                         f"json_extract(w.body,'$.cause'),json_extract(w.body,'$.text') {_AWAITING}"):
-            if ident in assignments:
-                names.setdefault(ident, file_of(dict(zip(("component", "cause", "text"), fields))))
-    for ident in assignments:
-        found.setdefault(names.get(ident) or ident, []).append(ident)
-    return found
+    if not assignments:
+        return {}
+    fields, rows = ("component", "cause", "text", "defects"), {}
+    parts = ",".join(f"'{name}',json_extract(w.body,'$.{name}')" for name in fields)
+    for ident, body in db.execute(f"SELECT json_extract(r.value,'$.assignment'),json_object({parts}) {_AWAITING}"):
+        rows.setdefault(ident, dict(json.loads(body), assignment=ident))
+    groups = local_search(store).work_groups([rows.get(ident, dict(assignment=ident)) for ident in assignments], rows.values())
+    return {members[0]["assignment"] if reason == "alone" else f"{reason}: {name}": [row["assignment"] for row in members]
+            for reason, name, members in groups}
 
 
 def answer_arrived(store, db, summary, result, seconds):
@@ -727,7 +727,7 @@ def _inspect(store, action, area, selector):
                         assistance_saved=state.get("dreamon", {}).get("agent_assistance", {}),
                         assistance_channel="DreamOn run or review, then host dispatch and record",
                         assistance_usage=counts["requests"], assignments=waiting,
-                        helper_assignments=(own := own_assignments(store, db, state)), helper_files=by_file(db, own), blocked=blocked,
+                        helper_assignments=(own := own_assignments(store, db, state)), helper_groups=by_group(store, db, own), blocked=blocked,
                         automatic_full=unattended, legacy=dreamon.settings(state),
                         source="project journal and area overrides", readers=readers, missing=missing,
                         documented=kept, documented_causes=causes, occurrences=joined,

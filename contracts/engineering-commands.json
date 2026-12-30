@@ -417,7 +417,7 @@
       "description": "Run or inspect DreamOn stages. Use area controls for earlier workflows and export for HTML.",
       "menu_choices": "DreamOn: improve the engine, the project, the memory or the knowledge bases.",
       "scopes": ["project"],
-      "result_fields": ["status", "saved", "effective", "automatic_full", "levels", "tools", "legacy", "source", "readers", "missing", "remaining", "current", "resources", "last_stop", "stages", "assistance", "assistance_saved", "assistance_channel", "assistance_usage", "state", "text", "now", "last_run", "last_automatic", "next_action", "assignments", "documented", "documented_causes", "occurrences", "helper_assignments", "helper_files", "blocked", "incomplete", "stage_counts", "stages_total", "stages_rest"],
+      "result_fields": ["status", "saved", "effective", "automatic_full", "levels", "tools", "legacy", "source", "readers", "missing", "remaining", "current", "resources", "last_stop", "stages", "assistance", "assistance_saved", "assistance_channel", "assistance_usage", "state", "text", "now", "last_run", "last_automatic", "next_action", "assignments", "documented", "documented_causes", "occurrences", "helper_assignments", "helper_groups", "blocked", "incomplete", "stage_counts", "stages_total", "stages_rest"],
       "recovery": "/eng_sk_dreamon status",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
