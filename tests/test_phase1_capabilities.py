@@ -645,6 +645,17 @@ class Phase1Capabilities(unittest.TestCase):
     def test_fallback_precedence_generic_stage_and_modeling_order(self):
         self.activate()
         before = self.files()
+        with self.subTest(case_id="I2-G-precedence-1"):
+            candidates = [
+                dict(id=kind, kind=kind, status="PASS", reason=f"Eligible fixture {kind}")
+                for kind in ("composition", "parameterized-procedure", "existing-function", "verified-result")
+            ]
+            result = capabilities.select(candidates)
+            self.assertEqual(result["selected"], candidates[-1])
+            self.assertEqual(result["reason"], candidates[-1]["reason"])
+            self.assertEqual(result["withheld"], [])
+            self.assertEqual(result["alternatives"], list(reversed(candidates[:-1])))
+            self.assertEqual(self.files(), before)
         for input_types, conditions, expected in (
             (("resource-reference",), {"unit": "mm"}, "existing-function"),
             (("catalog-query",), {"unit": "mm"}, "parameterized-procedure"),

@@ -91,6 +91,10 @@ For consecutive links to different sections of one Markdown file, the project re
 
    `show` gives one record. Without `--revision` it gives the active revision or the only stored one. An ID that names a procedure and a capability needs `--kind`. `absent` lists the paths that nothing states, and `stated_in` names the origin of each stated field. `availability` keeps four facts apart: `stored`, `active`, `executable` and `applicable`. `executable` is `false` for a changed manifest, a quarantined revision, another host, an invalid definition, the harness off or a missing component, and `reason` names the cause. `applicable` is `not assessed`, because the catalogue has no request. `eng_sk_procedure find GOAL` assesses a goal, and `eng_sk_procedure inspect REQUEST_ID` assesses a stored request. A row in the catalogue gives no permission to run a procedure.
 
+   A registered capability describes an operation and its applicability. Each entry has `id`, `revision`, `operation`, `trigger`, `constraints`, `owner_profile`, `inputs`, `outputs`, `components`, `evidence`, `prerequisites`, `entry_point`, `checks` and `invalidation_keys`. `eng_sk inspect` reports the permission-filtered inventory and availability reason. The registry does not grant execution authority.
+
+   A plan stage can bind a capability with `id`, `revision` and `evidence`. Each evidence entry names a requirement and a source pin. The planner checks the capability revision, stage operation, required evidence pins and current availability. The planner lists an ineligible route under `unavailable` with its reason. The reason identifies the affected stage or missing or stale evidence when those conditions cause the route to fail. The planner retains eligible alternatives. A stage without a capability reference keeps the legacy resolver. A capability reference does not authorize execution; trusted operation controls still check authority.
+
 
 7. **Replace a procedure without an unseen interface change**
 
