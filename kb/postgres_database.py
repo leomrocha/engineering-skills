@@ -285,13 +285,11 @@ class PostgresDatabase:
                 for table in [name for name, (kind, text) in objects.items() if kind == 'table' and not outside_content(text)]:
                     names = [column[1] for column in table_columns(db, table)]
                     tables[table] = 0
-                    with session.db.cursor(name='export') as rows:
-                        rows.execute(form('SELECT {} FROM {}', sql.SQL(',').join(map(quoted, names)), quoted(table)))
-                        while part := rows.fetchmany(BATCH):
-                            done = SqliteDatabase.insert(db, table, part)
-                            tables[table] += done['written']
-                            refused += [dict(row, table=table) for row in done['refused']]
-                            lacks.update({f'{table}: {reason}': count for reason, count in done['lacks'].items()})
+                    for part in session.parts(form('SELECT {} FROM {}', sql.SQL(',').join(map(quoted, names)), quoted(table)), BATCH):
+                        done = SqliteDatabase.insert(db, table, part)
+                        tables[table] += done['written']
+                        refused += [dict(row, table=table) for row in done['refused']]
+                        lacks.update({f'{table}: {reason}': count for reason, count in done['lacks'].items()})
                 for kind, text in objects.values():
                     if kind != 'table':
                         db.execute(text)

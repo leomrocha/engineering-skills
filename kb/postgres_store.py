@@ -211,6 +211,25 @@ class Session:
                 raise fault from None
             raise
 
+    def parts(self, query, size):
+        """The rows of a long result in lists of at most size rows. The time limit of a statement holds for each list."""
+        cursor = self.db.cursor(name='parts')
+
+        def wait(call, *args):
+            try:
+                with self.watch() as ended:
+                    return call(*args)
+            except (driver().Error, OSError):
+                if ended.is_set():
+                    self.lost = self.silence()
+                    raise self.lost from None
+                raise
+
+        wait(cursor.execute, query)
+        while part := wait(cursor.fetchmany, size):
+            yield part
+        wait(cursor.close)
+
     @contextmanager
     def watch(self):
         """End the line when the block needs more than self.seconds. The event is set then."""

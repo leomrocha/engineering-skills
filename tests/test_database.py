@@ -1,14 +1,16 @@
 """The one interface for the databases: kb/database.py with SQLite, with PostgreSQL and with both.
 
 The class Server needs the PostgreSQL test server of postgres_fixture.py. It makes its own database and removes it."""
-from contextlib import closing
+from contextlib import closing, nullcontext
 import json
 from pathlib import Path
+import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import uuid
 
 from postgres_fixture import ADDRESS, ROOT, SECRET, SOFTWARE, Project, connect, knowledge_base, server_reason
@@ -114,6 +116,54 @@ class Settings(Case):
         binding.write_text('{}')
         records.write_text('[]')
         self.assertIn('binding.json of this project has an error: KeyError', self.command('write', str(records), '--table', 'kb_domain', code=2)[0])
+
+
+class SilentLine:
+    """A cursor on a line that sends nothing. It gives no row when nobody ends the line in 5 seconds."""
+
+    def __init__(self, line):
+        self.line = line
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def execute(self, query):
+        pass
+
+    def fetchmany(self, size):
+        import psycopg
+        try:
+            self.line.recv(1)
+        except TimeoutError:
+            return []
+        raise psycopg.OperationalError('server closed the connection')
+
+    def close(self):
+        pass
+
+
+class Silence(unittest.TestCase):
+    def test_an_export_on_a_silent_line_ends_at_the_client_limit_and_leaves_no_file(self):
+        import postgres_database
+        import postgres_store
+        one, other = socket.socketpair()
+        self.addCleanup(one.close)
+        self.addCleanup(other.close)
+        one.settimeout(5)
+        session = object.__new__(postgres_store.Session)
+        session.profile, session.seconds, session.test, session.lost, session.line = dict(name='desk'), 0.2, None, None, one
+        session.db = type('Line', (), dict(cursor=lambda self, name: SilentLine(one)))()
+        server = object.__new__(postgres_database.PostgresDatabase)
+        with tempfile.TemporaryDirectory() as folder, patch.object(postgres_store, 'probe'), patch.object(
+                server, 'reader', lambda: nullcontext(session), create=True), patch.object(
+                server, 'enter', lambda *_: dict(seal=('table', 'CREATE TABLE seal(size)')), create=True):
+            out = Path(folder) / 'out.sqlite3'
+            with self.assertRaisesRegex(postgres_store.StoreFault, 'gave no answer to a statement within 0.2 s'):
+                server.export('plant', out)
+            self.assertFalse(out.exists())
 
 
 @unittest.skipIf(server_reason(), server_reason())
