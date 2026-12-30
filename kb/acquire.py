@@ -98,8 +98,10 @@ class SamePublisher(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, url):
         target, asked = urllib.parse.urlsplit(url), urllib.parse.urlsplit(req.full_url)
         if target.scheme != 'https' or target.netloc != asked.netloc:
-            # The user name, the password, the query and the fragment can hold a secret, so the reason leaves them out.
-            shown = urllib.parse.urlunsplit((target.scheme, target.netloc.rpartition('@')[2], target.path, '', ''))
+            # The user name, the password, the query, the fragment and a parameter after a semicolon of the path can hold a
+            # secret, so the reason leaves them out.
+            path = re.sub(r'(?:;|%3B)[^/]*', '', target.path, flags=re.I)
+            shown = urllib.parse.urlunsplit((target.scheme, target.netloc.rpartition('@')[2], path, '', ''))
             raise ValueError(f'the publisher {asked.netloc} redirects to {shown}. The permission of the owner covers only '
                              f'https://{asked.netloc}, so the download of this source stops')
         return super().redirect_request(req, fp, code, msg, headers, url)

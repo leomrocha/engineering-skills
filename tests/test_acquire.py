@@ -101,6 +101,13 @@ class Acquire(unittest.TestCase):
         result, entries = self.redirected('https://publisher.example/new.html', 'S3')
         self.assertEqual((result['downloaded'], sorted(entries), entries['S3'].get('status')), (True, ['S1', 'S2', 'S3'], None))
 
+    def test_the_reason_of_a_redirect_holds_no_session_value_of_the_path(self):
+        for number, path in enumerate(('/a;jsessionid=5E55/spec.html;jsessionid=5E55', '/a%3bjsessionid=5E55/spec.html;v=1;jsessionid=5E55?x=1')):
+            entry = f'S{number}'
+            reason = self.redirected('https://files.example' + path, entry)[1][entry]['reason']
+            self.assertIn('redirects to https://files.example/a/spec.html. ', reason)
+            self.assertNotIn('5E55', reason)
+
     def test_existing_save_path_is_kept(self):
         path = self.work / 'copy.bin'
         path.write_bytes(b'owner bytes')
