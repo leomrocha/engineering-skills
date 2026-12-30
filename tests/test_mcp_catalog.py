@@ -473,6 +473,7 @@ class Catalog(unittest.TestCase):
         lists=(('statements','statement_source','source_statement','statement_id','S1'),
                ('passages','passage_source','src_source_passage','passage_id','P1'),
                ('facts',None,'kb_fact','fact_id','f1'))
+        bare=lambda row:{key:value for key,value in row.items() if key not in ('information','incomplete','incomplete_count')}
         with closing(sqlite3.connect(':memory:')) as db:
             db.row_factory=sqlite3.Row
             db.executescript((KB/'schema.sql').read_text())
@@ -487,10 +488,14 @@ class Catalog(unittest.TestCase):
             before={name:records(db,name,{}) for name,*_ in lists}
             for name,source,table,key,ident in lists:
                 db.execute(f'ALTER TABLE {table} ADD COLUMN check_errors TEXT')
-                self.assertEqual(records(db,name,{}),before[name])
+                self.assertEqual([bare(row) for row in records(db,name,{})],before[name])
                 db.execute(f'UPDATE {table} SET check_errors=? WHERE {key}=?',(json.dumps(errors),ident))
                 first,second=records(db,name,{})
-                self.assertEqual((first.pop('check_errors'),[first,second]),(errors,before[name]))
+                self.assertEqual(first.pop('check_errors'),errors)
+                if name=='facts':       # a fact also names each error of the records that it uses
+                    self.assertEqual((first['information'],[(m['record_table'],m['record_id'],m['missing']) for m in first['incomplete']]),
+                                     ('INCOMPLETE',[('kb_fact','f1','summary'),('src_source_passage','P1','summary')]))
+                self.assertEqual([bare(first),second],before[name])
                 self.assertEqual(records(db,name,{'term':ident})[0]['check_errors'],errors)
                 if source:
                     self.assertEqual(records(db,source,{'id':ident})['check_errors'],errors)

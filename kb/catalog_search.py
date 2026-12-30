@@ -27,7 +27,7 @@ from external_sources import PROVIDERS, query_edition
 from file_cache import file_value, ordered_rows
 from reasoning import DERIVED_MARKS, ProofReader
 from resource_store import RELATIONS
-from row_write import shown_row
+from row_write import ERROR_COLUMN, shown_row
 from search_index import LANGUAGE_TAG, WORD, _cache_path, _normalize, language_condition, register_normalized
 import search_index
 import search_recovery
@@ -602,7 +602,8 @@ def count_rules(db):
     try:
         if not db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='kb_inference_rule'").fetchone():
             return 0
-        return db.execute("SELECT count(*) FROM kb_inference_rule WHERE kind='case' AND status='active'").fetchone()[0]
+        from rule_search import shown_rules
+        return db.execute(f'SELECT count(*) FROM kb_inference_rule r WHERE {shown_rules(db)}').fetchone()[0]
     except sqlite3.Error:
         return None
 
@@ -689,7 +690,7 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
     notes = [explain(dict(kind='rule'), wanted, [rule['condition'], rule['action']])[1] for _, _, rule in ranked[offset:offset + size]]
     matches = [dict(shaped((alias, 'rule', rule['rule_id'], rule['version']),
                            {key: rule[key] for key in ('condition', 'action', 'passage_id', 'locator', 'source',
-                                                    'valid_from', 'valid_until') if key in rule}),
+                                                    'valid_from', 'valid_until', ERROR_COLUMN, 'information') if key in rule}),
                     record_sha256=record_digest(databases[alias], 'rule', rule['rule_id'], rule['version']),
                     rank_score=1.0 / (RANK_BASE + place),
                     match_explanation=dict(mode='auto', matched_fields=['condition', 'action'],
@@ -3089,6 +3090,7 @@ class _Reader:
                            case_id=r[4]) for r in (
                 self.db.execute(DERIVED_MARKS, (ident, self.today)) if self.today else
                 self.db.execute(EVERY_DERIVED_MARK, (ident,)))]
+            marks += self.proof.errors(ident)
         return marks
 
 

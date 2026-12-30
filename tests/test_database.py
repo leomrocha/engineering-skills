@@ -322,6 +322,11 @@ class Server(Case):
         self.assertNotIn('check_errors', self.project.call('statement_source', dict(kb=KB, id='st-new'))['result'])
         fact, = self.project.call('facts', dict(kb=KB, term='a:pool'))['result']
         self.assertEqual([(entry['column'], entry.get('value'), entry['value_withheld']) for entry in fact['check_errors']], [('annotations', None, True)])
+        rule = dict(rule_id='rule-open', version=1, kind=None, condition='A pool shows a leak.', action='Close the valve.', passage_id=fact['passage_id'], status='active')
+        self.assertEqual(self.write([rule], 'kb_inference_rule')[0]['written'], 1)
+        shown = [row for entry in self.project.call('find_rules', dict(kb=KB, task='A pool shows a leak.', deterministic=True))['result']['entries'] for row in entry['rules']]
+        self.assertIn(('rule-open', 'INCOMPLETE', 'kind'), [(row['rule_id'], row.get('information'), row.get('check_errors', [{}])[0].get('column')) for row in shown])
+        self.assertEqual((fact['information'], [row['missing'] for row in fact['incomplete']]), ('INCOMPLETE', ['annotations']))
         out = self.project.home / 'out.sqlite3'
         entity = dict(entity_id='one', iri='urn:invented:one', label='One', kind='class')
         self.assertEqual(self.write([entity, dict(entity, entity_id='two')], 'kb_entity')[0]['written'], 2)

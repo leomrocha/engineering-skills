@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- A result that uses a record with an error in `check_errors` [has `information: INCOMPLETE`](kb/RESOURCES.md#read-a-result-that-uses-a-record-with-an-error), and `incomplete` names the record, the column and the reason. The tools `facts`, `fact_record`, `answer_goal`, `consult_case`, `impact` and `search_kbs` and the command `explain` give it. The error can stand in a fact of the proof, in a rule, or in the passage that one of them names.
+
+- `find_rules` and the record kind `rule` show a rule with an error, also a rule without `kind`. `reason`, `answer_goal` and `consult_case` do not evaluate this rule. `reason` names it in `excluded_rules`.
+
+- `export-owl` leaves a value that a record does not have out of the file, and `left_out` names the table, the record and the absent column. Before, one absent label stopped the export.
+
+- A first load into a new file whose table `src_fact_passage` has the key of an earlier version keeps each row. Before, this load stopped with `no column named check_errors`.
+
 - [`kb/table_rules.py --db FILE add-error-column`](kb/RESOURCES.md#give-a-sqlite-file-the-column-check_errors) gives each table of a SQLite knowledge base the column `check_errors`. The file then takes a record that breaks a rule, with its reason. The command compares each row before and after the change, and a failed check leaves the file as before. It refuses a file with a seal, for example `kb/engineering/engineering.sqlite3`.
 
 - A new knowledge base file has the column `check_errors` in each table. A table that a later load adds to such a file gets the column too. `kb/catalog.py restore` and the run file of a case keep the reason of a record. The digests of the source batches, of the ontology rows and of the improvement loop leave an empty `check_errors` out, so they stay equal when a file gets the column.

@@ -25,12 +25,13 @@ import sqlite3
 from checks import check_warning
 from fact_attestations import OCCURRENCE_PREFIX
 from relational import identity as _identity
-from row_write import write
+from row_write import ERROR_COLUMN, all_columns, write
 from rule_evaluation import (  # noqa: F401  (the names of the compiler stay available here)
     ALWAYS, EVALUATION, LIST_START, NUMERIC, SAME, SHARED_VALUE_RULES, VIOLATION, Evaluation, _is_var, _literal, common,
     compile_pattern, drop_facts, fact_id, fact_periods, has_supports, invalid_dates, joined, list_members, list_tables, number, number_test,
     numeric, open_facts, open_lists, patterns_of, read_only, readable, register, rule_only, run_rule, stored_fact_id,
     unread_lists, valid_at, without)
+from table_rules import entries_of
 import units
 
 POSSIBLE_IDENTITY = 'kb:possibleSameAs'
@@ -321,21 +322,69 @@ def _name(term):
     return ' '.join(part for part in term if part) or 'any predicate'
 
 
+def record_errors(db, facts, rules=()):
+    """The errors of the rows that a result uses: these facts, these rules [(rule ID, version)] and the passages that both name.
+
+    One mark for each entry of ERROR_COLUMN: missing (the column without a correct value, or the rule of the complete row),
+    the rule and the reason, the table and the ID of the row, and the fact or the rule that uses it. The stored value stays
+    out, because it can hold private text. A file without ERROR_COLUMN gives no mark."""
+    if ERROR_COLUMN not in all_columns(db, 'kb_fact'):
+        return []
+    rules, found = set(map(tuple, rules)), []
+    if facts:
+        chosen, ids = 'f.fact_id IN (SELECT value FROM json_each(?))', (json.dumps(sorted(facts)),)
+        passages = f"""SELECT 'src_source_passage',p.passage_id,f.fact_id,p.{ERROR_COLUMN} FROM {{}} f JOIN src_source_passage p USING(passage_id)
+            WHERE p.{ERROR_COLUMN} IS NOT NULL AND {chosen}"""
+        reads = [f"SELECT 'kb_fact',f.fact_id,f.fact_id,f.{ERROR_COLUMN} FROM main.kb_fact f WHERE f.{ERROR_COLUMN} IS NOT NULL AND {chosen}",
+                 passages.format('main.kb_fact')]
+        if has_supports(db):
+            reads.append(passages.format('main.src_fact_passage') + " AND f.status='active'")
+        rows = {tuple(row) for sql in reads for row in db.execute(sql, ids)}
+        found += [(table, ident, dict(fact_id=fact), errors) for table, ident, fact, errors in sorted(rows)]
+    if rules:
+        rows = [tuple(row) for row in db.execute(f"""SELECT r.rule_id,r.version,r.{ERROR_COLUMN},p.passage_id,p.{ERROR_COLUMN}
+            FROM kb_inference_rule r LEFT JOIN src_source_passage p USING(passage_id)
+            WHERE r.{ERROR_COLUMN} IS NOT NULL OR p.{ERROR_COLUMN} IS NOT NULL ORDER BY r.rule_id,r.version""")]
+        found += [(table, ident, dict(rule_id=row[0], version=row[1]), errors) for row in rows if row[:2] in rules
+                  for table, ident, errors in (('kb_inference_rule', row[0], row[2]), ('src_source_passage', row[3], row[4]))]
+    return [dict(missing=entry.get('column') or entry.get('rule'), rule=entry.get('rule'), reason=entry.get('reason'),
+                 record_table=table, record_id=ident, **user) for table, ident, user, errors in found for entry in entries_of(errors)]
+
+
+def error_fields(marks):
+    """The keys of a result that uses rows with an error (record_errors), or no key."""
+    return dict(information='INCOMPLETE', incomplete=marks, incomplete_count=len(marks)) if marks else {}
+
+
+def rules_with_errors(db, rules):
+    """{rule ID: its errors as texts} of these rules (active_rules). No program evaluates such a rule."""
+    found = {}
+    for mark in record_errors(db, (), {rule[:2] for rule in rules}):
+        if mark['record_table'] == 'kb_inference_rule':
+            found.setdefault(mark['rule_id'], set()).add(f"{mark['rule_id']}: {mark['missing']}: {mark['reason']}")
+    return found
+
+
 def runnable_rules(db, rules, excluded=None):
-    """Split the rules into those that can run and those that a faulty negation blocks.
+    """Split the rules into those that can run and those that an error of their row or a faulty negation blocks.
 
     A rule of kind kb whose negation is not stratified is left out. Its conclusions are then absent for a technical
     reason, so each rule that negates one of its conclusions is left out too: that absence is no evidence.
     excluded holds the problems of rules that a run already left out. Result: the rules, and a dict from the ID of each
     excluded rule to its problems.
     """
-    excluded = {rule_id: set(problems) for rule_id, problems in (excluded or {}).items()}
+    excluded, errors = {rule_id: set(problems) for rule_id, problems in (excluded or {}).items()}, rules_with_errors(db, rules)
+    for rule_id, problems in errors.items():
+        excluded.setdefault(rule_id, set()).update(problems)
     rest = [rule for rule in rules if rule[0] not in excluded]
     kind_of = {rule[0]: rule[2] for rule in rules}
     terms, reads = conclusions_and_negations(db, rules), None
+    # A rule with an error that names no conclusion says nothing about the other rules.
+    silent = {rule_id for rule_id in errors if terms[rule_id][0] == (None, None)}
+    rules = [rule for rule in rules if rule[0] not in silent]
     while True:
         problems = [(rule_id, text) for rule_id, text in stratification_problems(db, rest) if kind_of[rule_id] == 'kb']
-        absent = {rule_id: rule_id for rule_id in sorted(excluded)}
+        absent = {rule_id: rule_id for rule_id in sorted(excluded) if rule_id not in silent}
         reads = _reads(db, rules) if absent and reads is None else reads
         changed = bool(absent)
         while changed:
@@ -1111,13 +1160,18 @@ def reason(db, as_of, kinds=('owl2rl', 'kb'), identity='hold', leave_out_unstrat
     the existing row gets a trace and becomes active through it; its origin stays 'asserted'.
     identity: 'hold' or 'merge' (module text). With leave_out_unstratified, a rule of kind kb whose negation is not
     stratified does not run (runnable_rules), and excluded_rules of the summary names it. Without it, such a rule stops the run.
+    A rule with an error in its row never runs, and excluded_rules names it.
     """
     if identity not in ('hold', 'merge'):
         raise ValueError('identity is hold or merge')
     register(db)
     every = active_rules(db, as_of, kinds)
     digest = rule_digest(db, every)
-    rules, excluded = runnable_rules(db, every) if leave_out_unstratified else (every, {})
+    if leave_out_unstratified:
+        rules, excluded = runnable_rules(db, every)
+    else:
+        excluded = rules_with_errors(db, every)
+        rules = [rule for rule in every if rule[0] not in excluded]
     check_stratification(db, rules)
     run_id = _identity('run', as_of or '', digest)
     spans = rule_periods(db, kinds) if as_of is None else {}
@@ -1433,6 +1487,7 @@ class ProofReader:
         self.exceptions = 'kb_rule_exception' in tables
         self.marks = {'kb_meaning', 'kb_entity', 'kb_vocabulary_gap'} <= tables and any(
             row[1] == 'definition_mark' for row in db.execute('PRAGMA table_info(kb_meaning)'))
+        self.has_errors = ERROR_COLUMN in all_columns(db, 'kb_fact')
         self._violations = self._change = None
         self._marked = {}
 
@@ -1463,6 +1518,17 @@ class ProofReader:
     def support(self, fact_id):
         """The passages of the stored proof: the premises without a trace and the rules."""
         return [row[0] for row in self.db.execute(SUPPORT_PASSAGES, (fact_id,))]
+
+    def errors(self, fact_id):
+        """record_errors of the fact, and of each fact and each rule of its stored proof."""
+        if not self.has_errors:
+            return []
+        facts, rules = {fact_id}, ()
+        if self.available:
+            facts |= {row[0] for row in self.db.execute(PROOF_TREE + 'SELECT fact_id FROM step', (fact_id,))}
+            rules = [tuple(row) for row in self.db.execute(
+                PROOF_TREE + 'SELECT DISTINCT t.rule_id,t.version FROM step CROSS JOIN kb_fact_trace t USING(fact_id)', (fact_id,))]
+        return record_errors(self.db, facts, rules)
 
     def derivation(self, fact_id):
         """The trace of one fact with its run, ordered premises and limits, or None without a trace.
@@ -1569,7 +1635,8 @@ def explain(db, root):
     """Return the derivation tree of one fact: each step with rule, premises and source passages.
 
     source_passages supports the stored proof. historical_passages holds the passage of each asserted fact that is
-    active through its trace only. derivation and conflicts give the limits (ProofReader).
+    active through its trace only. derivation and conflicts give the limits (ProofReader), and incomplete the errors of the
+    rows of the proof.
 
     A breadth-first walk over kb_fact_premise visits each fact once; depth is the length of the shortest path from
     the root. The time grows with the number of distinct facts in the tree, not with the number of paths.
@@ -1616,4 +1683,4 @@ def explain(db, root):
     conflicts = reader.conflicts(root)
     return dict(fact_id=root, steps=steps, source_passages=sorted(passages - {None}),
                 historical_passages=sorted(historical - {None}), derivation=reader.derivation(root),
-                conflicts=conflicts, conflict_count=len(conflicts), **condition_fields(notes))
+                conflicts=conflicts, conflict_count=len(conflicts), **error_fields(reader.errors(root)), **condition_fields(notes))

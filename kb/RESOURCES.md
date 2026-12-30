@@ -175,6 +175,17 @@ The command refuses a file with the table `snapshot_export_seal`, for example `k
 
 Install the present programs before this change. An earlier program version reads the changed file. Its command `load` stops at a file whose table `kb_entity` has the rule of an even earlier version, for example `kb/controlled-language/ontology.sqlite3`, with `unsupported kb_entity kind constraint`.
 
+## Read a result that uses a record with an error
+
+A result can use a record with a reason in `check_errors`. The result then stays in the reply with two more keys:
+
+- `information` has the value `INCOMPLETE`.
+- `incomplete` has one entry for each broken rule. `record_table` and `record_id` name the record, `missing` names the column, and `reason` gives the cause. An entry of a proof also names its `fact_id`, or its `rule_id` and `version`. It never shows the wrong value, because this value can be private.
+
+A result without such a record has none of the two keys. The error counts at each place of the proof: in a fact, in a rule, and in the passage that a fact or a rule names.
+
+`find_rules` shows a rule with an error together with its `check_errors`. No program evaluates this rule. `reason` names it in `excluded_rules`, and the other rules run.
+
 ## Query several knowledge bases through one MCP server
 
 

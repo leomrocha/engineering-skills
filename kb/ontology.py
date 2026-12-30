@@ -451,6 +451,7 @@ def add_support_table(db):
         rows = db.execute(f'SELECT {names} FROM main.{SUPPORT_TABLE} ORDER BY rowid').fetchall()
         db.execute(f'DROP TABLE main.{SUPPORT_TABLE}')
     _add_tables(db, (SUPPORT_TABLE,))
+    cover_new_tables(db)
     if rows:
         db.executemany(f"INSERT INTO main.{SUPPORT_TABLE}({names}) VALUES({','.join('?' * len(columns))})", rows)
 
@@ -3440,7 +3441,7 @@ def review_lists(db):
         if singular and any(w in known for w in singular):
             plural.append([entity, label])
     phrases = []
-    for written, language in db.execute("SELECT written_form,language FROM kb_lexical_form WHERE language<>'zxx' "
+    for written, language in db.execute("SELECT written_form,language FROM kb_lexical_form WHERE language<>'zxx' AND written_form IS NOT NULL "
                                         'AND form_id IN (SELECT form_id FROM kb_meaning_form) ORDER BY 1'):
         words = normalize(written).split(' ')
         if len(words) >= 2 and (words[0] in STOP_WORDS or words[-1] in STOP_WORDS):
@@ -3775,7 +3776,7 @@ def _shacl_source_types(db, expand):
     }
 
 
-def export_turtle(db, include_derived=False):
+def export_turtle(db, include_derived=False, left_out=None):
     """Turtle text of the entities, labels, definitions and facts.
 
     An entity with an IRI is exported under that IRI in every triple. Labels follow SKOS: per entity and
@@ -3785,6 +3786,8 @@ def export_turtle(db, include_derived=False):
     meaning, with skos:definition, skos:example and kb:inDomain. The definitions and the examples come from the JSON
     columns of kb_meaning (definition_values), one literal per value, with its language tag; the tag 'und' gives a
     literal without a tag. A meaning without definition gets the definition "". An entity without a kind gets no type.
+    A triple with an absent term, label or word of a list stays out. The list left_out gets one row for each: the table and
+    the ID of the record, and the absent part.
     """
     from fact_attestations import OCCURRENCE_PREFIX, RDF, iris as expand_iris
 
@@ -3796,6 +3799,10 @@ def export_turtle(db, include_derived=False):
     def node(term):
         return _iri(iris.get(term, term), prefixes)
     triples = []
+
+    def absent(table, record, part):
+        if left_out is not None:
+            left_out.append(dict(table=table, record=record, absent=part))
     expand = expand_iris(db)
     shacl_types = _shacl_source_types(db, expand)
     generic_properties = {iri for iri, kind in shacl_types if kind == RDF+'Property'}
@@ -3808,10 +3815,16 @@ def export_turtle(db, include_derived=False):
             continue
         if kind is None or kind == 'individual' and expand(entity) in shacl_instances:
             continue
+        if kind not in KIND_CLASS:
+            absent('kb_entity', entity, f'a class for the kind {kind}')
+            continue
         triples.append((node(entity), 'rdf:type', _iri(KIND_CLASS[kind], prefixes)))
     labels = {}
     for entity, label, language, form_type in db.execute(
             'SELECT entity_id,label,language,form_type FROM entity_label'):
+        if entity is None or label is None:
+            absent('entity_label', entity or label, 'label' if label is None else 'entity')
+            continue
         slot = labels.setdefault((entity, language), dict(canonical=[], alt=[], hidden=[]))
         if form_type == 'canonical':
             slot['canonical'].append(label)
@@ -3831,6 +3844,9 @@ def export_turtle(db, include_derived=False):
     meanings = {}
     for entity, meaning, domain, definition, definitions, examples in db.execute(
             'SELECT entity_id,meaning_id,domain_id,definition,definitions,examples FROM kb_meaning ORDER BY meaning_id'):
+        if entity is None:
+            absent('kb_meaning', meaning, 'entity')
+            continue
         meanings.setdefault(entity, []).append((meaning, domain, definition_values(definition, definitions), examples))
 
     def values(subject, definitions, examples):
@@ -3846,11 +3862,17 @@ def export_turtle(db, include_derived=False):
         for meaning, domain, definitions, examples in items:
             triples.append((node(entity), _iri('kb:hasMeaning', prefixes), _iri(meaning, prefixes)))
             values(_iri(meaning, prefixes), definitions, examples)
-            triples.append((_iri(meaning, prefixes), _iri('kb:inDomain', prefixes), _iri('kb:domain-' + domain, prefixes)))
+            if domain is None:
+                absent('kb_meaning', meaning, 'domain')
+            else:
+                triples.append((_iri(meaning, prefixes), _iri('kb:inDomain', prefixes), _iri('kb:domain-' + domain, prefixes)))
     origins = "('asserted','derived')" if include_derived else "('asserted')"
-    for s, p, o, kind, datatype, language in db.execute(
-            f'SELECT subject,predicate,object,object_kind,datatype,language FROM kb_fact WHERE origin IN {origins} '
-            'AND predicate<>? ORDER BY subject,predicate,object', (reasoning.VIOLATION,)):
+    for fact, s, p, o, kind, datatype, language in db.execute(
+            f'SELECT fact_id,subject,predicate,object,object_kind,datatype,language FROM kb_fact WHERE origin IN {origins} '
+            'AND predicate IS NOT ? ORDER BY subject,predicate,object', (reasoning.VIOLATION,)):
+        if None in (s, p, o, kind):
+            absent('kb_fact', fact, ', '.join(name for name, term in zip(('subject', 'predicate', 'object', 'object_kind'), (s, p, o, kind)) if term is None))
+            continue
         terms = (s, p, o) if kind == 'entity' else (s, p)
         if any(term.startswith(OCCURRENCE_PREFIX) for term in terms):
             continue
@@ -4705,9 +4727,10 @@ def _run(a, db, data, as_of, writes, values):
         elif a.action == 'compare-editions':
             result = compare_editions(db, a.old, a.new)
         elif a.action == 'export-owl':
+            left_out = []
             with a.file.open('x') as out:
-                out.write(export_turtle(db, a.derived))
-            result = dict(written=str(a.file))
+                out.write(export_turtle(db, a.derived, left_out))
+            result = dict(written=str(a.file), **({'left_out': left_out} if left_out else {}))
             untyped = [r[0] for r in db.execute('SELECT entity_id FROM kb_entity WHERE kind IS NULL ORDER BY 1')]
             if untyped:
                 result['absent_kinds'] = dict(note=ABSENT_KINDS, **{'kb_entity.kind': untyped})

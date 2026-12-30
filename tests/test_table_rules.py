@@ -13,16 +13,24 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / 'kb'), str(ROOT / 'tests')]
 import catalog  # noqa: E402
+import catalog_search  # noqa: E402
+import consult  # noqa: E402
+import explain  # noqa: E402
+import fact_attestations  # noqa: E402
 import improve  # noqa: E402
 import ingestion  # noqa: E402
 import media_reference  # noqa: E402
 import merge_kbs  # noqa: E402
 import ontology  # noqa: E402
+import reasoning  # noqa: E402
 import relational  # noqa: E402
 import resource_store  # noqa: E402
+import rule_search  # noqa: E402
 import table_rules  # noqa: E402
 import update_kbs  # noqa: E402
 from row_write import ERROR_COLUMN, TIME_COLUMN_EXCLUDED_TABLES, TIME_COLUMNS, all_columns, time_tables, write  # noqa: E402
+from test_consult import P, rule, seen  # noqa: E402
+from test_consult_fresh import kb, record  # noqa: E402
 from test_merge_kbs import build  # noqa: E402
 
 LIST = "object_kind IN ('entity','literal')"
@@ -323,6 +331,104 @@ class FileTests(unittest.TestCase):
             text, = db.execute(f"SELECT {ERROR_COLUMN} FROM document_section WHERE section_id='S2'").fetchone()
             self.assertEqual(json.loads(text)[0]['column'], 'locator')
             self.assertEqual(lacking(db), [])
+
+
+class ResultTests(unittest.TestCase):
+    """A result that uses a row with an error names it, and no program evaluates a rule with an error."""
+    GOAL = ['ex:fan', 'ex:needs', 'ex:Balance']
+
+    def setUp(self):
+        self.db = kb([record('ex:pump', 'ex:shows', 'ex:Vibration')], [
+            rule('balance', [['?x', 'ex:shows', 'ex:Vibration']], ['?x', 'ex:needs', 'ex:Balance']),
+            rule('idle', [['?x', 'ex:shows', 'ex:Vibration']], ['?x', 'ex:state', 'ex:Idle'], [[['?x', 'ex:has', 'ex:Load']]])], run=False)
+        self.addCleanup(self.db.close)
+        table_rules.cover_new_tables(self.db, new=True)
+        section, = self.db.execute('SELECT section_id FROM src_source_passage WHERE passage_id=?', (P,)).fetchone()
+        store(self.db, 'src_source_passage', ('locator', 'NOT NULL', 'private text', 'no locator'), passage_id='p-bad', section_id=section, ordinal=0)
+        write(self.db, 'kb_fact', ['f-fan', *self.GOAL[:1], 'ex:shows', 'ex:Vibration', 'entity', 'asserted', 'p-bad'],
+              columns=['fact_id', 'subject', 'predicate', 'object', 'object_kind', 'origin', 'passage_id'])
+        self.db.commit()
+
+    def add_rule(self, *entries, **changes):
+        columns = ('version', 'kind', 'condition', 'action', 'head_predicate', 'body_pattern', 'body_sql', 'passage_id', 'status')
+        row = dict(zip(columns, self.db.execute(f"SELECT {','.join(columns)} FROM kb_inference_rule WHERE rule_id='kb:balance'").fetchone()))
+        store(self.db, 'kb_inference_rule', *entries, **{**row, **changes})
+
+    def test_each_reader_names_the_error_of_the_passage_of_a_used_fact(self):
+        reasoning.reason(self.db, '2026-10-01', leave_out_unstratified=True)
+        derived, = self.db.execute("SELECT fact_id FROM kb_fact WHERE origin='derived' AND subject='ex:fan' AND predicate='ex:needs'").fetchone()
+        for day in (None, '2026-10-01'):
+            with consult.Case(self.db, day, proofs=True) as case:
+                answer, other = explain.answer(case, self.GOAL), explain.answer(case, ['ex:pump', *self.GOAL[1:]])
+            self.assertEqual((answer['status'], answer['information']), ('holds', 'INCOMPLETE'))
+            self.assertEqual([(m['record_table'], m['record_id'], m['fact_id'], m['missing'], m['reason']) for m in answer['incomplete']],
+                             [('src_source_passage', 'p-bad', 'f-fan', 'locator', 'no locator')])
+            self.assertIn('error in src_source_passage p-bad', explain.as_text(answer))
+            self.assertNotIn('information', other)
+        records = [dict(fact_id=ident, origin=origin) for ident, origin in ((derived, 'derived'), ('f-fan', 'asserted'))]
+        self.db.row_factory = sqlite3.Row
+        proof = reasoning.ProofReader(self.db)
+        for found in (*fact_attestations.add_attestations(self.db, records, 'k', pins=()), reasoning.explain(self.db, derived)):
+            self.assertEqual((found['information'], [m['record_id'] for m in found['incomplete']]), ('INCOMPLETE', ['p-bad']))
+        reader = mock.Mock(db=self.db, tables={'kb_fact'}, derived=True, today=None, proof=proof)
+        self.assertIn('p-bad', [m.get('record_id') for m in catalog_search._Reader.read_marks(reader, 'fact', derived)])
+        self.assertNotIn('private text', json.dumps(answer))
+
+    def test_a_consultation_names_the_error_at_the_conclusion_that_uses_it(self):
+        ontology.load(self.db, dict(rules=[rule('stop', [['?x', 'ex:shows', 'ex:Vibration'], ['?x', 'ex:has', 'ex:Crack']], ['?x', 'ex:needs', 'ex:Stop'])]))
+        result = consult.consult(self.db, [seen(f'o{n}', name, 'ex:has', 'ex:Crack') for n, name in enumerate(('ex:fan', 'ex:pump'))], '2026-10-01')
+        stops = {row['triple'][0]: row for row in result['conclusions'] if row['triple'][2] == 'ex:Stop'}
+        self.assertEqual((stops['ex:fan']['information'], stops['ex:fan']['incomplete']), ('INCOMPLETE', ['p-bad']))
+        self.assertNotIn('information', stops['ex:pump'])
+        self.assertEqual([m['used_by'] for m in result['incomplete']], [[['ex:fan', 'ex:needs', 'ex:Stop']]])
+
+    def test_a_search_shows_a_rule_with_an_error_and_no_run_evaluates_it(self):
+        absent = lambda column: (column, 'NOT NULL', None, f'no {column}')
+        self.add_rule(absent('action'), rule_id='r-action', action=None, body_sql=self.db.execute(
+            "SELECT replace(body_sql,'ex:needs','ex:gets') FROM kb_inference_rule WHERE rule_id='kb:balance'").fetchone()[0], head_predicate='ex:gets',
+            body_pattern=None)
+        body = ('', 'kind with body_sql', None, 'no kind for a rule without body_sql')
+        case = dict(head_predicate=None, body_pattern=None, body_sql=None)
+        self.add_rule(absent('kind'), body, rule_id='r-kind', kind=None, condition='The pump shows vibration.', **case)
+        self.add_rule(absent('condition'), rule_id='r-condition', kind='case', condition=None, **case)
+        self.add_rule(('', 'kind with body_sql', None, 'no body_sql'), rule_id='r-body', **case)
+        self.add_rule(absent('action'), rule_id='r-old', action=None, status='withdrawn')
+        found = {row['rule_id']: row for row in rule_search.read_rules(self.db)}
+        self.assertEqual({name: [e['column'] for e in row['check_errors']] for name, row in found.items()},
+                         {'r-action': ['action'], 'r-body': [''], 'r-condition': ['condition'], 'r-kind': ['kind', '']})
+        self.assertEqual(catalog_search.count_rules(self.db), 4)
+        first = rule_search.search(list(found.values()), 'The pump shows vibration.')['entries'][0]['rules'][0]
+        self.assertEqual((first['rule_id'], first['information']), ('r-kind', 'INCOMPLETE'))
+        self.db.commit()
+        for leave_out in (True, False):
+            summary = reasoning.reason(self.db, '2026-10-01', leave_out_unstratified=leave_out)
+            self.assertEqual([row['rule_id'] for row in summary['excluded_rules']], ['r-action', 'r-body'])
+            derived = {tuple(row) for row in self.db.execute("SELECT subject,predicate FROM kb_fact WHERE origin='derived' AND subject LIKE 'ex:%'")}
+            # The rule with an exception goes on: r-body names no conclusion.
+            self.assertLessEqual({('ex:fan', 'ex:needs'), ('ex:fan', 'ex:state')}, derived)
+            self.assertNotIn(('ex:fan', 'ex:gets'), derived)
+        with consult.Case(self.db, None, proofs=True) as case:
+            self.assertEqual(set(case.left_out), {'r-action', 'r-body'})
+            answer = explain.answer(case, ['ex:fan', 'ex:gets', 'ex:Balance'])
+        self.assertIn(('r-action', 'INCOMPLETE'), {(m['record_id'], answer['information']) for m in answer['incomplete']})
+
+    def test_the_turtle_export_leaves_an_absent_part_out_and_names_it(self):
+        write(self.db, 'kb_entity', ['ex:thing', 'class', 'active'], columns=['entity_id', 'kind', 'status'])
+        store(self.db, 'kb_entity', ('kind', 'kind IN', 'thing', 'unknown word'), entity_id='ex:other', kind='thing', status='active')
+        self.db.execute("INSERT OR IGNORE INTO kb_domain(domain_id,label) VALUES('general','General')")
+        meaning = dict(meaning_id='m', entity_id='ex:thing', domain_id='general', definition='A thing.', authority='domain_passage', passage_id=P)
+        write(self.db, 'kb_meaning', list(meaning.values()), columns=list(meaning))
+        store(self.db, 'kb_meaning', ('entity_id', 'NOT NULL', None, 'no entity'), **{**meaning, 'meaning_id': 'm-bad', 'entity_id': None})
+        store(self.db, 'kb_lexical_form', ('written_form', 'NOT NULL', None, 'no text'), form_id='l-bad', language='en', normalized='x')
+        write(self.db, 'kb_meaning_form', ['m', 'l-bad', 'canonical'], columns=['meaning_id', 'form_id', 'form_type'])
+        store(self.db, 'kb_fact', ('object', 'NOT NULL', None, 'no object'), fact_id='f-bad', subject='ex:fan', predicate='ex:shows',
+              object_kind='entity', origin='asserted', passage_id=P)
+        left_out = []
+        text = ontology.export_turtle(self.db, left_out=left_out)
+        self.assertEqual([(row['table'], row['record']) for row in left_out],
+                         [('kb_entity', 'ex:other'), ('entity_label', 'ex:thing'), ('kb_meaning', 'm-bad'), ('kb_fact', 'f-bad')])
+        self.assertRegex(text, 'fan> <.*shows> <.*Vibration> [.]\n')
+        self.assertEqual(ontology.review_lists(self.db)['phrase_form']['count'], 0)
 
 
 if __name__ == '__main__':

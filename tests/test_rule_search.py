@@ -223,7 +223,7 @@ class RuleSearch(unittest.TestCase):
             ordered, _ = catalog_search.ordered_rules(db, 'bolts', 'revision')
             self.assertEqual(sorted(row['rule_id'] for row in ordered), every)
             self.assertLessEqual({sql for sql in read[count:]}, {
-                "SELECT count(*) FROM kb_inference_rule WHERE kind='case' AND status='active'"})
+                "SELECT count(*) FROM kb_inference_rule r WHERE r.kind='case' AND r.status='active'"})
             with closing(sqlite3.connect(path)) as other:
                 other.execute("DELETE FROM kb_inference_rule WHERE rule_id='paint'")
                 other.commit()

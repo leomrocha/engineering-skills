@@ -538,7 +538,7 @@ def date_note(as_of, dated, apart=(), limited=(), unread=()):
 
 
 def _dated_of(case, chosen, shown, others, rules):
-    """(rows, used facts): the key dated of a consultation. shown: {fact ID: triple} of the conclusions and the checks. others: further used
+    """(rows, errors, used facts): the key dated of a consultation, and the errors of the used rows. shown: {fact ID: triple} of the conclusions and the checks. others: further used
     facts. chosen: {fact ID: shown proof} of the conclusions of the task; another conclusion has its first proof."""
     users, facts, rules, todo = {}, set(), {pair: set() for pair in rules}, [*shown, *others]
     while todo:
@@ -558,8 +558,8 @@ def _dated_of(case, chosen, shown, others, rules):
             for premise in used:
                 users.setdefault(premise, set()).add(fid)
             todo += used
-    rows = case.dated_rows(facts, rules)
-    for row in rows:
+    rows, errors = case.dated_rows(facts, rules), reasoning.record_errors(case.db, facts, rules)
+    for row in rows + errors:
         above, todo = set(), [row['fact_id']] if 'fact_id' in row else list(rules[row['rule_id'], row['version']])
         while todo:
             fid = todo.pop()
@@ -567,7 +567,7 @@ def _dated_of(case, chosen, shown, others, rules):
                 above.add(fid)
                 todo += users.get(fid, ())
         row['used_by'] = sorted(shown[fid] for fid in above & shown.keys())
-    return rows, facts
+    return rows, errors, facts
 
 
 def consult(db, observations, as_of=None, today=None):
@@ -659,7 +659,7 @@ def consult(db, observations, as_of=None, today=None):
         lists['condition_differences'] += condition_differences([dict(row, sources=row['observations']) for row in conclusions])
         others += [value['fact_id'] for row in contradictions for value in row['values']]
         others += [fid for row in questions + stored_open for fid in row['met']]
-        dated, used = _dated_of(case, chosen, shown, others, {(row['rule_id'], row['version']) for row in questions + stored_open})
+        dated, errors, used = _dated_of(case, chosen, shown, others, {(row['rule_id'], row['version']) for row in questions + stored_open})
         apart = reasoning.periods_apart(db, run, used | set(support)) if run.apart else []
         limited = reasoning.limited_by_exceptions(db, run, used)
         unread_dates = reasoning.unread_exception_dates(db, run)
@@ -675,9 +675,13 @@ def consult(db, observations, as_of=None, today=None):
                OR (valid_from>:d OR valid_until<=:d) AND fact_id IN (SELECT fact_id FROM main.kb_fact_trace)) ORDER BY fact_id""",
             dict(v=VIOLATES, d=stored)) if fid not in run.known]
         as_of, left_out = case.as_of, case.left_out
+    for row in conclusions + checks:
+        wrong = sorted({error['record_id'] for error in errors if row['triple'] in error['used_by']})
+        if wrong:
+            row.update(information='INCOMPLETE', incomplete=wrong)
     conclusions.sort(key=lambda row: (row['rule_id'].startswith('owl2rl:'), len(row['chain']), row['rule_id'], row['triple']))
     return dict(as_of=as_of, stored_as_of=stored, stored_conclusions_used=False, conclusions=conclusions,
-                conclusions_total=len(conclusions), checks=checks, questions=questions,
+                conclusions_total=len(conclusions), **reasoning.error_fields(errors), checks=checks, questions=questions,
                 questions_total=len(questions), stored_open=stored_open, **lists, unread_observations=unread_observations, unread_values=unread, not_comparable=not_comparable, contradictions=contradictions, possible_identities=identities, withdrawn=withdrawn,
                 left_out=sorted(left_out), ended=ended_on(dated, today) if as_of is not None else [], dated=dated, periods_apart=apart,
                 limited_by_exceptions=limited, unread_exception_dates=unread_dates, invalid_dates=invalid, earlier_versions=earlier,

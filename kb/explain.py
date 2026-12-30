@@ -503,7 +503,8 @@ def answer(case, goal, today=None):
                   dated=dated, ended=consult.ended_on(dated, today) if case.as_of is not None else [], periods_apart=apart, limited_by_exceptions=limited,
                   unread_exception_dates=unread, invalid_dates=[row for row in reasoning.invalid_dates(case.db) if row['fact_id'] in used],
                   note=consult.date_note(case.as_of, dated, apart, limited, unread), inactive_rules=_inactive_rules(case, goal),
-                  stored=_stored(case, goal, holds))
+                  stored=_stored(case, goal, holds), **reasoning.error_fields(reasoning.record_errors(
+                      case.db, used - set(case.own), rules | {(row['rule_id'], row['version']) for row in part.get('why_not', ())})))
     return dict(result, sources=_publications(case.db, _passages_of(result)))
 
 
@@ -553,6 +554,8 @@ def as_text(result):
         lines.append(f"  ended on {row['valid_until']}: {name}")
     for row in result.get('inactive_rules', ()):
         lines.append(f"  inactive rule: {row['rule_id']} version {row['version']}, {row['status']}, {row['valid_from']} to {row['valid_until']}")
+    for row in result.get('incomplete', ()):
+        lines.append(f"  error in {row['record_table']} {row['record_id']}: {row['missing']}: {row['reason']}")
     for row in result['claims']:
         lines.append(f"  {row['status']}: {row['subject']} {row['property']} = " + ' | '.join(v['triple'][2] for v in row['values']))
     for passage, row in result.get('sources', {}).items():

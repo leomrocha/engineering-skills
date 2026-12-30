@@ -417,7 +417,7 @@ def capabilities(db, *, file_checked=False, sealed=False):
         ops.extend(('facts', 'passages', 'passage_source'))
         if case_tables(tables):
             ops.extend(CASE_TOOLS)
-            if db.execute("SELECT 1 FROM kb_inference_rule WHERE kind='case' LIMIT 1").fetchone():
+            if db.execute(f"SELECT 1 FROM kb_inference_rule r WHERE r.kind='case' OR {rule_search.shown_rules(db)} LIMIT 1").fetchone():
                 ops.extend(rule_search.TOOLS)
         if has_subject_forms(db) and 'kb_domain' in tables:
             try:
@@ -818,7 +818,7 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
                 annotations = public_annotations(fact.pop('annotations', None), annotation_extensions)
                 if annotations is not None:
                     fact['annotations'] = annotations
-            if fact.get('object_kind')=='entity':
+            if fact.get('object_kind')=='entity' and fact['object']:
                 object_entities.setdefault(fact['object'],None)
             # A server can lack the rule of the file that forbids an absent value.
             if (any((fact[key] or '').startswith(OCCURRENCE_PREFIX) for key in ('subject', 'predicate'))

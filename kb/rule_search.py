@@ -50,6 +50,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
 from checks import record_stop  # noqa: E402
 from file_cache import file_stamp, file_value, same_file, store, stored_path  # noqa: E402
+from row_write import ERROR_COLUMN, all_columns, shown_row  # noqa: E402
 
 # The default page. No evidence supports a smaller one: expected rules stood behind position 5,000 of 10,457.
 PAGE = 1000
@@ -82,17 +83,27 @@ def dated_fields(records, as_of=None):
         'validity for this question is unknown. ' + ('End dates: ' + '; '.join(ends) + '.' if ends else 'None of them has an end date.')))
 
 
+def shown_rules(db):
+    """The SQL condition of the rules that a rule search shows: each active text rule, and each rule with an error that nobody
+    withdrew. A rule with an error can have another kind, no kind and no status, and no program evaluates it."""
+    return "r.kind='case' AND r.status='active'" + (
+        f" OR r.{ERROR_COLUMN} IS NOT NULL AND coalesce(r.status,'')<>'withdrawn'" if ERROR_COLUMN in all_columns(db, 'kb_inference_rule') else '')
+
+
 def _active_rules(db):
-    """[(rule, start date, end date)] of the active text rules, in the order of the ID."""
-    rows = db.execute("""SELECT r.rule_id,r.version,r.condition,r.action,r.passage_id,p.locator,d.document_id,d.title,e.url,
-               r.valid_from,r.valid_until
+    """[(rule, start date, end date)] of the rules of shown_rules, in the order of the ID. A rule with an error has
+    ERROR_COLUMN and information INCOMPLETE, and an empty text for an absent condition or action."""
+    errors = f'r.{ERROR_COLUMN}' if ERROR_COLUMN in all_columns(db, 'kb_inference_rule') else 'NULL'
+    rows = db.execute(f"""SELECT r.rule_id,r.version,r.condition,r.action,r.passage_id,p.locator,d.document_id,d.title,e.url,
+               r.valid_from,r.valid_until,{errors}
         FROM kb_inference_rule r LEFT JOIN src_source_passage p USING(passage_id)
         LEFT JOIN document_section s ON s.section_id=p.section_id LEFT JOIN document_edition e USING(edition_id)
         LEFT JOIN source_document d USING(document_id)
-        WHERE r.kind='case' AND r.status='active' ORDER BY r.rule_id,r.version""")
+        WHERE {shown_rules(db)} ORDER BY r.rule_id,r.version""")
     names = ('rule_id', 'version', 'condition', 'action', 'passage_id', 'locator', 'document_id', 'source', 'url')
-    return [(dict(zip(names, row), condition_id=condition_id(row[2]), **{
-        name: value for name, value in zip(('valid_from', 'valid_until'), row[9:]) if value}), *row[9:]) for row in rows]
+    return [(dict(zip(names, row), condition=row[2] or '', action=row[3] or '', condition_id=condition_id(row[2] or ''), **{
+        name: value for name, value in zip(('valid_from', 'valid_until'), row[9:11]) if value}, **(
+        dict(shown_row({ERROR_COLUMN: row[11]}), information='INCOMPLETE') if row[11] else {})), *row[9:11]) for row in rows]
 
 
 def read_rules(db, as_of=None):
@@ -964,7 +975,8 @@ def tool_query(db, args, revision):
         raise ValueError('missing or stale find_rules snapshot, restart at offset 0 without snapshot')
     if revision() != before:
         raise ValueError('database changed during the call, restart at offset 0 without snapshot')
-    keep = ('rule_id', 'condition', 'action', 'passage_id', 'source', 'locator', 'evidence', 'question', 'valid_from', 'valid_until')
+    keep = ('rule_id', 'condition', 'action', 'passage_id', 'source', 'locator', 'evidence', 'question', 'valid_from', 'valid_until',
+            ERROR_COLUMN, 'information')
     if deterministic:
         keep += ('version', 'condition_id', 'document_id')
     following = result.pop('next_from')
