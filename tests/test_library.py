@@ -120,6 +120,9 @@ class Libraries(Case):
         done = self.run_script('package.py', 'library', 'catalogue', '--subject', ' ')
         self.assertIn('expected a word', done.stderr)
         self.assertEqual((done.returncode, json.loads(done.stdout)['total']), (0, self.library('catalogue')['total']))
+        # Without a word the reply also holds a library that states no subject.
+        self.manifest({name: value for name, value in CABLES.items() if name != 'subjects'})
+        self.assertEqual([row['id'] for row in self.own(self.library('catalogue', '--subject', ' '))], ['cables', 'imports', 'joints'])
 
     def test_subjects_of_other_scripts(self):
         self.write(FILES)

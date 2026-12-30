@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 
-from ..checks import check_warning, record_stop
+from ..checks import check_warning, collected_warnings, record_stop
 from ..state import project_root
 from . import model, suite as suites
 from .model import RUN_FILES, need
@@ -100,23 +100,27 @@ def find_run(value, out):
     return found[0].resolve()
 
 
-def select(loaded, names):
+def select(loaded, names, problems):
+    """Return the named suites, or all, and the problem of each name without a suite."""
     unknown = sorted(set(names) - set(loaded))
-    # TODO: the code after this check must handle the missing value
     check_warning(not unknown, f'unknown suites {unknown}; the suites are {sorted(loaded)}')
-    return {name: loaded[name] for name in sorted(loaded) if not names or name in names}
+    return ({name: loaded[name] for name in sorted(loaded) if not names or name in names},
+            {name: problems.get(name, 'no suite has this name') for name in unknown})
 
 
 def listing(loaded, problems):
     """Suites with their cases in every profile. This function starts no work."""
     from .runner import PROFILE_DEFAULTS
 
-    rows = []
+    rows, problems = [], dict(problems)
     for item in loaded.values():
         cases = {}
-        for profile in model.PROFILES:
-            for case in suites.cases_of(item, profile):
-                cases.setdefault(case.id, (case, []))[1].append(profile)
+        with collected_warnings() as faults:
+            for profile in model.PROFILES:
+                for case in suites.cases_of(item, profile):
+                    cases.setdefault(case.id, (case, []))[1].append(profile)
+        if faults:
+            problems[item.id] = '; '.join(dict.fromkeys(faults))
         rows.append(dict(
             suite=item.id, title=item.title, question=item.question, version=item.version, private=item.private,
             parallel_safe=item.parallel_safe,
@@ -146,7 +150,7 @@ def list_text(value):
             for variant in case['variants']:
                 gaps = '; '.join(variant['missing_prerequisites']) or variant['excluded']
                 lines.append(f'    {variant["variant"]}: ' + (f'not available: {gaps}' if gaps else 'ready'))
-    lines += [f'Module {name} does not load: {reason}' for name, reason in value['problems'].items()]
+    lines += [f'Problem {name}: {reason}' for name, reason in value['problems'].items()]
     return '\n'.join(lines)
 
 
@@ -274,7 +278,7 @@ def start(args, out):
     from .system import revision
 
     loaded, problems = suites.discover(args.extension)
-    chosen = select(loaded, args.suite)
+    chosen, unknown = select(loaded, args.suite, problems)
     options = dict(
         profile=args.profile or 'quick', suites=args.suite, cases=args.case, seed=1 if args.seed is None else args.seed,
         repetitions=args.repetitions, warmups=args.warmups, concurrency=args.concurrency or 1, retries=args.retries or 0,
@@ -282,7 +286,7 @@ def start(args, out):
         budget_memory_bytes=args.budget_memory_mb and int(args.budget_memory_mb * 1024 * 1024),
         role=args.role or 'not stated', kb_stats=args.kb_stats or ('none' if (args.profile or 'quick') == 'quick' else 'fast'), run_id='')
     # A named suite or case limits the scope; the faults of other modules then stay out of the result.
-    problems = {} if args.suite else problems
+    problems = unknown if args.suite else problems
     probe = Runner(out, options, chosen, problems)
     need(probe.plan(), 'the selection holds no case')
     folder, options['run_id'] = new_folder(out, revision()['label'])
@@ -322,8 +326,8 @@ def resume(args, out):
     options.update(budget_seconds=args.budget_seconds, budget_memory_bytes=args.budget_memory_mb
                    and int(args.budget_memory_mb * 1024 * 1024))
     loaded, problems = suites.discover(args.extension)
-    chosen = select(loaded, options['suites'])
-    runner = Runner(folder, options, chosen, {} if options['suites'] else problems, progress=say,
+    chosen, unknown = select(loaded, options['suites'], problems)
+    runner = Runner(folder, options, chosen, unknown if options['suites'] else problems, progress=say,
                     statistics_of_kb=kb_function(options))
     with locked(folder):
         runner.reopen()
@@ -414,9 +418,10 @@ def main(argv=None):
         out = (args.output or project_root() / '_local/benchmarks').expanduser().resolve()
         if args.list:
             loaded, problems = suites.discover(args.extension)
-            value = listing(select(loaded, args.suite), problems)
+            chosen, unknown = select(loaded, args.suite, problems)
+            value = listing(chosen, {**problems, **unknown})
             print(json.dumps(value, ensure_ascii=False) if args.json else list_text(value))
-            return COMPLETE if not problems else INCOMPLETE
+            return COMPLETE if not value['problems'] else INCOMPLETE
         return {None: start, 'resume': resume, 'compare': compare, 'render': render_run, 'table': show_table,
                 'verify': verify_run}[saved](args, out)
     except (ValueError, OSError, KeyError, TypeError) as error:

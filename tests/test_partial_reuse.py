@@ -345,9 +345,15 @@ class Partial(unittest.TestCase):
         self.assertIn("needs[0]", reply["reason"])
         self.assertEqual(self.store.snapshot()["stages"], {})
         with checks.collected_warnings() as warnings:
-            registry.stage(self.store, spec(lambda spec, stated, steps: stated["inputs"].append(
+            self.activate(spec(lambda spec, stated, steps: stated["inputs"].append(
                 dict(name="safety", type="number", required=False))))
         self.assertIn("definition.inputs[4].name: no step reads this input", warnings[0])
+        # A request that gives this value gets its name in a warning.
+        unread = "input safety: no step reads this value, so the result does not use it"
+        for ident, given in (("n1", {}), ("n2", dict(safety=2))):
+            with self.subTest(ident), checks.collected_warnings() as warnings:
+                self.assertEqual(self.execute(ident, store=self.store, **given)["status"], "VERIFIED")
+                self.assertEqual(any(unread in text for text in warnings), bool(given))
 
     def test_wrong_output_is_no_refusal_of_a_counterexample(self):
         self.write(**{name.removesuffix(".py"): body for name, body in PLATE["files"].items()})

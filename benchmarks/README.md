@@ -199,7 +199,7 @@ Write one module in `harness/benchmark/suites/`. Define `SUITES = [MySuite()]`. 
 | `variants`, `comparisons`, `metrics` | Declarations. The runner checks them before a run. |
 | `repetitions`, `warmups` | Optional values for each profile, for example `{'standard': 5}`. The command option wins. |
 | `parallel_safe` | `False` keeps every other attempt away while an attempt of this suite runs. |
-| `cases(profile)` | The `Case` records of the profile `quick`, `standard` or `full`. `load_cases('NAME')` reads `benchmarks/cases/NAME/*.json`. |
+| `cases(profile)` | The `Case` records of the profile `quick`, `standard` or `full`. `load_cases('NAME')` reads `benchmarks/cases/NAME/*.json`. A record that is no case gives a warning, the run goes on without it, and `problems` names it with exit code 3. |
 | `variants_of(case)` | The variants that apply to the case. Default: all. |
 | `prerequisites(case, variant)` | List of absent prerequisites as texts. An empty list means that the attempt can run. |
 | `excluded(case, variant)` | Reason of a declared exclusion, or an empty text. |

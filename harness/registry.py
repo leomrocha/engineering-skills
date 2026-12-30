@@ -562,10 +562,14 @@ def check_input(contract, data):
     data = copy.deepcopy(data)
     problems = [(f"input {quoted(path)}: no step reads this value. Remove it or stage a procedure that declares it",
                  "definition.inputs: the input holds a value that no step reads", "wrong") for path in unread]
+    steps = bound_steps(contract)
+    read = {name for step in steps for name in step.get("inputs", [])}
     for index, row in enumerate(rows):
         parent, name = locate(data, row["name"])
         if parent is None and not row.get("required", True):
             continue
+        check_warning(parent is None or not steps or covered(row["name"].split("."), read),
+                      f"input {quoted(row['name'])}: no step reads this value, so the result does not use it")
         value, problem = reading(row, parent and parent[name])
         if problem:
             problems.append((f"input {row['name']}: {problem[0]}", f"definition.inputs[{index}]: the input does not fit",

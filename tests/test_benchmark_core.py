@@ -311,6 +311,24 @@ class Runs(unittest.TestCase):
     def executions(self):
         return (self.suites / 'executions.log').read_text().split()
 
+    def test_a_missing_suite_case_or_record_makes_no_complete_run(self):
+        folder = self.base / 'cases'
+        folder.mkdir()
+        good = example_case(id='ok', timeout_s=5.0, profiles=['quick']).to_json()
+        (folder / 'a.json').write_text(json.dumps([good, dict(good, id='other', wrong_field=1)]), encoding='utf-8')
+        self.probe('ok')
+        path = self.suites / 'probe.py'
+        text = path.read_text(encoding='utf-8').replace('import Suite\n', 'import Suite, load_cases\n')
+        code, value, _ = self.run_probe('--case', 'ok', '--case', 'absent', '--suite', 'none')
+        self.assertEqual((code, value['state'], sorted(value['problems'])), (3, 'complete', ['cases', 'none']))
+        self.assertIn('absent', value['problems']['cases'])
+        begin, end = text.index('        return [Case('), text.index('    def variants_of')
+        path.write_text(text[:begin] + f'        return load_cases("probe", {str(folder)!r})\n\n' + text[end:], encoding='utf-8')
+        for arguments in ((), ('--list',)):
+            code, value, _ = self.command('--suite', 'probe', *arguments)
+            self.assertEqual((code, list(value['problems'])), (3, ['probe']))
+            self.assertIn('wrong_field', value['problems']['probe'])
+
     def test_each_failure_stays_in_its_attempt(self):
         names = ('ok', 'wrong', 'crash', 'exit', 'timeout', 'network', 'unknown-metric', 'unsupported', 'excluded',
                  'prepare-error', 'scorer-error')

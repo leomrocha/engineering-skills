@@ -478,11 +478,10 @@ def _check_bootstrap(config, store):
             "invalid SpannerCG build binding")
     for prefix in config["excluded_prefixes"]:
         graph.relative(prefix)
-    # TODO: the code after this check must handle the missing value
-    check_warning(subprocess.run(["git", "cat-file", "-e", config["source_revision"] + "^{commit}"],
-                                 cwd=store.project, check=False, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL, timeout=15).returncode == 0, "SpannerCG source revision unavailable")
-    return path
+    known = check_warning(subprocess.run(["git", "cat-file", "-e", config["source_revision"] + "^{commit}"],
+                                         cwd=store.project, check=False, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL, timeout=15).returncode == 0, "SpannerCG source revision unavailable")
+    return path, {} if known else {"gap": "Git does not know the source revision"}
 
 
 def _file_identity(info):
@@ -504,7 +503,7 @@ def _bootstrap(store, scope):
         yield None, {"status": "unavailable", "reason": "no approved SpannerCG binding"}
         return
     try:
-        path = _check_bootstrap(config, store)
+        path, gap = _check_bootstrap(config, store)
         graph._direct_directory(path.parent)
         with graph.file(path) as stream:
             observed = _file_identity(os.fstat(stream.fileno()))
@@ -535,7 +534,7 @@ def _bootstrap(store, scope):
         return
     with closing(db):
         yield db, dict(status="admitted", source_revision=config["source_revision"],
-                       producer_revision=config["producer_revision"], snapshot_digest=config["digest"])
+                       producer_revision=config["producer_revision"], snapshot_digest=config["digest"], **gap)
         require(observed == _bootstrap_stamp(path), "SpannerCG snapshot changed during extraction")
 
 

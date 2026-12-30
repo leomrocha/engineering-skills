@@ -724,9 +724,8 @@ def catalogue(store, package_root, subject=None, *, limit=None, after=None):
     subjects = sorted({name for row in rows for name in row["subjects"] or ()})
     if subject is not None:
         words = set(subject_words(subject))
-        # TODO: the code after this check must handle the missing value
-        check_warning(words, "--subject: expected a word")
-        rows = [row for row in rows if any(words <= set(subject_words(name)) for name in row["subjects"] or ())]
+        if check_warning(words, "--subject: expected a word"):
+            rows = [row for row in rows if any(words <= set(subject_words(name)) for name in row["subjects"] or ())]
     revision = digest([rows, unreadable])
     command = ["scripts/package.py", "library", "catalogue", *(["--subject", subject] if subject is not None else [])]
     start, end, following = procedure.page(len(rows), revision, command, limit, after)

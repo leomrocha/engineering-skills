@@ -22,7 +22,7 @@ import threading
 import time
 
 from . import instruments, model, renderer, statistics, suite as suites, system
-from ..checks import check_warning
+from ..checks import check_warning, collected_warnings
 from .model import RUN_FILES, Attempt, Failure, Observation, need
 from .suite import ROOT
 
@@ -223,13 +223,18 @@ class Runner:
         self.cases, rows = {}, []
         wanted = set(self.options['cases'])
         for item in self.suites.values():
-            for case in suites.cases_of(item, self.options['profile']):
+            with collected_warnings() as faults:
+                cases = suites.cases_of(item, self.options['profile'])
+            if faults:      # a case that load_cases left out
+                self.problems[item.id] = self.clean('; '.join(dict.fromkeys(faults)))
+            for case in cases:
                 if not wanted or case.id in wanted or f'{item.id}:{case.id}' in wanted:
                     self.cases[item.id, case.id] = case
         found = {name for suite, case in self.cases for name in (case, f'{suite}:{case}')}
-        # TODO: the code after this check must handle the missing value
-        check_warning(wanted <= found, f'the profile {self.options["profile"]} has no case {sorted(wanted - found)}; '
-                      'use --list with a profile to see its cases')
+        absent = (f'the profile {self.options["profile"]} has no case {sorted(wanted - found)}; '
+                  'use --list with a profile to see its cases')
+        if not check_warning(wanted <= found, absent):
+            self.problems['cases'] = absent
         rounds = max((self.value(item, 'repetitions') for item in self.suites.values()), default=0)
         for repetition in range(1, rounds + 1):
             keys = [key for key in self.cases if self.value(self.suites[key[0]], 'repetitions') >= repetition]

@@ -415,7 +415,6 @@ def requirement_phases(spec):
     bibliography = spec.get("bibliography", [])
     require(isinstance(bibliography, list) and all(text(key) for key in bibliography),
             "expected a list of bibliography IDs")
-    # TODO: the code after this check must handle the missing value
     check_warning(not spec.get("require_bibliography") or bibliography,
                   "required bibliography needs at least one source ID")
     for identity in dict.fromkeys(bibliography):
@@ -922,6 +921,8 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
         return settled(dict(receipt, reason=incomplete[0]["reason"], next_lookup=next_lookup,
                             **(dict(blocked_reference=blocked) if blocked is not None else {})))
     if eligible:
+        if require_bibliography and not bibliography:
+            return settled(dict(receipt, reason="required bibliography names no source ID"))
         missing_bibliography = [identity for identity in bibliography if identity not in found_bibliography]
         if require_bibliography and missing_bibliography:
             missing = missing_bibliography[0]

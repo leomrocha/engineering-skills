@@ -71,12 +71,12 @@ def draft_sections(rows, *, writer=None, cache=None, terminology=None):
         # Deliberately project only the permitted selected explanation fields.
         reason = row.get("reason", "")
         consequence = row.get("consequence", "")
-        if not (printable(reason) and printable(consequence)):
-            # TODO: the code after this check must handle the missing value
-            check_warning(False, "reason and consequence must be printable text")
         observation = row.get("deviation") or row.get("observation") or ""
+        if not all(value is None or type(value) is str for value in (reason, consequence, observation)):
+            raise ValueError("reason, consequence and observation must be text")
+        if not (printable(reason) and printable(consequence)):
+            check_warning(False, "reason and consequence must be printable text")
         if not printable(observation):
-            # TODO: the code after this check must handle the missing value
             check_warning(False, "observation must be printable text")
         clauses = [value for value in (reason, consequence) if value]
         if not clauses:
