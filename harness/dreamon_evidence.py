@@ -481,7 +481,8 @@ class LocalSearch:
         return self._tracked
 
     def text(self, name):
-        """Return the text of one project file, or None. The caller checks the permission."""
+        """Return the text of one project file, or None. A file with a NUL byte in its first bytes is a database or another data
+        file and holds no text. The caller checks the permission."""
         path = self.store.project / name
         try:
             info = path.stat()
@@ -489,7 +490,9 @@ class LocalSearch:
                 return None
             key = (info.st_ino, info.st_mtime_ns, info.st_size)
             if self.texts.get(name, (None,))[0] != key:
-                self.texts[name] = key, path.read_bytes().decode("utf-8", errors="replace")
+                with path.open("rb") as file:
+                    first = file.read(8192)
+                    self.texts[name] = key, None if b"\0" in first else (first + file.read()).decode("utf-8", errors="replace")
         except OSError:
             return None
         return self.texts[name][1]
@@ -726,7 +729,8 @@ class LocalSearch:
                 continue
             text = self.text(name)
             if text is None:
-                files.append(dict(file=name, folder=(self.store.project / name).is_dir()))
+                files.append(dict(file=name, folder=(self.store.project / name).is_dir(), **(
+                    {"reason": "the file holds no text"} if (self.store.project / name).is_file() else {})))
                 continue
             rows = text.splitlines()
             # Each line of a `.jsonl` file is another record, so a named line has no context there.

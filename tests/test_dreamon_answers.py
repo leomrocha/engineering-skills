@@ -318,6 +318,12 @@ class AnswerTest(Project):
         code, = (entry for entry in search.material(dict(row, evidence=["pump/long.py:30"]))["files"] if entry["file"] == "pump/long.py")
         self.assertEqual(len(code["passages"]), 2 * evidence.CONTEXT_LINES + 1)
 
+    def test_a_database_that_the_finding_names_gives_no_text(self):
+        (self.root / "pump/limits.sqlite3").write_bytes(b"SQLite format 3\0" + b"limit.limit\n" * 2000)
+        search = evidence.local_search(self.store)
+        found, = search.material(dict(id="one", component="pump/limits.sqlite3", text="limit.limit is wrong", evidence=[]))["files"]
+        self.assertEqual(found, dict(file="pump/limits.sqlite3", folder=False, reason="the file holds no text"))
+
     def test_sources_outside_the_evidence_scope_fail(self):
         self.start()
         search, row = evidence.local_search(self.store), self.finding()
