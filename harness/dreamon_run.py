@@ -430,7 +430,8 @@ def log_correction(store, row, ident, kind, result, errors, last=None):
             # DreamOn compact shortens the cause of a finding. The log record holds the complete text.
             cause = next((record["text"] for record in own if short and " ".join((record.get("text") or "").split()).startswith(short)),
                          short or "not stated")
-            text = f"Finding {row['id']}. Cause: {cause}. Method: {method or 'not stated'}. {result}"
+            other = f" Other reports of this bug: {', '.join(row['same_bug'])}." if row.get("same_bug") else ""
+            text = f"Finding {row['id']}.{other} Cause: {cause}. Method: {method or 'not stated'}. {result}"
             log.recover()
             before = log_mark(store)
             log.finish_boundary()
@@ -1236,7 +1237,7 @@ def evidence(store, areas, state, compact, errors, permission=None, tools=None, 
                         errors.append(f"source {ident}: {source['investigation_error']}")
                     # Imported evidence can never supply an effect receipt or stage position.
                     for field in ("follow_up", "interrupted_effect", "effect_state", "assistance", "agent_response",
-                                  "bug_level", "bug_findings"):
+                                  "bug_level", "bug_findings", "same_bug"):
                         source.pop(field, None)
                     if "effect_review" in source:
                         from .dreamon_usage import follow_up
@@ -1308,16 +1309,34 @@ def observe(stage, rows, start, clock, store, errors, records, *, ordinary=(), d
     return result
 
 
-def group_occurrences(db, area, rows):
-    """Keep one finding of each cause in the queue. Each other finding of this cause becomes an occurrence of this bug."""
-    from .dreamon_evidence import group_key
+def same_bug(db, row):
+    """The sources of the other reports of a bug that `group_occurrences` joined to this finding."""
+    found = db.execute("SELECT json_extract(body,'$.same_bug') FROM work WHERE area=? AND id=?", (row["area"], row["id"])).fetchone()
+    return json.loads(found[0]) if found and found[0] else []
+
+
+def group_occurrences(store, db, area, rows):
+    """Keep one finding of each cause in the queue. Each other finding of this cause becomes an occurrence of this bug.
+
+    Two findings of one report or one program with equal words from `SAME_BUG` report one bug in other words, so their causes
+    join too. The finding of the bug then names the sources of these reports in `same_bug`, for the helper and the closure."""
+    from .dreamon_evidence import group_key, joined, local_search, same_bug_pairs
 
     stored = {ident: position for ident, position in db.execute("SELECT id,position FROM work WHERE area=?", (area,))}
     held = {ident for ident, in db.execute("SELECT id FROM run_work WHERE active=1 AND area=?", (area,))}
-    causes = {}
+    causes, cause_of, found, reports = {}, {}, {}, {}
     for row in rows:
         if stored.get(row["id"]) not in (None, 0, DOCUMENTED) and row.get("eligible") is not False:
-            causes.setdefault(group_key(row), []).append(row["id"])
+            found[row["id"]], cause_of[row["id"]] = row, group_key(row)
+            causes.setdefault(cause_of[row["id"]], []).append(row["id"])
+    # One finding of each open cause states it. A closed finding joins no other report.
+    first = [max(waiting, key=lambda ident: (stored[ident] < 4, ident in held, stored[ident])) for members in causes.values()
+             if (waiting := [ident for ident in members if stored[ident] != 4])]
+    pairs = same_bug_pairs([found[ident] for ident in first], local_search(store).code_files)
+    for group in joined((value, cause_of[one], cause_of[other]) for value, one, other in pairs):
+        one, *others = sorted(group, key=list(causes).index)        # The earliest report comes first.
+        for other in others:
+            causes[one] += causes.pop(other)
     for members in causes.values():
         queued = [ident for ident in members if stored[ident] < 4]
         # The finding with the greatest progress stands for the bug. A closed bug keeps its earlier occurrences.
@@ -1327,11 +1346,21 @@ def group_occurrences(db, area, rows):
             bug = members[0]
             db.execute("UPDATE work SET position=1, trigger_seen=0, body=json_remove(body,'$.occurrence_of') "
                        "WHERE area=? AND id=?", (area, bug))
+        if names := [name for ident in members if cause_of[ident] != cause_of[bug] and stored[ident] != 4 and ident not in held
+                     for name in found[ident].get("refs") or found[ident].get("evidence") or ()]:
+            reports[bug] = encode(names).decode()
         for ident in members:
             if ident != bug and stored[ident] != 4 and ident not in held:
                 db.execute("UPDATE work SET position=?, trigger_seen=1, body=json_set(body,'$.occurrence_of',?) "
                            "WHERE area=? AND id=? AND (position<>? OR json_extract(body,'$.occurrence_of') IS NOT ?)",
                            (OCCURRENCE, bug, area, ident, OCCURRENCE, bug))
+    earlier = dict(db.execute("SELECT id,json_extract(body,'$.same_bug') FROM work WHERE area=? AND position<4 "
+                              "AND json_extract(body,'$.same_bug') IS NOT NULL", (area,)))
+    for ident in earlier.keys() - reports.keys():
+        db.execute("UPDATE work SET body=json_remove(body,'$.same_bug') WHERE area=? AND id=?", (area, ident))
+    for ident, names in reports.items():
+        if earlier.get(ident) != names:
+            db.execute("UPDATE work SET body=json_set(body,'$.same_bug',json(?)) WHERE area=? AND id=?", (names, area, ident))
 
 
 def reopen_unproved(db, area):
@@ -1449,7 +1478,7 @@ def read_inputs(db, store, areas, compact, errors, permission=None, tools=None, 
                     if not consumed:
                         area_new.append(row)
             reopen_unproved(db, area)
-            group_occurrences(db, area, area_rows)
+            group_occurrences(store, db, area, area_rows)
             retire_findings(db, area, None if errors else area_rows)
             if permission is None or permission(area) is None:
                 cursor = digest([row["revision"] for row in area_rows])
@@ -2409,7 +2438,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 """Save a result only while the queue still holds the same revision."""
                 latest = db.execute("SELECT revision FROM work WHERE area=? AND id=?", (value["area"], value["id"])).fetchone()
                 if latest is not None and latest[0] == value["revision"]:
-                    save_work(db, value, position, True)
+                    save_work(db, dict(value, same_bug=names) if (names := same_bug(db, value)) else value, position, True)
 
             def anchor():
                 """Create the iteration record of this finding before an assignment or a correction needs it."""
@@ -2684,14 +2713,17 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 ident, refusal = correction[0], correction[1] if isinstance(correction[1], str) else None
                 applied = refusal is None and (row.get("receipt") or {}).get("status") == "applied"
                 ends = applied
+                if names := same_bug(db, row):
+                    row = dict(row, same_bug=names)
+                also = {"same_bug": names} if names else {}
                 if applied:
                     reason = "complete"
                     summary.setdefault("fixes", []).append(dict(
-                        finding=row["id"], commit=row["receipt"]["commit"], tests=run["correction"].get("checks"), result="PASSED",
+                        finding=row["id"], commit=row["receipt"]["commit"], tests=run["correction"].get("checks"), result="PASSED", **also,
                         **({"warnings": found} if (found := row["receipt"].get("warnings")) else {})))
                 if applied or reason == "already_corrected":
                     if not applied:
-                        summary.setdefault("already_corrected", []).append(dict(finding=row["id"], **{
+                        summary.setdefault("already_corrected", []).append(dict(finding=row["id"], **also, **{
                             key: row["closure"][key] for key in ("commit", "test", "warnings") if key in row["closure"]}))
                     with db:
                         if not applied:

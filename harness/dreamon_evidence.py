@@ -3,7 +3,7 @@
 import ast
 from collections import Counter, defaultdict
 from functools import cache
-from math import log
+from math import log, sqrt
 from pathlib import Path, PurePosixPath
 import re
 import time
@@ -537,7 +537,8 @@ class LocalSearch:
                                   if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*:[1-9][0-9]*", value)))
 
     def records(self, row):
-        own = self.own_refs(row)
+        """Return the log records of the finding, of the other reports of its bug and of the same cases."""
+        own = [*self.own_refs(row), *self.own_refs(dict(refs=row.get("same_bug")))]
         return self.log().linked(own) if own else {}
 
     def named_files(self, row, records=None):
@@ -687,14 +688,10 @@ class LocalSearch:
             text = finding_text(rows[place])
             return [flat(re.split(r"Evidence event|(?<=signals) |Check the journal", text)[0])[:60]] if MESSAGE.search(text) else []
 
-        def report(place):
-            case = next((entry.get("case") for entry in rows[place].get("defects") or () if isinstance(entry, dict)), None)
-            return re.findall(r"^workflow-wf_[0-9a-f-]+?(?=-[0-9a-f]{12}$)", str(case or ""))
-
         reasons = (("same message", message),
                    ("same function", lambda place: [":".join(found) for found in self.named_functions(rows[place], files[place])]),
                    ("same file", lambda place: [name for name in files[place][:1] if crowded[name] <= FILE_FINDINGS]),
-                   ("same report", report))
+                   ("same report", lambda place: filter(None, [report_of(rows[place])])))
         left, found = range(len(rows)), []
         for reason, names in reasons:
             groups, joined = defaultdict(list), set()
@@ -1204,6 +1201,69 @@ def finding_text(row):
     """Return the cause and the text of a finding without the place of its source."""
     cause = row.get("cause") if row.get("cause") not in (None, "builder", "content", "test", "tool") else ""
     return re.split(r"\s+Source\s+\S*\d", " ".join(filter(None, (cause, row.get("text")))), maxsplit=1)[0]
+
+
+SAME_BUG = 0.7              # Two findings with this value of equal words report one bug.
+
+
+def report_of(row):
+    """Return the workflow report of a finding, or None."""
+    case = next((entry.get("case") for entry in row.get("defects") or () if isinstance(entry, dict)), None)
+    found = re.match(r"workflow-wf_[0-9a-f-]+?(?=-[0-9a-f]{12}$)", str(case or ""))
+    return found[0] if found else None
+
+
+def same_bug_pairs(rows, files, threshold=SAME_BUG, *, text=finding_text, any_place=False, messages=False):
+    """Return (equal words, id, id) of the rows that state the same, the highest value first.
+
+    `text(row)` returns the compared text and `files(row)` the program files of a row. Two rows need one report or one file,
+    except with `any_place`. A generated message states no cause, so it joins nothing, except with `messages`. The word weights
+    come from `rows`: a word of each row weighs nothing, so two rows alone give no pair."""
+    rows = {row["id"]: row for row in rows}
+    texts = {ident: text(row) for ident, row in rows.items()}
+    counts = {ident: Counter(re.findall(r"[a-z_]{3,}", words.lower())) for ident, words in texts.items()}
+    spread = Counter(word for words in counts.values() for word in words)
+    holders, vectors = defaultdict(list), {}
+    for ident, words in counts.items():
+        vector = {word: (1 + log(count)) * log(len(counts) / spread[word]) for word, count in words.items()}
+        length = sqrt(sum(value * value for value in vector.values())) or 1
+        vectors[ident] = {word: value / length for word, value in vector.items()}
+        for word, value in vectors[ident].items():
+            holders[word].append((ident, value))
+    place = {ident: (report_of(row), set(files(row))) for ident, row in rows.items()}
+    skip = set() if messages else {ident for ident, words in texts.items() if MESSAGE.search(words)}
+    pairs = []
+    for ident, vector in vectors.items():
+        equal = Counter()
+        for word, value in vector.items():
+            for other, weight in holders[word]:
+                if other > ident:
+                    equal[other] += value * weight
+        for other, value in equal.items():
+            value = round(value, 2)
+            if value < threshold or ident in skip or other in skip:
+                continue
+            (report, own), (second, named) = place[ident], place[other]
+            if any_place or (report and report == second) or own & named:
+                pairs.append((value, ident, other))
+    return sorted(pairs, reverse=True)
+
+
+def joined(pairs):
+    """Return the groups that the pairs connect, the largest first."""
+    parent = {}
+
+    def root(name):
+        while parent.setdefault(name, name) != name:
+            name = parent[name]
+        return name
+
+    for _, one, other in pairs:
+        parent[root(one)] = root(other)
+    found = defaultdict(list)
+    for name in list(parent):
+        found[root(name)].append(name)
+    return sorted(found.values(), key=len, reverse=True)
 
 
 def group_key(row):

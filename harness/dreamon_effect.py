@@ -486,6 +486,8 @@ def _current_finding(store, area, row, *, scoped=False, last=None):
     from .dreamon_run import present_finding
 
     current = present_finding(store, area, row.get("id"), last=last)
+    if current is not None and row.get("same_bug"):
+        current["same_bug"] = row["same_bug"]       # The queue adds these sources. The finding itself does not hold them.
     require(current is not None and current["revision"] == row["revision"],
             "the finding revision differs from the current input")
     for key in ("journal_links", "item", "check", "kb", "component", "finding_revision", "input_revision", "scope",

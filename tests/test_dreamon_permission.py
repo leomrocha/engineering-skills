@@ -603,6 +603,26 @@ class RunPermission(effects.Grants):
             reply = self.run_again()
         self.assertEqual((len(reply["fixes"]), read.call_count), (2, 2))
 
+    def test_one_correction_closes_both_reports_of_one_bug_and_names_them(self):
+        path = self.root / dreamon.loop_folder(self.store, self.area) / "findings.jsonl"
+        path.write_text("".join(json.dumps(dict(item=item, check="limit", component="harness/torque.py", evidence=[source], cause=cause)) + "\n"
+                                for item, source, cause in (
+            ("one", "harness/torque.py", "The limit check in torque.py leaves out the value itself"),
+            ("two", "docs/two.md", "torque.py: the limit check itself leaves out the value"),
+            ("other", "docs/other.md", "torque.py reads each table a second time for a label"))))
+        reply = runner.command(self.store, ["run", "project"])
+        packets = [packet for run in reply["iterations"] for packet in run["pending_assignments"]]
+        self.assertEqual(len(packets), 2)
+        packet = next(packet for packet in packets
+                      if runner.command(self.store, ["review", "--assignment", packet["assignment"]])["context"]["item"] == "one")
+        self.patch_answer(packet)
+        fix, = self.run_again()["fixes"]
+        self.assertEqual((fix["finding"], fix["same_bug"]), (packet["finding_id"], ["docs/two.md"]))
+        self.assertEqual([row["item"] for row in runner.command(self.store, ["review", "project"])["pending"]], ["other"])
+        with runner.dreamon.open_log(self.store) as (_, log):
+            entry = [record for _, record in log.after(None) if record["author"] == "DreamOn"][-1]
+        self.assertIn("Other reports of this bug: docs/two.md.", entry["text"])
+
     def test_a_question_and_its_answer_use_the_read_of_the_run(self):
         self.log_area()
         _, packet = self.start()

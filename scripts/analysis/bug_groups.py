@@ -12,8 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 
 import dreamon_stats  # noqa: E402
-import same_bug  # noqa: E402
-from harness.dreamon_evidence import MESSAGE, finding_text  # noqa: E402
+from harness.dreamon_evidence import MESSAGE, finding_text, joined, report_of, same_bug_pairs  # noqa: E402
 
 git = dreamon_stats.git
 
@@ -79,7 +78,7 @@ def features(data, index=None):
         defect = (r.get("defects") or [{}])[0]
         out[r["id"]] = dict(
             text=s, files=found, code=code, tests=[f for f in found if f.startswith("tests/") and f.endswith(".py")],
-            functions=named_functions(s, code, index["defs"]), wf=same_bug.report_of(r), case=defect.get("case") or "",
+            functions=named_functions(s, code, index["defs"]), wf=report_of(r), case=defect.get("case") or "",
             component=r.get("component"), state=defect.get("state"), ref=(r.get("refs") or [None])[0], first=r.get("first"),
             level=(re.match(r"\s*\[(\w+)", s) or [None, None])[1],
             norm=re.sub(r"\s+", " ", re.sub(r'`[^`]*`|\S*[\d/]\S*|"[^"]*"', "#", s)).strip().lower(),
@@ -181,7 +180,7 @@ def chain(data, o, wide=False):
     A function joins when a file that the finding names holds it. `wide` also takes a function of another file.
     """
     members = {i: [i] for i in o}
-    for group in same_bug.joined(same_bug.same_bug_pairs(data.queue, lambda r: o[r["id"]]["code"])):
+    for group in joined(same_bug_pairs(data.queue, lambda r: o[r["id"]]["code"])):
         for i in group:
             del members[i]
         members[group[0]] = group

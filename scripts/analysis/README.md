@@ -8,7 +8,7 @@ Result files go into `--out` (default `tmp/analysis/`). They hold texts of the p
 
 - `same_bug.py`: finds two reports of the same bug (equal words from 0.7 in one report or one file).
   Command: `scripts/analysis/same_bug.py [--threshold 0.7] [--list LOW HIGH] [--groups] [--bands] [--any-place]`.
-  Input: open findings. Result: printed counts and pairs, `pairs.json`. Function for other programs: `same_bug_pairs`.
+  Input: open findings. Result: printed counts and pairs, `pairs.json`. DreamOn consolidate and this program call the same functions of `harness/dreamon_evidence.py`: `same_bug_pairs` and `joined`.
 - `dreamon_stats.py`: counts the records.
   Command: `scripts/analysis/dreamon_stats.py [summary|read|groups|times|text|each|closures|samples|look|sample|fixes|inrun]`.
   Input: findings, runs and passes. Result: largest groups, time of each step, size of the text that an agent reads alone

@@ -841,8 +841,12 @@ def read_assignment(store, ident):
         require(len(matches) == 1, "unknown or ambiguous host assignment")
         run, packet = matches[0]
         row, fresh = _current_assignment(store, db, run, packet)
+        if names := dreamon_run.same_bug(db, row):
+            row = dict(row, same_bug=names)
         fresh = delivery(store, row, next(req for req in row["assistance"] if req.get("assignment") == ident), material=True)
     context = {key: value for key in ("item", "check") if isinstance(value := row.get(key), str)}
+    if names:
+        context["same_bug"] = names
     optional = {}
     if (run.get("trigger") == "manual" and not run.get("reservation") and run.get("action") == "run"
             and fresh["stage"] in ("investigate", "propose")

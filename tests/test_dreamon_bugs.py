@@ -224,6 +224,63 @@ class WorkGroups(BugTest):
         self.assertEqual(self.groups(*rows, among=many), [("alone", "pump/reader.py", "0"), ("alone", "pump/reader.py", "1")])
 
 
+class SameBug(BugTest):
+    ONE = "reader.py drops the last line of a short file without a line end"
+    TWO = "The last line of a short file without a line end: reader.py drops it"
+
+    def setUp(self):
+        super().setUp()
+        self.write("pump/reader.py", "def read_limit():\n    return 60\n")
+        self.repository()
+
+    def report(self, *texts):
+        """Write each text as a finding of its own into the project log, and return the references."""
+        with runner.dreamon.open_log(self.store) as (book, log):
+            return [log.append(dict(kind="failure", author="agent", component="pump/reader.py", outcome="not fixed",
+                                    case=f"case-{number}", text=text), book.tokenizer(log.state["reader"]))["ref"] for number, text in enumerate(texts)]
+
+    def queue(self):
+        self.call("consolidate")
+        return {row["id"]: row for row in self.call("review")["pending"]}
+
+    def test_two_reports_of_one_bug_in_other_words_are_one_bug_with_both_references(self):
+        one, two, other = self.report(self.ONE, self.TWO, "reader.py opens the table a second time for each label")
+        rows = self.queue()
+        self.assertEqual({ident: (row.get("occurrence_ids"), row.get("same_bug")) for ident, row in rows.items()},
+                         {one: ([two], [two]), other: (None, None)})
+        # Equal inputs change nothing, and the assignment gives the helper both reports.
+        self.assertEqual(self.queue(), rows)
+        packets = [packet for run in self.call("run", "--finding", two)["iterations"] for packet in run["pending_assignments"]]
+        self.assertEqual([packet["finding_id"] for packet in packets], [one])
+        read = self.call("review", "--assignment", packets[0]["assignment"])
+        self.assertEqual(read["context"]["same_bug"], [two])
+        self.assertEqual({entry["locator"] for entry in read["packet"]["material"]["records"]}, {"log:" + one, "log:" + two})
+
+    def test_a_report_whose_partner_is_gone_is_a_bug_of_its_own(self):
+        self.supply("one", cause=self.ONE, component="pump/reader.py")
+        self.supply("other", cause="reader.py opens the table a second time for each label", component="pump/reader.py")
+        kept = self.path.read_text()
+        self.supply("two", cause=self.TWO, component="pump/reader.py")
+        self.call("consolidate")
+        self.assertEqual(sorted(self.positions().values()), [1, 1, runner.OCCURRENCE])
+        lines = self.path.read_text().splitlines(True)
+        self.path.write_text("".join(lines[1:]))
+        self.call("consolidate")
+        self.assertEqual({item: row.get("same_bug") for item, row in self.rows().items()}, {"two": None, "other": None})
+        self.path.write_text(kept)
+        self.call("consolidate")
+        self.assertEqual(sorted(self.rows()), ["one", "other"])
+
+    def test_two_bugs_of_one_commit_stay_two_bugs(self):
+        reports = self.report(
+            "Commit 8ea55831: git commit -C copies the line README.md MODIFIED: HUMAN to a commit that does not change README.md. "
+            "The search for MODIFIED: HUMAN finds this wrong commit in reader.py.",
+            "Commit 8ea55831: after git commit -- FILE by an agent, the left-out HUMAN change stays in the index. A later plain git "
+            "commit of a person holds this agent text with the line MODIFIED: HUMAN in reader.py.",
+            "reader.py opens the table a second time for each label")
+        self.assertEqual(sorted(self.queue()), sorted(reports))
+
+
 class Grouping(BugTest):
     def test_one_cause_is_one_bug_with_each_occurrence(self):
         self.supply("a", "b", "c", cause="The limit has no unit", component="limit.py")
