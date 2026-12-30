@@ -324,8 +324,9 @@ def contribution(store, row, pending, answer, *, delegated=None):
         from .dreamon_effect import _check_roles
         earlier = answer["already_corrected"]
         require(outcome == "answer" and "correction" not in answer and pending["stage"] in ("investigate", "propose")
-                and type(earlier) is dict and set(earlier) == {"commit", "test"}
-                and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", str(earlier["commit"])), "invalid earlier correction")
+                and type(earlier) is dict and set(earlier) in ({"commit", "test"}, {"patch_sha256", "test"})
+                and re.fullmatch(r"[a-f0-9]{64}" if "patch_sha256" in earlier else r"[a-f0-9]{40}|[a-f0-9]{64}",
+                                 str(earlier.get("commit") or earlier.get("patch_sha256"))), "invalid earlier correction")
         _check_roles(dict(failure=earlier["test"]), scoped=True)
         fields += ("already_corrected",)
     if delegated is not None:
@@ -844,7 +845,9 @@ def read_assignment(store, ident):
             checkpoint=_head(store), test="tests.test_MODULE.CLASS.test_NAME", required=["source", "counterexample", "correction.patch_sha256", "correction.checkpoint",
                       "correction.checks.failure"],
             already_corrected=dict(commit="the complete hash of the commit that corrected this finding",
-                                   test="tests.test_MODULE.CLASS.test_NAME of this commit"))
+                                   test="tests.test_MODULE.CLASS.test_NAME of this commit",
+                                   without_commit="When the first commit of the file or of the test already holds the correction, return "
+                                   "patch_sha256 in the place of commit. This patch puts the bug back and changes no test."))
     return with_warnings(store, dict(status="OK", packet=fresh, context=context, iteration=run["id"], **optional,
                 return_fields={k: fresh[k] for k in ("assignment_version", "assignment", "revision", "receipt")}), ("context",))
 

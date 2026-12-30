@@ -234,15 +234,30 @@ def program_error(improve, text, tree, test):
 
 def verify_earlier(store, row, ident, earlier):
     """Prove that a commit of the present history corrected a finding: its test fails on the commit before it and passes on
-    Git HEAD, and the commit changes a file that the finding names. Return the proof."""
+    Git HEAD, and the commit changes a file that the finding names. Return the proof.
+
+    The first commit of a file or of a test can already hold the correction. A patch that puts the bug back then takes the
+    place of the commit before the correction."""
     from .dreamon_evidence import NAMED_FILE, local_search, record_text
 
     _, improve, custody = _modules()
-    commit, test = earlier["commit"], earlier["test"]
-    require(dreamon.git(store, "merge-base", "--is-ancestor", commit, "HEAD").returncode == 0,
-            "the named commit does not belong to the present history")
-    require(dreamon.git(store, "rev-parse", "--verify", commit + "^").returncode == 0, "the named commit has no commit before it")
-    files = improve.commit_files(store.project, commit)
+    commit, test, back = earlier.get("commit"), earlier["test"], None
+    if commit is None:
+        patch = custody.local_path(store.project, f"tmp/{ident}.patch")
+        require(patch.is_file() and digest(patch.read_bytes()) == earlier["patch_sha256"],
+                "the patch that puts the bug back is absent or changed")
+        back = patch.read_text(encoding="utf-8")
+        files = improve.parse_patch(back)["files"]
+        require(files and not (improve.path_errors(files) or custody.patch_file_errors(store.project, patch, files)),
+                "the patch that puts the bug back names an unsupported destination")
+        require(not any(improve.covers(place, name) for place in improve.TEST_FOLDERS for name in files),
+                "the patch that puts the bug back changes a test")
+    else:
+        require(dreamon.git(store, "merge-base", "--is-ancestor", commit, "HEAD").returncode == 0,
+                "the named commit does not belong to the present history")
+        require(dreamon.git(store, "rev-parse", "--verify", commit + "^").returncode == 0, "the named commit has no commit before it")
+        files = improve.commit_files(store.project, commit)
+    place_before = "with the patch that puts the bug back" if back else "on the commit before the correction"
     texts = [row.get(key) for key in ("component", "cause", "text")] + list(row.get("evidence") or ())
     # An earlier compaction result can hold a cut text. The log record holds the complete text.
     search = local_search(store)
@@ -253,17 +268,20 @@ def verify_earlier(store, row, ident, earlier):
         except (OSError, ValueError):
             pass        # Without a readable log, the finding itself names the files.
     named = {name for text in texts if isinstance(text, str) for name, _ in NAMED_FILE.findall(text)}
-    require(named & set(files), "the named commit changes no file that the finding names")
+    require(named & set(files), f"the named {'patch' if back else 'commit'} changes no file that the finding names")
     # A test of a new file always fails before its commit, so this failure shows no bug.
-    require(any(dreamon.git(store, "cat-file", "-e", f"{commit}^:{name}").returncode == 0 for name in named & set(files)),
-            "the named commit adds the file of the finding, so no earlier commit holds the bug")
+    require(back or any(dreamon.git(store, "cat-file", "-e", f"{commit}^:{name}").returncode == 0 for name in named & set(files)),
+            "the named commit adds the file of the finding, so no earlier commit holds the bug. A patch that puts the bug back can prove the test")
     folder = custody.local_path(store.project, f"tmp/{ident}")
     tests = [name for name in files if any(improve.covers(place, name) for place in improve.TEST_FOLDERS)]
     outcomes = {}
     try:
-        for name, revision in (("before", commit + "^"), ("after", "HEAD")):
+        for name, revision in (("before", "HEAD" if back else commit + "^"), ("after", "HEAD")):
             tree = folder / name / "tree"
             improve.copy_tracked(store.project, tree, revision)
+            if back and name == "before":
+                done = improve.git(tree, "apply", str(patch))
+                require(done.returncode == 0, "the patch that puts the bug back does not apply to Git HEAD: " + done.stderr.strip())
             for path in tests if name == "before" else ():
                 if dreamon.git(store, "cat-file", "-e", f"{commit}:{path}").returncode == 0:
                     done = improve.git(tree, "-C", str(store.project), "show", f"{commit}:{path}")
@@ -277,15 +295,14 @@ def verify_earlier(store, row, ident, earlier):
             outcomes[name] = improve.named_outcome(result["outcomes"], test)
             if name == "before" and outcomes[name] == "error":
                 error = program_error(improve, (folder / name / "tests.txt").read_text(encoding="utf-8"), tree, test)
-                require(error, f"the test {test} stops on the commit before the "
-                               "correction, because a name is absent in the test or the sandbox denies an access. This error shows no bug. Name a test that fails there with a wrong result")
+                require(error, f"the test {test} stops {place_before}, because a name is absent in the test or the sandbox denies an access. This error shows no bug. Name a test that fails there with a wrong result")
                 outcomes["before_error"] = error[:300]
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     require(outcomes["before"] in ("failure", "error"),
-            f"the test {test} does not fail on the commit before the correction ({outcomes['before']})")
+            f"the test {test} does not fail {place_before} ({outcomes['before']})")
     require(outcomes["after"] == "passed", f"the test {test} does not pass on the present commit ({outcomes['after']})")
-    return dict(commit=commit, test=test, **outcomes)
+    return dict(**(dict(patch=back) if back else dict(commit=commit)), test=test, **outcomes)
 
 
 def end_correction(store, run, ident, *, applied, files):

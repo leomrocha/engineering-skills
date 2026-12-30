@@ -31,6 +31,32 @@ class Trials(permission.RunPermission):
             self.assertEqual(dreamon_effect.correction_message(self.store, self.improve, ["harness/torque.py"], dict(
                 dreamon_answer=dict(said, text=text))), plain)
 
+    def test_a_patch_that_puts_the_bug_back_proves_a_correction_of_the_first_commit(self):
+        self.update_baseline("harness/torque.py", engine_fixture.FIXED)
+        back = engine_fixture.diff("harness/torque.py", engine_fixture.FIXED, engine_fixture.CODE)
+        other = engine_fixture.diff("harness/torque.py", engine_fixture.FIXED, engine_fixture.FIXED + "\n# A note.\n")
+        in_test = engine_fixture.diff("tests/test_torque.py", (self.root / "tests/test_torque.py").read_text(), "")
+
+        def run_tests(tree, names, output, *_):
+            correct = (tree / "harness/torque.py").read_text() == engine_fixture.FIXED
+            return dict(outcomes={TEST: "passed" if correct or "A note" in (tree / "harness/torque.py").read_text() else "failure"})
+
+        _, packet = self.start()
+        with mock.patch.object(self.improve, "run_tests", side_effect=run_tests):
+            for text, reason in ((in_test, "changes a test"), (other, "does not fail with the patch that puts the bug back"), (back, None)):
+                path = self.root / "tmp" / (packet["assignment"] + ".patch")
+                path.write_text(text)
+                binding = {key: packet[key] for key in ("assignment_version", "assignment", "revision", "receipt")}
+                permission.assistance.receive(self.store, dict(
+                    binding, outcome="answer", source="harness/torque.py", text="The first commit of the file holds the correction",
+                    already_corrected=dict(patch_sha256=permission.digest(path.read_bytes()), test=TEST)))
+                reply = self.run_again()
+                self.assertEqual((reply["fixes"], self.git("rev-parse", "HEAD")), ([], self.head))
+                if reason:
+                    packet, = [new for run in reply["iterations"] for new in run.get("pending_assignments", ())]
+                    self.assertIn(reason, packet["question"])
+        self.assertEqual(reply["stops"], {"already_corrected": 1})
+
 
 for _name in dir(permission.RunPermission):
     if _name.startswith("test_"):
