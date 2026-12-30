@@ -373,6 +373,26 @@ class AnswerTest(Project):
         self.assertIn("own answer and its own test", reply["rules"][0])
         self.assertNotIn("sheets", self.call("review", "--focus", "wrong"))
 
+    def test_a_write_of_the_project_state_never_waits_for_the_read_of_the_evidence(self):
+        _, packet = self.start()
+        read, writes = runner.evidence, []
+
+        def write():
+            with self.store.transaction() as state:         # Another process, for example a hook, writes the state now.
+                state["other_write"] = True
+
+        def evidence_read(*args, **options):
+            other = threading.Thread(target=write, daemon=True)
+            other.start()
+            other.join(5)
+            writes.append(not other.is_alive())
+            return read(*args, **options)
+
+        with mock.patch.object(runner, "evidence", side_effect=evidence_read):
+            reply = self.answer(packet, self.fields())
+        self.assertEqual((reply["status"], writes), ("REPORTED", [True]))
+        self.assertIn(packet["assignment"], self.store.snapshot()["dreamon_advice"])
+
     def test_a_database_that_the_finding_names_gives_no_text(self):
         (self.root / "pump/limits.sqlite3").write_bytes(b"SQLite format 3\0" + b"limit.limit\n" * 2000)
         search = evidence.local_search(self.store)
