@@ -9,6 +9,7 @@ import shlex
 
 from .checks import check_warning
 from .state import require, session_option, text, unique_object
+from kb.database import open_database
 
 
 PATH = Path(__file__).resolve().parents[1] / "contracts/engineering-commands.json"
@@ -270,7 +271,7 @@ def waiting_helpers(store):
         state = store.snapshot()
         answered = state.get("dreamon_advice", {})
         assistance = state.get("dreamon", {}).get("agent_assistance", {})
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        with closing(open_database(path, 'ro')) as db:
             rows = db.execute("""SELECT w.area, json_extract(r.value,'$.assignment')
                                  FROM work w, json_each(w.body,'$.assistance') r
                                  WHERE w.position=3 AND json_extract(r.value,'$.outcome')='awaiting_agent'

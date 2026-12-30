@@ -19,6 +19,7 @@ from file_cache import file_value
 import search_index
 from search_index import VERSIONS, _cache_path, _edit_distance_one_transposition, _letters, _normalize, register_normalized
 from settings import count_limit
+from database import open_database
 
 ERRORS = (OSError, ValueError, KeyError, sqlite3.Error)
 RECOVERY = 1_000        # records, and documents of each cause, in one reply
@@ -169,7 +170,7 @@ def indexed_records(files, words, stopped=lambda: False):
             index = _cache_path(path)
             if not path.is_file() or not index.is_file() or any(index.with_name(index.name + end).exists() for end in ('-wal', '-shm')):
                 continue
-            with closing(sqlite3.connect(index.as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
+            with closing(open_database(index, 'ro', wait=1)) as db:
                 if (db.execute("SELECT value FROM search_state WHERE key='version'").fetchone() or (None,))[0] not in VERSIONS:
                     continue
                 counts = [(db.execute('SELECT documents FROM search_term WHERE term=?', (_normalize(word),)).fetchone() or (0,))[0]

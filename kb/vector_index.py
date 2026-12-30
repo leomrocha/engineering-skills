@@ -41,6 +41,7 @@ import embedding
 import search_index
 from annotation_schema import public_annotations
 from harness import local_models, vector_models
+from database import open_database
 
 VERSION = '1'
 KINDS = ('discovery', 'fact', 'media', 'passage', 'resource', 'statement')
@@ -178,7 +179,7 @@ READ_LOCK_SECONDS = 60      # a search reads a vector file, so it waits less tha
 def open_index(path, lock_seconds=None):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(path, timeout=lock_wait(lock_seconds))
+    db = open_database(path, wait=lock_wait(lock_seconds))
     db.executescript(SCHEMA)
     version = db.execute("SELECT value FROM vector_state WHERE key='version'").fetchone()
     if version is None:
@@ -215,7 +216,7 @@ def build(source_path, model, sizes, *, kinds=KINDS, target=None, device=None, s
     encoded = reused = 0
     failed = []
     with closing(open_index(target)) as db, \
-            closing(sqlite3.connect(source_path.as_uri() + '?mode=ro', uri=True, timeout=lock_wait())) as source:
+            closing(open_database(source_path, 'ro', wait=lock_wait())) as source:
         source.execute('PRAGMA query_only=ON')
         token = search_index._source_token(source)
         row = db.execute("SELECT value FROM vector_state WHERE key='facts'").fetchone()
@@ -345,7 +346,7 @@ def finish(db, key, sizes, kinds, token):
 
 def read_state(path, lock_seconds=READ_LOCK_SECONDS):
     """The rows of vector_state of a vector file. lock_seconds: see lock_wait of kb/collection_store.py."""
-    with closing(sqlite3.connect(Path(path).as_uri() + '?mode=ro', uri=True, timeout=lock_wait(lock_seconds))) as db:
+    with closing(open_database(Path(path), 'ro', wait=lock_wait(lock_seconds))) as db:
         return dict(db.execute('SELECT key,value FROM vector_state'))
 
 
@@ -369,7 +370,7 @@ class Matrix:
     def __init__(self, path, key, size, lock_seconds=READ_LOCK_SECONDS):
         import numpy as np
 
-        with closing(sqlite3.connect(Path(path).as_uri() + '?mode=ro', uri=True, timeout=lock_wait(lock_seconds))) as db:
+        with closing(open_database(Path(path), 'ro', wait=lock_wait(lock_seconds))) as db:
             ready = db.execute('SELECT value FROM vector_state WHERE key=?', (f'ready:{key}:{size}',)).fetchone()
             if ready is None:
                 raise ValueError(f'the vector index holds no complete set of size {size} for {key}')
@@ -620,7 +621,7 @@ def describe_file(path, lock_seconds=READ_LOCK_SECONDS):
         result.update(source_path=state.get('source_path'), models=[
             json.loads(value)['name'] for value in rows('definition_text:').values()], ready=list(rows('ready:')),
             incomplete=rows('incomplete:'), open_passes=list(rows('pass:')))
-        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=lock_wait(lock_seconds))) as db:
+        with closing(open_database(path, 'ro', wait=lock_wait(lock_seconds))) as db:
             result['vectors'] = {f'{model}:{size}': count for model, size, count in db.execute(
                 'SELECT model,size,count(*) FROM embedding GROUP BY model,size ORDER BY model,size')}
             if not path.stem.endswith('-rules'):        # the file of the rules holds no record
@@ -705,7 +706,7 @@ def rename(name, source):
     # Another spelling of one path can name the same file.
     if earlier and Path(earlier).exists() and not Path(earlier).samefile(source):
         raise ValueError(f'{path.name} belongs to {earlier}, and this knowledge base exists. The program changed no file')
-    with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True, timeout=lock_wait())) as db:
+    with closing(open_database(source, 'ro', wait=lock_wait())) as db:
         token = search_index._source_token(db)
     with closing(open_index(path)) as db, db:
         state = dict(db.execute('SELECT key,value FROM vector_state'))

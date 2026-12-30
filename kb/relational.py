@@ -5,10 +5,10 @@ import json
 import os
 from pathlib import Path
 import re
-import sqlite3
 from uuid import uuid4
 
 from row_write import TIME_COLUMNS, add_time_columns, content_columns, write
+from database import open_database
 
 ROOT = Path(__file__).resolve().parent
 KINDS = dict.fromkeys(('ECSS-VCD','IAEA-GOV','NSPE-COMP'),'requirement')
@@ -169,7 +169,7 @@ def records(db,table):
 
 
 def migrate(db,source):
-    with sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True) as old:
+    with open_database(source.resolve(), 'ro') as old:
         seed={key:[json.loads(raw) for raw, in old.execute(f'SELECT record FROM {table} ORDER BY id')]
               for key,table in [('evidence','evidence'),('rules','rule')]}
     return build(db,seed)
@@ -221,7 +221,7 @@ def save_run(project,source,result):
         pass
     part=project.with_name(f'.{project.name}.{uuid4().hex}.part')
     try:
-        with closing(sqlite3.connect(part)) as db, db:
+        with closing(open_database(part)) as db, db:
             db.executescript((ROOT/'schema.sql').read_text())
             db.executescript((ROOT/'project.sql').read_text())
             db.execute('PRAGMA foreign_keys=OFF')

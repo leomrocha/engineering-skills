@@ -408,6 +408,7 @@
     "kb/project_coherence.py",
     "kb/project_extract.py",
     "kb/collection_store.py",
+    "kb/database.py",
     "kb/postgres_store.py",
     "kb/word_rules.py",
     "kb/server_admin.py",

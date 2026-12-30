@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from checks import record_stop  # noqa: E402
 from collection_store import lock_option, lock_wait  # noqa: E402
 import search_index  # noqa: E402
+from database import open_database  # noqa: E402
 
 # name: (table, columns, condition of a partial index or '', the statements that need the index)
 INDEXES = {
@@ -136,7 +137,7 @@ def derived_files(path):
 
 def _tokens(file, table, mode='ro', lock_seconds=None):
     """The connection to a derived file and {key: token} of its state rows that hold a token of the source."""
-    db = sqlite3.connect(file.resolve().as_uri() + f'?mode={mode}', uri=True, timeout=lock_wait(lock_seconds))
+    db = open_database(file.resolve(), mode, wait=lock_wait(lock_seconds))
     try:
         rows = dict(db.execute(f'SELECT key,value FROM {table}'))
     except BaseException:
@@ -179,7 +180,7 @@ def keep_derived(path, before, after, lock_seconds=None):
 def report(path, lock_seconds=None):
     """The reply without --apply. It reads the file with mode=ro. lock_seconds: see lock_wait of kb/collection_store.py."""
     path = Path(path).resolve(strict=True)
-    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=lock_wait(lock_seconds))) as db:
+    with closing(open_database(path, 'ro', wait=lock_wait(lock_seconds))) as db:
         rows = state(db)
         derived = derived_state(path, search_index._source_token(db), lock_seconds)
         journal = db.execute('PRAGMA main.journal_mode').fetchone()[0]

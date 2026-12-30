@@ -43,7 +43,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import sqlite3
 import subprocess
 import sys
 import unicodedata
@@ -51,6 +50,7 @@ import unicodedata
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from collection_store import lock_wait  # noqa: E402
 import discovery  # noqa: E402
+from database import open_database  # noqa: E402
 
 SHORT_TEXT = 30
 CHUNK = 100
@@ -294,7 +294,7 @@ def stored_pages(database, source_id, source_sha256=None):
     """Return the stored page texts of a source. A stored page of another file digest does not count."""
     if not database:
         return {}
-    with closing(sqlite3.connect(Path(database).resolve().as_uri() + '?mode=ro', uri=True, timeout=lock_wait())) as db:
+    with closing(open_database(Path(database).resolve(), 'ro', wait=lock_wait())) as db:
         rows = db.execute('SELECT page_number, content, source_sha256 FROM discovery_record '
                           'WHERE source_id=? AND page_number IS NOT NULL ORDER BY page_number', (source_id,)).fetchall()
     return {page: content for page, content, sha in rows if not source_sha256 or sha == source_sha256}

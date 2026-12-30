@@ -10,6 +10,7 @@ import sys
 
 from harness.benchmark.model import Case, Failure, Metric, Observation, Score
 from harness.benchmark.suite import ROOT
+from kb.database import open_database
 
 SOURCE = dict(title='Invented data of the project authors', license='project license', revision='1')
 ALL, FIXED, FULL = ['quick', 'standard', 'full'], ['standard', 'full'], ['full']
@@ -74,7 +75,7 @@ def build_statements(path, rows):
     paths()
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(path)) as db:
+    with closing(open_database(path)) as db:
         db.execute('PRAGMA synchronous=OFF')
         for name in ('schema.sql', 'ontology.sql'):
             db.executescript((ROOT / 'kb' / name).read_text(encoding='utf-8'))
@@ -125,7 +126,7 @@ def build_facts(folder, facts, rules=(), reason=True):
 
 
 def readonly(path):
-    db = sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True, timeout=5, check_same_thread=False)
+    db = open_database(Path(path).resolve(), 'ro', wait=5, check_same_thread=False)
     db.row_factory = sqlite3.Row
     db.execute('PRAGMA query_only=ON')
     return db

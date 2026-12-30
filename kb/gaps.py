@@ -36,6 +36,7 @@ import sys
 from collection_store import lock_wait
 import project_catalog
 import reasoning
+from database import open_database
 
 ROOT = Path(__file__).resolve().parents[1]
 KINDS = {
@@ -160,7 +161,7 @@ def gaps(root, entry, limit=None):
     if path.is_file():
         checks = root / entry['kb'] / 'checks.json'
         def inspect_db():
-            with closing(sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True, timeout=lock_wait())) as db:
+            with closing(open_database(path.resolve(), 'ro', wait=lock_wait())) as db:
                 attempt('value conflicts', _conflicts, db, add)
                 attempt('gap tables', _tables, db, add)
                 attempt('proofs', _proofs, db, add)

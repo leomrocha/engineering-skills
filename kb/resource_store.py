@@ -12,6 +12,7 @@ from file_cache import list_total
 from resource_model import KINDS, OUTCOMES, valid
 from settings import count_limit
 from row_write import HISTORY_TABLE, add_time_columns, content_columns, write
+from database import open_database
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 ROOT=Path(__file__).resolve().parent
@@ -193,13 +194,13 @@ def end_stopped_write(path):
     process holds its lock, so SQLite leaves its journal alone. A refusal stays for the caller: its read names it."""
     if not Path(f'{path}-journal').exists():
         return
-    with suppress(sqlite3.Error),closing(sqlite3.connect(Path(path).resolve().as_uri()+'?mode=rw',uri=True,timeout=1)) as db:
+    with suppress(sqlite3.Error),closing(open_database(Path(path).resolve(), 'rw', wait=1)) as db:
         db.execute('SELECT 1 FROM sqlite_schema LIMIT 1').fetchone()
 
 
 def dbopen(path,mode='ro'):
     end_stopped_write(path)
-    db=sqlite3.connect(Path(path).resolve().as_uri()+'?mode='+mode,uri=True)
+    db=open_database(Path(path).resolve(), mode)
     db.row_factory=sqlite3.Row
     db.execute('PRAGMA foreign_keys=ON')
     if mode=='ro':

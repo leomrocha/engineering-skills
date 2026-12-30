@@ -27,6 +27,7 @@ import sqlite3
 import sys
 
 from checks import record_stop
+from database import open_database
 
 GENERIC_FORMS = ('inflection', 'misspelling')
 
@@ -219,7 +220,7 @@ def main(argv=None):
     definitions = ()
     if args.db:
         from collection_store import lock_wait
-        with closing(sqlite3.connect(args.db.resolve().as_uri() + '?mode=ro', uri=True, timeout=lock_wait())) as db:
+        with closing(open_database(args.db.resolve(), 'ro', wait=lock_wait())) as db:
             definitions = list(stored_definitions(db))
     index = EntityIndex(read_entities(args.entities).values(), definitions)
     data, mapping, unclear = merge(json.loads(args.records.read_text(encoding='utf-8')), index, args.source_id)

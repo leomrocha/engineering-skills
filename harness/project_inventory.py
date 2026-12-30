@@ -23,6 +23,7 @@ from kb import project_coherence, project_extract
 from . import components, project_graph as graph, software_inventory as software
 from .checks import check_warning
 from .state import digest, encode, private, project_binding, require, save
+from kb.database import open_database
 
 SCHEMA = Path(__file__).resolve().parents[1] / "contracts" / "project-inventory.sql"
 NATIVE_VERSION = "5"
@@ -508,7 +509,7 @@ def _bootstrap(store, scope):
         with graph.file(path) as stream:
             observed = _file_identity(os.fstat(stream.fileno()))
             require(graph._file_digest(path) == config["digest"], "SpannerCG snapshot digest mismatch")
-            db = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)
+            db = open_database(path, 'ro', flags='&immutable=1')
             try:
                 require(observed == _bootstrap_stamp(path), "SpannerCG snapshot changed during admission")
                 db.row_factory = sqlite3.Row
@@ -595,7 +596,7 @@ def _import_spanner(inventory, db, info, until=None):
 
 def _read_previous(path, destination):
     if path:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as previous:
+        with closing(open_database(path, 'ro', flags='&immutable=1')) as previous:
             previous.backup(destination)
         destination.execute("DROP TABLE graph_snapshot")
     else:
@@ -713,7 +714,7 @@ def refresh(store, update_id, *, until=None, names=None, admit=None):
             input_pin = [scope, expected, parser_pin]
             identity = digest([bootstrap, input_pin])
             if previous:
-                with closing(sqlite3.connect(previous.as_uri() + "?mode=ro&immutable=1", uri=True)) as prior:
+                with closing(open_database(previous, 'ro', flags='&immutable=1')) as prior:
                     earlier = prior.execute("SELECT value FROM inventory_metadata WHERE key='input'").fetchone()
                     if earlier == (identity,):
                         return None
@@ -744,7 +745,7 @@ def refresh(store, update_id, *, until=None, names=None, admit=None):
                        reused_structured_extractions=reused, reused_native_symbols=len(native_cache),
                        reused_native_resolutions=reused_native,
                        bootstrap=bootstrap, refresh_ms=int((time.monotonic() - started) * 1000))
-        with closing(sqlite3.connect(path)) as db:
+        with closing(open_database(path)) as db:
             _read_previous(previous, db)
             db.execute("PRAGMA foreign_keys = ON")
             with db:

@@ -15,6 +15,7 @@ import sqlite3
 import sys
 
 from checks import record_stop
+from database import open_database
 
 
 def entity_lines(db):
@@ -44,7 +45,7 @@ def main(argv=None):
     parser.add_argument('--db', type=Path, required=True, help='knowledge base, opened read-only')
     parser.add_argument('--out', type=Path, required=True, help='JSON Lines file')
     args = parser.parse_args(argv)
-    with closing(sqlite3.connect(args.db.resolve().as_uri() + '?mode=ro', uri=True, timeout=lock_wait())) as db:
+    with closing(open_database(args.db.resolve(), 'ro', wait=lock_wait())) as db:
         lines = entity_lines(db)
     write_lines(args.out, lines)
     print(json.dumps(dict(entities=len(lines), out=str(args.out))))

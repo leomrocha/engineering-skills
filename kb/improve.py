@@ -506,6 +506,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from harness import commit_service
+from database import open_database
 
 STEPS = ('start', 'measure', 'findings', 'select', 'builder-change', 'content-change', 'measure-after', 'close',
          'report')
@@ -823,7 +824,7 @@ def domain_ids(db):
     if not Path(db).is_file():
         return set()
     try:
-        with contextlib.closing(sqlite3.connect(f'{Path(db).resolve().as_uri()}?mode=ro', uri=True)) as con:
+        with contextlib.closing(open_database(Path(db).resolve(), 'ro')) as con:
             return {row[0] for row in con.execute('SELECT domain_id FROM kb_domain')}
     except sqlite3.Error as error:
         raise Refusal([f'database {db}: no readable table kb_domain ({error})']) from None
@@ -2088,7 +2089,7 @@ class RecordIndex:
     document."""
 
     def __init__(self, db):
-        self.con = sqlite3.connect(f'{Path(db).resolve().as_uri()}?mode=ro', uri=True)
+        self.con = open_database(Path(db).resolve(), 'ro')
         self.tables = {name for name, in self.con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.cache = {}
 

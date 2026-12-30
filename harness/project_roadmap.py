@@ -5,7 +5,6 @@ from contextlib import closing, nullcontext
 import json
 from pathlib import Path
 import re
-import sqlite3
 import subprocess
 
 from kb import project_coherence
@@ -13,6 +12,7 @@ from kb import project_coherence
 from . import project_graph as graph, project_inventory as inventory, software_inventory
 from .checks import check_warning
 from .state import digest, encode, require
+from kb.database import open_database
 
 SCHEMA = Path(__file__).resolve().parents[1] / "contracts" / "project-roadmap.sql"
 SOURCE_LIMIT = 4 * 1024 * 1024
@@ -177,7 +177,7 @@ def refresh(store, assertion_digest):
                 and previous_member.get("policy_revision") == policy_revision
                 and prior == {key: pin for key, (_, pin) in records.items()}):
             return None
-        with closing(sqlite3.connect(path)) as db:
+        with closing(open_database(path)) as db:
             db.executescript(SCHEMA.read_text(encoding="utf-8"))
             with db:
                 for row, pin in records.values():

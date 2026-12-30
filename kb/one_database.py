@@ -27,6 +27,7 @@ import stat
 import time
 
 from row_write import HISTORY_TABLE, TIME_COLUMNS, all_columns, time_tables, utc_now
+from database import open_database
 
 ROOT = Path(__file__).resolve().parent
 HEADER = b'SQLite format 3\0'
@@ -163,7 +164,7 @@ def open_writer(path, lock_seconds=None, create=False):
     lock_seconds: the wait for the lock of another program (collection_store.lock_wait). create: make an absent file."""
     from collection_store import lock_wait
     path = Path(path)
-    db = sqlite3.connect(path.resolve().as_uri() + ('?mode=rwc' if create else '?mode=rw'), uri=True, factory=OneConnection, timeout=lock_wait(lock_seconds))
+    db = open_database(path.resolve(), 'rwc' if create else 'rw', factory=OneConnection, wait=lock_wait(lock_seconds))
     db.writes = True
     return db
 
@@ -366,14 +367,14 @@ def readable_database(src):
     if project_graph_path(src):
         raise sqlite3.OperationalError("project graph members require their dedicated reader")
     if log_file(src) is None:
-        mode = "?mode=ro&immutable=1"
+        mode, flags = 'ro', '&immutable=1'
     else:
-        mode = "?mode=ro" if Path(str(src) + "-shm").exists() else "?mode=rw"
-    if mode == "?mode=rw" and not (os.access(src, os.W_OK) and os.access(log_file(src), os.W_OK)):
+        mode, flags = 'ro' if Path(str(src) + '-shm').exists() else 'rw', ''
+    if mode == 'rw' and not (os.access(src, os.W_OK) and os.access(log_file(src), os.W_OK)):
         raise sqlite3.OperationalError(f"the log {src.name}-wal holds rows, and SQLite reads them only with the right to "
                                        f"write {src.name} and its log or with the index file {src.name}-shm")
-    with closing(sqlite3.connect(src.as_uri() + mode, uri=True)) as connection:
-        if mode == "?mode=rw":
+    with closing(open_database(src, mode, flags=flags)) as connection:
+        if mode == 'rw':
             connection.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
             connection.execute("PRAGMA locking_mode=EXCLUSIVE")
         connection.execute("PRAGMA query_only=ON")
@@ -463,7 +464,7 @@ def _shared_by_all():
     import ontology
     import owl2rl
     import relational
-    with closing(sqlite3.connect(':memory:')) as db:
+    with closing(open_database(':memory:')) as db:
         relational.build(db, owl2rl.source_seed())
         ontology.migrate(db, {})
         return {(table, key) for table, column in KEY_TABLES for key, in db.execute(f'SELECT {column} FROM {table}')}

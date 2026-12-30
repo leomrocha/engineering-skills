@@ -31,6 +31,7 @@ from search_index import LANGUAGE_TAG, WORD, _cache_path, _normalize, language_c
 import search_index
 import search_recovery
 from settings import count_limit
+from database import open_database
 
 ERRORS = (OSError, ValueError, KeyError, sqlite3.Error)
 TOOLS = {'statements':'statement','passages':'passage','facts':'fact','discover':'resource','private_records':'private'}
@@ -1190,7 +1191,7 @@ def _vector_records(db):
 def _file_kinds(path, kinds):
     """The kinds of a list that have a row in a vector file. One read for each kind, because the table can be large."""
     try:
-        with closing(sqlite3.connect(Path(path).as_uri() + '?mode=ro', uri=True, timeout=1)) as index:
+        with closing(open_database(Path(path), 'ro', wait=1)) as index:
             return {kind for kind in kinds if index.execute('SELECT 1 FROM record_part WHERE kind=? LIMIT 1', (kind,)).fetchone()}
     except (sqlite3.Error, ValueError):
         return set()
@@ -1268,7 +1269,7 @@ def vector_search(db, text, kinds, limit=VECTOR_ROWS, seconds=math.inf, time_lim
         if answer is not None and answer.get('state') == 'missing':
             return [], dict(state, index='semantic-missing', outcome='incomplete', reason=command(answer['reason']))
         if answer is not None:
-            with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=1)) as index:
+            with closing(open_database(path, 'ro', wait=1)) as index:
                 names = file_value(index, 'vector_records', _vector_records)
             if len(names) != answer['known']:
                 answer = None       # a build replaced the vectors between the two reads

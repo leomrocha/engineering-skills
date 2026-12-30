@@ -8,6 +8,7 @@ from . import acquisition_policy as rules, flags
 from .checks import check_warning
 from .engineering_review import project_evidence
 from .state import digest, encode, require, unique_object
+from kb.database import open_database
 
 APPLICABILITY = "method_applicability"
 ERRORS = (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError)
@@ -61,7 +62,7 @@ def target(store, request, spec):
     require(not path.name.startswith("mini-"), "publication target is a catalogue sample")
     require(spec["writer"] == ("engineering-in-place" if layout == "unified" else "reviewed-resource"),
             "publication writer is incompatible with its target")
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+    with closing(open_database(path, 'ro', wait=1)) as db:
         names = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
         require({"resource_snapshot", "resource_revision", "snapshot_member"}.issubset(names),
                 "publication target does not support reviewed resources")

@@ -16,6 +16,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from resource_store import end_stopped_write  # noqa: E402
 from harness.checks import record_stop, require  # noqa: E402
+from database import open_database  # noqa: E402
 
 # The one database file of the project for every snapshot. An earlier program wrote one file DIGEST.sqlite3 for each snapshot, and
 # these files stay readable.
@@ -281,7 +282,7 @@ def write_selection(root, value):
 
 
 def connect(path):
-    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+    return open_database(path.resolve(), 'ro', flags='&immutable=1')
 
 
 def snapshot(root, pin, name=None):
@@ -317,8 +318,7 @@ def open_snapshot(root, pin, name=None):
         return
     path = trusted(root / FILE)
     end_stopped_write(path)
-    uri = path.resolve().as_uri() + "?mode=ro"
-    with contextlib.closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as db:
+    with contextlib.closing(open_database(path.resolve(), 'ro', isolation_level=None)) as db:
         try:
             db.execute("BEGIN")
             found = db.execute("SELECT number FROM snapshot WHERE snapshot=?", (pin,)).fetchone()
@@ -432,7 +432,7 @@ def build(root, req):
             os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
         trusted(path)
         try:
-            with contextlib.closing(sqlite3.connect(path, isolation_level=None, timeout=60)) as db:
+            with contextlib.closing(open_database(path, isolation_level=None, wait=60)) as db:
                 db.execute("BEGIN IMMEDIATE")
                 for statement in Path(__file__).with_suffix(".sql").read_text().split(";"):
                     db.execute(statement)

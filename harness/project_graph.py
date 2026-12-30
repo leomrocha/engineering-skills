@@ -14,6 +14,7 @@ import time
 
 from . import policy
 from .state import digest, encode, private, require, save, unique_object
+from kb.database import open_database
 
 MEMBERS = {"inventory": "project-inventory.sqlite3", "roadmap": "project-roadmap.sqlite3"}
 HEX = re.compile(r"[0-9a-f]{64}")
@@ -296,7 +297,7 @@ def open_member(store, manifest, member):
             require(hashlib.file_digest(stream, "sha256").hexdigest() == artifact,
                     f"project graph {member} snapshot digest mismatch")
             recheck(stream, original)
-            with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+            with closing(open_database(path, 'ro', flags='&immutable=1')) as db:
                 db.row_factory = sqlite3.Row
                 db.execute("PRAGMA trusted_schema = OFF")
                 stamp = db.execute("SELECT project,member,scope,policy_revision,version FROM graph_snapshot").fetchone()
@@ -367,7 +368,7 @@ def _file_digest(path):
 def _validate_staged(path, store, member, scope, policy_revision):
     require(path.is_file() and not path.is_symlink(), "graph writer returned no SQLite member")
     os.chmod(path, 0o600)
-    with closing(sqlite3.connect(path)) as db:
+    with closing(open_database(path)) as db:
         db.execute("PRAGMA trusted_schema = OFF")
         db.execute("PRAGMA journal_mode = DELETE")
         with db:

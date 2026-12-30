@@ -22,7 +22,7 @@ PLUGIN_REFERENCE_DOCS = {'kb/SOURCE-BATCHES.md'}
 PLUGIN_RUNTIME = {'skills/feature-tolerances/scripts/assess.py'}
 SESSION_RUNTIME = {
     'harness/__init__.py', 'harness/checks.py', 'harness/session_start.py', 'harness/state.py', 'harness/commands.py',
-    'harness/components.py', 'harness/policy.py', 'contracts/engineering-commands.json',
+    'harness/components.py', 'harness/policy.py', 'kb/database.py', 'contracts/engineering-commands.json',
     'installers/native/codex_session_start.py', 'installers/native/component_controls.py',
     'installers/native/activate_local.py', 'installers/multiclient/adapter/bind_runtime.py',
 }

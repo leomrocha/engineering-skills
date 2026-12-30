@@ -120,6 +120,7 @@ import reasoning  # noqa: E402
 import relational  # noqa: E402
 import row_write  # noqa: E402
 import settings  # noqa: E402
+from database import open_database  # noqa: E402
 
 BENCH_DIR = settings.path('BENCH_DIR', 'kb/benchmark')
 VERSION_FILE = BENCH_DIR / 'version.json'
@@ -892,7 +893,7 @@ def _defect_db(day):
     seed = owl2rl.source_seed()
     for sid, locator, claim in FIXTURE_EVIDENCE:
         seed['evidence'].append(dict(FIXTURE_DOC, id=sid, locator=locator, claim=claim))
-    db = sqlite3.connect(':memory:')
+    db = open_database(':memory:')
     db.execute('PRAGMA foreign_keys=ON')
     relational.build(db, seed)
     ontology.migrate(db)

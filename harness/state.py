@@ -9,7 +9,6 @@ from itertools import groupby
 import json
 import os
 import re
-import sqlite3
 import stat
 from pathlib import Path
 import sys
@@ -17,6 +16,7 @@ import tempfile
 import unicodedata
 
 from .checks import check_warning, require
+from kb.database import open_database
 
 
 def unique_object(pairs):
@@ -275,7 +275,7 @@ def state_connection(base, name, *, write=False, timeout=60):
     if rights & 0o077:
         path.chmod(0o600)       # The folder of the owner is private, so no other user can replace the file here.
         check_warning(False, f"the state file {name} had the rights {rights:04o}. It has 0600 now")
-    return sqlite3.connect(path.as_uri() + ("?mode=rw" if write else "?mode=ro"), uri=True, timeout=timeout)
+    return open_database(path, 'rw' if write else 'ro', wait=timeout)
 
 
 @contextmanager

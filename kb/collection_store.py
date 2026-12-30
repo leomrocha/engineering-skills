@@ -5,9 +5,9 @@ import json
 import math
 import os
 from pathlib import Path
-import sqlite3
 import stat
 from resource_store import dbopen, parse_json
+from database import open_database
 PROFILE_DEFAULTS = dict(port=5432, schema='engineering_skills', sslmode='verify-full', connect_seconds=10, statement_seconds=30, rest_seconds=20,
                         lock_seconds=1200, repeat_seconds=0.4, test_first_seconds=1, test_most_seconds=60)
 SECONDS = ('connect_seconds', 'statement_seconds', 'rest_seconds', 'lock_seconds', 'repeat_seconds', 'test_first_seconds', 'test_most_seconds')
@@ -187,7 +187,7 @@ def open_collection(source, purpose='answer', *, options='', timeout=None):
     argument of lock_wait.
     """
     if purpose == 'statistics':
-        return sqlite3.connect(Path(source).resolve().as_uri() + '?mode=ro' + options, uri=True, timeout=lock_wait(timeout))
+        return open_database(Path(source).resolve(), 'ro', flags=options, wait=lock_wait(timeout))
     if purpose not in ('answer', 'check', 'case'):
         raise ValueError('unknown purpose of a collection')
     db = dbopen(source)

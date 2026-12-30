@@ -27,6 +27,7 @@ sys.path[:0] = [entry for entry in (str(PACKAGE), str(PACKAGE / 'kb')) if entry 
 import settings
 from checks import record_stop
 from kb.dreamon_report import REPORTS
+from database import open_database
 
 DREAMON = REPORTS / "cumulative.json"
 FILE = Path('_local/improvement-statistics.sqlite3')
@@ -355,13 +356,13 @@ def store(path, iteration_id, tables):
     """Replace the rows of one iteration in the given tables in one transaction, and read them again. Result: the counts."""
     path = Path(path)
     with writer(path):
-        with closing(sqlite3.connect(path)) as db:
+        with closing(open_database(path)) as db:
             db.executescript(SCHEMA)
             with db:
                 for table, rows in tables.items():
                     db.execute(f'DELETE FROM {table} WHERE iteration_id = ?', (iteration_id,))
                     insert(db, table, rows)
-        with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        with closing(open_database(path.resolve(), 'ro')) as db:
             for table, rows in tables.items():
                 if stored_rows(db, table, iteration_id) != rows:
                     raise ValueError(f'the stored rows of the table {table} differ from the report')
@@ -434,7 +435,7 @@ def build(root, folders, path):
         damaged = False
         if path.is_file():
             try:
-                with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+                with closing(open_database(path.resolve(), 'ro')) as db:
                     for (name,) in db.execute('SELECT iteration_id FROM iteration ORDER BY loop, number').fetchall():
                         old = {table: stored_rows(db, table, name) for table in COLUMNS}
                         if name not in known:
@@ -456,7 +457,7 @@ def build(root, folders, path):
         part.unlink(missing_ok=True)
         fd = os.open(part, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         os.close(fd)
-        with closing(sqlite3.connect(part)) as db:
+        with closing(open_database(part)) as db:
             db.executescript(SCHEMA)
             with db:
                 for rows in tables:
@@ -540,7 +541,7 @@ def opened(root, path):
     path = Path(path)
     if not path.is_file():
         raise Incomplete(f'no statistics file {relative(root, path)}. The command build writes it')
-    return sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
+    return open_database(path.resolve(), 'ro')
 
 
 def show(root, path, area=None, target=None, measure=None, limit=LIMIT):

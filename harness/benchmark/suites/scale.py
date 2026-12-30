@@ -13,6 +13,7 @@ import time
 from harness.benchmark.model import Comparison, Observation, Variant
 from harness.benchmark.suite import ROOT, Suite
 from harness.benchmark.suites import _knowledge as kb
+from kb.database import open_database
 
 TOKENS = [f'w{n}' for n in range(0, 997, 50)]       # 20 queries; each word occurs in one of 997 records
 READERS, WORKERS = (1, 2, 4, 8), (1, 2, 4)
@@ -81,7 +82,7 @@ def writer(path, pairs, start):
     """Child process: add two records in each transaction and print the latencies and the errors."""
     kb.paths()
     times, errors = [], []
-    with closing(sqlite3.connect(path, timeout=5)) as db:
+    with closing(open_database(path, wait=5)) as db:
         time.sleep(max(0, start - time.time()))
         for number in range(pairs):
             started = time.perf_counter()
@@ -277,7 +278,7 @@ class Scale(Suite):
         result = self.together(ctx, readers)
         half = sum(item['odd'] for item in readers)
         ctx.observe('scale.inconsistent_reads', half, method='count of records in each read')
-        with closing(sqlite3.connect(path)) as db:
+        with closing(open_database(path)) as db:
             stored, state = db.execute("SELECT count(*) FROM source_statement WHERE statement_id LIKE 'NEW-%'").fetchone()[0], db.execute('PRAGMA integrity_check').fetchone()[0]
         errors = result['errors'] + len(written['errors'])
         return dict(result, errors=errors, messages=result['messages'] + sorted(set(written['errors'])), wrong=result['wrong'] + half,

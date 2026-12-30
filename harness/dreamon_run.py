@@ -23,6 +23,7 @@ from . import dreamon_assistance as assistance
 from .commands import AREAS
 from .failure_observation import observe as observe_failure
 from .state import Store, digest, encode, private, project_binding, require, state_connection, unique_object
+from kb.database import open_database
 
 STAGES = ("capture", "consolidate", "analyse", "propose", "implement")
 FLAGS = dict(analyse=True, propose=False, implement=False)
@@ -149,7 +150,7 @@ def configure_full(store, action, confirm):
 def database(store, write):
     db = state_connection(store.base, DATABASE, write=write, timeout=BUSY_SECONDS)
     if db is None:
-        return sqlite3.connect(":memory:")
+        return open_database(":memory:")
     if write:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS work(

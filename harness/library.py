@@ -31,6 +31,7 @@ from .capabilities import EXPECTED_ERRORS, IDENTIFIER
 from .checks import check_warning
 from .registry import boolean, distinct, line, lines, ordinals, quoted, reference_revision
 from .state import ACCESS_VALUE, digest, require, unique_object
+from kb.database import open_database
 
 FORMAT = 1
 MANIFEST = "engineering-library.json"  # The manifest in the root of an archive.
@@ -773,7 +774,7 @@ def rights_table(folder, name):
     if not path:
         return False
     try:
-        with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as connection:
+        with closing(open_database(path, 'ro')) as connection:
             return any(row[1] == "rights_json" for row in connection.execute("PRAGMA table_info(src_edition_evidence)"))
     except sqlite3.Error:
         return False

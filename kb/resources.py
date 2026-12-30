@@ -15,6 +15,7 @@ from resource_rules import contract, replay
 from resource_model import evaluate, open_items, open_text
 from resource_private import run as private_run
 from resource_store import DATE_APPLICABILITY, ROOT, Hits, by_goal_words, dbopen, discover, get, import_reviewed, parse_json, public_only, require, superseded_by, verify_common, verify_provenance
+from database import open_database
 
 
 def checked_args(args,allowed):
@@ -274,7 +275,7 @@ def method_publication_receipt(path, spec, lock_seconds=10):
     lock_seconds: see lock_wait of kb/collection_store.py. A choice of a procedure continues without this receipt, so the
     default is below the time limit of a hook."""
     from collection_store import lock_wait
-    with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=lock_wait(lock_seconds))) as db:
+    with contextlib.closing(open_database(path, 'ro', wait=lock_wait(lock_seconds))) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
         return _method_receipt(db, spec)

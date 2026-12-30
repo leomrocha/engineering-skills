@@ -22,6 +22,7 @@ import tempfile
 import time
 
 from .vector_models import cache_folder, declared, further, missing_files, registry, resolve
+from kb.database import open_database
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULTS = {'classifier': True, 'vectors': False, 'model': None, 'size': None, 'full_size': None}
@@ -141,7 +142,7 @@ def vectors_ready(record, marks=None):
         return False
     if path not in marks:
         try:
-            db = sqlite3.connect(Path(path).as_uri() + '?mode=ro', uri=True, timeout=1)
+            db = open_database(Path(path), 'ro', wait=1)
             try:
                 marks[path] = dict(db.execute("SELECT key,value FROM vector_state WHERE key GLOB 'ready:*' OR key GLOB 'definition:*'"))
             finally:

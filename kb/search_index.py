@@ -24,6 +24,7 @@ from functools import cache, partial
 from catalog_ranking import UNSPACED_SCRIPT, asked, quantities
 from file_cache import file_value
 from word_rules import WORD, _normalize
+from database import open_database
 
 INDEX_VERSION = "6"
 # The version of each index format. A build without a format keeps the format of its index file, and a new file gets 'full'.
@@ -584,7 +585,7 @@ def _change_format(source_path, target, format, lock_seconds=None):
     from collection_store import lock_wait
     with Path(str(target)+'.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        with closing(sqlite3.connect(target.as_uri()+'?mode=ro',uri=True,timeout=lock_wait(lock_seconds))) as index:
+        with closing(open_database(target, 'ro', wait=lock_wait(lock_seconds))) as index:
             held=index.execute("SELECT value FROM search_state WHERE key='version'").fetchone()
         if held and held[0]==FORMATS[format]: return build_index(source_path,target,format,lock_seconds=lock_seconds)
         other=target.with_name(target.name+'.new-format')
@@ -608,10 +609,10 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None, f
     target=Path(index_path).resolve() if index_path else _cache_path(source_path)
     target.parent.mkdir(parents=True,exist_ok=True)
     from collection_store import lock_wait
-    source=sqlite3.connect(source_path.as_uri()+'?mode=ro',uri=True,timeout=lock_wait(lock_seconds))
+    source=open_database(source_path, 'ro', wait=lock_wait(lock_seconds))
     source.execute('PRAGMA query_only=ON')
     token=_source_token(source)
-    index=sqlite3.connect(target,timeout=lock_wait(lock_seconds))
+    index=open_database(target, wait=lock_wait(lock_seconds))
     try:
         # A completed cache must open with mode=ro from a read-only directory.
         # WAL readers may need to create or update -shm beside the database, so
@@ -717,7 +718,7 @@ def _open_index(source: sqlite3.Connection, stale: bool=False):
     try:
         target=_cache_path(Path(filename))
         if not target.is_file(): return None,'missing'
-        index=sqlite3.connect(target.as_uri()+'?mode=ro',uri=True,timeout=1)
+        index=open_database(target, 'ro', wait=1)
         index.execute('PRAGMA query_only=ON')
         journal_mode=index.execute('PRAGMA journal_mode').fetchone()[0].casefold()
         if journal_mode!='delete' or any(Path(str(target)+suffix).exists() for suffix in ('-wal','-shm')):
@@ -1110,7 +1111,7 @@ def _read_changes(source, index, token):
     found = _changed_records(source, index, token)
     if found.count > CHANGED_RECORDS:
         return None
-    memory = sqlite3.connect(':memory:', check_same_thread=False)
+    memory = open_database(':memory:', check_same_thread=False)
     try:
         _schema(memory)
         # The trigrams cost most of the build time. A query for a part of a word scans these few records instead.
@@ -1280,7 +1281,7 @@ def _conditions(args, kinds, language, subject):
 
 def _tokens(text):
     """The words of a text in the form and in the order of the word index."""
-    with closing(sqlite3.connect(':memory:')) as db:
+    with closing(open_database(':memory:')) as db:
         db.execute(f'CREATE VIRTUAL TABLE texts USING fts5(text,{TOKENIZER})')
         db.execute("CREATE VIRTUAL TABLE words USING fts5vocab(texts,'instance')")
         db.execute('INSERT INTO texts VALUES(?)',(text,))

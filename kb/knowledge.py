@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import sqlite3
 import sys
+from database import open_database
 
 ROOT = Path(__file__).resolve().parent
 
@@ -118,7 +119,7 @@ def main():
         from one_database import open_writer
         connection = open_writer(args.db, args.lock_seconds, create=True)
     else:
-        connection = sqlite3.connect(args.db.resolve().as_uri() + '?mode=ro', uri=True, timeout=lock_wait(args.lock_seconds))
+        connection = open_database(args.db.resolve(), 'ro', wait=lock_wait(args.lock_seconds))
     with connection as db:
         db.execute('PRAGMA foreign_keys=ON')
         exists=db.execute("SELECT 1 FROM sqlite_schema WHERE type='table'").fetchone()

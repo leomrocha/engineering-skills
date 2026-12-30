@@ -3,7 +3,6 @@ from contextlib import closing
 import json
 import random
 import shutil
-import sqlite3
 import subprocess
 import sys
 import time
@@ -11,6 +10,7 @@ import time
 from harness.benchmark.model import Comparison, Failure, Observation, Variant
 from harness.benchmark.suite import ROOT, Suite
 from harness.benchmark.suites import _knowledge as kb
+from kb.database import open_database
 
 SPACE = 'https://example.invalid/x#'
 # Fault: (check of kb/ontology.py, list of that check). The fault always concerns the class or the property number 5.
@@ -64,7 +64,7 @@ def wanted_rows(data):
 def stored_rows(path, recover=False):
     """Content of the database of this attempt. After a stopped process the first reader needs write access: SQLite restores
     the file from its journal."""
-    with closing(sqlite3.connect(path) if recover else kb.readonly(path)) as db:
+    with closing(open_database(path) if recover else kb.readonly(path)) as db:
         return sorted(
             [['entity', *row] for row in db.execute("SELECT entity_id,kind FROM kb_entity WHERE entity_id LIKE 'x:%'")]
             + [['meaning', *row] for row in db.execute("SELECT meaning_id,definition FROM kb_meaning WHERE meaning_id LIKE 'mng:%'")]

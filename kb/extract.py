@@ -223,6 +223,7 @@ from checks import record_stop  # noqa: E402
 from one_database import log_file, readable_database  # noqa: E402
 import paths  # noqa: E402
 import settings  # noqa: E402
+from database import open_database  # noqa: E402
 
 DOCLING_DIR = "docling"
 EXTRACT_LOG = "extract-log.jsonl"  # log OUT/extract-log.jsonl of a run, one JSON object per line
@@ -769,8 +770,7 @@ def is_knowledge_base(src):
             return False
         return set(KB_TABLES) <= names
 
-    main_file = src.absolute().as_uri() + "?mode=ro&immutable=1"
-    return holds_tables(lambda: closing(sqlite3.connect(main_file, uri=True))) or log_file(src) is not None and holds_tables(
+    return holds_tables(lambda: closing(open_database(src, 'ro', flags='&immutable=1'))) or log_file(src) is not None and holds_tables(
         lambda: readable_database(src))
 
 

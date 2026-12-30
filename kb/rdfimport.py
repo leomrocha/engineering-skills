@@ -86,7 +86,6 @@ from datetime import date
 import json
 from pathlib import Path
 import re
-import sqlite3
 import sys
 from urllib.parse import quote, urljoin
 import xml.parsers.expat
@@ -104,6 +103,7 @@ import passages
 import reasoning
 import row_write
 from relational import identity
+from database import open_database
 
 OBO = 'http://purl.obolibrary.org/obo/'
 IAO_DEFINITION = URIRef(OBO + 'IAO_0000115')
@@ -331,7 +331,7 @@ class TripleStore:
 
     def __init__(self, move=str):
         self.move = move        # the change of each IRI (_parse_base)
-        self.db = sqlite3.connect('')
+        self.db = open_database('')
         self.db.executescript(
             'PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;'
             'CREATE TABLE triple(s_kind INTEGER, s TEXT, p TEXT, o_kind INTEGER, o TEXT, o_datatype TEXT, '

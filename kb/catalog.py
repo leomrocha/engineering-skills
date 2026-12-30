@@ -12,6 +12,7 @@ from urllib.parse import quote
 from relational import ROOT, allow_empty_kinds, insert, rebuild_index
 from resource_store import BASE_TABLES as TABLES, MERGE_RECEIPT, TABLES as RESOURCE_TABLES, merge_receipt_contract, public_only, rebuild_resource_index, verify_common
 from row_write import add_time_columns, content_columns
+from database import open_database
 
 def tokens(s):
     return re.findall(r'\w+',s.casefold())
@@ -160,7 +161,7 @@ def main():
         from one_database import open_writer
         db=open_writer(a.db,a.lock_seconds,create=True)
     else:
-        db=sqlite3.connect(a.db.resolve().as_uri()+'?mode=ro',uri=True,timeout=lock_wait(a.lock_seconds))
+        db=open_database(a.db.resolve(), 'ro', wait=lock_wait(a.lock_seconds))
     db.row_factory=sqlite3.Row
     db.execute('PRAGMA foreign_keys=ON')
     if a.cmd!='restore' or db.execute("SELECT 1 FROM sqlite_schema WHERE type='table'").fetchone():

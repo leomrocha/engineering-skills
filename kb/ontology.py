@@ -145,6 +145,7 @@ from resource_store import ONTOLOGY_TABLES, canonical, public_only
 from row_write import add_time_columns, all_columns, content_columns, has_times, utc_now, write
 import marks
 import triage
+from database import open_database
 
 ROOT = Path(__file__).resolve().parent
 NAMESPACES = {
@@ -196,7 +197,7 @@ def _create_file(path, lock_seconds=None):
     """Create the database file at path from kb/schema.sql, and the ontology layer."""
     one_database.require_only(path, command='kb/ontology.py --db {found} load FILE')
     path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(str(path), factory=OntologyConnection, timeout=lock_wait(lock_seconds))
+    db = open_database(str(path), factory=OntologyConnection, wait=lock_wait(lock_seconds))
     db.writes = True
     try:
         db.executescript((ROOT / 'schema.sql').read_text())
@@ -249,8 +250,7 @@ def open_db(path, mode='load', archive=None, lock_seconds=None):
         return db
     if not path.is_file():
         raise ValueError(f'{path}: no such file')
-    uri = path.resolve().as_uri() + ('?mode=ro' if mode == 'read' else '?mode=rw')
-    db = sqlite3.connect(uri, uri=True, factory=OntologyConnection, timeout=lock_wait(lock_seconds))
+    db = open_database(path.resolve(), 'ro' if mode == 'read' else 'rw', factory=OntologyConnection, wait=lock_wait(lock_seconds))
     db.execute('PRAGMA foreign_keys=ON')
     db.write_mode = None if mode == 'read' else 'load' if mode == 'overwrite' else mode
     db.writes = mode != 'read'
