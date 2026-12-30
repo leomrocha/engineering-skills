@@ -145,7 +145,7 @@ from resource_store import ONTOLOGY_TABLES, canonical, public_only
 from row_write import add_time_columns, all_columns, content_columns, has_times, utc_now, write
 import marks
 import triage
-from database import open_database
+from database import open_database, warn_sqlite_write
 
 ROOT = Path(__file__).resolve().parent
 NAMESPACES = {
@@ -250,6 +250,8 @@ def open_db(path, mode='load', archive=None, lock_seconds=None):
         return db
     if not path.is_file():
         raise ValueError(f'{path}: no such file')
+    if mode != 'read':
+        warn_sqlite_write(path)
     db = open_database(path.resolve(), 'ro' if mode == 'read' else 'rw', factory=OntologyConnection, wait=lock_wait(lock_seconds))
     db.execute('PRAGMA foreign_keys=ON')
     db.write_mode = None if mode == 'read' else 'load' if mode == 'overwrite' else mode

@@ -185,6 +185,20 @@ The same tables hold the board of a team workspace: tasks, decisions, handoffs, 
 
 [Keep the work state of a project on a PostgreSQL server](../workspace.md)
 
+The module [kb/database.py](../../kb/database.py) is the one interface of the knowledge databases. The settings file `.engineering-skills/storage.json` names the database of each write and the databases of each read. The classes `SqliteDatabase` and `PostgresDatabase` have the same operations.
+
+```mermaid
+flowchart LR
+    server["Knowledge server"] --> interface["kb/database.py"]
+    commands["write, migrate, export"] --> interface
+    interface -->|"default"| sqlite["SqliteDatabase"]
+    interface -->|"storage.json"| postgres["PostgresDatabase"]
+    sqlite --> file[("One SQLite file for each knowledge base")]
+    postgres --> schema[("One PostgreSQL schema for each knowledge base")]
+```
+
+[Keep a knowledge base in PostgreSQL](../../kb/RESOURCES.md#keep-a-knowledge-base-in-postgresql)
+
 ## 4. Knowledge-base schemas and source evidence
 
 The SQL tables connect a procedure to the statement it relies on, the section that contains it and the edition the publisher issued. The package revision of a resource and the publisher's edition identify different things.

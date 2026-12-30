@@ -6,6 +6,7 @@ import re
 from uuid import UUID
 
 from . import components, policy
+from kb.database import storage_warning
 from .commands import unique_object, waiting_helpers, waiting_helpers_sentence
 from .state import Store, digest, local_only, project_binding, require, settings_file, text
 
@@ -80,7 +81,7 @@ def recorded_work(directory, limit=None, *, caller=None, snapshot=None):
             return ""
         found = operations.session_records(store, state)
         deliveries = goal_events.pending(store, state)
-        helpers = "\n".join(filter(None, (waiting_helpers_sentence(store), board_sentence(store))))
+        helpers = "\n".join(filter(None, (waiting_helpers_sentence(store), board_sentence(store), storage_warning(store.project))))
     except Exception as error:
         # A session starts with each kind of journal, also with an unreadable one.
         try:
@@ -276,7 +277,7 @@ def context(root, raw, owner, version, router_sha, helper_sha):
     router = (version, components.ROUTER, "full", router_sha)
     marker = f"[Engineering Router {version} sha256={router_sha}]"
     body = render_required((router,), lambda _: direct_bytes(runtime / ROUTER), host_context=marker)
-    if state.get("jobs") or state.get("reported_work") or waiting_helpers(store) or board_sentence(store):
+    if state.get("jobs") or state.get("reported_work") or waiting_helpers(store) or board_sentence(store) or storage_warning(store.project):
         recovery = recorded_work(directory, caller=store, snapshot=state)
         if recovery:
             body += "\n" + recovery

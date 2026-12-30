@@ -1856,7 +1856,13 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             return dict(args, _until=started + search_seconds(args))
 
         def dispatch(_, name, args, observe=None):
-            """The reply of one call."""
+            """The reply of one call. The knowledge server asks each database of the project. Each other program reads the files."""
+            from database import answer
+            files = lambda name, args: file_dispatch(name, args, observe)
+            return answer(project, name, args, files, compact_permission) if enforce_mcp else files(name, args)
+
+        def file_dispatch(name, args, observe):
+            """The reply of one call from the SQLite files."""
             started = time.monotonic()
             until = last_wait(name, args, started)
             compact = name in {'list_kbs', 'search_kbs', 'impact'} and args.get('detail') == 'references'
@@ -1949,7 +1955,7 @@ def called_aliases(name, args):
 # The modules that a call of the server loads. serve_catalog loads them before the first request, so that an update of the
 # package files changes no running server. A module that does not load refuses only the calls that need it: the call loads it
 # again, and its reply gives the error.
-CALL_MODULES = ('collection_store', 'harness.local_models', 'harness.vector_models', 'harness.policy', 'harness.flags', 'catalog_search', 'catalog_ranking',
+CALL_MODULES = ('database', 'collection_store', 'harness.local_models', 'harness.vector_models', 'harness.policy', 'harness.flags', 'catalog_search', 'catalog_ranking',
                 'search_recovery', 'discovery', 'passages', 'ingestion', 'scoped_union', 'consult', 'explain', 'reasoning', 'lineage',
                 'embedding', 'vector_index', 'ontology')
 

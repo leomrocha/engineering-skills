@@ -203,7 +203,7 @@ The MCP registration can start another interpreter than your shell. `driver_stat
 
 1. **Open the file with one of the existing functions.**
 
-   Open the file for a write with `open_db` of `kb/ontology.py`, or with `open_whole` or `open_writer` of `kb/one_database.py`.
+   Open the file for a write with `open_db` of `kb/ontology.py`, or with `open_whole` or `open_writer` of `kb/one_database.py`. They call `open_database` of `kb/database.py`, the one function that opens a SQLite file. For a table in SQLite or PostgreSQL, use `write`, `read`, `search` and `list` of `SqliteDatabase` and `PostgresDatabase`. Write SQL for PostgreSQL in `kb/postgres_database.py` only.
 
 
 2. **Take the limit of a lock from the caller.**

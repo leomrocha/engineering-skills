@@ -18,6 +18,7 @@ import sys
 import time
 from . import (action_mcp, commands as catalogue, components, dispatch, dreamon, interface, local_models, operations, policy,
                providers)
+from kb.database import storage_warning
 from .checks import record_stop
 from .state import Store, digest, local_only, project_binding, require, session_option, text, unique_object
 
@@ -100,6 +101,7 @@ def system_status(store, state):
         active_readers=state["active"],
         service_observations=service_observations,
         conflict_notices=conflicts,
+        **({"warning": warning} if (warning := storage_warning(store.project)) else {}),
     )
 
 

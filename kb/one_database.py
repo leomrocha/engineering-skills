@@ -27,7 +27,7 @@ import stat
 import time
 
 from row_write import HISTORY_TABLE, TIME_COLUMNS, all_columns, time_tables, utc_now
-from database import open_database
+from database import open_database, warn_sqlite_write
 
 ROOT = Path(__file__).resolve().parent
 HEADER = b'SQLite format 3\0'
@@ -164,6 +164,7 @@ def open_writer(path, lock_seconds=None, create=False):
     lock_seconds: the wait for the lock of another program (collection_store.lock_wait). create: make an absent file."""
     from collection_store import lock_wait
     path = Path(path)
+    warn_sqlite_write(path)
     db = open_database(path.resolve(), 'rwc' if create else 'rw', factory=OneConnection, wait=lock_wait(lock_seconds))
     db.writes = True
     return db

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Knowledge bases use SQLite only. The search, the load and the publication of a collection on a PostgreSQL server are out, with the commands `kb/collection_load.py`, `kb/publication.py`, `kb/resources.py storage`, and `backup` and `restore` of `kb/server_admin.py`. The team workspace and the work state keep [their PostgreSQL database](kb/RESOURCES.md#prepare-a-postgresql-server).
+- A project can keep a knowledge base [in SQLite, in PostgreSQL or in both](kb/RESOURCES.md#keep-a-knowledge-base-in-postgresql). `kb/database.py` copies it with `migrate`, adds rows with `write` and gives a SQLite file with `export`. The earlier programs for a collection on a PostgreSQL server are out, with the commands `kb/collection_load.py`, `kb/publication.py`, `kb/resources.py storage`, and `backup` and `restore` of `kb/server_admin.py`. The team workspace and the work state keep [their PostgreSQL database](kb/RESOURCES.md#prepare-a-postgresql-server).
 
 - Recognize explicit physical modeling increments and physical model creation in delegation permission checks.
 

@@ -31,7 +31,7 @@ from catalog_ranking import UNSPACED_SCRIPT  # noqa: E402
 from collection_store import lock_wait  # noqa: E402
 from file_cache import file_value, list_rows, list_total  # noqa: E402
 from settings import count_limit  # noqa: E402
-from database import open_database  # noqa: E402
+from database import open_database, warn_sqlite_write  # noqa: E402
 
 SCHEMA = Path(__file__).with_name('discovery.sql')
 SCHEMA_VERSION = 1
@@ -1902,6 +1902,7 @@ def import_batch(db_path, batch):
     lock_path = Path(str(db_path) + '.source-batch.lock')
     with lock_path.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        warn_sqlite_write(db_path)
         with closing(open_database(db_path, wait=lock_wait())) as db:
             _prepare_import(db, db_path)
             if completion:
@@ -1973,6 +1974,7 @@ def _import_selection(db_path, selection_path, *, limit=100, restore_missing=Fal
         targets = selection.setdefault('imports_by_target', {})
         imported = targets.setdefault(target, dict(targets.get(paths.get(path_key), {})))
         paths[path_key] = target
+        warn_sqlite_write(db_path)
         with closing(open_database(db_path, wait=lock_wait())) as db:
             _prepare_import(db, db_path)
             for item, result in candidates:

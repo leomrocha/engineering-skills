@@ -70,7 +70,7 @@ The sum operation accepts distinct numeric observations in one declared unit. Ea
 
 ## Prepare a PostgreSQL server
 
-Each knowledge base is one SQLite file. The [workspace of a team](../docs/workspace.md) uses a PostgreSQL database. The user file `~/.config/engineering-skills/postgresql.json` (or the folder `XDG_CONFIG_HOME`) gives the address in a profile.
+Each knowledge base is one SQLite file, and a project can [keep it in PostgreSQL](#keep-a-knowledge-base-in-postgresql). The [workspace of a team](../docs/workspace.md) uses a PostgreSQL database. The user file `~/.config/engineering-skills/postgresql.json` (or the folder `XDG_CONFIG_HOME`) gives the address in a profile.
 
 1. Write one password file for each new role, with the mode 600. Then write the profiles. `database` of the profile `admin` is a present database of the server. The profiles `team` and `readers` name the new database and the new roles. The server refuses the name of a role that starts with `pg_`.
 
@@ -93,6 +93,55 @@ uv run --extra postgresql python -B kb/server_admin.py setup --profile admin --k
 `setup` makes the absent roles, the database, the extensions `fuzzystrmatch` and `vector` when the server has them, the schema of the profile and the table `kb_database`. It removes the right `CONNECT` of `PUBLIC` on this database and gives it to the named roles. The role of `--writer` owns the tables and gets `CREATE` on the database. `statements` names each absent part only, so a repeated call continues an interrupted one. `password_of_profile` names the profile whose password the new role gets, and the reply shows no password. A present role keeps its password. One `setup --save` runs at a time on a server, and another call waits up to `lock_seconds` of its profile. On a present database, a role that connected with the right of `PUBLIC` only loses this right: name its profile with `--reader`. The administrator needs the rights to create roles and databases. Both extensions are optional: `extensions_not_available` names an extension that the server does not have, and `extensions_without_right` one that a superuser must install (`CREATE EXTENSION vector` in the new database).
 
 `--kind work` makes a database for operational data (tasks, messages, queues). Give it its own database and its own roles.
+
+## Keep a knowledge base in PostgreSQL
+
+The package gives each knowledge base as one SQLite file. The user chooses SQLite, PostgreSQL or both. In a project without `.engineering-skills/storage.json`, SQLite alone answers.
+
+
+1. **Write the settings file.**
+
+   Put `.engineering-skills/storage.json` into the project:
+
+   ```json
+   {"main": "postgresql", "read": ["postgresql"], "profile": "team"}
+   ```
+
+   `main` names the database that gets each write of `kb/database.py`: `sqlite` or `postgresql`. `read` names one or both databases for the knowledge server. `profile` names an entry of the user file `postgresql.json` ([Prepare a PostgreSQL server](#prepare-a-postgresql-server)).
+
+
+2. **Copy a knowledge base into PostgreSQL.**
+
+   ```sh
+   uv run --extra postgresql python -B kb/database.py migrate --kb controlled-language
+   ```
+
+   `migrate` copies each table of the SQLite file into the schema `kb_ALIAS`. The SQLite file stays as it is. A second call adds the rows whose key PostgreSQL does not have. No program compares the two databases later.
+
+
+3. **Write rows.**
+
+   ```sh
+   uv run --extra postgresql python -B kb/database.py write --kb ALIAS --table NAME FILE.json
+   ```
+
+   `FILE.json` has one JSON object, or a list with one object for each row. A row whose key exists stays as it is, and `kept` counts these rows. PostgreSQL takes an incomplete row, and `warnings` names each absent value. The program removes a NUL character and gives a warning. A SQLite file has its own rules: `refused` names each row that breaks a `CHECK` or a reference of the file. Each other load program, for example `kb/ontology.py load`, writes into the SQLite file. It gives a warning when `main` is `postgresql`.
+
+
+4. **Read one database or both.**
+
+   The tools `search_kbs`, `list_kbs`, `statements`, `passages`, `facts`, `statement_source`, `passage_source` and `fact_record` ask each database of `read`, one after the other. Each row names its `database`. A record of both databases stands in the reply two times. `page_size` and `limit` count the rows of one database, and `page.total` counts the rows of both. `databases` gives the count of each database, or the reason for no result. Each other tool reads SQLite only, and its `databases` says so. PostgreSQL searches statements, passages and facts, without vectors and without filters such as `language`. `eng_sk recall` and the local browser page read SQLite.
+
+   With two active databases, the start of a session and `/eng_sk_status` show `WARNING: 2 databases active. Expect duplicates. Migrate to one.`
+
+
+5. **Write a SQLite file from PostgreSQL.**
+
+   ```sh
+   uv run --extra postgresql python -B kb/database.py export --kb ALIAS --to FILE
+   ```
+
+   `export` writes a new SQLite file with the tables, indexes, views and triggers of the first file. It writes over no file. `refused` names each row that breaks a rule of the file.
 
 ## Query several knowledge bases through one MCP server
 
