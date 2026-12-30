@@ -262,7 +262,53 @@ def launcher_change(home, root=ROOT):
     return binary, current_versions[-1], 0o700
 
 
-def changes(home, project, source, stamp, session_project=None, *, project_only=False):
+def previous_hook(project, stage_name, approval):
+    """Prove the old receipt from an approved installation and pin the replacement to the project runtime."""
+    from harness.session_start import pins, verified_runtime
+
+    stage = Path(stage_name)
+    check_scope(stage, project)
+    require(stage.is_dir(), "missing previous activation stage")
+    private(stage)
+    require(not os.path.lexists(stage / "rollback.json"), "previous activation has a rollback receipt")
+
+    def evidence(name):
+        raw, mode = direct(stage / name)
+        require(mode == 0o600, f"missing or non-private previous activation evidence: {name}")
+        return json.loads(raw, object_pairs_hook=unique_object)
+
+    plan = evidence("plan.json")
+    command = launcher()
+    require(digest(plan) == approval and plan.get("project_only") == str(project)
+            and plan["home"] == str(Path.home()) and plan["host"] == "local" and plan["launcher"] == command,
+            "previous activation does not match approval, project or launcher")
+    applied = evidence("apply.json")
+    require(evidence("commenced.json") == {"approval": approval} and applied["approval"] == approval
+            and applied["action"] == "apply" and applied["verified"] == len(plan["files"]),
+            "previous activation lacks a matching application receipt")
+    old = plan["guards"][command[2]]
+    expected = hook_ownership(project, shlex.join(command), lifecycle=True)
+    new = expected["launcher_sha256"]
+    require(isinstance(old, str) and re.fullmatch("[0-9a-f]{64}", old) and old != new,
+            "expected a previous launcher digest")
+    entries = [item["after"] for item in plan["files"] if item["path"] == str(project / HOOK_OWNER)]
+    require(len(entries) == 1 and entries[0] and entries[0][1] == 0o600, "missing previous hook receipt")
+    name = entries[0][0]
+    require(re.fullmatch("[0-9a-f]{64}", name) and current(stage / name) == entries[0]
+            and evidence(name) == dict(expected, launcher_sha256=old), "previous hook ownership differs")
+
+    binding = project / ".engineering-skills/binding.json"
+    version, _, helper = pins(ROOT)
+    runtime = verified_runtime(binding, version, helper)
+    data = json.loads(direct(binding)[0], object_pairs_hook=unique_object)
+    path = "installers/native/launch.py"
+    require(data.get("code_sha256", {}).get(path) == new and direct(runtime / path)[0] == direct(ROOT / path)[0],
+            "replacement launcher differs from the bound runtime")
+    return entries[0]
+
+
+def changes(home, project, source, stamp, session_project=None, *, project_only=False, previous_activation=None):
+    require(previous_activation is None or project_only and project, "launcher upgrade requires project-only prompt activation")
     if not project_only:
         yield launcher_change(home)
     else:
@@ -278,10 +324,14 @@ def changes(home, project, source, stamp, session_project=None, *, project_only=
         owner_data = (json.dumps(ownership, indent=2) + "\n").encode()
         prior_owner, prior_owner_mode = direct(owner_path)
         prior_record = None
+        if previous_activation is not None:
+            require(prior_owner is not None and [digest(prior_owner), prior_owner_mode]
+                    == previous_hook(project, *previous_activation), "live hook receipt differs from previous activation")
         if prior_owner is not None:
             require(prior_owner_mode == 0o600, "invalid native hook ownership mode")
             prior_record = json.loads(prior_owner, object_pairs_hook=unique_object)
-            verify_hook_ownership(project, prior_record, allow_legacy=True)
+            if previous_activation is None:
+                verify_hook_ownership(project, prior_record, allow_legacy=True)
         events = hook_events(ownership)
         config = {"hooks": {event: [{"hooks": [ownership["handler"]]}] for event in events}}
         prior, _ = direct(target)
@@ -311,7 +361,7 @@ def changes(home, project, source, stamp, session_project=None, *, project_only=
                     require(not handler_positions(config, ownership["handler"], event),
                             f"review existing {event} ownership before activation")
                 candidate = add_hook(candidate, event, ownership["handler"], previous)
-            if candidate != prior:
+            if candidate != prior or previous_activation is not None:
                 prompt_update = candidate, direct(target)[1]
         elif prior is None:
             require(prior_owner is None, "use the host controls menu to recover the managed prompt hook")
@@ -438,7 +488,10 @@ def prompt_inputs(project):
     return {str(path): current(path) for path in paths}
 
 
-def preview(stage, *, project=None, source=None, session_project=None, project_only=False):
+def preview(stage, *, project=None, source=None, session_project=None, project_only=False, previous_activation=None):
+    if previous_activation is not None:
+        require(project_only and project, "launcher upgrade requires project-only prompt activation")
+        previous_activation = [str(Path(previous_activation[0]).absolute()), previous_activation[1]]
     if project_only:
         check_scope(stage, project or session_project)
         require(source is None and len({project, session_project} - {None}) == 1,
@@ -485,8 +538,10 @@ def preview(stage, *, project=None, source=None, session_project=None, project_o
                     or direct(project / SESSION_OWNER)[0] is not None,
                     "existing hooks.json requires manual integration")
         plan["unchanged"] = {}
+        if previous_activation is not None:
+            plan["previous_activation"] = previous_activation
     for target, new, mode in changes(Path.home(), project, source, plan["stamp"], session_project,
-                                     project_only=project_only):
+                                     project_only=project_only, previous_activation=previous_activation):
         old, prior_mode = direct(target)
         if old == new and prior_mode == mode:
             if project_only:
@@ -601,6 +656,10 @@ def install(stage, approval, rollback=False):
                         "DreamOn settings changed since preview")
             if not rollback and "prompt_guards" in plan:
                 require(prompt_inputs(project) == plan["prompt_guards"], "prompt inputs changed")
+            if not rollback and "previous_activation" in plan:
+                before = [item["before"] for item in plan["files"] if item["path"] == str(project / HOOK_OWNER)]
+                require(before == [previous_hook(project, *plan["previous_activation"])],
+                        "previous activation no longer matches the upgrade")
         if not rollback:
             for path, sha in plan["guards"].items():
                 require(
@@ -668,6 +727,8 @@ def main():
     cmd.add_argument("--project-only", action="store_true",
                      help="limit hook activation and receipts to one project and omit the shared launcher")
     cmd.add_argument("--session-hook-project", type=Path)
+    cmd.add_argument("--previous-activation", nargs=2, metavar=("STAGE", "APPROVAL"),
+                     help="verify the earlier project-only prompt activation for a launcher upgrade")
     cmd.add_argument("--skills", type=Path)
     for action in ("apply", "rollback"):
         cmd = subs.add_parser(action)
@@ -680,6 +741,7 @@ def main():
             result = preview(
                 stage,
                 project_only=args.project_only,
+                previous_activation=args.previous_activation,
                 project=args.hook_project.absolute() if args.hook_project else None,
                 source=args.skills.absolute() if args.skills else None,
                 session_project=args.session_hook_project.absolute() if args.session_hook_project else None,

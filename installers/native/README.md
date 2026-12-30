@@ -123,13 +123,26 @@ uv run --offline --no-sync python -B installers/native/activate_local.py \
   --stage /path/to/project/hook-stage apply --approval APPROVAL_VALUE
 ```
 
+When an upgrade changes only the launcher bytes for an existing version 2 prompt receipt, supply the original project-only activation directory and its approval value. Use the activation that wrote the current prompt receipt. A later startup-only activation cannot prove prompt ownership.
+
+```sh
+uv run --offline --no-sync python -B installers/native/activate_local.py \
+  --stage /path/to/project/upgrade-stage preview --project-only --hook-project /path/to/project \
+  --previous-activation /path/to/project/original-stage ORIGINAL_APPROVAL
+```
+
+The installer checks the private original plan, application records and receipt against the project, owner, callback commands and original launcher digest. The project binding and its runtime copy must confirm the new launcher. The preview lists only the prompt receipt when the callbacks match. Apply the new approval with the new stage. Ordinary activation still requires the current launcher digest. If proof fails, preserve the existing hooks and recover the original activation records before retrying. Rollback restores the previous receipt. That receipt requires the previous launcher for ordinary operation.
+
 Check `plan.json` before applying. The project-only plan limits changes to `.codex/hooks.json` and the selected ownership receipts under `.engineering-skills/`. The installer saves approval evidence and recovery data in the stage. It locks the project directory while writing. It leaves the user launcher, its permissions, the shared activation lock and installed skills alone. Without `--project-only`, preview also considers the user launcher. The launcher passes `/eng_sk_dreamon` arguments individually, including the area controls and explicit repetition options.
 
 ```mermaid
 flowchart LR
     A[Project hook preview] --> B{One owner and valid runtime?}
     B -->|No| C[Keep prior registration]
-    B -->|Yes| D[Inspect project targets and approval]
+    B -->|Current launcher| D[Inspect project targets and approval]
+    B -->|Launcher upgrade| H{Original activation and new launcher match?}
+    H -->|No| C
+    H -->|Yes| D
     D --> E[Lock project and recheck inputs]
     E -->|Drift| C
     E -->|Match| F[Write hooks and receipts]

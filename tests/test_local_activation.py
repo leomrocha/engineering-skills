@@ -163,6 +163,83 @@ class LocalActivation(unittest.TestCase):
                     del state[key]
         self.assertEqual(local.install(stage, approval)["changed"], 2)
 
+    def test_project_launcher_upgrade_requires_original_activation_and_bound_replacement(self):
+        from harness.session_start import HELPER, ROUTER, pins
+
+        root = local.ROOT
+        project = self.project
+        program = Path("installers/native/launch.py")
+        for path in (program, HELPER, ROUTER, local.SESSION_ADAPTER, Path("engineering-package.json"),
+                     Path("scripts/eng_sk.py"), Path("installers/native/activate_local.py"),
+                     Path("installers/native/component_controls.py"), Path("contracts/engineering-commands.json")):
+            (project / path).parent.mkdir(parents=True, exist_ok=True)
+            (project / path).write_bytes((root / path).read_bytes())
+        python = project / ".venv/bin/python"
+        python.parent.mkdir(parents=True)
+        python.touch()
+        self.enterContext(patch.object(local, "ROOT", project))
+        old = project / "original"
+        config = dict(project=project, project_only=True)
+        approval = local.preview(old, **config)["approval"]
+        local.install(old, approval)
+        owner = project / local.HOOK_OWNER
+        before, callbacks = owner.read_bytes(), self.hook.read_bytes()
+        launcher = project / program
+        launcher.write_bytes(launcher.read_bytes() + b"\n# upgrade\n")
+        version, _, helper = pins(project)
+        binding = project / ".engineering-skills/binding.json"
+        runtime = binding.parent / "runtime" / (version + "-000000000000")
+        for path in (program, HELPER, ROUTER, Path("engineering-package.json")):
+            (runtime / path).parent.mkdir(parents=True, exist_ok=True)
+            (runtime / path).write_bytes((project / path).read_bytes())
+        binding.with_name("run.py").write_bytes((project / HELPER).read_bytes())
+        binding.write_text(json.dumps(dict(scope="project", code_binding_version=1, package_version=version,
+                                           runtime_helper_sha256=helper, runtime_path=str(runtime.relative_to(project)),
+                                           code_sha256={str(program): local.digest(launcher.read_bytes())})))
+        with self.assertRaisesRegex(ValueError, "ownership differs"):
+            local.verify_hook_ownership(project, json.loads(before))
+        with self.assertRaisesRegex(ValueError, "ownership differs"):
+            local.preview(project / "ordinary", **config)
+        with self.assertRaisesRegex(ValueError, "does not match approval"):
+            local.preview(project / "unproven", previous_activation=(old, "0" * 64), **config)
+        config["previous_activation"] = (old, approval)
+        for key, value in (("launcher_sha256", "0" * 64), ("owner", "unrelated")):
+            owner.write_text(json.dumps(dict(json.loads(before), **{key: value})))
+            with self.assertRaisesRegex(ValueError, "live hook receipt differs"):
+                local.preview(project / key, **config)
+        owner.write_bytes(before)
+        self.hook.write_bytes(callbacks.replace(b"harness hook", b"harness hook changed"))
+        with self.assertRaisesRegex(ValueError, "recover the managed"):
+            local.preview(project / "wrong-command", **config)
+        self.hook.write_bytes(callbacks)
+        launcher.write_bytes(b"untrusted")
+        with self.assertRaisesRegex(ValueError, "replacement launcher differs"):
+            local.preview(project / "untrusted", **config)
+        launcher.write_bytes((runtime / program).read_bytes())
+        stage = project / "upgrade"
+        upgrade = local.preview(stage, **config)
+        self.assertEqual(upgrade["files"], 1)
+        self.assertEqual(owner.read_bytes(), before)
+        (runtime / program).write_bytes(b"drift")
+        with self.assertRaisesRegex(ValueError, "replacement launcher differs"):
+            local.install(stage, upgrade["approval"])
+        (runtime / program).write_bytes(launcher.read_bytes())
+        (old / "apply.json").chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "non-private"):
+            local.install(stage, upgrade["approval"])
+        (old / "apply.json").chmod(0o600)
+        self.hook.write_bytes(callbacks + b" ")
+        with self.assertRaisesRegex(ValueError, "project input changed"):
+            local.install(stage, upgrade["approval"])
+        self.hook.write_bytes(callbacks)
+        self.assertEqual(local.install(stage, upgrade["approval"])["changed"], 1)
+        local.verify_hook_ownership(project, json.loads(owner.read_bytes()))
+        self.assertEqual(local.preview(project / "again", project=project, project_only=True)["files"], 0)
+        local.install(stage, upgrade["approval"], rollback=True)
+        self.assertEqual(owner.read_bytes(), before)
+        self.assertEqual(self.hook.read_bytes(), callbacks)
+        self.assertFalse(self.binary.exists())
+
     def test_project_only_refuses_duplicate_native_prompt(self):
         stage = self.project / "review"
         approval = local.preview(stage, project=self.project, project_only=True)["approval"]
