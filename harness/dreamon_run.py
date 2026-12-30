@@ -2657,7 +2657,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                                                        issued=local_search(store).position())
                                                   for packet in packets]
             if row and complete:
-                if request := _request_of(row, "awaiting_agent"):
+                # After a refused correction, this finding gets a new question. It never waits for its own earlier one.
+                if reason != "correction_refused" and (request := _request_of(row, "awaiting_agent")):
                     shared_groups[row.get("assistance_group")] = request["assignment"]
                 if reason in ("evidence_required", "resolve_conflict"):
                     reason = next((name for outcome, name in (("awaiting_agent", "helper_waiting"),

@@ -597,6 +597,25 @@ class RunPermission(effects.Grants):
             reply = self.run_again()
         self.assertEqual((len(reply["fixes"]), len(seen)), (1, 2))
 
+    def test_a_refusal_after_another_commit_asks_the_next_question(self):
+        _, packet = self.start()
+        self.patch_answer(packet)
+        self.update_baseline("docs/other.md", "another agent")
+        seen = []
+
+        def trial(*args, **options):
+            seen.append(1)
+            if len(seen) == 1:
+                self.update_baseline("docs/other.md", "another commit")
+                raise ValueError("Git HEAD changed during verification")
+            raise ValueError("a named test does not pass after the change")
+
+        with mock.patch.object(dreamon_effect._modules()[1], "trial_in_place", side_effect=trial):
+            reply = self.run_again()
+        self.assertEqual((len(seen), reply["stops"]), (2, {"correction_refused": 2, "assistance_pending": 1}))
+        question, = [new["question"] for run in reply["iterations"] for new in run.get("pending_assignments", ())]
+        self.assertIn("a named test does not pass after the change", question)
+
 
 for _name in dir(effects.Grants):
     if _name.startswith("test_"):
