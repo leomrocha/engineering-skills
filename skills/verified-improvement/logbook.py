@@ -306,10 +306,13 @@ class Store:
         self.save()
 
     def append(self, event, reader, collected=None):
-        """Save one entry. `collected` is the position of a capture file, and one write stores it with the cursor."""
-        validate_event(event)
+        """Save one entry, and name each wrong field in `fields` (storable).
+
+        `collected` is the position of a capture file, and one write stores it with the cursor.
+        """
+        event,wrong=storable(event)
         warnings=private_warnings(event)
-        warning=dict(warnings=warnings) if warnings else {}
+        warning=dict(**(dict(warnings=warnings) if warnings else {}),**(dict(fields=wrong) if wrong else {}))
         key=event.get('event_id')
         previous=self.state.get('last_event',{})
         if key and key==previous.get('id'):
@@ -831,44 +834,113 @@ CANDIDATE_TEXT=('first_failing_step','expected_behavior','counterexample')
 CANDIDATE_TEXT_LIMIT=2000
 
 
-def validate_event(row,dated=False):
-    check(isinstance(row,dict),'expected an event object')
-    row.setdefault('scope','PROJECT')
-    required=('author','text')
-    for name in required:
-        check(isinstance(row.get(name),str) and row[name].strip(),'missing '+name)
-    check(row['kind'] in ('decision','failure','test','finding','interaction','correction','conflict'),'bad kind')
-    check(row['scope'] in ('PROJECT','LOCAL','COMMON'),'invalid scope')
+KINDS=('decision','failure','test','finding','interaction','correction','conflict')
+NOT_SUPPLIED='not supplied'      # the author of an entry that names no author
+
+
+def faults(row,dated=False):
+    """Each wrong field of an event with its reason. The next fault can depend on the correction of the one before."""
+    for name in ('author','text'):
+        if not (isinstance(row.get(name),str) and row[name].strip()):
+            yield name,'missing '+name
+    if row.get('kind') not in KINDS:
+        yield 'kind','bad kind'
+    if row.get('scope') not in ('PROJECT','LOCAL','COMMON'):
+        yield 'scope','invalid scope'
     allowed={'event_id','author','text','kind','scope','case','project','component','subject','conditions','units',
              'versions','outcome','signal','refs','repair','original_needed','candidate','replay_tests','sources','cause','same_cause_as',*CANDIDATE_TEXT}
     if dated:
         allowed.add('date')
-    check(not set(row)-allowed,'unrecognized event fields')
+    for key in sorted(set(row)-allowed,key=str):
+        yield key,'unrecognized event fields'
     for key in ('event_id','case','project','component','subject','repair','candidate'):
-        if key in row:
-            check(isinstance(row[key],str) and row[key].strip(),'invalid '+key)
+        if key in row and not (isinstance(row[key],str) and row[key].strip()):
+            yield key,'invalid '+key
     for key in CANDIDATE_TEXT:
-        if key in row:
-            check(isinstance(row[key],str) and row[key].strip() and len(row[key])<=CANDIDATE_TEXT_LIMIT,'invalid '+key)
-    if 'cause' in row:
-        check(isinstance(row['cause'],str) and row['cause'].strip() and len(row['cause'].splitlines())==1
-              and len(row['cause'])<=CANDIDATE_TEXT_LIMIT,'invalid cause: one line of at most 2000 characters')
-    if 'same_cause_as' in row:
-        check(position(row['same_cause_as'])[0],'invalid same_cause_as')
-    if row['kind']=='interaction':
-        check(row.get('signal') in ('correction','repetition','insistence','confusion','unreadability','frustration'),
-              'explicit user signal required')
+        if key in row and not (isinstance(row[key],str) and row[key].strip() and len(row[key])<=CANDIDATE_TEXT_LIMIT):
+            yield key,'invalid '+key+f': a text of at most {CANDIDATE_TEXT_LIMIT} characters'
+    if 'cause' in row and not (isinstance(row['cause'],str) and row['cause'].strip() and len(row['cause'].splitlines())==1
+                               and len(row['cause'])<=CANDIDATE_TEXT_LIMIT):
+        yield 'cause',f'invalid cause: one line of at most {CANDIDATE_TEXT_LIMIT} characters'
+    if 'same_cause_as' in row and not re.fullmatch(r'[1-9]\d*:[1-9]\d*',str(row['same_cause_as'])):
+        yield 'same_cause_as','invalid same_cause_as: the reference of an entry, such as 1:7'
+    if row.get('kind')=='interaction':
+        if row.get('signal') not in ('correction','repetition','insistence','confusion','unreadability','frustration'):
+            yield 'signal','explicit user signal required'
         refs=row.get('refs',{})
-        check(isinstance(refs,dict) and isinstance(refs.get('request'),str) and refs['request'].strip()
-              and not set(refs)-{'request','action','correction','result'},'request and typed refs required')
-        check(row.get('repair') in REPAIRS,'missing repair state')
-        if row['repair']=='confirmed':
-            check(bool(refs.get('result')),'confirmation needs a result reference')
-    if row.get('candidate')=='skill':
-        check(bool(row.get('replay_tests')),'skill candidate needs replay tests')
-    if row.get('candidate')=='knowledge':
-        check(all(isinstance(row.get(k),list) and row[k] and all(isinstance(x,str) and x for x in row[k])
-                  for k in ('sources','versions')),'knowledge candidate needs source/version')
+        typed=isinstance(refs,dict) and isinstance(refs.get('request'),str) and refs['request'].strip()
+        if not typed or set(refs)-{'request','action','correction','result'}:
+            yield 'refs','request and typed refs required'
+        if row.get('repair') not in REPAIRS:
+            yield 'repair','missing repair state'
+        if row.get('repair')=='confirmed' and not (typed and refs.get('result')):
+            yield 'repair','confirmation needs a result reference'
+    if row.get('candidate')=='skill' and not row.get('replay_tests'):
+        yield 'candidate','skill candidate needs replay tests'
+    if row.get('candidate')=='knowledge' and not all(
+            isinstance(row.get(k),list) and row[k] and all(isinstance(x,str) and x for x in row[k]) for k in ('sources','versions')):
+        yield 'candidate','knowledge candidate needs source/version'
+
+
+def validate_event(row,dated=False):
+    check(isinstance(row,dict),'expected an event object')
+    row.setdefault('scope','PROJECT')
+    for _,reason in faults(row,dated):
+        raise ValueError(reason)
+
+
+def field_line(name,value):
+    """The line of the text that holds a wrong field. A text stands as the writer gave it, and each other value stands as JSON."""
+    shown=value if isinstance(value,str) and value.strip() else json.dumps(value,ensure_ascii=False,sort_keys=True)
+    try:
+        shown.encode()
+    except UnicodeEncodeError:
+        shown=json.dumps(value)
+    name=str(name)
+    return f'field {name if name and name.isprintable() else json.dumps(name)}: {shown}'
+
+
+def storable(event):
+    """The entry that the log stores for an event, and each wrong field with its reason.
+
+    A wrong field goes into the text, so each version of this program reads the entry. An event without a text or a kind stops.
+    """
+    check(isinstance(event,dict),'expected an event object')
+    row=dict(event)
+    row.setdefault('scope','PROJECT')
+    moved={}
+    wrong={}
+    def wrong_fields():
+        for name in sorted(set(row)-{'author','text','kind'},key=str):
+            try:
+                encode(row[name])
+            except (TypeError,ValueError) as error:
+                yield name,f'invalid {name}: {error}'
+        yield from faults(row)
+    while fault:=next(wrong_fields(),None):
+        name,reason=fault
+        check(name not in ('text','kind'),f"{reason}. An entry needs a text and one of the kinds {', '.join(KINDS)}")
+        if name in row:
+            moved[name]=row.pop(name)
+            reason+='. The text of the entry holds the value'
+        elif name!='author':
+            # Only an interaction needs a field that the event does not hold.
+            moved['kind']=row['kind']
+            row['kind']='finding'
+            wrong['kind']=f"an interaction needs signal, refs and repair, and {name} is absent. The log stores a finding"
+        if name=='author':
+            row['author']=NOT_SUPPLIED
+            reason+=f'. The entry holds the author "{NOT_SUPPLIED}"'
+        if name=='scope':
+            row['scope']='PROJECT'
+        wrong.setdefault(name,reason)
+    if row['scope']=='COMMON' and wrong.keys()&{'author','kind'}:
+        # A share needs a reviewer who is not the author, and it takes no interaction. Neither one is certain here.
+        moved['scope']=row['scope']
+        row['scope']='PROJECT'
+        wrong['scope']='COMMON needs an author and a complete kind. The log stores PROJECT'
+    row['text']='\n'.join((row['text'],*(field_line(name,moved[name]) for name in sorted(moved,key=str))))
+    return row,[dict(field=str(name),reason=reason) for name,reason in wrong.items()]
 
 
 def summary(row,ref):

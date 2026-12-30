@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The project log [stores an entry with a wrong field](skills/verified-improvement/SKILL.md). The value stands in the text as `field NAME: VALUE`, and the reply names each such field. An entry without text or without a valid kind still stops.
+
 - One wrong record stops less work: `consult_case` and `answer_goal` [name a wrong observation in `missing`](kb/RESOURCES.md) and go on, a rule with an incomplete exception loads as kind `case`, and a wrong name in a project catalogue gives a warning. A redirect to another publisher still stops the download of this source, and its record [names the new address](kb/EXTRACT.md).
 
 - `kb/extract.py` [reads `.rst`, `.Rmd`, `.asc` and `.org` files](kb/EXTRACT.md) as plain text and records their type in `text_format`. An `.asc` file with a PGP signature or key stays `unsupported` with its reason.
