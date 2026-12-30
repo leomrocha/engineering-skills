@@ -617,7 +617,8 @@ def required_result(receipt, spec, reason):
     return dict(receipt, status="PASS", reason=reason)
 
 
-def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=None, prior_lookup=None):
+def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=None, prior_lookup=None,
+                         *, inventory_unread=(), inventory_coverage=None):
     receipt = dict(id=identity, status="UNKNOWN", attempts=[], provisions=[], rejected=[])
     if spec is None:
         return dict(receipt, reason="required evidence specification unavailable")
@@ -630,6 +631,11 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
     alias_map = {text(key): text(value) for key, value in alias_map.items()}
     kb = alias_map.get(requested_kb, requested_kb)
     resolved_spec = dict(spec, kb=kb)
+    if kb in inventory_unread:
+        coverage = inventory_coverage or {}
+        return dict(receipt, reason=f"compact inventory did not return this required alias: {kb}",
+                    lookup_status="alias_unprobed", requested_alias=requested_kb, selected_alias=kb,
+                    next_lookup=coverage.get("next_lookup"), restart_lookup=coverage.get("restart_lookup"))
     if kb not in aliases:
         return dict(receipt, reason=f"source unavailable or unpinned: {kb}", lookup_status="alias_unavailable",
                     requested_alias=requested_kb,
@@ -761,7 +767,7 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
                 not_run.append(dict(method=method, term=term, reason=source_gap or "a direct term found an eligible provision"))
                 continue
         args = dict(detail="references", sources=[kb], term=term, kind=spec["kind"],
-                    mode="phrase" if method == "fts" else "exact", page_size=10)
+                    mode="phrase" if method == "fts" else "exact", page_size=10, reply_bytes=16_384)
         continued_from = None
         if next_page is not None:
             args.update(next_page)
@@ -1003,7 +1009,7 @@ def recover_original(call, identity, spec, aliases, shared_call, receipt):
                 reason="original passage inspected for method review only")
 
 
-def recall_required(call, contract, aliases, result):
+def recall_required(call, contract, aliases, result, *, inventory_unread=()):
     specifications = contract["evidence_requirements"]
     require(type(specifications) is dict, "expected evidence requirements by ID")
     declared = result["evidence_policy"]
@@ -1025,10 +1031,11 @@ def recall_required(call, contract, aliases, result):
         kb = spec.get("kb")
         if isinstance(kb, str):
             target = spec.get("alias_map", {}).get(kb, kb)
-            if isinstance(target, str) and target in requested and target not in available:
+            if (isinstance(target, str) and target in requested and target not in available
+                    and text(target) not in inventory_unread):
                 missing.add(target)
     if missing:
-        args = dict(detail="references", aliases=sorted(missing))
+        args = dict(detail="references", aliases=sorted(missing), limit=8, reply_bytes=8_192)
         recovery = result["inventory_recovery"] = dict(arguments=args, missing=sorted(missing), restored=[])
         try:
             inventory = call(None, "list_kbs", args)
@@ -1060,7 +1067,8 @@ def recall_required(call, contract, aliases, result):
         try:
             records.append(recall_required_item(call, key, specifications.get(key), available,
                                                 contract.get("prior_evidence", ()), shared_call,
-                                                prior_lookups.get(key)))
+                                                prior_lookups.get(key), inventory_unread=inventory_unread,
+                                                inventory_coverage=result.get("inventory_coverage")))
         except CATALOGUE_ERRORS as error:
             records.append(dict(id=key, status="UNKNOWN", attempts=[], provisions=[], rejected=[], reason=str(error)))
     result["required_evidence"] = records
@@ -1103,23 +1111,41 @@ def source_gap(name, aliases):
 
 def catalogue_evidence(call, contract, data, result, optional=False):
     lookup = result["lookup"]
-    listed = call(None, "list_kbs", dict(detail="references", aliases=lookup["sources"]))
+    inventory_query = dict(detail="references", aliases=lookup["sources"], limit=8, reply_bytes=8_192)
+    listed = call(None, "list_kbs", inventory_query)
     aliases = listed["aliases"] if isinstance(listed, dict) else listed
     require(isinstance(aliases, list) and all(isinstance(row, dict) for row in aliases),
             "invalid alias inventory")
     aliases = [row for row in aliases if row.get("kb") in lookup["sources"]]
     require(len(aliases) == len({row["kb"] for row in aliases}), "ambiguous alias inventory")
     result["aliases"] = aliases
+    inventory_unread = set()
     if isinstance(listed, dict):
-        result["inventory_coverage"] = {"coverage": listed.get("coverage"), "page": listed.get("page")}
+        page = listed.get("page") or {}
+        coverage = result["inventory_coverage"] = {
+            "coverage": listed.get("coverage"), "page": listed.get("page"),
+        }
+        if page.get("snapshot") and type(page.get("next_offset")) is int:
+            coverage["next_lookup"] = dict(tool="list_kbs", arguments=dict(
+                inventory_query, offset=page["next_offset"], snapshot=page["snapshot"]))
+            coverage["continuation_scope"] = "current catalogue coordinator connection"
+            coverage["restart_lookup"] = dict(tool="list_kbs", arguments=dict(inventory_query, offset=0))
+        if listed.get("diagnostic"):
+            coverage["diagnostic"] = listed["diagnostic"]
+        if coverage.get("next_lookup") or coverage.get("diagnostic"):
+            inventory_unread = set(lookup["sources"]) - {row["kb"] for row in aliases}
     if "evidence_requirements" in contract:
-        recall_required(call, contract, aliases, result)
+        recall_required(call, contract, aliases, result, inventory_unread=inventory_unread)
         aliases = result["aliases"]
     known = {a["kb"] for a in aliases if a.get("availability", "available") == "available"}
+    inventory_unread.difference_update(row["kb"] for row in aliases)
+    if inventory_unread:
+        result["catalog_gaps"].append(
+            "compact inventory did not return these aliases: " + ", ".join(sorted(inventory_unread)))
     retrieval = contract.get("retrieval")
     if retrieval:
         for alias in dict.fromkeys(lookup["sources"]):
-            if alias not in known:
+            if alias not in known and alias not in inventory_unread:
                 cause = source_cause(next((row for row in aliases if row["kb"] == alias), {}))
                 result["catalog_gaps"].append(f"{alias}: {cause}" if cause else f"unknown knowledge source: {alias}")
     else:
@@ -1127,9 +1153,9 @@ def catalogue_evidence(call, contract, data, result, optional=False):
     available = dict(lookup, sources=[alias for alias in lookup["sources"] if alias in known])
     if optional:
         for name in lookup["sources"]:
-            if name not in known:
+            if name not in known and name not in inventory_unread:
                 missing_lookup(result, source_gap(name, aliases))
-    elif not retrieval and "evidence_requirements" not in contract and not available["sources"]:
+    elif not retrieval and "evidence_requirements" not in contract and not available["sources"] and not inventory_unread:
         raise ValueError("; ".join(f"{row['kb']}: {source_cause(row)}" for row in aliases if source_cause(row))
                          or "unknown or unavailable knowledge source")
     if available["sources"] and (
@@ -1682,6 +1708,7 @@ def evidence(contract, data, *, project=None, store=None, procedure_revision=Non
         sources=contract.get("aliases", ["engineering"]),
         page_size=10,
         detail="references",
+        reply_bytes=16_384,
     )
     result = dict(
         aliases=[],

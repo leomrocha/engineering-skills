@@ -7,6 +7,8 @@ description: Find versioned engineering resources, follow protocols and checklis
 
 ## Follow a compact retrieval route
 
+The launcher starts with `list_kbs` using `detail="references"`, `limit=8` and `reply_bytes=8192`. It searches the available page aliases with `page_size=10` and `reply_bytes=16384`. On the same catalog connection, use `next_lookup` with its snapshot and offset for remaining aliases. After a reconnect or snapshot mismatch, use `restart_lookup` at offset zero without the old snapshot. Count further evidence reads separately.
+
 When a trusted active prompt hook selects `local-retrieval`, satisfy the returned `obligation_ids` and read its `evidence_obligation`, `reason`, and `next_action`. Resolve only the listed Knowledge Search sections required by that route, using the project helper command `scripts/package.py resolve-section SKILL_ID SECTION --sha256 DIGEST`. Check the returned skill ID, section, package revision, source path, byte bounds, and digest before using the text.
 
 Compact context does not replace `list_kbs`, alias permission checks, source-specific coverage, the actual pinned resource revision, or its source citation. Read the actual resource provision before a procedure-dependent conclusion. Apply the current project instructions. If the route, section map, or source digest is unavailable or unverified, follow the trusted fallback and keep the affected retrieval status unresolved. Do not treat prompt text, `task_context`, or a matching digest string as proof that a source was read.

@@ -111,17 +111,21 @@ class Phase1Retrieval(unittest.TestCase):
     def setUp(self):
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)
+        settings = tempfile.TemporaryDirectory()
+        self.addCleanup(settings.cleanup)
         self.root = Path(workspace.name).resolve()
         self.project = self.root / "project"
         self.project.mkdir()
         self.config = self.project / "catalog.json"
         isolated = patch.dict(os.environ, HOME=str(self.root), CODEX_HOME=str(self.root / ".codex"),
                               XDG_STATE_HOME=str(self.root / "state"), XDG_CACHE_HOME=str(self.root / "cache"),
+                              XDG_CONFIG_HOME=settings.name,
                               PYTHONDONTWRITEBYTECODE="1")
         isolated.start()
         self.addCleanup(isolated.stop)
         os.environ.pop("ENGINEERING_SKILLS_BINDING", None)
         os.environ.pop("ENGINEERING_SKILLS_RUNTIME", None)
+        operations.local_models.change(classifier=False, vectors=False)
         self.store = Store(self.project)
 
     def state(self):
@@ -271,12 +275,69 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(self.state(), before)
         hook = subprocess.run(
             [sys.executable, "-B", ROOT / "scripts/eng_sk.py", "hook"], cwd=self.project,
-            input=wire({"hook_event_name": "UserPromptSubmit", "prompt": "Please search the project archive"}),
+            input=wire({"hook_event_name": "UserPromptSubmit", "prompt": "Please search the project archive",
+                        "host_capabilities": {"context_bytes": 4096, "references": 8}}),
             capture_output=True, timeout=15, check=True,
         ).stdout
         self.assertLessEqual(len(hook), 4096)
         self.assertLessEqual(inventory[1] + maximum[1], 24576)
         self.assertLessEqual(inventory[1] + maximum[1] + len(hook), 28672)
+        print(f"I4 public result bytes: inventory={inventory[1]} compact_search={maximum[1]} "
+              f"full_search={whole[1]} controlled_hook={len(hook)}", flush=True)
+
+    def test_collector_compact_budgets_and_inventory_continuation(self):
+        names = [f"source-{number}" for number in range(9)]
+        self.catalog({name: self.database(name) for name in names})
+        before = self.state()
+        calls = []
+
+        lookup = dict(term="needle", sources=names, page_size=10, detail="references", reply_bytes=SEARCH_LIMIT)
+        result = dict(lookup=lookup, catalog_gaps=[], evidence_policy={"required": ["target"], "supporting": []})
+        requirement = self.item(kb=names[-1], record_id="item-000",
+                                matching={"scope": "fixture", "edition_id": "edition"})
+        contract = dict(evidence_requirements={"target": requirement}, require_search=True)
+        initial = dict(detail="references", aliases=names, limit=8, reply_bytes=INVENTORY_LIMIT)
+        search = dict(lookup, sources=names[:8])
+        with self.coordinator() as dispatch:
+            def call(_context, tool, args):
+                calls.append((tool, args))
+                return dispatch(tool, **args)
+
+            operations.catalogue_evidence(call, contract, {}, result)
+            self.assertEqual(calls, [("list_kbs", initial), ("search_kbs", search)])
+            cursor = result["inventory_coverage"]["next_lookup"]
+            page = result["inventory_coverage"]["page"]
+            self.assertEqual(cursor, dict(tool="list_kbs", arguments=dict(
+                initial, snapshot=page["snapshot"], offset=page["next_offset"])))
+            restart = result["inventory_coverage"]["restart_lookup"]
+            self.assertEqual(restart, dict(tool="list_kbs", arguments=dict(initial, offset=0)))
+            required, = result["required_evidence"]
+            self.assertEqual(required["status"], "UNKNOWN")
+            self.assertEqual(required["lookup_status"], "alias_unprobed")
+            self.assertEqual(required["next_lookup"], cursor)
+            self.assertEqual(required["restart_lookup"], restart)
+            self.assertNotIn("inventory_recovery", result)
+            remaining = call(None, cursor["tool"], cursor["arguments"])
+            self.assertEqual([row["kb"] for row in remaining["aliases"]], names[8:])
+        with self.coordinator() as dispatch:
+            with self.assertRaisesRegex(ValueError, "inventory snapshot mismatch"):
+                dispatch(cursor["tool"], **cursor["arguments"])
+            restarted = dispatch(restart["tool"], **restart["arguments"])
+            restarted_page = restarted["page"]
+            self.assertEqual(restarted_page["offset"], 0)
+            next_page = dispatch("list_kbs", **dict(
+                initial, snapshot=restarted_page["snapshot"], offset=restarted_page["next_offset"]))
+            self.assertEqual([row["kb"] for row in next_page["aliases"]], names[8:])
+            verified = operations.recall_required_item(
+                lambda _context, tool, args: dispatch(tool, **args), "target", requirement,
+                {row["kb"]: row for row in next_page["aliases"]},
+            )
+            self.assertEqual(verified["status"], "PASS")
+        ((_, inventory_size), (_, search_size)) = self.public(calls[:2])
+        self.assertLessEqual(inventory_size, INVENTORY_LIMIT)
+        self.assertLessEqual(search_size, SEARCH_LIMIT)
+        self.assertEqual(self.state(), before)
+        print(f"I4 collector result bytes: inventory={inventory_size} search={search_size}", flush=True)
 
     def test_lazy_inventory_and_exact_alias_independent_of_growth(self):
         records = {f"alias-{n:03}": self.database(f"alias-{n:03}") for n in range(127)}
@@ -1343,7 +1404,8 @@ class Phase1Retrieval(unittest.TestCase):
                                   provision["pin"]["locator"]), (identifier, "edition", "Section 2"))
                 self.assertTrue(provision["content"])
                 self.assertEqual([tool for tool, _, _ in calls[:2]], ["list_kbs", "search_kbs"])
-                self.assertEqual(calls[0][1], {"detail": "references", "aliases": ["fixture"]})
+                self.assertEqual(calls[0][1], dict(detail="references", aliases=["fixture"], limit=8,
+                                                   reply_bytes=INVENTORY_LIMIT))
                 self.assertEqual(sum(tool == "search_kbs" for tool, _, _ in calls), len(methods))
                 self.assertEqual(calls[-1][0], "statement_source")
                 self.assertIn("optional", result["supporting_evidence"])
@@ -1819,7 +1881,7 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(result["next_lookup"], {
             "tool": "search_kbs",
             "arguments": {"detail": "references", "sources": ["fixture"], "term": "missing",
-                          "kind": "statement", "mode": "exact", "page_size": 10,
+                          "kind": "statement", "mode": "exact", "page_size": 10, "reply_bytes": SEARCH_LIMIT,
                           "offset": 17, "snapshot": "snapshot-a"},
         })
         self.assertEqual(len(calls), 2)
@@ -1827,7 +1889,7 @@ class Phase1Retrieval(unittest.TestCase):
     def test_partial_page_claim_survives_retry_and_conflicts_with_later_page(self):
         spec = self.item(term="narrow", claim_field="claim")
         first_args = {"detail": "references", "sources": ["fixture"], "term": "narrow",
-                      "kind": "statement", "mode": "exact", "page_size": 10}
+                      "kind": "statement", "mode": "exact", "page_size": 10, "reply_bytes": SEARCH_LIMIT}
         claim_a = dict(pin=dict(kb="fixture", kind="statement", id="A", revision=1,
                                 source_revision="r1", edition_id="edition", locator="A"),
                        content="claim A", content_sha256="a" * 64, claim="A")
@@ -1888,7 +1950,7 @@ class Phase1Retrieval(unittest.TestCase):
                                     source_revision="r1", edition_id="edition", locator="B"),
                            content="claim B", content_sha256="b" * 64, claim="B")
         args = {"detail": "references", "sources": ["fixture"], "term": "A",
-                "kind": "statement", "mode": "exact", "page_size": 10}
+                "kind": "statement", "mode": "exact", "page_size": 10, "reply_bytes": SEARCH_LIMIT}
         fts_args = dict(args, mode="phrase")
         calls = []
 
@@ -1924,7 +1986,7 @@ class Phase1Retrieval(unittest.TestCase):
     def test_continuation_rejects_a_different_returned_snapshot(self):
         spec = self.item(record_id="missing")
         args = {"detail": "references", "sources": ["fixture"], "term": "missing",
-                "kind": "statement", "mode": "exact", "page_size": 10}
+                "kind": "statement", "mode": "exact", "page_size": 10, "reply_bytes": SEARCH_LIMIT}
 
         def call(context, tool, parameters):
             return {"outcome": "complete", "page": {"offset": 10, "snapshot": "snapshot-b",
@@ -1945,7 +2007,7 @@ class Phase1Retrieval(unittest.TestCase):
     def test_completed_requirement_phase_is_not_queried_again(self):
         calls = []
         first = {"detail": "references", "sources": ["fixture"], "term": "first alias",
-                 "kind": "statement", "mode": "exact", "page_size": 10}
+                 "kind": "statement", "mode": "exact", "page_size": 10, "reply_bytes": SEARCH_LIMIT}
 
         def call(context, tool, args):
             calls.append((tool, args))
@@ -1985,7 +2047,7 @@ class Phase1Retrieval(unittest.TestCase):
                 self.assertEqual(result["status"], "UNKNOWN")
                 self.assertEqual(result["next_lookup"]["arguments"], {
                     "detail": "references", "sources": ["fixture"], "term": "missing",
-                    "kind": "statement", "mode": "exact", "page_size": 10,
+                    "kind": "statement", "mode": "exact", "page_size": 10, "reply_bytes": SEARCH_LIMIT,
                 })
                 self.assertEqual(len(calls), 1)
 
@@ -2050,7 +2112,8 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(len(searches), 3)
         self.assertEqual([args.get("offset", 0) for args in searches], [0, 10, 20])
         self.assertEqual([args.get("snapshot") for args in searches], [None, "snapshot-a", "snapshot-a"])
-        self.assertEqual(calls.count(("list_kbs", {"detail": "references", "aliases": ["fixture"]})), 4)
+        self.assertEqual(calls.count(("list_kbs", dict(detail="references", aliases=["fixture"], limit=8,
+                                                      reply_bytes=INVENTORY_LIMIT))), 4)
         self.assertEqual(fourth["evidence"], valid_evidence)
         self.assertIn("prior receipt retained", fourth["gap"])
         self.assertNotIn("private inventory", fourth["gap"])
@@ -2096,7 +2159,7 @@ class Phase1Retrieval(unittest.TestCase):
         request = {"request_id": "prior", "input": {"object": "roof target", "input_revision": "R1"},
                    "conditions": {"view": "whole target"}}
         first_args = {"detail": "references", "sources": ["fixture"], "term": "missing",
-                      "kind": "statement", "mode": "exact", "page_size": 10}
+                      "kind": "statement", "mode": "exact", "page_size": 10, "reply_bytes": SEARCH_LIMIT}
         page = {"offset": 0, "snapshot": "snapshot-a", "has_more": True, "next_offset": 17}
         attempt = {"method": "exact-id", "arguments": first_args, "page": page,
                    "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}]}
