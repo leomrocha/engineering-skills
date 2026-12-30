@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [`kb/database.py write`](kb/RESOURCES.md#keep-a-knowledge-base-in-postgresql) tests the rules of a table and writes each broken rule into the column `check_errors` of the row. Each table in PostgreSQL has this column. A SQLite file takes such a row when its table has the column. `migrate` and `export` carry the reasons. `refused` names a row whose value the file permits one time, for example a second entity with one IRI. Before, `export` lost this row without a word.
+
 - A hook [reads and writes the team workspace on the server](docs/workspace.md#a-server-without-an-answer). The files `board-cache.json` and `work-cache.json` do not exist any more. Without an answer in `hook_seconds`, 1 second by default, the change stays in `state.json` and the work goes on.
 
 - `kb/update_kbs.py` and `kb/merge_kbs.py` give a file without the column `check_errors` the column and the rules that accept a record with a reason. Both commands write nothing when a record of the result names an absent record. The key `error` names the tables, and the exit code is 2.

@@ -757,11 +757,9 @@ def meanings(db, args, *, probe=False, count=False, clock=None):
     return clock.detailed(rows, detailed)
 
 
-def with_errors(db, sql, search):
-    """The query of a list with ERROR_COLUMN of its table, when the file has this column."""
+def with_errors(sql, search):
+    """The query of a list with ERROR_COLUMN of its table."""
     table, _, short = LIST_TABLES[search].removeprefix(' FROM ').partition(' ')
-    if ERROR_COLUMN not in all_columns(db, table):
-        return sql
     return sql.replace(f'FROM {table}', f', {short or table}.{ERROR_COLUMN} FROM {table}', 1)
 
 
@@ -777,7 +775,8 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
         fact_annotations_available = 'annotations' in fact_columns
         if fact_annotations_available:
             sql = FACTS_WITH_ANNOTATIONS
-    sql = with_errors(db, sql, search)
+    if ERROR_COLUMN in all_columns(db, LIST_TABLES[search].split()[1]):
+        sql = with_errors(sql, search)
     if name in SOURCES:
         row = db.execute(sql + ' WHERE ' + key + '=?', (args['id'],)).fetchone()
         earlier = row is None and search == 'passages' and 'source_passage' in table_names(db)

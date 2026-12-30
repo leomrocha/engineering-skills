@@ -89,7 +89,8 @@ def shown_row(row):
     if errors is not None:
         try:
             errors = [{**{k: v for k, v in entry.items() if k != 'value'}, 'value_withheld': True}
-                      if entry.get('column') == 'annotations' else entry for entry in json.loads(errors)]
+                      if entry.get('column') == 'annotations' else entry for entry in (
+                          json.loads(errors) if isinstance(errors, str) else errors)]
         except (ValueError, TypeError, AttributeError):
             pass
         row[ERROR_COLUMN] = errors

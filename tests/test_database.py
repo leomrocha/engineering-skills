@@ -17,8 +17,14 @@ from postgres_fixture import ADDRESS, ROOT, SECRET, SOFTWARE, Project, connect, 
 
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
 import database  # noqa: E402
+import table_rules  # noqa: E402
 
 KB = 'software-engineering'
+WHOLE = dict(statement_id='st-new', section_id='sec-pool', statement_kind='requirement', statement_text='A new \0statement.', scope='', limits='',
+             status='active', acquisition='test')
+WRONG = dict(WHOLE, statement_id='st-wrong', statement_kind='x')
+DAMAGED = dict(fact_id='fact-damaged', subject='a:pool', predicate='states', object='12', object_kind='literal', origin='asserted', passage_id='psg-pool',
+               annotations='{"unit":"mm","producer_note":"internal\0"')
 INCOMPLETE = [dict(statement_id='st-new', statement_text='A new \0statement.', colour='red'), dict(statement_id='st-pool', statement_text='Other text.')]
 
 
@@ -92,6 +98,23 @@ class Settings(Case):
         self.assertIn('NUL character', printed)
         self.assertIn('stays outside the file', printed)
         self.assertEqual(self.project.call('statement_source', dict(kb=KB, id='st-new'))['result']['statement_text'], 'A new statement.')
+
+    def test_a_row_that_breaks_a_rule_goes_into_a_file_with_the_column_of_the_reasons(self):
+        self.choose('sqlite', 'sqlite')
+        with closing(sqlite3.connect(self.project.complete)) as db, db:
+            db.execute('BEGIN')
+            table_rules.add_error_column(db, table_rules.reason_tables(db))
+        reply, printed = self.write([WHOLE, WRONG, dict(statement_id='st-short', statement_text='Short.'), dict(WHOLE, statement_id='st-ref', section_id='absent')])
+        self.assertEqual((reply['written'], reply['kept'], [row['row'] for row in reply['refused']]), (3, 0, [3]))
+        self.assertIn('statement_kind breaks the rule', printed)
+        found = self.project.call('statement_source', dict(kb=KB, id='st-wrong'))['result']
+        self.assertEqual([(entry['column'], entry['value']) for entry in found['check_errors']], [('statement_kind', 'x')])
+        short = self.project.call('statement_source', dict(kb=KB, id='st-short'))['result']['check_errors']
+        self.assertEqual({entry['column'] for entry in short}, {'section_id', 'scope', 'limits', 'status', 'acquisition'})
+        self.assertNotIn('check_errors', self.project.call('statement_source', dict(kb=KB, id='st-new'))['result'])
+        self.assertEqual(self.write([DAMAGED], 'kb_fact')[0]['written'], 1)
+        fact, = [row for row in self.project.call('facts', dict(kb=KB, term='a:pool'))['result']]
+        self.assertEqual([(entry['column'], entry.get('value')) for entry in fact['check_errors']], [('annotations', None)])
 
     def test_a_load_program_names_its_file_when_main_is_postgresql(self):
         records = self.project.home / 'records.json'
@@ -184,7 +207,7 @@ class Silence(unittest.TestCase):
         server = object.__new__(postgres_database.PostgresDatabase)
         with tempfile.TemporaryDirectory() as folder, patch.object(postgres_store, 'probe'), patch.object(
                 server, 'reader', lambda: nullcontext(session), create=True), patch.object(
-                server, 'enter', lambda *_: dict(seal=('table', 'CREATE TABLE seal(size)')), create=True):
+                server, 'enter', lambda *_: dict(seal=postgres_database.Stored('table', 'CREATE TABLE seal(size)')), create=True):
             out = Path(folder) / 'out.sqlite3'
             with self.assertRaisesRegex(postgres_store.StoreFault, 'gave no answer to a statement within 0.2 s'):
                 server.export('plant', out)
@@ -277,6 +300,44 @@ class Server(Case):
             self.assertEqual(found('pen conn', mode='substring'), ['st-pool'])
             self.assertEqual((found("' & | !"), len(found(''))), ([], 6))
             self.assertIn('language', call('search_kbs', term='retry', language='en'))
+
+    def test_a_row_that_breaks_a_rule_keeps_its_reason_on_the_server_and_in_the_file(self):
+        reply, printed = self.write([WRONG, WHOLE])
+        self.assertEqual((reply['written'], reply['refused']), (2, []))
+        self.assertIn('statement_kind breaks the rule', printed)
+        self.assertEqual(self.write([DAMAGED], 'kb_fact')[0]['written'], 1)
+        self.choose('postgresql', 'postgresql')
+        found = self.project.call('statement_source', dict(kb=KB, id='st-wrong'))['result']
+        self.assertEqual((found['statement_kind'], [(entry['column'], entry['value']) for entry in found['check_errors']]), ('x', [('statement_kind', 'x')]))
+        self.assertNotIn('check_errors', self.project.call('statement_source', dict(kb=KB, id='st-new'))['result'])
+        fact, = self.project.call('facts', dict(kb=KB, term='a:pool'))['result']
+        self.assertEqual([(entry['column'], entry.get('value'), entry['value_withheld']) for entry in fact['check_errors']], [('annotations', None, True)])
+        out = self.project.home / 'out.sqlite3'
+        entity = dict(entity_id='one', iri='urn:invented:one', label='One', kind='class')
+        self.assertEqual(self.write([entity, dict(entity, entity_id='two')], 'kb_entity')[0]['written'], 2)
+        exported, _ = self.command('export', '--to', str(out))
+        self.assertEqual([(row['table'], row['key'], row['reason']) for row in exported['refused']],
+                         [('kb_entity', dict(entity_id='two'), 'UNIQUE constraint failed: kb_entity.iri')])
+        with closing(sqlite3.connect(out)) as db:
+            self.assertEqual(db.execute("SELECT statement_id,json_extract(check_errors,'$[0].value') FROM source_statement WHERE check_errors IS NOT NULL").fetchall(), [('st-wrong', 'x')])
+            self.assertEqual(db.execute("SELECT annotations,json_extract(check_errors,'$[0].value') FROM kb_fact WHERE fact_id='fact-damaged'").fetchall(),
+                             [(None, DAMAGED['annotations'].replace('\0', ''))])
+            self.assertEqual([db.execute(f'PRAGMA {check}').fetchall() for check in ('quick_check', 'foreign_key_check')], [[('ok',)], []])
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE source_statement SET status=NULL WHERE statement_id='st-wrong'")
+        self.command('migrate')         # the file has no column, and the server keeps its reasons
+        self.assertTrue(self.project.call('statement_source', dict(kb=KB, id='st-wrong'))['result'].get('check_errors'))
+        # A file with a reason gives it to the equal row on the server, and to no other row.
+        with closing(sqlite3.connect(self.project.complete)) as db, db:
+            db.execute('BEGIN')
+            table_rules.add_error_column(db, table_rules.reason_tables(db))
+            db.execute("UPDATE source_statement SET check_errors=? WHERE statement_id IN ('st-pool','st-b')", (table_rules.error_text([('limits', 'r', '', 'open')]),))
+            db.execute("UPDATE source_statement SET limits='other' WHERE statement_id='st-b'")
+        again, printed = self.command('migrate')
+        self.assertIn('it has the reason now', printed)
+        self.assertEqual(again['tables']['source_statement']['written'], 0)
+        rows = {row['statement_id']: row.get('check_errors') for row in self.project.call('statements', dict(kb=KB))['result']}
+        self.assertEqual({key for key, errors in rows.items() if errors}, {'st-wrong', 'st-pool'})
 
     def test_an_incomplete_record_goes_in_with_a_warning(self):
         reply, printed = self.write(INCOMPLETE)

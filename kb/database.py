@@ -102,7 +102,8 @@ def table_columns(db, table):
 
 def fitted(rows, columns):
     """The values of each row in the order of columns, and a count of what the rows lack. An absent value stays absent."""
-    from row_write import TIME_COLUMNS, utc_now
+    from row_write import ERROR_COLUMN, TIME_COLUMNS, utc_now
+    from table_rules import entries_of, error_text
     with closing(open_database(':memory:')) as db:
         absent = {name: db.execute(f'SELECT {default}').fetchone()[0] for _, name, _, _, default, _ in columns if default is not None}
     absent |= dict.fromkeys(TIME_COLUMNS, utc_now())
@@ -114,6 +115,8 @@ def fitted(rows, columns):
             value = row[name] if name in row else absent.get(name)
             if value is None and (needed or key) and name != 'rowid':
                 lacks[f'{name} has no value'] += 1
+            if name == ERROR_COLUMN and value is not None:
+                value = error_text(entries_of(value))
             if isinstance(value, (dict, list)):
                 value = json.dumps(value, ensure_ascii=False)
             if isinstance(value, str) and UNSTORED.search(value):
@@ -146,22 +149,30 @@ class SqliteDatabase:
 
     @staticmethod
     def insert(db, table, rows):
-        """Insert the rows. A row whose key exists stays as it is. An absent value of a NOT NULL column gets an empty text.
+        """Insert the rows. A row whose key exists stays as it is. A row that breaks a rule goes in with its reason when the
+        table has the column row_write.ERROR_COLUMN. Without this column, an absent value of a NOT NULL column gets an empty text.
 
-        refused names a row that a CHECK or a reference of the file refuses: the knowledge server opens no file that breaks one."""
-        from row_write import write
+        refused names each other row that the file does not take, with its key and the reason: a CHECK without a reason, a
+        reference to an absent record, or a value that another record has and that the file permits one time."""
+        from row_write import ERROR_COLUMN, write
+        from table_rules import give_reasons
         columns = table_columns(db, table)
         lines, lacks = fitted(rows, columns)
+        if any(column[1] == ERROR_COLUMN for column in columns):
+            sql, = db.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?", (table,)).fetchone()
+            lacks += give_reasons(sql, columns, lines)
+        keys = [(place, column[1]) for place, column in enumerate(columns) if column[5]]
+        stored = f'SELECT 1 FROM "{table}" WHERE ' + ' AND '.join(f'"{name}" IS ?' for _, name in keys)
         kept, refused = 0, []
         for place, line in enumerate(lines):
             try:
                 write(db, table, ['' if value is None and column[3] else value for value, column in zip(line, columns)],
                       columns=[column[1] for column in columns])
             except sqlite3.IntegrityError as error:
-                if error.sqlite_errorname in ('SQLITE_CONSTRAINT_PRIMARYKEY', 'SQLITE_CONSTRAINT_UNIQUE', 'SQLITE_CONSTRAINT_ROWID'):
+                if db.execute(stored, [line[number] for number, _ in keys]).fetchone():
                     kept += 1
                 else:
-                    refused.append(dict(row=place, reason=str(error)))
+                    refused.append(dict(row=place, key={name: line[number] for number, name in keys}, reason=str(error)))
         return dict(written=len(lines) - kept - len(refused), kept=kept, refused=refused, lacks=lacks)
 
 

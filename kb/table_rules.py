@@ -9,11 +9,14 @@ A NOT NULL of a column outside the key gets the same form. A rule of the complet
 the form of a JSON text stays as it is, because one damaged JSON text stops a query over all rows: the program leaves the
 column of such a row empty and writes the damaged text into the reason.
 """
+from collections import Counter
+from contextlib import closing
 import json
 import re
-import sqlite3
 
-from row_write import ERROR_COLUMN, all_columns
+from database import UNSTORED, open_database
+from one_database import plain
+from row_write import ERROR_COLUMN, HISTORY_TABLE, TIME_COLUMN_EXCLUDED_TABLES, all_columns, time_tables
 
 # The parts of a CREATE TABLE text. A text in quotes and a comment can contain each other part.
 PARTS = re.compile(r"""(?P<text>'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|/\*.*?\*/)|\bCHECK\b|\bNOT\s+NULL\b|[(),]""", re.S | re.I)
@@ -74,11 +77,34 @@ def accepts(column):
     return f"coalesce(instr({ERROR_COLUMN},'{entry}'),0)>0"
 
 
+def _stored(value):
+    """A value that JSON and each database can store."""
+    if isinstance(value, str):
+        return UNSTORED.sub('', value)
+    if isinstance(value, dict):
+        return {_stored(key): _stored(part) for key, part in value.items()}
+    return [_stored(part) for part in value] if isinstance(value, list) else plain(value)
+
+
 def error_text(entries):
     """The value of ERROR_COLUMN of a row. entries: (column, rule, value, reason) of each broken rule, and one for each empty
-    column that needs a value. The column is '' for a rule of the complete table."""
-    return json.dumps([dict(zip(('column', 'rule', 'value', 'reason'), entry, strict=True)) for entry in entries],
-                      ensure_ascii=False)
+    column that needs a value. The column is '' for a rule of the complete table. An entry can also be a dictionary."""
+    return json.dumps([_stored(entry if isinstance(entry, dict) else dict(zip(('column', 'rule', 'value', 'reason'), entry, strict=True)))
+                       for entry in entries], ensure_ascii=False)
+
+
+def entries_of(value):
+    """The entries of a value of ERROR_COLUMN. A value in another form becomes the value of one entry."""
+    found = value
+    if isinstance(value, str):
+        try:
+            found = json.loads(value)
+        except ValueError:
+            pass
+    found = [found] if isinstance(found, dict) else found
+    if isinstance(found, list) and all(isinstance(entry, dict) for entry in found):
+        return found
+    return [] if value is None else [dict(column=ERROR_COLUMN, rule='a list of entries', value=value, reason='the value has another form')]
 
 
 def with_reasons(sql, keys):
@@ -99,7 +125,43 @@ def with_reasons(sql, keys):
 
 def needs_value(column):
     """The rule that takes the place of NOT NULL."""
-    return f'CHECK({accepts(column)} OR "{column}" IS NOT NULL)'
+    return f'CHECK({accepts(column)} OR ("{column}" IS NOT NULL))'
+
+
+def give_reasons(sql, columns, lines):
+    """Write into each line the reason of each rule that it breaks. sql: the CREATE TABLE text. columns: its rows of
+    database.table_columns, with ERROR_COLUMN. lines: the values of each row in the order of columns.
+
+    SQLite evaluates the rules, one query for each rule. A reason that a line has stays. A damaged JSON text goes from its
+    column into the reason. Return the count of each broken rule."""
+    names, broken, counts = [column[1] for column in columns], {}, Counter()
+    text = with_reasons(sql, {column[1] for column in columns if column[5]})
+    with closing(open_database(':memory:')) as db:
+        db.execute('CREATE TABLE line(' + ','.join(f'"{name}" {kind}' for _, name, kind, *_ in columns) + ')')
+        db.executemany(f"INSERT INTO line VALUES({','.join('?' * len(names))})", lines)
+        for start, end, column in declarations(text):
+            added = accepts(column) + ' OR ('
+            for *_, rule in rules(text[start:end]):
+                rule = rule[len(added):-1] if rule.startswith(added) else rule
+                for row, in db.execute(f'SELECT _rowid_ FROM line WHERE NOT ({rule})'):
+                    broken.setdefault(row - 1, []).append((column, rule))
+    place = names.index(ERROR_COLUMN)
+    for number, found in broken.items():
+        line = lines[number]
+        entries = entries_of(line[place])
+        given = {entry.get('column') for entry in entries}
+        for column, rule in found:
+            value = line[names.index(column)] if column else {
+                name: part for name, part in zip(names, line) if re.search(rf'\b{re.escape(name)}\b', rule)}
+            if 'json_valid' in rule:
+                line[names.index(column)] = None
+            if column not in given:
+                entries.append(dict(column=column, rule=rule, value=value,
+                                    reason='the record gives no value' if value is None else 'the value breaks the rule'))
+            if value is not None:
+                counts[f"{column or 'the row'} breaks the rule {rule}: the row goes in with this reason"] += 1
+        line[place] = error_text(entries)
+    return counts
 
 
 def change_texts(db, texts):
@@ -110,13 +172,10 @@ def change_texts(db, texts):
         return
     info = lambda connection, table: connection.execute(f'PRAGMA main.table_info("{table}")').fetchall()
     expected = {}
-    trial = sqlite3.connect(':memory:')         # a text with an error in the schema makes the complete file unreadable
-    try:
+    with closing(open_database(':memory:')) as trial:       # a text with an error makes the complete file unreadable
         for table, text in texts.items():
             trial.execute(text)
             expected[table] = info(trial, table)
-    finally:
-        trial.close()
     own = not db.in_transaction
     if own:
         db.execute('BEGIN IMMEDIATE')
@@ -137,6 +196,16 @@ def change_texts(db, texts):
             db.execute('ROLLBACK')
         db.execute('PRAGMA writable_schema=RESET')
         raise
+
+
+def takes_reasons(table, sql):
+    """True for a table that gets ERROR_COLUMN: each ordinary table without a fixed definition."""
+    return table not in TIME_COLUMN_EXCLUDED_TABLES and table != HISTORY_TABLE and not re.match(r'\s*CREATE\s+VIRTUAL', sql, re.I)
+
+
+def reason_tables(db):
+    """The tables of a SQLite file that get ERROR_COLUMN."""
+    return [table for table in time_tables(db) if table not in TIME_COLUMN_EXCLUDED_TABLES]
 
 
 def add_error_column(db, tables):

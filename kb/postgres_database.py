@@ -1,8 +1,12 @@
 """The PostgreSQL part of kb/database.py: write, read, search and list on a knowledge base, and its way in and out.
 
 The schema kb_ALIAS holds one knowledge base: the tables of its SQLite file with the same names and columns. No column refuses an
-absent value. The table sqlite_object holds the SQL texts of the file, so that export makes the same tables, indexes and views."""
-from collections import Counter
+absent value. The table sqlite_object holds the SQL texts of the file, so that export makes the same tables, indexes and views.
+
+Each table has the column check_errors (jsonb): the rules that a row breaks, each with its column, value and reason. write tests
+the rules in the text of the table and writes the reasons (kb/table_rules.py). export gives the file this column and the rules
+that accept a reason when a row has one. Without a reason, the file has the texts of sqlite_object."""
+from collections import Counter, namedtuple
 from contextlib import closing, contextmanager
 from pathlib import Path
 import re
@@ -11,11 +15,13 @@ from catalog_search import REFERENCE_DEFAULT, SEARCH_DEFAULT, SEARCH_WIRE_LIMIT,
 from collection_store import StoreFault, read_profiles, server_profile
 from database import SqliteDatabase, fitted, open_database, table_columns
 from excerpts import _patterns, cut, excerpt_size
-from mcp_catalog import CASE_LIMIT, FACTS_WITH_ANNOTATIONS, LIST_TABLES, SEARCH, list_page, list_range, public_annotations
+from mcp_catalog import CASE_LIMIT, FACTS_WITH_ANNOTATIONS, LIST_TABLES, SEARCH, list_page, list_range, public_annotations, with_errors
 from postgres_store import Session, WriteSession, driver, form, quoted, statement_fault
+from row_write import ERROR_COLUMN, TIME_COLUMNS, shown_row
 from search_index import ANY, ANY_BEGINNING, WORD, _normalize, word_steps
 from server_admin import require_kind
 from settings import count_limit
+from table_rules import add_error_column, give_reasons, reason_tables, takes_reasons
 
 SCHEMA = 'kb_'
 BATCH = 5000        # rows of one round trip
@@ -27,12 +33,21 @@ FILTERS = ('language', 'subject', 'annotation_filters', 'media_types', 'source_i
 # The fields that the search index of a SQLite file holds (_documents of kb/search_index.py) and that search_words does not hold.
 NOT_SEARCHED = dict(statement='kind, scope, limits, alias, subject', passage='statement ID, alias, subject',
                     fact='names of the subject and the object, annotations')
+# One object of the SQLite file. reasons: the table on the server has the column ERROR_COLUMN.
+Stored = namedtuple('Stored', 'kind text reasons', defaults=(False,))
 SEARCHED = 250_000      # characters of one record that the search reads: the server takes at most 1 MB for one tsvector
 
 
 def server_type(declared):
     kind = declared.upper()
     return 'bigint' if 'INT' in kind else 'double precision' if re.search('REAL|FLOA|DOUB', kind) else 'bytea' if 'BLOB' in kind else 'text'
+
+
+def server_columns(columns, table, text):
+    """The columns of a table on the server: the columns of the file, and ERROR_COLUMN for each table that takes a reason."""
+    if not takes_reasons(table, text) or any(column[1] == ERROR_COLUMN for column in columns):
+        return columns
+    return [*columns, (len(columns), ERROR_COLUMN, 'TEXT', 0, None, 0)]
 
 
 def outside_content(text):
@@ -105,27 +120,36 @@ class PostgresDatabase:
             "WHERE starts_with(n.nspname::text, %s) AND c.relname='sqlite_object' ORDER BY 1", [len(SCHEMA) + 1, SCHEMA])]
 
     def enter(self, session, alias):
-        """Select the schema of a knowledge base and return its stored objects {name: (type, sql)} in the order of the SQLite file."""
+        """Select the schema of a knowledge base and return its objects {name: Stored} in the order of the SQLite file."""
         if alias not in self.aliases(session):
             raise StoreFault('absent', f'PostgreSQL holds no knowledge base {alias}: kb/database.py migrate copies it')
         session.run(form('SET LOCAL search_path TO {}', quoted(SCHEMA + alias)))
-        return {row['name']: (row['type'], row['sql']) for row in session.run('SELECT type, name, sql FROM sqlite_object ORDER BY position')}
+        return {row['name']: Stored(row['type'], row['sql'], row['reasons']) for row in session.run(
+            'SELECT o.type, o.name, o.sql, EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid=to_regclass(quote_ident(o.name)) '
+            'AND a.attname=%s) AS reasons FROM sqlite_object o ORDER BY o.position', [ERROR_COLUMN])}
 
     # The four operations
 
     def write(self, alias, table, rows):
         with self.writer(alias) as session, closing(open_database(':memory:')) as db:
-            kind, text = self.enter(session, alias).get(table, (None, None))
-            if kind != 'table':
+            stored = self.enter(session, alias).get(table)
+            if stored is None or stored.kind != 'table':
                 raise ValueError(f'the knowledge base {alias} has no table {table}')
-            db.execute(text)
-            return self.insert(session, table, table_columns(db, table), rows)
+            db.execute(stored.text)
+            columns = server_columns(table_columns(db, table), table, stored.text)
+            if not stored.reasons:
+                self.make(session, table, columns)      # an earlier program made this table
+            return self.insert(session, table, columns, rows, stored.text)
 
-    def insert(self, session, table, columns, rows):
-        """Insert the rows. A row whose key exists stays as it is."""
+    def insert(self, session, table, columns, rows, text=None):
+        """Insert the rows. A row whose key exists stays as it is, and it gets an absent reason when its values are equal.
+        text: the CREATE TABLE text whose rules the function tests. Without it, the rows come from a file that tested them."""
         from psycopg import sql
         lines, lacks = fitted(rows, columns)
         names = [column[1] for column in columns]
+        place = names.index(ERROR_COLUMN) if ERROR_COLUMN in names else None
+        if text and place is not None:
+            lacks += give_reasons(text, columns, lines)
         if table in TEXTS:
             places = [names.index(name) for name in TEXTS[table]]
             for line in lines:
@@ -133,9 +157,18 @@ class PostgresDatabase:
                 lacks['the search reads the first 250,000 characters of a longer text'] += len(text) > SEARCHED
                 line += [text, lexemes(text)]
             names += ['search_text', 'search_words']
-        done = session.send(form('INSERT INTO {} ({}) VALUES ({}) ON CONFLICT DO NOTHING', quoted(table), sql.SQL(',').join(map(quoted, names)),
-                                 sql.SQL(',').join([sql.Placeholder()] * len(names))), lines, many=True) if lines else None
+        insert = form('INSERT INTO {} AS t ({}) VALUES ({}) ON CONFLICT ', quoted(table), sql.SQL(',').join(map(quoted, names)),
+                      sql.SQL(',').join([sql.Placeholder()] * len(names)))
+        done = session.send(insert + form('DO NOTHING'), lines, many=True) if lines else None
         written = done.rowcount if done else 0
+        reasons = [line for line in lines if line[place] is not None] if place is not None else []
+        if reasons:
+            joined = lambda names, one: sql.SQL(',').join(form(one, quoted(name)) for name in names)
+            values = [column[1] for column in columns if column[1] not in (ERROR_COLUMN, *TIME_COLUMNS)]
+            again = session.send(insert + form('({}) DO UPDATE SET {column}=EXCLUDED.{column} WHERE t.{column} IS NULL AND ROW({}) IS NOT DISTINCT '
+                                 'FROM ROW({})', joined([column[1] for column in columns if column[5]], '{}'), joined(values, 't.{}'),
+                                 joined(values, 'EXCLUDED.{}'), column=quoted(ERROR_COLUMN)), reasons, many=True)
+            lacks['the row was there without its reason, and it has the reason now'] += again.rowcount
         return dict(written=written, kept=len(lines) - written, refused=[], lacks=+lacks)
 
     def records(self, session, objects, tool, tail, values):
@@ -143,9 +176,12 @@ class PostgresDatabase:
         select, key, _ = SEARCH[tool]
         if TABLES[tool] not in objects:
             raise ValueError(f'this knowledge base has no table {TABLES[tool]}')
-        if tool == 'facts' and re.search(r'\bannotations\b', objects['kb_fact'][1]):
+        if tool == 'facts' and re.search(r'\bannotations\b', objects['kb_fact'].text):
             select = FACTS_WITH_ANNOTATIONS
-        rows = session.run(select.replace('SELECT ', f"SELECT {key.rpartition('.')[0] or 'kb_fact'}.ctid::text AS place, ", 1) + tail, values)
+        if objects[TABLES[tool]].reasons:
+            select = with_errors(select, tool)
+        rows = [shown_row(row) for row in session.run(
+            select.replace('SELECT ', f"SELECT {key.rpartition('.')[0] or 'kb_fact'}.ctid::text AS place, ", 1) + tail, values)]
         for row in rows:
             public = public_annotations(row.pop('annotations', None))
             if public:
@@ -249,10 +285,10 @@ class PostgresDatabase:
             objects = stored_objects(db)
             session.send('INSERT INTO sqlite_object(position, type, name, sql) VALUES (%s,%s,%s,%s) ON CONFLICT (type, name) DO UPDATE '
                          'SET position=EXCLUDED.position, sql=EXCLUDED.sql', objects, many=True)
-            for table in [name for _, kind, name, text in objects if kind == 'table' and not outside_content(text)]:
-                columns = table_columns(db, table)
+            for table, text in [(name, text) for _, kind, name, text in objects if kind == 'table' and not outside_content(text)]:
+                names = [column[1] for column in table_columns(db, table)]
+                columns = server_columns(table_columns(db, table), table, text)
                 self.make(session, table, columns)
-                names = [column[1] for column in columns]
                 rows = db.execute('SELECT ' + ','.join(f'"{name}"' for name in names) + f' FROM "{table}"')
                 tables[table] = Counter(written=0, kept=0)
                 while part := rows.fetchmany(BATCH):
@@ -264,7 +300,7 @@ class PostgresDatabase:
     def make(self, session, table, columns):
         """Make an absent table, its absent columns, the index of its key and the index of its words."""
         from psycopg import sql
-        wanted = [(column[1], server_type(column[2])) for column in columns] + ([('search_text', 'text'), ('search_words', 'tsvector')] if table in TEXTS else [])
+        wanted = [(column[1], 'jsonb' if column[1] == ERROR_COLUMN else server_type(column[2])) for column in columns] + ([('search_text', 'text'), ('search_words', 'tsvector')] if table in TEXTS else [])
         session.run(form('CREATE TABLE IF NOT EXISTS {} ()', quoted(table)))
         session.run(form('ALTER TABLE {} {}', quoted(table), sql.SQL(', ').join(
             form('ADD COLUMN IF NOT EXISTS {} ', quoted(name)) + sql.SQL(kind) for name, kind in wanted)))
@@ -281,24 +317,28 @@ class PostgresDatabase:
         from psycopg import sql
         with self.reader() as session:
             objects = self.enter(session, alias)
+            reasons = [form('SELECT 1 FROM {} WHERE {} IS NOT NULL', quoted(name), quoted(ERROR_COLUMN)) for name, stored in objects.items() if stored.reasons]
+            found = reasons and session.run(sql.SQL(' UNION ALL ').join(reasons) + form(' LIMIT 1'))
             db = open_database(path, 'rwc')
             try:
                 db.execute('BEGIN')
-                for kind, text in objects.values():
-                    if kind == 'table':
-                        db.execute(text)
-                for table in [name for name, (kind, text) in objects.items() if kind == 'table' and not outside_content(text)]:
-                    names = [column[1] for column in table_columns(db, table)]
+                for stored in objects.values():
+                    if stored.kind == 'table':
+                        db.execute(stored.text)
+                if found:
+                    add_error_column(db, reason_tables(db))
+                for table in [name for name, stored in objects.items() if stored.kind == 'table' and not outside_content(stored.text)]:
+                    names = [column[1] for column in table_columns(db, table) if column[1] != ERROR_COLUMN or objects[table].reasons]
                     tables[table] = 0
                     for part in session.parts(form('SELECT {} FROM {}', sql.SQL(',').join(map(quoted, names)), quoted(table)), BATCH):
                         done = SqliteDatabase.insert(db, table, part)
                         tables[table] += done['written']
                         refused += [dict(row, table=table) for row in done['refused']]
                         lacks.update({f'{table}: {reason}': count for reason, count in done['lacks'].items()})
-                for kind, text in objects.values():
-                    if kind != 'table':
-                        db.execute(text)
-                for name in [name for name, (kind, text) in objects.items() if kind == 'table' and outside_content(text)]:
+                for stored in objects.values():
+                    if stored.kind != 'table':
+                        db.execute(stored.text)
+                for name in [name for name, stored in objects.items() if stored.kind == 'table' and outside_content(stored.text)]:
                     db.execute(f'INSERT INTO "{name}"("{name}") VALUES(\'rebuild\')')
                 for row in db.execute('SELECT "table", parent, count(*) FROM pragma_foreign_key_check GROUP BY 1, 2'):
                     lacks[f'{row[0]}: the reference to {row[1]} names an absent record. The knowledge server opens no file with such a row'] = row[2]

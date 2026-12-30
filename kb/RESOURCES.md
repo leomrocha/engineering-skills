@@ -118,7 +118,7 @@ The package gives each knowledge base as one SQLite file. The user chooses SQLit
    uv run --extra postgresql python -B kb/database.py migrate --kb controlled-language
    ```
 
-   `migrate` copies each table of the SQLite file into the schema `kb_ALIAS`. The SQLite file stays as it is. A second call adds the rows whose key PostgreSQL does not have. No program compares the two databases later.
+   `migrate` copies each table of the SQLite file into the schema `kb_ALIAS`. The SQLite file stays as it is. A second call adds the rows whose key PostgreSQL does not have. It gives an equal row its absent reason in `check_errors`. No program compares the two databases later.
 
 
 3. **Write rows.**
@@ -127,7 +127,7 @@ The package gives each knowledge base as one SQLite file. The user chooses SQLit
    uv run --extra postgresql python -B kb/database.py write --kb ALIAS --table NAME FILE.json
    ```
 
-   `FILE.json` has one JSON object, or a list with one object for each row. A row whose key exists stays as it is, and `kept` counts these rows. PostgreSQL takes an incomplete row, and `warnings` names each absent value. The program removes a NUL character and gives a warning. A SQLite file has its own rules: `refused` names each row that breaks a `CHECK` or a reference of the file. Each other load program, for example `kb/ontology.py load`, writes into the SQLite file. It gives a warning when `main` is `postgresql`.
+   `FILE.json` has one JSON object, or a list with one object for each row. A row whose key exists stays as it is, and `kept` counts these rows. PostgreSQL takes an incomplete row, and `warnings` names each absent value. The program removes a NUL character and gives a warning. It tests the rules of the table. A row that breaks a rule goes in, and its column `check_errors` names the column, the rule, the value and the reason. A SQLite file takes such a row only when its table has the column `check_errors`. `refused` names each row that the file does not take, with its key and the reason: a rule without this column, a reference to an absent record, or a value that the file permits one time. Each other load program, for example `kb/ontology.py load`, writes into the SQLite file. It gives a warning when `main` is `postgresql`.
 
 
 4. **Read one database or both.**
@@ -143,7 +143,7 @@ The package gives each knowledge base as one SQLite file. The user chooses SQLit
    uv run --extra postgresql python -B kb/database.py export --kb ALIAS --to FILE
    ```
 
-   `export` writes a new SQLite file with the tables, indexes, views and triggers of the first file. It writes over no file. `refused` names each row that breaks a rule of the file.
+   `export` writes a new SQLite file with the tables, indexes, views and triggers of the first file. It writes over no file. When a row has a reason in `check_errors`, the file gets this column and the rules that accept a reason. `refused` names each row that the file does not take, for example two entities with one IRI (Internationalized Resource Identifier).
 
 ## Query several knowledge bases through one MCP server
 
