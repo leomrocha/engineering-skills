@@ -17,7 +17,7 @@ import sys
 import time
 import uuid
 
-from . import capture, dreamon, incidents, policy, reported_work, workflow_usage
+from . import capture, commit_service, dreamon, incidents, policy, reported_work, workflow_usage
 from . import dreamon_milestone as milestone
 from . import dreamon_assistance as assistance
 from .commands import AREAS
@@ -53,7 +53,8 @@ OCCURRENCE = 6               # Position of a finding whose cause stands in the q
 ENDED = ("complete", "decision_required", "evidence_required", "resolve_conflict", "verified_remedy", "justified_no_action",
          "assistance_pending", "shared_assignment", "helper_waiting", "review_reuse", "review_procedure_proposal",
          "review_controlled_research", "knowledge_pending", "independent_review_required", "authority_required",
-         "answer_limit", "correction_refused", "already_corrected", "recovered_effect", "reconcile_interruption", "analysis_complete")
+         "answer_limit", "correction_refused", "file_with_open_change", "already_corrected", "recovered_effect",
+         "reconcile_interruption", "analysis_complete")
 _ANSWER = f"record each answer with `eng_sk record`, then type `{COMMAND} run`"
 _SUPPLY = f"add the missing evidence to the finding, then type `{COMMAND} run`"
 _REVIEW = f"read the proposal with `{COMMAND} review`"
@@ -67,6 +68,7 @@ ACTIONS = dict(
     authority_required=f"type `{COMMAND} run --fixes N`, or authorize the correction in the local terminal",
     assistance_off=f"type `{COMMAND} on agents`, or add the missing evidence to the finding, then type `{COMMAND} run`",
     correction_refused=f"type `{COMMAND} run`. The next helper reads the reason and changes the patch",
+    file_with_open_change=f"commit or finish the open change that `missing` names, then type `{COMMAND} run`. The patch stays ready",
     independent_review_required="obtain the independent review of the correction",
     review_reuse=_REVIEW, review_procedure_proposal=_REVIEW, review_controlled_research=_REVIEW,
     knowledge_pending=f"type `{COMMAND} run` to continue the knowledge search",
@@ -2578,17 +2580,20 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         db.execute("UPDATE work SET position=4 WHERE area=? AND position=? AND "
                                    "json_extract(body,'$.occurrence_of')=?", (row["area"], OCCURRENCE, row["id"]))
                 elif refusal:
-                    head_attempts[ident] += "Git HEAD" in refusal or "checkpoint is stale" in refusal
-                    ends = not 0 < head_attempts[ident] < HEAD_ATTEMPTS
+                    moved = "Git HEAD" in refusal or "checkpoint is stale" in refusal
+                    head_attempts[ident] += moved
+                    open_change = refusal.startswith(commit_service.OPEN_CHANGE)       # The answer waits for the next run.
+                    ends = not open_change and not (moved and head_attempts[ident] < HEAD_ATTEMPTS)
                     if ends:
                         row = dict(row, corrections=dict(row.get("corrections") or {}, **{ident: dict(
                             status="REFUSED", reason=refusal, run=summary["id"])}))
-                    reason = "correction_refused"
+                    reason = "file_with_open_change" if open_change else "correction_refused"
                     shared_groups.pop(row.get("assistance_group"), None)     # This finding asks the next question itself.
                     with db:
                         keep(row, 2)
-                    candidates.appendleft(dict(row, position=2))
-                    summary["total"] += 1
+                    if not open_change:
+                        candidates.appendleft(dict(row, position=2))
+                        summary["total"] += 1
                 if ends or reason == "already_corrected":
                     proof = row.get("closure") or dict(commit=(row.get("receipt") or {}).get("commit"),
                                                        tests=(run.get("correction") or {}).get("checks"))
@@ -2609,7 +2614,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             shown = None
             # The next run continues a knowledge search itself. A helper would hold the finding until its answer.
             if (row and not auto and (not claim or host_available) and action in ("run", "propose", "implement")
-                    and reason not in ("knowledge_pending", "correction_refused", "already_corrected")
+                    and reason not in ("knowledge_pending", "correction_refused", "file_with_open_change", "already_corrected")
                     and (row.get("receipt") or {}).get("status") != "applied"):
                 stages_for_action = {"run": assistance.METHODS, "propose": ("investigate", "propose"),
                                      "implement": ("fix",)}
@@ -3043,6 +3048,9 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
                     return dict(status="PARTIAL", stop="budget_" + blocked, iterations=[])
             else:
                 require(resolved["harness"], "harness off")
+            from .dreamon_effect import take_back_open
+
+            open_patch = take_back_open(store)
             with closing(database(store, True)) as db:
                 if milestone_request is not None:
                     def invoke(claim):
@@ -3071,6 +3079,8 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
                     finally:
                         if own_process or summary["ended_by"] == "user_stop":
                             give_back(store, db)
+        if open_patch:
+            result["open_patch"] = open_patch
         if host is not None:
             packets = [*(packet for iteration in result.get("iterations", ())
                          for packet in iteration.get("pending_assignments", ())), *result.get("pending_assignments", ())]

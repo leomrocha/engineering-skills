@@ -336,6 +336,9 @@ the keys scope, kb, targets, occurrences, findings (the findings files) and evid
 A proposal with a finding key of the check LOG_CHECK needs the key replay of kb/engine_loop.py propose with the SHA-256
 of its patch, and the command runs the tests before and after the change itself (replay). Before the apply, the command
 writes the status applying. A new call after a stop takes the commit of the patch, or reverses the patch and starts again.
+DreamOn (before_effect) makes no copy: correct_in_place applies the patch to the files of the repository, runs the tests there
+before and after it, and commits the patch or takes it back. The record P-K.open names these files during the trial, and
+the next start of DreamOn takes the patch of an ended process back (take_back_record).
 A proposal that names two issues of the project log is wrong input (one_issue_error).
 
 Command evidence (main_evidence): the command reads the findings files of the option --findings and prints one JSON
@@ -3309,12 +3312,13 @@ def leave_out_settings(tree):
 NO_SANDBOX = '--no-sandbox'
 
 
-def run_tests(tree, ids, output, required=()):
+def run_tests(tree, ids, output, required=(), *, in_place=False):
     """Run the tests ids in the folder tree (tree/tests is on the module path, so the identifiers of unittest discover
     -s tests resolve). required: the tests of the finding; each one also runs. passed needs the exit code 0, at least
     one test with the outcome passed, and the outcome passed for each test of required (benchmark.test_outcome). The
     tests run in the sandbox of kb/loop_sandbox.py. Without a sandbox no test runs, and reason names the cause and the
-    option NO_SANDBOX. Result: isolation (the name of the sandbox program, or none), ids, returncode, ran, passed_count,
+    option NO_SANDBOX. in_place: tree is the project itself, which the tests cannot write (loop_sandbox.run).
+    Result: isolation (the name of the sandbox program, or none), ids, returncode, ran, passed_count,
     skipped, outcomes, finding_test (identifier to outcome), passed, output, and reason when passed is false."""
     ids = list(dict.fromkeys([*ids, *(benchmark.test_scope(item) or item for item in required)]))
     if not ids:
@@ -3338,7 +3342,7 @@ def run_tests(tree, ids, output, required=()):
                     if left <= 0:
                         raise loop_sandbox.SandboxTimeout('DreamOn elapsed budget reached before the sandbox test', '')
                     timeout = left if timeout is None else min(timeout, left)
-                result = loop_sandbox.run(tree, ids, timeout=timeout)
+                result = loop_sandbox.run(tree, ids, timeout=timeout, **({'in_place': True} if in_place else {}))
         except loop_sandbox.SandboxTimeout as error:
             Path(output).write_text(error.args[1], encoding='utf-8')
             return dict(ids=ids, returncode=None, ran=0, passed=False, output=str(output),
@@ -3507,17 +3511,16 @@ def change_failures(root, patch, files, tests, result, folder):
 DID_NOT_RUN = 'Other tests of the changed files: did not run.'      # the last line of a DreamOn commit
 
 
-def replay(root, patch, files, tests, folder, *, named_only=False):
+def replay(root, patch, files, tests, folder):
     """Run the tests of a change two times on a copy of HEAD (trial): with the test files of the patch only, then with
     the complete patch. When another test than the named ones fails with the patch, run this test again without the patch
     (older_failures). In the second run the named tests run alone first, so a patch that does not correct them ends there.
     Result: before and after (test to outcome), patch_sha256, test_result (the second run), warnings (the
     tests that fail with and without the patch) and cause: None when a named test fails before the change, each named test
-    passes after it and the patch breaks no other test, else the absent proof. named_only: a trial of DreamOn, which makes
-    short iterations. Its second run holds the named tests only."""
+    passes after it and the patch breaks no other test, else the absent proof. A trial of DreamOn makes no copy (correct_in_place)."""
     part = [name for name in files if any(covers(place, name) for place in TEST_FOLDERS)]
     runs, cause, warnings = [], None, []
-    for number, options in enumerate((dict(part=part), dict(part=files) if named_only else dict(precheck=False, named_first=True))):
+    for number, options in enumerate((dict(part=part), dict(precheck=False, named_first=True))):
         tried = trial(root, patch, files, tests, Path(folder) / ('before', 'after')[number], **options)
         result = tried['test_result'] or {}
         runs.append(result)
@@ -3528,18 +3531,144 @@ def replay(root, patch, files, tests, folder, *, named_only=False):
         if cause:
             break
     before, after = ({name: named_outcome(run.get('outcomes'), name) for name in tests} for run in [*runs, {}][:2])
-    text = ', '.join(f'{name}: {outcome}' for name, outcome in before.items())
-    if cause is None and not {'failure', 'error'} & set(before.values()):
-        cause = f'no named test fails before the change, so no test shows the cause ({text})'
-    elif cause is None:
-        absent = [f'{name}: {outcome}' + (f', {error_text(runs[1], name)}' if name in runs[1]['outcomes'] and outcome in FAILED_OUTCOMES else '')
-                  for name, outcome in after.items() if outcome != 'passed']
-        if absent:
-            cause = f'a named test does not pass after the change ({", ".join(absent)})'
-        elif not runs[1]['passed']:
+    if cause is None:
+        cause = no_failure_before(before) or no_pass_after(after, runs[1])
+        if cause is None and not runs[1]['passed']:
             warnings, cause = older_failures(root, patch, files, runs[1], Path(folder) / 'without')
     return dict(before=before, after=after, patch_sha256=sha256(patch), cause=cause, warnings=warnings,
                 test_result=runs[1] if len(runs) > 1 else None)
+
+
+def no_failure_before(before):
+    """The cause of a refusal when no named test fails before the change, else None."""
+    if {'failure', 'error'} & set(before.values()):
+        return None
+    text = ', '.join(f'{name}: {outcome}' for name, outcome in before.items())
+    return f'no named test fails before the change, so no test shows the cause ({text})'
+
+
+def no_pass_after(after, result):
+    """The cause of a refusal when a named test does not pass after the change, with its error, else None."""
+    absent = [f'{name}: {outcome}' + (f', {error_text(result, name)}' if name in result['outcomes'] and outcome in FAILED_OUTCOMES else '')
+              for name, outcome in after.items() if outcome != 'passed']
+    return f'a named test does not pass after the change ({", ".join(absent)})' if absent else None
+
+
+def tests_only(files):
+    return all(any(covers(place, name) for place in TEST_FOLDERS) for name in files)
+
+
+OPEN_PATCH = '.open'       # beside P-K.patch: the files of the project that a trial in place wrote
+
+
+def content_id(root, name, revision=None):
+    """The object ID of the content of the file name in the working tree of root, or in the commit revision. Empty without the file."""
+    if revision:
+        return git(root, 'rev-parse', '--verify', '-q', f'{revision}:{name}').stdout.strip()
+    return git(root, 'hash-object', '--', name).stdout.strip() if (Path(root) / name).is_file() else ''
+
+
+def foreign_changes(root, patch, files):
+    """The files whose content differs from HEAD with the patch: another writer changed them after the write of the patch."""
+    with tempfile.TemporaryDirectory() as folder:
+        env = dict(os.environ, GIT_INDEX_FILE=str(Path(folder) / 'index'))
+        for args in (['read-tree', 'HEAD'], ['apply', '--cached', str(Path(patch).resolve())], ['ls-files', '-s', '-z', '--', *files]):
+            done = subprocess.run(['git', '-C', str(root), '--literal-pathspecs', *args], env=env, capture_output=True, text=True)
+            if done.returncode != 0:
+                raise ValueError(f'the patch does not fit HEAD: {done.stderr.strip()}')
+    wanted = {name: meta.split()[1] for meta, _, name in (row.partition('\t') for row in done.stdout.split('\0') if row)}
+    return [name for name in files if content_id(root, name) != wanted.get(name, '')]
+
+
+def take_back(root, patch, files):
+    """Take the patch back from each of the files, one after the other (git apply --reverse). A file with the content of HEAD
+    stays as it is, and so does each other change in a file. Result: file to reason, for each file in which the reverse patch does not fit."""
+    left, patch = {}, str(Path(patch).resolve())
+    with COMMIT_LOCK:
+        for name in files:
+            if content_id(root, name) == content_id(root, name, 'HEAD'):
+                continue
+            made = git(root, 'apply', '--reverse', f'--include={name}', patch)
+            # A patch that still fits forward never reached this file. Its change belongs to another writer.
+            if made.returncode != 0 and git(root, 'apply', '--check', f'--include={name}', patch).returncode != 0:
+                left[name] = made.stderr.strip()
+    return left
+
+
+def take_back_record(root, record):
+    """End the trial of a process that ended in the middle: take its patch back from the files that its record names, then delete the
+    record. Result: (files, left) with left of take_back. The record stays while a file holds a part of the patch."""
+    kept, patch = read_json(record, 'record of an open patch'), record.with_name(record.name.removesuffix(OPEN_PATCH) + '.patch')
+    if not patch.is_file() or sha256(patch) != kept['patch_sha256']:
+        left = {name: f'the patch {patch.name} of its trial is absent or changed' for name in kept['files']
+                if content_id(root, name) != content_id(root, name, 'HEAD')}
+    else:
+        left = take_back(root, patch, kept['files'])
+    if not left:
+        record.unlink()
+    return kept['files'], left
+
+
+def trial_in_place(root, patch, files, tests, folder):
+    """Run the tests of a change two times in the files of root: with the test files of the patch only, then with the complete
+    patch. A patch of test files only runs first against the unchanged files. A record beside the patch (OPEN_PATCH) names the files before each write.
+    The patch stays in the files; correct_in_place commits it or takes it back. Result: as replay."""
+    runs, cause, written, record = [], None, [], Path(patch).with_suffix(OPEN_PATCH)
+    part = [] if tests_only(files) else [name for name in files if any(covers(place, name) for place in TEST_FOLDERS)]
+    named = {}
+    for step, names in (('before', part), ('after', [name for name in files if name not in part])):
+        if names:
+            written += names
+            write_json(record, dict(patch_sha256=sha256(patch), files=written))
+            made = git(root, 'apply', *(f'--include={name}' for name in names), str(Path(patch).resolve()))
+            if made.returncode != 0:
+                cause = f'git apply: {made.stderr.strip()}'
+                break
+        (Path(folder) / step).mkdir(parents=True, exist_ok=True)
+        start = time.monotonic()
+        result = run_tests(root, list(tests), Path(folder) / step / 'tests.txt', in_place=True)
+        result['elapsed_s'] = time.monotonic() - start
+        runs.append(result)
+        named[step] = {name: named_outcome(result.get('outcomes'), name) for name in tests}
+        if result.get('outcomes') is None:
+            cause = result['reason']
+        else:
+            cause = no_failure_before(named[step]) if step == 'before' else no_pass_after(named[step], result)
+        if cause:
+            break
+    return dict(before=named.get('before', {}), after=named.get('after', {}), patch_sha256=sha256(patch), cause=cause, warnings=[],
+                test_result=runs[1] if len(runs) > 1 else None)
+
+
+def correct_in_place(root, patch, files, tests, folder, message, *, before_effect, warn=commit_service.show_warnings):
+    """The correction of DreamOn, without a copy: prove the patch in the files of root (trial_in_place), then commit only these files.
+    before_effect gets the proof before the commit. A file with an open change of another writer ends the correction before the
+    first write. Each other end without a commit takes back this patch only (take_back). Result: the commit. ValueError with the cause."""
+    with COMMIT_LOCK:
+        if error := dirty_error(root, files):
+            raise ValueError(f'{commit_service.OPEN_CHANGE}: {error}')
+        check = git(root, 'apply', '--check', str(Path(patch).resolve()))
+        if check.returncode != 0:
+            raise ValueError(f'git apply --check: {check.stderr.strip()}')
+        record = Path(patch).with_suffix(OPEN_PATCH)
+        try:
+            proof = trial_in_place(root, patch, files, tests, folder)
+            if proof['cause']:
+                raise ValueError(proof['cause'])
+            if names := foreign_changes(root, patch, files):
+                raise ValueError(f'{commit_service.OPEN_CHANGE}: it entered {", ".join(names)} during the trial')
+            before_effect(proof)
+            if tests_only(files):
+                warn([dict(file=name, reason='the patch changes tests only, so it proves no change of a program') for name in files])
+            commit = commit_change(root, files, message, warn)
+        except BaseException as error:
+            if record.is_file():
+                _, left = take_back_record(root, record)
+                if left:
+                    raise ValueError(f'{error}; the reverse patch does not fit in ' + '; '.join(f'{name}: {text}' for name, text in left.items())) from error
+            raise
+        record.unlink(missing_ok=True)
+        return commit
 
 
 def commit_change(root, files, message, warn=commit_service.show_warnings):
@@ -3573,7 +3702,7 @@ def revert_patch(root, patch, files):
     return '; '.join(errors) or None
 
 
-def apply_to_repo(root, patch, files, message, *, before_effect=None, warn=commit_service.show_warnings):
+def apply_to_repo(root, patch, files, message, *, warn=commit_service.show_warnings):
     """Under COMMIT_LOCK: refuse a file of the patch with uncommitted changes (dirty_error), check the patch with git
     apply --check, apply it to the working tree of root and commit the files (commit_change). Result: the commit.
     ValueError with the cause; a failed check applies nothing; a failed commit reverses the patch (revert_patch)."""
@@ -3584,8 +3713,6 @@ def apply_to_repo(root, patch, files, message, *, before_effect=None, warn=commi
         check = git(root, 'apply', '--check', str(Path(patch).resolve()))
         if check.returncode != 0:
             raise ValueError(f'git apply --check: {check.stderr.strip()}')
-        if before_effect is not None:
-            before_effect()
         made = git(root, 'apply', str(Path(patch).resolve()))
         if made.returncode != 0:
             raise ValueError(f'git apply: {made.stderr.strip()}')
@@ -4162,9 +4289,22 @@ def apply_proposal(root, path, findings=(), *, before_effect=None):
                      or proposal['replay'].get('patch_sha256') != sha256(patch)):
         result.update(status='refused', cause='the key replay holds no test result of this patch before and after the '
                       'change; kb/engine_loop.py propose writes it')
+    elif before_effect is not None:     # DreamOn
+        message, warnings = message + '\n\n' + DID_NOT_RUN, []
+
+        def proved(proof):
+            result.update(test_result=proof['test_result'], replay={key: proof[key] for key in ('before', 'after')}, message=message)
+            write_json(result_file, dict(result, status='applying'))
+            before_effect(result)
+
+        try:
+            commit = correct_in_place(root, patch, files, proposal['tests'], folder, message, before_effect=proved, warn=warnings.extend)
+            result.update(status='applied', commit=commit, **({'warnings': warnings} if warnings else {}))
+        except ValueError as error:
+            result.update(status='refused', cause=str(error))
     else:
-        if logged or before_effect is not None:
-            again = replay(root, patch, files, proposal['tests'], folder, named_only=before_effect is not None)
+        if logged:
+            again = replay(root, patch, files, proposal['tests'], folder)
             result.update(test_result=again['test_result'], replay={key: again[key] for key in ('before', 'after')},
                           **({'warnings': again['warnings']} if again['warnings'] else {}))
             cause = again['cause']
@@ -4179,13 +4319,11 @@ def apply_proposal(root, path, findings=(), *, before_effect=None):
         if cause:
             result.update(status='refused', cause=cause)
         else:
-            message += '' if before_effect is None else '\n\n' + DID_NOT_RUN
             result['message'] = message
             write_json(result_file, dict(result, status='applying'))
             try:
                 warnings = []
-                commit = apply_to_repo(root, patch, files, message, warn=warnings.extend,
-                                       before_effect=None if before_effect is None else lambda: before_effect(result))
+                commit = apply_to_repo(root, patch, files, message, warn=warnings.extend)
                 result.update(status='applied', commit=commit,
                               **({'warnings': result.get('warnings', []) + warnings} if warnings else {}))
             except ValueError as error:

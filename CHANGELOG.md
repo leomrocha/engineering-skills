@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DreamOn [proves and commits a patch in the files of the project](docs/dreamon-effects.md#prove-a-patch-in-the-files-of-the-project), without a copy. It takes back only this patch when the test does not pass, leaves a file with an open change as it is and goes on with the next bug. The next start takes back the patch of a process that ended in the middle.
+
 - DreamOn [counts the stops and the warnings of each function](docs/harness.md) and takes the function with the most stops first. No run takes a permitted stop, such as a missing permission. A log entry ends the count of a function. A refused call of the knowledge server, a refused command of the project log and a file type without a reader count too.
 
 - The project log [stores an entry with a wrong field](skills/verified-improvement/SKILL.md). The value stands in the text as `field NAME: VALUE`, and the reply names each such field. An entry without text or without a valid kind still stops.

@@ -83,6 +83,7 @@ fi"""),
 HOOK_MARK = "# engineering-skills commit hook "
 # The digest of the hook that an earlier version installed. The installer replaces it.
 EARLIER_HOOK = "cd71c2e58df05c2df9ea00401dca806017bccd23d6f9cb26f068524243487312"
+OPEN_CHANGE = "open change of another agent or of the owner"        # the start of the reason of DreamOn
 STOP = 97       # Exit code of a hook check that stops the commit. Each other code except 0 is a fault of the check.
 _GENERIC_SCOPE = re.compile(r"(?:wave[- ]?\d+|general|misc|improvements?)", re.I)
 _GENERIC_CHANGE = re.compile(

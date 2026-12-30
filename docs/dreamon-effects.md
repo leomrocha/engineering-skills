@@ -22,7 +22,7 @@ Keep the original receiver session. After the DreamOn run records the selected f
 
 Open the trusted local `eng_sk menu` and enter `/eng_sk_dreamon authorize PROPOSAL` using the draft's project-relative proposal path. The menu shows the exact scope, hashes and current policy before the owner confirms the grant. An existing identical grant resumes without another confirmation. This command stores a private grant for the original iteration. It never gives automatic permission. A change to the scope, input, patch, checkpoint or applicable policy requires current authorization.
 
-Run `eng_sk /eng_sk_dreamon run` in the same receiver session. DreamOn checks the authorized scope, runs the checks in the existing sandbox against the old and patched code, rechecks authority and commits the exact affected files. A sandbox or authority failure keeps the draft available. A matching receipt lets DreamOn recover a commit after interruption without repeating the effect.
+Run `eng_sk /eng_sk_dreamon run` in the same receiver session. DreamOn checks the authorized scope, [proves the patch in the files of the project](#prove-a-patch-in-the-files-of-the-project), rechecks authority and commits the exact affected files. A sandbox or authority failure keeps the draft available. A matching receipt lets DreamOn recover a commit after interruption without repeating the effect.
 
 ## Record the owner's grant
 
@@ -43,9 +43,40 @@ The owner places `dreamon-authority.json` in the private Engineering Skills stat
 | `patch_sha256` | SHA-256 of the sibling `P-K.patch` file bytes |
 | `checks` | An object naming four distinct unittest methods from the proposal's test list |
 
-The `checks` object names `failure`, `unaffected`, `counterexample` and `caller`. The `failure` method reproduces the failure before the correction. The `unaffected` and `counterexample` methods protect behavior and must pass before and after the correction. Their sources must exist before implementation and the patch cannot change them. The `caller` method exercises the actual caller of the proposed change. Review the test body to verify that it calls the normal entry point. For example, a controller test calls the controller and checks the resulting stop signal at the limit. The method name alone cannot establish that coverage. DreamOn rejects a class name or an alias of another check such as two references to one test with and without the `tests.` prefix. DreamOn runs all four methods after the correction in the existing sandbox against a disposable copy.
+The `checks` object names `failure`, `unaffected`, `counterexample` and `caller`. The `failure` method reproduces the failure before the correction. The `unaffected` and `counterexample` methods protect behavior and must pass before and after the correction. Their sources must exist before implementation and the patch cannot change them. The `caller` method exercises the actual caller of the proposed change. Review the test body to verify that it calls the normal entry point. For example, a controller test calls the controller and checks the resulting stop signal at the limit. The method name alone cannot establish that coverage. DreamOn rejects a class name or an alias of another check such as two references to one test with and without the `tests.` prefix. DreamOn runs all four methods before and after the correction [in the files of the project](#prove-a-patch-in-the-files-of-the-project).
 
 An automatic invocation requires permission for both automatic full runs and automatic implementation in the selected area. A manual invocation can reach the same grant check with continuous operation off. The grant covers one finding revision and one proposal. Updating configuration alone does not grant a Git effect. The bridge supports existing engine and project log issue application and the knowledge proposal application path. A memory finding remains available for review.
+
+## Prove a patch in the files of the project
+
+DreamOn makes no copy and no worktree. It works in the files of the project, one patch after the other:
+
+1. It checks that no file of the patch has an open change. With such a change, DreamOn changes nothing in these files, names them in `missing` and goes on with the next bug. The stop is `file_with_open_change`. The answer stays ready for the next run.
+2. It writes the record `P-K.open` beside the patch. The record names each file before DreamOn changes it.
+3. It applies the test files of the patch and runs the test of the bug. This test must fail. A patch of test files only runs first against the unchanged files, and `warnings` of its entry in `fixes` says that it changes tests only.
+4. It applies the other files of the patch and runs the same test. This test must pass.
+5. It commits only the files of the patch. Then it deletes the record.
+
+A patch without this proof leaves the project: `git apply --reverse` takes back this patch only, one file after the other. A change that another agent made during the trial stays. It also stops the commit, because the commit would hold it.
+
+When a process ends during a trial, the next `run`, `implement` or other DreamOn tool that changes the queue finds the record and takes the patch back first. The field `open_patch` of its reply lists the files. `open_patch.left` names each file in which the reverse patch does not fit, with the reason. DreamOn leaves this file as it is. Correct it by hand. The record ends when no file holds a part of the patch.
+
+The test runs in the sandbox of `kb/loop_sandbox.py`. It reads the project and writes only its own temporary folder. It cannot read `.git`, a path that Git ignores or a file with a private name, for example `tmp/`, `_local/` and `.env.local`. It can read the installed packages, the databases `kb/**/*.sqlite3` and a `.env` that Git tracks. `kb/settings.py` then warns that the values of `.env.local` do not count.
+
+```mermaid
+flowchart TD
+    A["Open change in a file of the patch?"] -->|yes| B["Name the file, take the next bug"]
+    A -->|no| C["Write the record, apply the test files"]
+    C --> D{"Test of the bug fails?"}
+    D -->|yes| E["Apply the other files"]
+    E --> F{"Test of the bug passes?"}
+    F -->|yes| G["Commit the files of the patch, delete the record"]
+    D -->|no| H["Take the patch back, name the reason"]
+    F -->|no| H
+    I["Next start after an ended process"] --> J["Read the record"] --> H
+```
+
+These programs still make a copy: `kb/engine_loop.py propose` and `apply` by hand, `kb/improve.py`, and the proof of [an earlier correction](harness.md#permission-of-a-run), which needs the files of an earlier commit.
 
 ## Apply and recover
 
@@ -53,9 +84,9 @@ DreamOn holds the project lock. It verifies the grant, the patch and the scope, 
 
 The runner checks for a private receipt before it selects new work. Receipt presence only signals a possible interruption. DreamOn compares the project, finding revision, scope, reservation, sandbox and check results with the stored record. For a completed receipt it also checks that the correction commit follows the exact checkpoint and belongs to the current Git history. Later commits can change the component. The earlier receipt establishes the historical correction only.
 
-When a call stops before the commit, retry `/eng_sk_dreamon implement` for the same area with current authority. The owner can renew the expiry, policy and permission for automatic use. DreamOn checks those fields again and refuses a different proposal, patch, checkpoint or set of test methods. An early receipt without sandbox proof permits a fresh verification from the unchanged checkpoint only. When a scoped correction ends with clean files and Git history holds no commit with its message, DreamOn deletes its private receipt and reports the refusal. A later run can then check another patch.
+When a call stops before the commit, retry `/eng_sk_dreamon implement` for the same area with current authority. The owner can renew the expiry, policy and permission for automatic use. DreamOn checks those fields again and refuses a different proposal, patch, checkpoint or set of test methods. An early receipt without sandbox proof permits a fresh verification from the unchanged checkpoint only. When a scoped correction left the files of the project and Git history holds no commit with its message, DreamOn deletes its private receipt and reports the refusal. A later run can then check another patch.
 
-When a call stops after the commit, the next call can verify the exact commit against the original receipt and patch. The bridge can report the earlier commit even after the grant expires. It never repeats that commit. If a receipt lacks valid evidence, preserve the files and compare the private receipt, original proposal and Git history before retrying. Independent review remains available. If the current Git HEAD or changed files cannot establish the previous effect, DreamOn reports the condition for review. The bridge does not reverse an ambiguous working-tree change. If the sandbox is unavailable, the bridge stops before applying the patch.
+When a call stops after the commit, the next call can verify the exact commit against the original receipt and patch. The bridge can report the earlier commit even after the grant expires. It never repeats that commit. If a receipt lacks valid evidence, preserve the files and compare the private receipt, original proposal and Git history before retrying. Independent review remains available. If the current Git HEAD or changed files cannot establish the previous effect, DreamOn reports the condition for review. The next start of DreamOn takes back the patch of a process that ended during a trial. If the sandbox is unavailable, DreamOn takes the patch back and commits nothing.
 
 Run the bound project command through its validated project Python environment. The test launcher checks that the project binding pins the loaded runtime and accepts packages only from the approved environment or Python base runtime. The sandbox mounts the runtime and installed packages without exposing the owning project. If runtime validation fails, restore the project binding or environment before retrying the same correction.
 
@@ -105,7 +136,7 @@ A partial answer leads to a new question for the items that stay missing. DreamO
 
 When a DreamOn run needs a correction, the assigned worker can return a draft with its investigation or proposal. Use `review --assignment ID` to see the optional `correction_format`. The worker changes no project file. Save the unified diff at the indicated project-relative `tmp/ID.patch` path. Return an `answer` or `discovered_source` with the affected `source`, a concrete `counterexample` and a `correction` object containing the full Git `checkpoint`, `patch_sha256` and `checks` keyed by test role. Include the failing unittest as `checks.failure`. When a commit already holds the correction, return an `answer` with `already_corrected` in place of `correction`. It holds the complete `commit` hash and the `test` of this commit.
 
-A run with a [permission for corrections](harness.md#permission-of-a-run) tests the returned patch and commits it. The commit names the wrong behavior from `counterexample` and the change from `text`. When one of these texts holds a private value or an object ID, the commit names the changed files only. The named failure test must fail before the patch and pass after it. DreamOn makes short iterations: the trial runs the test of the bug only, and no other test of the changed files. The last line of the commit says `Other tests of the changed files: did not run.` A separate test campaign can read this line. When the test does not pass after the patch, the trial ends, the reason gives its error, and the run goes on with the next finding. DreamOn writes the exact grant of this patch itself and names the run in it. When another agent commits other files during the trial, DreamOn tries the patch again on the new Git HEAD. The rest of this section applies to a run with `--fixes 0`.
+A run with a [permission for corrections](harness.md#permission-of-a-run) tests the returned patch and commits it. The commit names the wrong behavior from `counterexample` and the change from `text`. When one of these texts holds a private value or an object ID, the commit names the changed files only. The named failure test must fail before the patch and pass after it. DreamOn makes short iterations: the trial runs [in the files of the project](#prove-a-patch-in-the-files-of-the-project). It holds the test of the bug only, and no other test of the changed files. The last line of the commit says `Other tests of the changed files: did not run.` A separate test campaign can read this line. When the test does not pass after the patch, the trial ends, the reason gives its error, and the run goes on with the next finding. DreamOn writes the exact grant of this patch itself and names the run in it. When another agent commits other files during the trial, DreamOn tries the patch again on the new Git HEAD. The rest of this section applies to a run with `--fixes 0`.
 
 On resumption, a DreamOn run with proposal assistance on can prepare the draft when the finding still needs evidence. DreamOn checks recorded worker execution, reopens the source, compares the patch digest and checkpoint, then uses the same scoped preparation procedure as `prepare`. Inspect the iteration’s `correction` for the draft path or refusal. Review and authorize the exact proposal through the existing menu. No worker return authorizes application.
 

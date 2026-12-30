@@ -20,6 +20,7 @@ value false.
 The benchmark reads ENG_SK_BENCHMARK_DEPLOYMENT from the operator environment and requires a registered deployment.
 """
 from pathlib import Path
+import warnings
 
 ROOT = Path(__file__).resolve().parents[1]
 ENV_FILE = ROOT / '.env'
@@ -29,9 +30,15 @@ APPLY_CHANGES = 'APPLY_CHANGES'
 
 def read_env(path=None):
     """The pairs of the file path as a dict. An empty dict when the file is absent. ValueError for a line with no
-    pair. With path None: the pairs of ENV_FILE, then the pairs of ENV_LOCAL_FILE; a value of ENV_LOCAL_FILE wins."""
+    pair. With path None: the pairs of ENV_FILE, then the pairs of ENV_LOCAL_FILE; a value of ENV_LOCAL_FILE wins. The test
+    sandbox denies the read of ENV_LOCAL_FILE. A warning then says that its values do not count."""
     if path is None:
-        return {**read_env(ENV_FILE), **read_env(ENV_LOCAL_FILE)}
+        pairs = read_env(ENV_FILE)
+        try:
+            return {**pairs, **read_env(ENV_LOCAL_FILE)}
+        except PermissionError as error:
+            warnings.warn(f'the values of {ENV_LOCAL_FILE.name} do not count: {error}', stacklevel=2)
+            return pairs
     path = Path(path)
     pairs = {}
     if not path.is_file():

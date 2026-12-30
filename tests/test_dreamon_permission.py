@@ -1,5 +1,6 @@
 """The start of a DreamOn run permits its corrections. DreamOn proves each one with its own test run."""
 import json
+import os
 import time
 import unittest
 from unittest import mock
@@ -30,7 +31,7 @@ class RunPermission(effects.Grants):
         checks = changes.pop("checks", dict(failure=effects.CHECKS["failure"]))
         binding = {key: packet[key] for key in ("assignment_version", "assignment", "revision", "receipt")}
         return assistance.receive(self.store, dict(
-            binding, outcome="answer", source="harness/torque.py", text=changes.pop("method", "Include the boundary"),
+            binding, outcome="answer", source=changes.pop("source", "harness/torque.py"), text=changes.pop("method", "Include the boundary"),
             counterexample=changes.pop("counterexample", "A value below the limit stays false"),
             correction=dict(patch_sha256=digest(path.read_bytes()), checkpoint=changes.pop("checkpoint", self.head),
                             checks=checks), **changes))
@@ -203,7 +204,6 @@ class RunPermission(effects.Grants):
 
     def test_a_refused_correction_of_a_waiting_run_asks_the_next_helper(self):
         """The run gives the first question, reads a wrong patch and asks again. It names no assignment that nothing holds."""
-        import os
         import threading
 
         state = self.store.base / "dreamon-limits.json"
@@ -443,19 +443,157 @@ class RunPermission(effects.Grants):
         self.assertTrue(path.read_text().endswith("OPEN = True\n"))
         self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
 
+    def test_a_right_patch_works_in_the_files_of_the_project_without_a_copy(self):
+        self.update_baseline("tests/test_torque.py", engine_fixture.TESTS)
+        _, packet = self.start()
+        self.patch_answer(packet, engine_fixture.CODE_PATCH + engine_fixture.TEST_PATCH)
+        (self.root / "kb/search.py").write_text("x = 2\n")         # An open change of another agent in another file.
+        with mock.patch.object(self.improve, "copy_tracked", side_effect=AssertionError("no copy")):
+            fix, = self.run_again()["fixes"]
+        self.assertEqual(self.git("show", "--format=", "--name-only", fix["commit"]).split(), ["harness/torque.py", "tests/test_torque.py"])
+        self.assertEqual(self.git("status", "--porcelain"), "M kb/search.py")
+        self.assertFalse(list(self.root.rglob("P-*.open")))
+
+    def test_a_test_with_an_old_expectation_gets_its_correction_with_a_warning(self):
+        old = engine_fixture.TESTS + engine_fixture.NEW_TEST.replace("assertTrue", "assertFalse")
+        self.update_baseline("harness/torque.py", engine_fixture.FIXED)
+        self.update_baseline("tests/test_torque.py", old)
+        _, packet = self.start()
+        self.patch_answer(packet, engine_fixture.diff("tests/test_torque.py", old, engine_fixture.TESTS + engine_fixture.NEW_TEST),
+                          source="tests/test_torque.py")
+        fix, = self.run_again()["fixes"]
+        self.assertEqual(self.git("show", "--format=", "--name-only", fix["commit"]), "tests/test_torque.py")
+        self.assertIn(dict(file="tests/test_torque.py", reason="the patch changes tests only, so it proves no change of a program"), fix["warnings"])
+
+    def test_a_wrong_patch_leaves_each_file_as_before_and_keeps_a_later_change(self):
+        self.update_baseline("tests/test_torque.py", engine_fixture.TESTS)
+        self.update_baseline("harness/torque.py", engine_fixture.CODE + "\n\n\n\n\nUNIT = 'N m'\n")
+        old = (self.root / "harness/torque.py").read_text()
+        wrong = engine_fixture.diff("harness/torque.py", old, old.replace("> 60", "> 61")) + engine_fixture.TEST_PATCH
+        _, packet = self.start()
+        for later in (None, old.replace("N m", "Nm")):
+            with self.subTest(later=later):
+                self.patch_answer(packet, wrong)
+                original, seen = self.improve.run_tests, []
+
+                def run_tests(*args, **options):
+                    seen.append(1)
+                    if later and len(seen) == 2:        # Another agent changes the file during the trial.
+                        path = self.root / "harness/torque.py"
+                        path.write_text(path.read_text().replace("N m", "Nm"))
+                    return original(*args, **options)
+
+                with mock.patch.object(self.improve, "run_tests", side_effect=run_tests):
+                    reply = self.run_again()
+                self.assertEqual((reply["fixes"], reply["stops"]["correction_refused"]), ([], 1))
+                self.assertEqual((self.root / "harness/torque.py").read_text(), later or old)
+                self.assertEqual((self.root / "tests/test_torque.py").read_text(), engine_fixture.TESTS)
+                self.assertFalse(list(self.root.rglob("P-*.open")))
+                packet, = [new for run in reply["iterations"] for new in run.get("pending_assignments", ())]
+
+    def test_an_open_change_stays_and_the_run_corrects_the_next_bug(self):
+        folder = self.root / dreamon_effect.dreamon.loop_folder(self.store, self.area)
+        with (folder / "findings.jsonl").open("a") as stream:
+            stream.write(json.dumps(dict(item="search-value", check="limit", evidence=["kb/search.py"])) + "\n")
+        self.update_baseline("tests/test_search.py", (
+            "import unittest\nfrom pathlib import Path\n\n\nclass Search(unittest.TestCase):\n    def test_value(self):\n"
+            "        self.assertEqual((Path(__file__).parents[1] / 'kb/search.py').read_text(), 'x = 2\\n')\n"))
+        reply = runner.command(self.store, ["run", "project"])
+        for run in reply["iterations"]:
+            for packet in run["pending_assignments"]:
+                if "kb/search.py" in json.dumps(runner.command(self.store, ["review", "--assignment", packet["assignment"]])):
+                    self.patch_answer(packet, engine_fixture.diff("kb/search.py", "x = 1\n", "x = 2\n"), source="kb/search.py",
+                                      checks=dict(failure="test_search.Search.test_value"))
+                else:
+                    self.patch_answer(packet)
+        path = self.root / "harness/torque.py"
+        open_text = path.read_text() + "\nOPEN = True\n"
+        path.write_text(open_text)
+        reply = self.run_again()
+        fix, = reply["fixes"]
+        self.assertEqual(self.git("show", "--format=", "--name-only", fix["commit"]), "kb/search.py")
+        self.assertEqual((path.read_text(), reply["stops"]["file_with_open_change"]), (open_text, 1))
+        self.assertIn("harness/torque.py", json.dumps(reply["missing"]))
+        # The answer stays ready. The next run uses it after the end of the open change.
+        path.write_text(engine_fixture.CODE)
+        self.assertEqual(len(self.run_again()["fixes"]), 1)
+
+    def ended_run(self, name, call=1):
+        """A DreamOn run in its own process that ends at this call of a function of kb/improve.py, as after a kill."""
+        try:
+            self.improve.loop_sandbox.available()
+        except self.improve.loop_sandbox.SandboxUnavailable as error:
+            self.skipTest(str(error))
+        child = os.fork()
+        if not child:
+            try:
+                original, seen = getattr(self.improve, name), []
+
+                def end(*args, **options):
+                    seen.append(1)
+                    if len(seen) == call:
+                        os._exit(9)
+                    return original(*args, **options)
+
+                setattr(self.improve, name, end)
+                runner.command(self.store, ["run", "project"])
+            finally:
+                os._exit(1)
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), 9)
+
+    def test_the_next_start_takes_the_patch_of_an_ended_process_back(self):
+        self.update_baseline("tests/test_torque.py", engine_fixture.TESTS)
+        _, packet = self.start()
+        self.patch_answer(packet, engine_fixture.CODE_PATCH + engine_fixture.TEST_PATCH)
+        for name, call, files, commit in (("run_tests", 1, ["tests/test_torque.py"], False),
+                                          ("run_tests", 2, ["harness/torque.py", "tests/test_torque.py"], True),
+                                          ("commit_change", 1, ["harness/torque.py", "tests/test_torque.py"], False)):
+            with self.subTest(name=name, call=call):
+                self.ended_run(name, call)
+                self.assertEqual(self.git("diff", "--name-only").split(), files)
+                record, = self.root.rglob("P-*.open")
+                self.assertEqual(sorted(json.loads(record.read_text())["files"]), files)
+                if commit:
+                    self.update_baseline("docs/other.md", "another agent")
+                (self.root / "kb/search.py").write_text("x = 2\n")
+                taken = dreamon_effect.take_back_open(self.store)
+                self.assertEqual((sorted(taken["files"]), taken["left"]), (files, {}))
+                self.assertEqual(self.git("status", "--porcelain"), "M kb/search.py")
+                (self.root / "kb/search.py").write_text("x = 1\n")
+        self.ended_run("commit_change")
+        reply = self.run_again()
+        self.assertEqual((sorted(reply["open_patch"]["files"]), reply["open_patch"]["left"]), (["harness/torque.py", "tests/test_torque.py"], {}))
+        self.assertEqual(len(reply["fixes"]), 1, reply["missing"])
+        self.assertNotIn("open_patch", self.run_again())
+
+    def test_a_patch_that_no_longer_fits_stays_and_the_reply_names_its_file(self):
+        self.update_baseline("tests/test_torque.py", engine_fixture.TESTS)
+        _, packet = self.start()
+        self.patch_answer(packet, engine_fixture.CODE_PATCH + engine_fixture.TEST_PATCH)
+        self.ended_run("commit_change")
+        other = engine_fixture.FIXED.replace("torque >= 60", "torque >= 60.5")
+        (self.root / "harness/torque.py").write_text(other)
+        for _ in range(2):
+            reply = self.run_again()
+            self.assertEqual(list(reply["open_patch"]["left"]), ["harness/torque.py"])
+            self.assertEqual(((self.root / "harness/torque.py").read_text(), reply["fixes"]), (other, []))
+            self.assertEqual((self.root / "tests/test_torque.py").read_text(), engine_fixture.TESTS)
+        self.git("commit", "-qam", "Another agent ends its change")
+        self.assertEqual(self.run_again()["open_patch"]["left"], {})
+
     def test_another_commit_during_the_work_starts_the_check_again(self):
         _, packet = self.start()
         self.patch_answer(packet)
         self.update_baseline("docs/other.md", "another agent")
-        original, seen = dreamon_effect._modules()[1].replay, []
+        original, seen = dreamon_effect._modules()[1].trial_in_place, []
 
-        def replay(*args, **options):
+        def trial(*args, **options):
             seen.append(1)
             if len(seen) == 1:
                 self.update_baseline("docs/other.md", "another commit")
             return original(*args, **options)
 
-        with mock.patch.object(dreamon_effect._modules()[1], "replay", side_effect=replay):
+        with mock.patch.object(dreamon_effect._modules()[1], "trial_in_place", side_effect=trial):
             reply = self.run_again()
         self.assertEqual((len(reply["fixes"]), len(seen)), (1, 2))
 

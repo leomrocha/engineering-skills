@@ -403,7 +403,7 @@ class Grants(engine_fixture.EngineCase):
         self.assertNotIn("MODIFIED", saved["message"])
         # An interrupted correction finds its commit again and ends no finished effect.
         save(path, encode({key: value for key, value in saved.items() if key not in ("result", "applied_at")} | {"status": "applying"}))
-        self.assertIsNone(dreamon_effect._end_without_effect(self.store, path, self.improve))
+        self.assertIsNone(dreamon_effect._end_without_effect(self.store, path))
         self.assertTrue(path.is_file())
         self.assertEqual(self.effect()["commit"], result["commit"])
         save(path, encode(saved | {"message": saved["message"] + "\nAnother text"}))
@@ -423,7 +423,7 @@ class Grants(engine_fixture.EngineCase):
 
     def test_exhausted_budget_refuses_before_sandbox_replay(self):
         self.give()
-        with patch.object(self.improve, "replay") as replay:
+        with patch.object(self.improve, "trial_in_place") as trial:
             for options, resource in [
                 ({"remaining_seconds": 0.0}, "seconds"),
                 ({"resource_check": lambda: "peak_kib"}, "peak_kib"),
@@ -432,21 +432,21 @@ class Grants(engine_fixture.EngineCase):
                 with self.subTest(resource=resource):
                     result = self.effect(**options)
                     self.assertEqual(("refused", resource), (result["status"], result["resource"]))
-            replay.assert_not_called()
+            trial.assert_not_called()
         self.unchanged()
 
     def test_resource_exhausted_during_replay_blocks_commit(self):
         self.give()
         resource = None
-        replay = self.improve.replay
+        trial = self.improve.trial_in_place
 
         def measure_after_replay(*args, **options):
             nonlocal resource
-            proof = replay(*args, **options)
+            proof = trial(*args, **options)
             resource = "cpu_seconds"
             return proof
 
-        with patch.object(self.improve, "replay", side_effect=measure_after_replay):
+        with patch.object(self.improve, "trial_in_place", side_effect=measure_after_replay):
             result = self.effect(resource_check=lambda: resource)
         self.verify_sandbox(result)
         self.assertEqual(("refused", "cpu_seconds"), (result["status"], result["resource"]))
@@ -473,14 +473,14 @@ class Grants(engine_fixture.EngineCase):
 
     def test_grant_revocation_after_sandbox_replay_prevents_effect(self):
         self.give()
-        replay = self.improve.replay
+        trial = self.improve.trial_in_place
 
         def revoke_after_replay(*args, **options):
-            result = replay(*args, **options)
+            result = trial(*args, **options)
             self.authority.unlink()
             return result
 
-        with patch.object(self.improve, "replay", side_effect=revoke_after_replay):
+        with patch.object(self.improve, "trial_in_place", side_effect=revoke_after_replay):
             result = self.effect()
         self.verify_sandbox(result)
         self.assertIn("is absent", result["cause"])
@@ -488,17 +488,17 @@ class Grants(engine_fixture.EngineCase):
 
     def test_changed_finding_during_replay_prevents_effect(self):
         self.give()
-        replay = self.improve.replay
+        trial = self.improve.trial_in_place
         findings = self.out / "findings.jsonl"
 
         def change_during_replay(*args, **options):
-            result = replay(*args, **options)
+            result = trial(*args, **options)
             changed = self.lines()
             changed[self.row["item"]]["occurrences"] += 1
             findings.write_text("".join(json.dumps(value) + "\n" for value in changed.values()))
             return result
 
-        with patch.object(self.improve, "replay", side_effect=change_during_replay):
+        with patch.object(self.improve, "trial_in_place", side_effect=change_during_replay):
             result = self.effect()
         self.verify_sandbox(result)
         self.assertIn("finding revision differs", result["cause"])

@@ -10,9 +10,10 @@ import test_engine_loop as engine_fixture
 TEST = effects.CHECKS["failure"]
 
 
-def proof():
-    return dict(before={TEST: "failure"}, after={TEST: "passed"}, cause=None, warnings=[],
-                test_result=dict(isolation="sandbox-exec", outcomes={TEST: "passed"}, passed=True))
+def run_tests(tree, names, output, *_, **__):
+    """The outcome of the test of the bug from the content of the program."""
+    outcome = "passed" if (tree / "harness/torque.py").read_text() == engine_fixture.FIXED else "failure"
+    return dict(isolation="sandbox-exec", outcomes={TEST: outcome}, passed=outcome == "passed")
 
 
 class Trials(permission.RunPermission):
@@ -20,7 +21,7 @@ class Trials(permission.RunPermission):
         _, packet = self.start()
         said = dict(counterexample="A load of 60 N m gives false, and the limit is 60 N m.", text="The limit itself counts as reached.")
         self.patch_answer(packet, counterexample=said["counterexample"], method=said["text"])
-        with mock.patch.object(self.improve, "replay", return_value=proof()):
+        with mock.patch.object(self.improve, "run_tests", side_effect=run_tests):
             fix, = self.run_again()["fixes"]
         subject, _, *body = self.git("show", "-s", "--format=%B", fix["commit"]).split("\n")
         self.assertEqual((subject, body[:4]), ("fix(harness): repair torque", [said["counterexample"], "", said["text"], ""]))

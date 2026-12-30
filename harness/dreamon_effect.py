@@ -225,7 +225,7 @@ def program_error(improve, text, tree, test):
         if kind != "ERROR" or not (name == test or name.startswith(test + ".") or test.endswith("." + name)):
             continue
         files = [file.removeprefix(root) for file in re.findall(r'(?m)^  File "([^"]+)"', body) for root in roots
-                 if file.startswith(root)]
+                 if file.startswith(root) and "/site-packages/" not in file]
         works = any(not any(improve.covers(place, file) for place in improve.TEST_FOLDERS) for file in files)
         if not error.startswith("PermissionError") and (works or not ABSENT_NAME.match(error)):
             return error
@@ -305,6 +305,25 @@ def verify_earlier(store, row, ident, earlier):
     return dict(**(dict(patch=back) if back else dict(commit=commit)), test=test, **outcomes)
 
 
+def take_back_open(store):
+    """A process that ended during a trial left its patch in the files of the project. Take this patch back before the next work.
+    Return None, or the files of these trials and, in `left`, the reason for each file that keeps a part of the patch."""
+    records = [path for area in AREAS
+               for path in sorted((store.project / dreamon.loop_folder(store, area)).glob("iteration-*/proposals/P-*.open"))]
+    if not records:
+        return None
+    _, improve, _ = _modules()
+    files, left = [], {}
+    for record in records:
+        try:
+            named, kept = improve.take_back_record(store.project, record)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, improve.Refusal) as error:
+            named, kept = [], {dreamon.relative(store, record): f"unreadable record of an open patch: {error}"}
+        files.extend(named)
+        left.update(kept)
+    return dict(files=files, left=left)
+
+
 def end_correction(store, run, ident, *, applied, files):
     """Withdraw the grant of a correction without a commit. `files` also deletes the temporary files of the correction.
     The proposal, its patch and the receipt stay as evidence."""
@@ -338,7 +357,8 @@ def _prepare_locked(store, db, run, patch_path, checks, *, candidate=None, sourc
     _, improve, custody = _modules()
     iteration = run["id"]
     row = _scoped_row(store, db, run)
-    _current_finding(store, row["area"], row, scoped=True)
+    if not permitted:       # `implement` checks the finding of a permitted correction at once.
+        _current_finding(store, row["area"], row, scoped=True)
     require(permitted or run["stop"] not in ("assistance_pending", "effect_ready", "interrupted", "user_stop"),
             "finish the authorized iteration or recover its effect first")
     fresh = store.snapshot()
@@ -355,7 +375,8 @@ def _prepare_locked(store, db, run, patch_path, checks, *, candidate=None, sourc
             "patch names an unsupported destination")
     if row.get("journal_links"):
         require(files == [row["component"]], "patch differs from the original journal component")
-    require(improve.dirty_error(store.project, files) is None, "the correction needs clean affected files")
+    dirty = improve.dirty_error(store.project, files)
+    require(dirty is None, f"{commit_service.OPEN_CHANGE}: the correction needs clean affected files. {dirty}")
     _verify_sources(store, improve, custody, files, checks)
     head = _git_head(store)
     if candidate:
@@ -514,8 +535,9 @@ def _verify_sources(store, improve, custody, files, checks):
                 continue  # Replay runs the patch's test files against the unchanged component first.
         require(len(sources) == 1, f"protected {role} test needs one existing source")
         source = str(sources[0].relative_to(store.project))
-        require(source not in files and improve.dirty_error(store.project, [source]) is None,
-                f"proposal changes the protected {role} test source")
+        require(source not in files, f"proposal changes the protected {role} test source")
+        dirty = improve.dirty_error(store.project, [source])
+        require(dirty is None, f"{commit_service.OPEN_CHANGE}: {dirty}")
         custody.validate_test_id(store.project, name)
 
 
@@ -759,16 +781,15 @@ def validate_receipt(store, row, receipt):
     return commit
 
 
-def _end_without_effect(store, path, improve):
-    """End a correction that left no change: its files are clean and no commit has its message. A later run then repeats no
-    refused patch. Return the reason when a commit of another agent moved Git HEAD, else None."""
+def _end_without_effect(store, path):
+    """End a correction that no commit has: a later run then repeats no refused patch. When a file still holds a part of the
+    patch, the record beside the proposal names it (take_back_open). Return the reason when a commit of another agent moved Git HEAD, else None."""
     try:
         receipt = _private_json(path)
-        files, message, checkpoint = receipt["grant"]["files"], receipt["message"], receipt["head"]
+        message, checkpoint = receipt["message"], receipt["head"]
         history = dreamon.git(store, "log", "--format=%B%x00", checkpoint + "..HEAD")
-        if (receipt["status"] != "applying" or receipt["project"] != store.key or history.returncode
-                or any(commit_service.same_message(text.strip("\n"), message) for text in history.stdout.split("\0"))
-                or improve.dirty_error(store.project, files)):
+        if (receipt["status"] != "applying" or receipt["grant"]["version"] != 2 or receipt["project"] != store.key or history.returncode
+                or any(commit_service.same_message(text.strip("\n"), message) for text in history.stdout.split("\0"))):
             return None
         moved = _git_head(store) != checkpoint
         path.unlink()
@@ -877,7 +898,9 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
         def verify_before_effect(proof):
             require(_grant(store, area, row, automatic) == grant, "implementation grant changed during verification")
             require(_git_head(store) == baseline, "Git HEAD changed during verification")
-            _current_finding(store, area, row, scoped=scoped)
+            if "permission" not in grant:
+                # A second report of the bug during the trial of a permitted run makes no proven correction wrong.
+                _current_finding(store, area, row, scoped=scoped)
             _proposal(store, area, row, grant, improve, custody)
             _verify_checks(proof, grant["checks"])
             check_resources()
@@ -895,20 +918,21 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
 
         with improve.child_context(sandbox=True, trial_deadline=deadline), commit_service.as_agent():
             if scoped:
-                require(improve.dirty_error(store.project, files) is None, "affected files changed after authorization")
-                proof = improve.replay(store.project, patch, files, list(grant["checks"].values()),
-                                       path.with_suffix(".scoped-trial"), named_only=True)
-                require(not proof["cause"], proof["cause"])
-                subject = correction_message(store, improve, files, proposal)
-                verification = dict(replay={key: proof[key] for key in ("before", "after")},
-                                    test_result=proof["test_result"])
-                failure, first = grant["checks"]["failure"], path.with_suffix(".scoped-trial") / "before"
-                if proof["before"].get(failure) == "error":
-                    if error := program_error(improve, (first / "tests.txt").read_text(encoding="utf-8"), first / "tree", failure):
-                        verification["replay"]["before_error"] = error[:300]
-                warnings = []
-                commit = improve.apply_to_repo(store.project, patch, files, subject, warn=warnings.extend,
-                                               before_effect=lambda: verify_before_effect(verification))
+                trial, warnings = path.with_suffix(".scoped-trial"), []
+
+                def proved(proof):
+                    verification = dict(replay={key: proof[key] for key in ("before", "after")},
+                                        test_result=proof["test_result"])
+                    failure = grant["checks"]["failure"]
+                    if proof["before"].get(failure) == "error":
+                        text = (trial / "before/tests.txt").read_text(encoding="utf-8")
+                        if error := program_error(improve, text, store.project, failure):
+                            verification["replay"]["before_error"] = error[:300]
+                    verify_before_effect(verification)
+
+                commit = improve.correct_in_place(store.project, patch, files, list(grant["checks"].values()), trial,
+                                                  correction_message(store, improve, files, proposal),
+                                                  before_effect=proved, warn=warnings.extend)
                 result = dict(status="applied", commit=commit, **({"warnings": warnings} if warnings else {}))
             elif area in ("engine", "project"):
                 _, result = engine.command_apply(store.project, folder, Namespace(proposal=path),
@@ -936,5 +960,5 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
         cause = "; ".join(error.messages) if isinstance(error, improve.Refusal) else str(error)
         if blocked_resource is not None:
             return dict(status="refused", commit=None, cause=cause, resource=blocked_resource)
-        moved = receipt_path and _end_without_effect(store, receipt_path, improve)
+        moved = receipt_path and _end_without_effect(store, receipt_path)
         return dict(status="refused", commit=None, cause=moved or cause)

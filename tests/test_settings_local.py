@@ -3,6 +3,7 @@
 an error for that alias only."""
 from contextlib import ExitStack, closing
 import json
+import os
 from pathlib import Path
 import sqlite3
 import sys
@@ -46,6 +47,14 @@ class EnvLocalTest(unittest.TestCase):
         self.local.write_text('no pair\n')
         with self.assertRaisesRegex(ValueError, 'no pair'):
             settings.read_env()
+
+    @unittest.skipIf(os.geteuid() == 0, 'the superuser reads each file')
+    def test_an_unreadable_env_local_gives_a_warning_beside_the_values_of_env(self):
+        self.env.write_text('SKILL=skills/x.md\n')
+        self.local.write_text('SKILL=skills/y.md\n')
+        self.local.chmod(0)
+        with self.assertWarnsRegex(UserWarning, r'the values of \.env\.local do not count'):
+            self.assertEqual(settings.value('SKILL', 'default'), 'skills/x.md')
 
     def test_launch_paths_takes_the_catalog_of_env_local(self):
         self.env.write_text('SKILL=skills/x.md\n')
