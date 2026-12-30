@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from row_write import TIME_COLUMNS, add_time_columns, content_columns, value_columns, write
 from database import open_database
+from table_rules import change_texts, needs_value
 
 ROOT = Path(__file__).resolve().parent
 KINDS = dict.fromkeys(('ECSS-VCD','IAEA-GOV','NSPE-COMP'),'requirement')
@@ -39,41 +40,21 @@ KIND_COLUMNS = {'source_statement': 'statement_kind', 'kb_entity': 'kind', 'kb_m
 
 def with_empty_values(sql, column):
     """The CREATE TABLE statement whose column takes an empty value and has no default value. The other words stay."""
-    return re.sub(rf"\b({re.escape(column)}\s+\w+)\s+NOT\s+NULL(\s+DEFAULT\s+(?:'\w+'|\d+))?", r'\1', sql, count=1)
+    rule = rf"NOT\s+NULL|{re.escape(needs_value(column))}"
+    return re.sub(rf"\b({re.escape(column)}\s+(?!IS\b)\w+)\s+(?:{rule})(\s+DEFAULT\s+(?:'\w+'|\d+))?", r'\1', sql, count=1)
 
 
 def allow_empty_kinds(db):
-    """Let the columns of KIND_COLUMNS of a database of an earlier version hold null, with no default value. The step changes
-    the declaration of the column only (https://www.sqlite.org/lang_altertable.html, section 8): each row, index and view
-    stays. An open transaction of the caller stays open. Return the changed columns as TABLE.COLUMN."""
-    changes = []
+    """Let the columns of KIND_COLUMNS of a database of an earlier version hold null, with no default value
+    (table_rules.change_texts). Return the changed columns as TABLE.COLUMN."""
+    texts = {}
     for table, column in KIND_COLUMNS.items():
         row = db.execute("SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?", (table,)).fetchone()
         sql = with_empty_values(row[0], column) if row else ''
         if row and sql != row[0]:
-            changes.append((sql, table))
-    if not changes:
-        return []
-    own = not db.in_transaction
-    if own:
-        db.execute('BEGIN IMMEDIATE')
-    try:
-        version = db.execute('PRAGMA main.schema_version').fetchone()[0]
-        db.execute('PRAGMA writable_schema=ON')
-        db.executemany("UPDATE main.sqlite_schema SET sql=? WHERE type='table' AND name=?", changes)
-        db.execute(f'PRAGMA main.schema_version={version + 1}')
-        db.execute('PRAGMA writable_schema=RESET')
-        if any(row[3] for _, table in changes for row in db.execute(f'PRAGMA main.table_info({table})')
-               if row[1] == KIND_COLUMNS[table]):
-            raise ValueError('the declaration of a kind column did not change')
-        if own:
-            db.execute('COMMIT')
-    except BaseException:
-        if own and db.in_transaction:
-            db.execute('ROLLBACK')
-        db.execute('PRAGMA writable_schema=RESET')
-        raise
-    return [f'{table}.{KIND_COLUMNS[table]}' for _, table in changes]
+            texts[table] = sql
+    change_texts(db, texts)
+    return [f'{table}.{KIND_COLUMNS[table]}' for table in texts]
 
 
 def rebuild_index(db):

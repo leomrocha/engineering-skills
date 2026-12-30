@@ -494,6 +494,10 @@ class Catalog(unittest.TestCase):
                 self.assertEqual(records(db,name,{'term':ident})[0]['check_errors'],errors)
                 if source:
                     self.assertEqual(records(db,source,{'id':ident})['check_errors'],errors)
+            damaged=dict(column='annotations',rule='json_valid',value='{"unit":"mm","producer_note":"internal"',reason='damaged JSON')
+            db.execute("UPDATE kb_fact SET check_errors=? WHERE fact_id='f1'",(json.dumps([damaged]),))
+            del damaged['value']
+            self.assertEqual(records(db,'facts',{})[0]['check_errors'],[{**damaged,'value_withheld':True}])
             db.execute("UPDATE kb_fact SET check_errors='no list' WHERE fact_id='f1'")
             self.assertEqual(records(db,'facts',{})[0]['check_errors'],'no list')
 

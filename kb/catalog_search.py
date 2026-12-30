@@ -27,6 +27,7 @@ from external_sources import PROVIDERS, query_edition
 from file_cache import file_value, ordered_rows
 from reasoning import DERIVED_MARKS, ProofReader
 from resource_store import RELATIONS
+from row_write import shown_row
 from search_index import LANGUAGE_TAG, WORD, _cache_path, _normalize, language_condition, register_normalized
 import search_index
 import search_recovery
@@ -1058,7 +1059,7 @@ def search_media(db,term='',media_types=None,language=None,limit=None,offset=0):
           'WHERE s.media_reference_id=m.media_reference_id AND instr(normalized(s.text),?)>0))')
         params.extend([_normalize(term)]*(len(fields)+1))
     where=' WHERE '+' AND '.join(filters) if filters else ''
-    return [dict(row) for row in ordered_rows(db,'m.*','media_reference m',('m.media_reference_id',),
+    return [shown_row(row) for row in ordered_rows(db,'m.*','media_reference m',('m.media_reference_id',),
             'm.title COLLATE NOCASE,m.provider,m.record_id,m.revision,m.media_reference_id',where,params,-1 if limit is None else limit,offset)]
 
 
@@ -1066,10 +1067,10 @@ def media_record(db,identifier):
     row=db.execute('SELECT * FROM media_reference WHERE media_reference_id=?',(identifier,)).fetchone()
     if row is None:
         raise ValueError('unknown media reference ID')
-    record=dict(row)
+    record=shown_row(row)
     record['locator']=json.loads(record.pop('locator_json'))
     record['metadata']=json.loads(record.pop('metadata_json'))
-    record['segments']=[dict(segment) for segment in db.execute(
+    record['segments']=[shown_row(segment) for segment in db.execute(
         'SELECT * FROM media_segment WHERE media_reference_id=? ORDER BY COALESCE(page_number,0),COALESCE(start_ms,0),segment_id',
         (identifier,))]
     for segment in record['segments']:

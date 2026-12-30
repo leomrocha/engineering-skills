@@ -2,9 +2,15 @@
 
 ## Unreleased
 
-### 0.6.031
-
 - A hook [reads and writes the team workspace on the server](docs/workspace.md#a-server-without-an-answer). The files `board-cache.json` and `work-cache.json` do not exist any more. Without an answer in `hook_seconds`, 1 second by default, the change stays in `state.json` and the work goes on.
+
+- `kb/update_kbs.py` and `kb/merge_kbs.py` give a file without the column `check_errors` the column and the rules that accept a record with a reason. Both commands write nothing when a record of the result names an absent record. The key `error` names the tables, and the exit code is 2.
+
+- `kb/ontology.py load` adds no row time columns to `src_ingestion_run`, `src_passage_ingestion`, `resource_date_observation` and `kb_merge_receipt`. Before, one load made `kb/ontology-engineering/ontology.sqlite3` and `kb/engineering/engineering.sqlite3` unreadable for the knowledge server.
+
+- A reply shows no empty `check_errors` of a media record or a citation path, and no damaged text of `annotations`.
+
+### 0.6.031
 
 - A knowledge base record that breaks a rule of its table keeps each broken rule in the column `check_errors`. `create`, `load`, a row copy and the media writer keep this column, and the tools `statements`, `passages` and `facts` show the reason. The programs work with a file with or without the column.
 

@@ -4,7 +4,7 @@ Every command needs --db FILE; build also needs --seed FILE. No command has a de
 from checks import record_stop
 from relational import build, migrate, records, save_run
 from resource_store import public_only, verify_common
-from row_write import TIME_COLUMNS
+from row_write import TIME_COLUMNS, shown_row
 import argparse
 import hashlib
 import json
@@ -136,7 +136,7 @@ def main():
         elif args.action=='navigate':
             db.row_factory=sqlite3.Row
             # The output holds the content columns of citation_path, without the row time columns.
-            result=[{k:row[k] for k in row.keys() if k not in TIME_COLUMNS} for row in db.execute('SELECT * FROM citation_path WHERE ? IN (statement_id,document_id,edition_id,section_id,rule_id) ORDER BY statement_id,rule_id',(args.id,))]
+            result=[{k:v for k,v in shown_row(row).items() if k not in TIME_COLUMNS} for row in db.execute('SELECT * FROM citation_path WHERE ? IN (statement_id,document_id,edition_id,section_id,rule_id) ORDER BY statement_id,rule_id',(args.id,))]
         elif args.action=='search':
             result=search(db,args.term)
         else:

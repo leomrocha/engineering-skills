@@ -28,6 +28,9 @@ primary key:
      user change from a package change. update-kbs keeps the user row, and the result lists it as a conflict.
 The merge deletes no row.
 
+Broken references: when a row of the result names an absent row, and the user database had no such row before, update-kbs
+writes nothing. The result keys error and foreign_key_problems name the rows, and the exit code is 2.
+
 Passages that state one fact (src_fact_passage): when both databases assert a fact with different passages, the user
 database keeps both. The passage of a kb_fact row without a row in src_fact_passage counts as such a row, with the row
 times of the kb_fact row, and rules 1 to 5 apply to it. update-kbs then writes the passage, the dates and the annotations
@@ -84,7 +87,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from checks import record_stop  # noqa: E402
 import one_database  # noqa: E402
-from row_write import (HISTORY_TABLE, TIME_COLUMNS, TIME_FORMAT, add_time_columns, all_columns, content_columns, has_times,  # noqa: E402
+from row_write import (ERROR_COLUMN, HISTORY_TABLE, TIME_COLUMNS, TIME_FORMAT, add_time_columns, all_columns, content_columns, has_times,  # noqa: E402
                        parse_time, time_tables, utc_now, write)
 
 PACKAGE = 'package'
@@ -112,12 +115,14 @@ def _key_columns(db, table):
 
 def _sync_schema(db, schema=PACKAGE):
     """Create each table, view and index of the attached database schema (default: the package database) that the
-    user database does not hold, and add each column of that schema that a user table does not hold. Return the
+    user database does not hold, and add each column of that schema that a user table does not hold. With ERROR_COLUMN, the
+    rules of the user table also accept a row with a reason (table_rules.add_error_column). Return the
     created objects and the added columns. A kind column of an earlier version can hold null afterwards, so that a row
     without a recorded kind enters. kb/merge_kbs.py uses this function for the from database."""
     from relational import allow_empty_kinds
+    from table_rules import add_error_column
     allow_empty_kinds(db)
-    created, columns = [], []
+    created, columns, reasons = [], [], []
     present = {r[0] for r in db.execute('SELECT name FROM main.sqlite_schema')}
     shadow = {r[1] for r in db.execute(f'PRAGMA {schema}.table_list') if r[2] == 'shadow'}
     order = {'table': 0, 'index': 1, 'view': 2}
@@ -133,6 +138,11 @@ def _sync_schema(db, schema=PACKAGE):
     for table in time_tables(db, schema):
         mine = set(all_columns(db, table))
         for cid, name, kind, notnull, default, pk in db.execute(f'PRAGMA {schema}.table_info({table})').fetchall():
+            if name == ERROR_COLUMN:
+                reasons.append(table)
+                if name not in mine:
+                    columns.append(f'{table}.{name}')
+                continue
             if name in mine:
                 continue
             definition = f'{name} {kind}'.strip()
@@ -140,6 +150,7 @@ def _sync_schema(db, schema=PACKAGE):
                 definition += f' DEFAULT {default}'
             db.execute(f'ALTER TABLE main.{table} ADD COLUMN {definition}')
             columns.append(f'{table}.{name}')
+    add_error_column(db, reasons)
     for kind, name, sql in objects:
         if kind != 'table':
             db.execute(sql)
@@ -337,6 +348,7 @@ def update(user_db, package_db, installed_at, output=None, now=None, package_tim
                   next_installed_at=binding_time(next_time), tables={}, totals={}, conflicts=[], deleted_by_user=[])
     db = one_database.open_whole(user_db, (PACKAGE, package_db))
     try:
+        broken = one_database.broken_references(db)
         result['time_columns_added'] = add_time_columns(db)
         result['created'], result['columns_added'] = _sync_schema(db)
         add_time_columns(db)
@@ -358,15 +370,13 @@ def update(user_db, package_db, installed_at, output=None, now=None, package_tim
             _merge_supports(db, installed, packaged, next_time, now or utc_now(), result, created)
         if result['totals'].get('added') or result['totals'].get('updated'):
             result['indexes_rebuilt'] = _rebuild_indexes(db)
-        result['foreign_key_problems'] = [dict(table=r[0], rowid=r[1], parent=r[2])
-                                          for r in db.execute('PRAGMA main.foreign_key_check')]
         if _upgrade_marks(db):
             result['marks_upgrade'] = True
         if db.execute("SELECT 1 FROM main.sqlite_schema WHERE name='kb_reasoning_run'").fetchone():
             import reasoning
             result.update(reasoning.run_note(db))
         one_database.finish(db, user_db, output, result,
-                            f'kb/update_kbs.py --db {user_db} --package-db {package_db} --installed-at {installed_at}')
+                            f'kb/update_kbs.py --db {user_db} --package-db {package_db} --installed-at {installed_at}', broken)
     finally:
         db.close()
     return result
@@ -395,6 +405,8 @@ def main(argv=None):
     for db, package, output, package_time in zip(args.db, args.package_db, outputs, args.package_time or [None] * len(args.db)):
         try:
             results.append(update(db, package, args.installed_at, output, package_time=package_time))
+            if 'error' in results[-1]:
+                failed.append({key: results[-1][key] for key in ('db', 'package_db', 'written', 'error')})
         except (OSError, ValueError, sqlite3.Error) as error:
             record_stop(error)
             if len(args.db) == 1:
@@ -403,7 +415,7 @@ def main(argv=None):
                                error=str(error)))
             results.append(failed[-1])
     for result in results:
-        if 'error' in result:
+        if 'deleted_by_user' not in result:
             continue
         result['deleted_by_user_total'] = len(result['deleted_by_user'])
         result['deleted_by_user'] = result['deleted_by_user'][:args.deleted]

@@ -26,7 +26,10 @@ from checks import record_stop
 TIME_COLUMNS = ('_created_at', '_last_updated_at')
 # The JSON list of the rules that a row breaks, each with its column, value and reason. Null: the row breaks no rule.
 ERROR_COLUMN = 'check_errors'
-TIME_COLUMN_EXCLUDED_TABLES = frozenset({'discovery_source', 'discovery_record'})
+# Tables with a definition that the readers compare as a whole (resource_store.public_only, ingestion.validate_layout). They get
+# no row time columns and no ERROR_COLUMN.
+TIME_COLUMN_EXCLUDED_TABLES = frozenset({'discovery_source', 'discovery_record', 'src_ingestion_run', 'src_passage_ingestion',
+                                         'resource_date_observation', 'kb_merge_receipt'})
 # The rows that an overwrite replaced (kb/one_database.py). They are no present content: no merge and no comparison reads them.
 HISTORY_TABLE = 'hist_replaced_row'
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%S.%fZ'
@@ -76,6 +79,21 @@ def digest_columns(db, table):
     value there. A file keeps its digest when it gets the empty column."""
     return [c for c in content_columns(db, table) if c != ERROR_COLUMN
             or db.execute(f'SELECT 1 FROM {table} WHERE {c} IS NOT NULL LIMIT 1').fetchone()]
+
+
+def shown_row(row):
+    """A row of a reply. ERROR_COLUMN stands in it only with a value: the rules that the row breaks. An entry for annotations
+    has no value: the damaged text can contain private fields."""
+    row = dict(row)
+    errors = row.pop(ERROR_COLUMN, None)
+    if errors is not None:
+        try:
+            errors = [{**{k: v for k, v in entry.items() if k != 'value'}, 'value_withheld': True}
+                      if entry.get('column') == 'annotations' else entry for entry in json.loads(errors)]
+        except (ValueError, TypeError, AttributeError):
+            pass
+        row[ERROR_COLUMN] = errors
+    return row
 
 
 def has_times(db, table):
@@ -144,8 +162,7 @@ def add_time_columns(db, schema='main'):
     null in both columns. Return the names of the changed tables."""
     changed = []
     for table in time_tables(db, schema):
-        # Discovery tables have a strict schema contract checked by resource_store.public_only(). Keep them in
-        # time_tables() for schema-copy and merge callers, but never upgrade them with generic row time columns.
+        # time_tables() names these tables for the programs that copy or merge a file.
         if table in TIME_COLUMN_EXCLUDED_TABLES:
             continue
         present = all_columns(db, f'{schema}.{table}')

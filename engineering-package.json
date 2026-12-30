@@ -2629,6 +2629,7 @@
     "kb/source_representation.sql",
     "kb/sssom.py",
     "kb/table72.py",
+    "kb/table_rules.py",
     "kb/table_import.py",
     "kb/tex_source.py",
     "kb/error_document.py",

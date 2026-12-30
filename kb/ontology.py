@@ -1181,8 +1181,8 @@ OLD_ENTITY_KIND_CHECK = (
     "CHECK(kind IN ('class','individual','object_property','datatype_property','annotation_property','datatype','concept'))"
 )
 NEW_ENTITY_KIND_CHECK = OLD_ENTITY_KIND_CHECK.replace("'concept'", "'concept','rdf_property'")
-# The rule without its CHECK( ): a rule that also accepts a row with a value in ERROR_COLUMN holds the same words.
-NEW_ENTITY_KINDS = NEW_ENTITY_KIND_CHECK[len('CHECK('):-1]
+# The rule without its CHECK( ): a rule that also accepts a row with a reason (table_rules.with_reasons) has the same words.
+OLD_ENTITY_KINDS, NEW_ENTITY_KINDS = (rule[len('CHECK('):-1] for rule in (OLD_ENTITY_KIND_CHECK, NEW_ENTITY_KIND_CHECK))
 
 
 def _entity_ddl(db):
@@ -1234,7 +1234,7 @@ def migrate_rdf_property_kind(db):
         return False
     if not db.in_transaction or db.execute('PRAGMA foreign_keys').fetchone()[0]:
         raise ValueError('run the RDF property migration inside rdf_property_transaction')
-    if ddl.count(OLD_ENTITY_KIND_CHECK) != 1:
+    if ddl.count(OLD_ENTITY_KINDS) != 1:
         raise ValueError('unsupported kb_entity kind constraint')
     target = re.sub(r'^CREATE TABLE ["\[]?kb_entity["\]]?\s*\(', 'CREATE TABLE kb_entity_kind_upgrade(', ddl, count=1)
     if target == ddl:
@@ -1243,7 +1243,7 @@ def migrate_rdf_property_kind(db):
         "SELECT sql FROM main.sqlite_schema WHERE tbl_name='kb_entity' AND type IN ('index','trigger') "
         "AND sql IS NOT NULL ORDER BY type,name")]
     columns = 'rowid,' + ','.join(all_columns(db, 'kb_entity'))
-    db.execute(target.replace(OLD_ENTITY_KIND_CHECK, NEW_ENTITY_KIND_CHECK, 1))
+    db.execute(target.replace(OLD_ENTITY_KINDS, NEW_ENTITY_KINDS, 1))
     db.execute(f'INSERT INTO kb_entity_kind_upgrade({columns}) SELECT {columns} FROM kb_entity')
     before, = db.execute('SELECT count(*) FROM kb_entity').fetchone()
     after, = db.execute('SELECT count(*) FROM kb_entity_kind_upgrade').fetchone()

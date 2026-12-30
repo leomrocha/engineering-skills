@@ -160,6 +160,11 @@ class MediaReferenceTests(unittest.TestCase):
             self.assertEqual(add_reference(self.db,self.reference,self.media_root)['idempotent'],repeated)
         self.assertEqual([row[0] for row in self.db.execute('SELECT check_errors FROM media_reference UNION ALL '
                                                             'SELECT check_errors FROM media_segment')],[None,None])
+        shown=media_record(self.db,search_media(self.db,'bridge elevation')[0]['media_reference_id'])
+        for row in (*search_media(self.db,'bridge elevation'),shown,*shown['segments']):
+            self.assertNotIn('check_errors',row)
+        self.db.execute("UPDATE media_segment SET check_errors='[]'")
+        self.assertEqual(media_record(self.db,shown['media_reference_id'])['segments'][0]['check_errors'],[])
 
     def test_normal_builder_passage_is_media_search_and_citation_source(self):
         base=self.root/'normal-builder'

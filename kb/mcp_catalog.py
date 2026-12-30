@@ -32,7 +32,7 @@ import rule_search
 from search_index import LANGUAGE_TAG, _normalize, form_meanings, language_condition, register_normalized
 from project_catalog import authorized_private, discovery, locator, project_binding, read_project_data, source_name
 from one_database import project_graph_path
-from row_write import ERROR_COLUMN, all_columns
+from row_write import ERROR_COLUMN, all_columns, shown_row
 
 PACKAGE = Path(__file__).resolve().parents[1]
 CANONICAL_FILE = PACKAGE / 'kb/mcp-catalog.json'
@@ -763,18 +763,6 @@ def with_errors(db, sql, search):
     if ERROR_COLUMN not in all_columns(db, table):
         return sql
     return sql.replace(f'FROM {table}', f', {short or table}.{ERROR_COLUMN} FROM {table}', 1)
-
-
-def shown_row(row):
-    """A row of a list. ERROR_COLUMN stands in it only with a value: the rules that the row breaks."""
-    row = dict(row)
-    errors = row.pop(ERROR_COLUMN, None)
-    if errors is not None:
-        try:
-            row[ERROR_COLUMN] = json.loads(errors)
-        except ValueError:
-            row[ERROR_COLUMN] = errors
-    return row
 
 
 def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=None, count=False, clock=None):

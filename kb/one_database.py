@@ -187,10 +187,27 @@ def open_whole(path, *attached, foreign_keys=False, lock_seconds=None):
     return db
 
 
-def finish(db, live, output, result, call):
-    """End the transaction of open_whole. An output that is another file than live writes nothing: the transaction goes back."""
+def broken_references(db):
+    """The count of each (table, rowid, parent) of the main database that names an absent row."""
+    return Counter(tuple(row[:3]) for row in db.execute('PRAGMA main.foreign_key_check'))
+
+
+def finish(db, live, output, result, call, before):
+    """End the transaction of open_whole. An output that is another file than live writes nothing: the transaction goes back.
+    A further broken reference writes nothing either, because the readers refuse a file with one. before: the
+    broken_references of the file before the command. The result key error names the cause."""
+    after = broken_references(db)
+    result['foreign_key_problems'] = [dict(table=table, rowid=rowid, parent=parent) for table, rowid, parent in after.elements()]
     result.update(output=str(live), written=output is None or Path(output).exists() and os.path.samefile(output, live))
-    if result['written']:
+    added = after - before
+    if added:
+        db.rollback()
+        names = ', '.join(sorted({f'{table} -> {parent}' for table, _, parent in added}))
+        result['written'] = False
+        result['error'] = result['written_reason'] = (
+            f'{added.total()} rows name an absent row ({names}). The file {live} is unchanged. foreign_key_problems lists the '
+            'rows, and conflicts lists each refused row with its reason.')
+    elif result['written']:
         db.end_whole()
     else:
         db.rollback()
