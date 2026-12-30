@@ -199,6 +199,26 @@ def capture_plan(project: Path, answer: str | None) -> dict:
             'command': 'python -B .engineering-skills/run.py scripts/eng_sk.py capture on'}
 
 
+def program_check(runtime: Path, project: Path, *options: str) -> str | None:
+    """Run harness/programs.py of a runtime. A failure gives a warning and keeps the setup."""
+    script = runtime / 'harness/programs.py'
+    try:
+        return subprocess.run([sys.executable, '-B', str(script), str(project), *options],
+                              capture_output=True, text=True, check=True, timeout=600).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        log_info(f'the check of the programs did not run: {error}')
+        return None
+
+
+def programs_plan(runtime: Path, project: Path) -> dict:
+    """Name each absent program of pyproject.toml with its installation command, for the question to the user."""
+    try:
+        absent = json.loads(program_check(runtime, project, '--no-save') or '')
+    except ValueError:
+        return {'state': 'not checked', 'command': 'python -B .engineering-skills/run.py scripts/eng_sk.py programs'}
+    return {'absent': absent, **({'question': 'Ask the user to install the absent programs. The setup installs none.'} if absent else {})}
+
+
 def set_capture(project: Path, plan: dict) -> dict:
     """Store the answer of the user after the setup. A failure keeps the finished setup and names the command for a retry."""
     capture = dict(plan.get('capture') or {})
@@ -524,6 +544,7 @@ def plan_stage(args) -> None:
         'preserves_existing_policy': True, 'refresh': 'manual',
     }
     plan['capture'] = capture_plan(project, getattr(args, 'capture', None))
+    plan['programs'] = programs_plan(runtime, project)
     if plan['capture']['state'] == 'on':
         plan['planned_paths'] += CAPTURE_PATHS
     elif plan['capture']['state'] == 'off':
@@ -695,6 +716,8 @@ def report_applied(project: Path, plan: dict, data_project=None, install_driver=
     A failed installation of the PostgreSQL driver keeps the finished setup and gives the exit code 2."""
     data = data_root_state(Path(data_project or project), project / plan['runtime_relative'])
     capture, commit_hook = set_capture(project, plan), set_commit_hook(project, plan)
+    if not data_project:
+        program_check(project / plan['runtime_relative'], project)
     driver = {} if data_project else driver_report(Path(plan['runtime_source']), install_driver, seconds)
     print(json.dumps({'status': 'APPLIED', 'client': plan['client'], 'scope': 'project', 'runtime': plan['runtime_relative'], 'skills': plan['selected_skills'], 'command_skills': plan.get('command_skills', []),
                       'command_skill_conflicts': plan.get('command_skill_conflicts', []),

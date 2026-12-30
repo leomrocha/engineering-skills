@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `eng_sk recall --source helpers` also gives the [programs of the computer](reference/client-setup.md#find-the-programs-of-the-computer) and the libraries of `pyproject.toml`. Project setup and the session start name each absent program of the new table of `pyproject.toml` with its installation command, and `eng_sk programs` repeats the check.
+
 - `eng_sk recall --source helpers` also reads `_local/tools/`, `.sh` files and Python programs without a function, shows equal code one time, gives the instruction on reuse as `reuse` and [records each search](docs/harness.md) in `_local/tools/searches.jsonl`.
 
 - [`kb/ontology.py load`](kb/ONTOLOGY.md#load-a-record-with-an-error), `load --per-record` and `kb/build.py import-batch` write a record with an absent or a wrong value, with its reason in the column `check_errors`. Before, they refused this record. The reply key `incomplete` names it, and the log line has the status `incomplete`. `kb/ingest_loop.py` writes an item, a link or a media reference in the same way. It checks each other record with `kb/check_records.py` before the load, and a record that this check refuses stays outside the file. The same record with the correct value completes the row. A file without this column refuses the record as before.

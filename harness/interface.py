@@ -587,6 +587,14 @@ def _capture(store, given, side):
     return capture.run(store, given.pop("mode"), **given)
 
 
+def _programs(store, given, side):
+    from . import programs
+
+    result = programs.check(store.project)
+    return dict(system=result["system"], installed=len(result["programs"]), absent=programs.absent_rows(result),
+                path=str(programs.RESULT))
+
+
 def _recall(store, given, side):
     if version := given.get("operation_version"):
         from . import disclosure
@@ -691,6 +699,7 @@ RUN = {
     "workflow-usage": _workflow_usage,
     "workflow-feedback": _workflow_feedback,
     "capture": _capture,
+    "programs": _programs,
     "control": _control,
     "budget": _budget,
     "reconcile": _reconcile,

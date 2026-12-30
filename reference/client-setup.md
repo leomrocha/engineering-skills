@@ -60,6 +60,16 @@ python -B .engineering-skills/run.py scripts/eng_sk.py inspect
 
 Select the project knowledge data root separately when the project needs database retrieval. See [project catalog configuration](../kb/RESOURCES.md#query-several-knowledge-bases-through-one-mcp-server).
 
+### Find the programs of the computer
+
+The function search (`eng_sk recall --source helpers`) also gives the programs that the computer has and the libraries of the package. The table `tool.engineering-skills.programs` of [pyproject.toml](../pyproject.toml) names the recommended programs. The index of `man -k .` gives the other programs. The check stores its result in `.engineering-skills/programs.json` of the project.
+
+Project setup lists each absent program of the table with its installation command in the key `programs` of the plan. Ask the user to install them. The setup installs none. The session start of the plugin starts the check as a separate process when the result is absent or belongs to another package version, and the next session start names the absent programs one time. After an installation, repeat the check:
+
+```sh
+python -B .engineering-skills/run.py scripts/eng_sk.py programs
+```
+
 ### Register a native Codex or Claude Code plugin
 
 Run one marketplace build command from the Engineering Skills checkout. Set `HOST` to `codex` or `claude` for the selected client. Give the build a new marketplace directory outside the checkout:

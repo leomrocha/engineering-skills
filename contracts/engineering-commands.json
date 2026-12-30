@@ -644,6 +644,21 @@
       }
     },
     {
+      "name": "programs",
+      "summary": "check the programs of this computer again, store them and name each absent program of pyproject.toml",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. It writes .engineering-skills/programs.json and installs nothing.",
+      "inputs": [],
+      "reply": {"fields": ["system", "installed", "absent", "path"]},
+      "refusals": [],
+      "reads": ["pyproject.toml of the package", "the programs of the computer and their versions", "man -k ."],
+      "interfaces": {
+        "terminal": {"command": "eng_sk programs"},
+        "action_service": {"absent": "The user checks the programs at the trusted terminal."},
+        "library": {}
+      }
+    },
+    {
       "name": "capture",
       "summary": "turn the event capture on or off, show it, and turn events into entries of the project log",
       "effect": "write",
