@@ -57,6 +57,21 @@ class Trials(permission.RunPermission):
                     self.assertIn(reason, packet["question"])
         self.assertEqual(reply["stops"], {"already_corrected": 1})
 
+    def test_a_repeated_trial_after_another_commit_runs_the_named_test_only(self):
+        _, packet = self.start()
+        self.patch_answer(packet)
+        seen, older = [], dict(test="test_torque.TorqueTest.test_old", reason="an older failure")
+
+        def replay(*args, **options):
+            seen.append(options.get("named_only", False))
+            if len(seen) == 1:
+                self.update_baseline("docs/other.md", "another commit")
+            return proof(*(() if seen[-1] else (older,)))
+
+        with mock.patch.object(self.improve, "replay", side_effect=replay):
+            fix, = self.run_again()["fixes"]
+        self.assertEqual((seen, fix["warnings"]), ([False, True], [older]))
+
 
 for _name in dir(permission.RunPermission):
     if _name.startswith("test_"):

@@ -3497,15 +3497,16 @@ def change_failures(root, patch, files, tests, result, folder):
     return older_failures(root, patch, files, result, folder)
 
 
-def replay(root, patch, files, tests, folder):
+def replay(root, patch, files, tests, folder, *, named_only=False):
     """Run the tests of a change two times on a copy of HEAD (trial): with the test files of the patch only, then with
     the complete patch. When another test than the named ones fails with the patch, run this test again without the patch
     (older_failures). Result: before and after (test to outcome), patch_sha256, test_result (the second run), warnings (the
     tests that fail with and without the patch) and cause: None when a named test fails before the change, each named test
-    passes after it and the patch breaks no other test, else the absent proof."""
+    passes after it and the patch breaks no other test, else the absent proof. named_only: the second run leaves out the
+    other tests of the changed test files, because an earlier replay of this patch ran them."""
     part = [name for name in files if any(covers(place, name) for place in TEST_FOLDERS)]
     runs, cause, warnings = [], None, []
-    for number, options in enumerate((dict(part=part), dict(precheck=False))):
+    for number, options in enumerate((dict(part=part), dict(part=files) if named_only else dict(precheck=False))):
         tried = trial(root, patch, files, tests, Path(folder) / ('before', 'after')[number], **options)
         result = tried['test_result'] or {}
         runs.append(result)
