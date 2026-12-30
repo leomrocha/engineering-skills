@@ -20,7 +20,7 @@ from . import (action_mcp, commands as catalogue, components, dispatch, dreamon,
                providers)
 from kb.database import storage_warning
 from .checks import record_stop
-from .state import Store, digest, local_only, project_binding, require, session_option, text, unique_object
+from .state import Store, digest, in_hook, project_binding, require, session_option, text, unique_object
 
 
 _PROMPT_REFRESH_STOP = ContextVar("prompt_refresh_stop", default=None)
@@ -1188,8 +1188,8 @@ def main(argv=None, *, dreamon_host=None):
     failed = observed = False
     contexts = ExitStack()
     try:
-        if args.action == "hook":       # a hook waits for no server
-            contexts.enter_context(local_only())
+        if args.action == "hook":       # a hook waits for a server for hook_seconds only
+            contexts.enter_context(in_hook())
         # The contract belongs to the package. It needs no project and no journal.
         store = None if args.action == "contract" else Store(session=args.session)
         if args.action == "record" and dreamon_host is not None:

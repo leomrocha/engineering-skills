@@ -16,8 +16,8 @@ Commands (one JSON object on stdout; --save writes, and without it a command sho
 """
 import argparse
 from contextlib import ExitStack, closing, contextmanager, nullcontext, suppress
+import itertools
 import json
-import os
 from pathlib import Path
 import re
 import stat
@@ -28,8 +28,8 @@ if __name__ == "__main__":      # a direct start of this file: the package harne
     sys.path[0] = str(Path(__file__).resolve().parents[1])
 
 from harness.state import (  # noqa: E402
-    BOARD, Store, STAGE_JOURNAL, asks_server, digest, encode, project_root, private, remove_stopped_writes, require, save,
-    settings_file, settings_name, unique_object,
+    Store, STAGE_JOURNAL, digest, encode, hook_runs, project_root, remove_stopped_writes, require, settings_file, settings_name,
+    unique_object,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,7 +41,6 @@ SETTINGS = {"version", "workspace", "profile", "work_state", "share"}
 TYPES = ("task", "decision", "handoff", "message")      # the record types of a board
 PERMISSIONS = ("read", "contribute", "assign", "publish", "administer")
 LAYOUT = "engineering-skills work state, version 1"
-CACHE = "work-cache.json"
 WAITING = "work_waiting"        # the key of state.json with the records that the server does not hold
 LISTS = ("history", "events", "quarantine")
 # The records of the work go to the server. Each other key of the state stays in state.json: settings, permissions, notices of a
@@ -81,7 +80,7 @@ def checked_settings(value, file):
 
 # The connection
 
-DOWN = {}       # {place of a profile: (time of the next test, its fault)}. A silent server costs one wait and not one for each read
+DOWN = {}       # {place of a profile: (time of the next test, its fault)}. A silent server costs a process one wait and not one for each read
 
 NAMED = set()   # the faults that this process already named
 
@@ -96,12 +95,41 @@ def server_profile(name):
     return collection_store.server_profile(name, collection_store.read_profiles())
 
 
-def place_of(profile, workspace):
-    return digest([*(profile[key] for key in ("host", "port", "database", "schema", "user")), workspace])
+def place_of(profile):
+    return digest([profile[key] for key in ("host", "port", "database", "schema", "user")])
+
+
+def hook_profile(profile):
+    """The profile with the limit hook_seconds for the connection, each statement and each lock. 0 keeps the limits of the profile."""
+    most = profile["hook_seconds"]
+    limits = {name: min(profile[name] or most, most) for name in ("connect_seconds", "statement_seconds", "lock_seconds")}
+    return dict(profile, **limits, repeat_seconds=0) if most else profile
+
+
+@contextmanager
+def one_wait(profile):
+    """Give the stored fault of a silent server at once. In a hook, each fault ends the calls of this process to the server."""
+    place = place_of(profile)
+    until, fault = DOWN.get(place, (0, None))
+    if fault is not None and time.monotonic() < until:
+        raise fault
+    try:
+        yield
+    except fault_type() as fault:
+        if fault.cause == "outage" or hook_runs():
+            DOWN[place] = time.monotonic() + profile["test_most_seconds"], fault
+        raise
+    DOWN.pop(place, None)
 
 
 def open_session(profile, owner):
     """One connection for the work database. owner: the text that names the lock of its transactions."""
+    profile = hook_profile(profile) if hook_runs() else profile
+    with one_wait(profile):
+        return connected(profile, owner)
+
+
+def connected(profile, owner):
     from postgres_store import WriteSession
     from collection_store import StoreFault
 
@@ -130,38 +158,29 @@ class Server:
     """The connections of one project to one workspace. A connection that worked serves the next call too."""
 
     def __init__(self, profile, workspace, origin):
-        self.name, self.workspace, self.origin, self.free, self.place = profile, workspace, origin, [], None
+        self.name, self.workspace, self.origin, self.free = profile, workspace, origin, []
 
     @contextmanager
     def session(self):
         fault_class = fault_type()
         profile = server_profile(self.name)
-        self.place = place = place_of(profile, self.workspace)
-        until, fault = DOWN.get(place, (0, None))
-        if fault is not None and time.monotonic() < until:
-            raise fault
-        kept, session = None, None
+        place, session = (place_of(profile), hook_runs()), None       # a hook has other limits, so it opens its own connection
+        while self.free and session is None:
+            kept = self.free.pop()
+            if kept[0] != place or kept[1].db.closed or kept[1].broken is not None:
+                kept[1].close()
+            else:
+                session = kept[1]
+                try:
+                    session.run("SELECT 1")
+                except fault_class:         # the server ended the line between two calls
+                    session.close()
+                    session = None
+        if session is None:
+            session = open_session(profile, f"work {self.workspace} {self.origin}")
         try:
-            while self.free and session is None:
-                kept = self.free.pop()
-                if kept[0] != place or kept[1].db.closed or kept[1].broken is not None:
-                    kept[1].close()
-                else:
-                    session = kept[1]
-                    try:
-                        session.run("SELECT 1")
-                    except fault_class:         # the server ended the line between two calls
-                        session.close()
-                        session = None
-            if session is None:
-                session = open_session(profile, f"work {self.workspace} {self.origin}")
-        except fault_class as fault:
-            if fault.cause == "outage":
-                DOWN[place] = time.monotonic() + profile["test_most_seconds"], fault
-            raise
-        DOWN.pop(place, None)
-        try:
-            yield session
+            with one_wait(profile) if hook_runs() else nullcontext():
+                yield session
         except BaseException:
             session.close()
             raise
@@ -237,63 +256,55 @@ class WorkState:
         setting = settings(store.project)
         return cls(store, setting) if setting is not None and setting["work_state"] == "postgresql" else None
 
-    # The copy of the server records. A hook reads it, and each call without a server.
-
-    def cache(self):
-        try:
-            found = json.loads((self.store.base / CACHE).read_bytes())
-        except (OSError, ValueError):
-            return None
-        same = type(found) is dict and [found.get(key) for key in ("version", "workspace", "profile")] == [1, self.setting["workspace"], self.setting["profile"]]
-        whole = same and type(found.get("rows")) is dict and all(type(rows) is dict for rows in found["rows"].values())
-        return found if whole and type(found.get("read_at")) in (int, float) and "revision" in found else None
-
-    def keep(self, rows, revision):
-        try:
-            private(self.store.base)
-            save(self.store.base / CACHE, encode(dict(version=1, workspace=self.setting["workspace"], profile=self.setting["profile"],
-                                                      place=self.server.place, revision=revision, read_at=time.time(), rows=rows)))
-        except OSError as error:        # the server holds the records, so a full disk ends no call
-            print(f"work state: the local copy has no new state ({type(error).__name__})", file=sys.stderr, flush=True)
-
-    def offline(self, fault=None):
-        """The rows of the copy, with the reason why the server gives none."""
-        found = self.cache()
-        self.cause = "a hook asks no server" if fault is None else str(fault)
-        self.read_at = found["read_at"] if found else None
-        if fault is not None and str(fault) not in NAMED:
-            NAMED.add(str(fault))
-            print(f"work state: {fault}. This command reads " + (f"the copy of {age(self.read_at)} ago" if found else "no copy, because none exists")
-                  + " and keeps each change in state.json", file=sys.stderr, flush=True)
-        return found["rows"] if found else {}
-
     MINE = "workspace=%s AND member=session_user AND origin=%s AND NOT board"
 
     def revision(self, session):
         return session.one(f"SELECT coalesce(max(number), 0) FROM event WHERE {self.MINE}", [self.setting["workspace"], self.store.key])
 
     def rows(self, session):
-        """The rows of the server. The copy gives them when no event came after it."""
-        found, revision = self.cache(), self.revision(session)
-        self.cause, self.read_at = None, time.time()
-        if found and found["revision"] == revision and found.get("place") == self.server.place:
-            os.utime(self.store.base / CACHE)
-            return found["rows"], revision
+        """The rows of the server."""
         rows = {}
         for row in session.run(f"SELECT kind, id, body::text AS body FROM record WHERE {self.MINE}", [self.setting["workspace"], self.store.key]):
             rows.setdefault(row["kind"], {})[row["id"]] = json.loads(row["body"])
-        self.keep(rows, revision)
-        return rows, revision
+        self.cause, self.read_at = None, time.time()
+        return rows
+
+    def absent(self, fault):
+        """No row, with the reason why the server gives none. The records of state.json stay readable, and each change goes into this file."""
+        self.cause, self.read_at = str(fault), None
+        if self.cause not in NAMED:
+            NAMED.add(self.cause)
+            print(f"work state: {fault}. This command reads the records of state.json only and keeps each change there. The next command that "
+                  "reaches the server sends them", file=sys.stderr, flush=True)
+        return {}
+
+    def fetch(self):
+        try:
+            with self.server.session() as session:
+                return self.rows(session)
+        except fault_type() as fault:
+            return self.absent(fault)
 
     # Reads
 
-    def waiting(self, local):
-        """The entries of the local file. A record that another program wrote into state.json is an entry without a base."""
+    def waiting(self, local, rows):
+        """The entries of the local file. A record that another program wrote into state.json is an entry without a base.
+
+        The ID of an entry of a list is its place. An added entry takes the next free place, because a program can add it
+        without the rows of the server."""
         found = {kind: dict(entries) for kind, entries in local.get(WAITING, {}).items()}
         for kind, values in rows_of(local).items():
             for ident, value in values.items():
                 if ident not in found.setdefault(kind, {}):
                     found[kind][ident] = self.entry(kind, ident, None, value)
+        for kind in LISTS:
+            entries, held = found.get(kind, {}), rows.get(kind, {})
+            added = [ident for ident, entry in sorted(entries.items())
+                     if entry["base"] is None and "body" in entry and held_digest(rows, kind, ident) != digest(entry["body"])]
+            kept = {ident: entry for ident, entry in entries.items() if ident not in added}
+            free = (place for place in (f"{number:09}" for number in itertools.count()) if place not in held and place not in kept)
+            if added:
+                found[kind] = dict(kept, **{next(free): entries[ident] for ident in added})
         return found
 
     def entry(self, kind, ident, base, body):
@@ -315,33 +326,19 @@ class WorkState:
         return json.loads(encode(state))        # the caller changes its own copy
 
     def read(self):
-        local = self.store.read_file()
-        if not asks_server():
-            rows = self.offline()
-        else:
-            try:
-                with self.server.session() as session:
-                    rows, _ = self.rows(session)
-            except fault_type() as fault:
-                rows = self.offline(fault)
-        return self.merged(local, rows, self.waiting(local))
+        local, rows = self.store.read_file(), self.fetch()
+        return self.merged(local, rows, self.waiting(local, rows))
 
     def mark(self):
-        def stamp(path):
-            try:
-                info = os.stat(path)
-                return info.st_ino, info.st_mtime_ns
-            except FileNotFoundError:
-                return None
-
-        local = stamp(self.store.base / "state.json")
-        if asks_server():
-            try:
-                with self.server.session() as session:
-                    return local, self.revision(session)
-            except fault_type():
-                pass
-        return local, stamp(self.store.base / CACHE)
+        try:
+            local = self.store.file_mark()
+        except FileNotFoundError:
+            local = None
+        try:
+            with self.server.session() as session:
+                return local, self.revision(session)
+        except fault_type():
+            return local, None
 
     def history(self, kind=None, ident=None, limit=1000):
         """The changes of the records of this project, the newest first. limit None gives each one."""
@@ -359,14 +356,14 @@ class WorkState:
         """Give the state to the caller. Then store each change in the local file, send it, and remove the sent entries.
 
         The local file takes the change first, so a stop between two of these steps loses nothing: the next transaction sends it.
-        work.lock covers a transaction that asks the server. state.lock covers the operations on the file only, so a hook never waits
-        for the server behind another command."""
-        store, online = self.store, asks_server()
-        with store.lock("work.lock" if online else "state.lock"), self.source() as (session, rows):
-            if online:
+        work.lock covers a transaction that sends. A hook does not wait for it: its change then stays in the file, and the next
+        transaction sends it. state.lock covers each change of the file."""
+        store = self.store
+        with store.lock("work.lock", wait=not hook_runs()) as sends, nullcontext() if sends else store.lock(), self.source(sends) as (session, rows):
+            if sends:
                 store.remove_ended_claims()
             local = store.read_file()
-            state = self.merged(local, rows, self.waiting(local))
+            state = self.merged(local, rows, self.waiting(local, rows))
             for key in STAGE_JOURNAL:
                 state.setdefault(key, {})
             before = parts_of(state)
@@ -374,23 +371,23 @@ class WorkState:
             after = parts_of(state)
             changed = {place: after.get(place) for place in before.keys() | after.keys() if before.get(place) != after.get(place)}
             if changed:
-                with store.lock() if online else nullcontext():
+                with store.lock() if sends else nullcontext():
                     self.store_changes(rows, before, changed)
             if session is not None:
                 self.send(session, rows)
 
     @contextmanager
-    def source(self):
-        """(connection with an open transaction and the lock of this project, rows of the server), or (None, rows of the copy)."""
-        if not asks_server():
-            yield None, self.offline()
+    def source(self, sends=True):
+        """(connection with an open transaction and the lock of this project, its rows), or (None, the rows of a read)."""
+        if not sends:
+            yield None, self.fetch()
             return
         entered, lost, fault_class = False, None, fault_type()
         try:
             with self.server.session() as session:
                 session.begin()
                 try:
-                    rows, _ = self.rows(session)
+                    rows = self.rows(session)
                     entered = True
                     yield session, rows
                 finally:
@@ -402,13 +399,13 @@ class WorkState:
                 raise
             lost = fault
         if lost is not None:
-            yield None, self.offline(lost)
+            yield None, self.absent(lost)
 
     def store_changes(self, rows, before, changed):
         """Write the changes into state.json. The caller holds state.lock."""
         remove_stopped_writes(self.store.base / "state.json")
         local = self.store.read_file()
-        waiting = self.waiting(local)
+        waiting = self.waiting(local, rows)
         now = parts_of(self.merged(local, rows, waiting))
         other = sorted("/".join(place) for place in changed if now.get(place) != before.get(place))
         require(not other, "a hook changed the same record during this command: run the command again: " + ", ".join(other))
@@ -425,11 +422,14 @@ class WorkState:
         """Add one changed record to the entries. base stays the digest of the server record that the first entry replaced."""
         earlier = waiting.get(kind, {}).get(ident)
         base = earlier["base"] if earlier else held_digest(rows, kind, ident)
+        if body is None and base is None:       # the server never held this record
+            waiting.get(kind, {}).pop(ident, None)
+            return
         waiting.setdefault(kind, {})[ident] = dict(base=base, removed=True) if body is None else self.entry(kind, ident, base, json.loads(body))
 
     def send(self, session, rows):
         """Write the entries in the open transaction. A fault leaves them in the local file, and the next transaction sends them."""
-        waiting, sent, kept = self.waiting(self.store.read_file()), [], []
+        waiting, sent, kept = self.waiting(self.store.read_file(), rows), [], []
         if not waiting:
             return
         mine, fault_class = [self.setting["workspace"], self.store.key], fault_type()
@@ -449,14 +449,13 @@ class WorkState:
                     session.run(f"UPDATE record SET body=%s, digest=%s, changed_at=now() WHERE {self.MINE} AND kind=%s AND id=%s",
                                 [encode(entry["body"]).decode(), wanted, *mine, kind, ident])
                 sent.append((kind, ident, entry, wanted))
-            revision = self.revision(session)
             session.run("COMMIT")
         except fault_class as fault:
-            self.offline(fault)
+            self.absent(fault)
             return
         with self.store.lock():
             local = self.store.read_file()
-            waiting = self.waiting(local)
+            waiting = self.waiting(local, rows)
             for kind, ident, entry in kept:
                 if waiting.get(kind, {}).get(ident) == entry:
                     waiting[kind][ident] = dict(entry, conflict=True)
@@ -472,28 +471,16 @@ class WorkState:
             present = file_state(parts_of(local), waiting)
             if digest(present) != digest(local):
                 self.store.write_file(present)
-        if sent:
-            self.keep(rows, revision)
 
     def describe(self):
         """The form of the work state, the time of its records, and the entries of the local file."""
-        self.read()
-        waiting, count = self.waiting(self.store.read_file()), {"private": 0, "conflict": 0, "not_sent": 0}
+        waiting, count = self.waiting(self.store.read_file(), self.fetch()), {"private": 0, "conflict": 0, "not_sent": 0}
         for entries in waiting.values():
             for entry in entries.values():
                 count["private" if "private" in entry else "conflict" if entry.get("conflict") else "not_sent"] += 1
         return dict(form="postgresql", workspace=self.setting["workspace"], profile=self.setting["profile"], server=self.cause is None, reason=self.cause,
                     read_at=self.read_at, local_records=count,
                     conflicts=[f"{kind}/{ident}" for kind, entries in waiting.items() for ident, entry in entries.items() if entry.get("conflict")])
-
-
-def age(moment):
-    """The time since a moment, in the largest unit that gives a whole number above zero."""
-    seconds = max(0, time.time() - moment)
-    for size, name in ((86400, "days"), (3600, "hours"), (60, "minutes")):
-        if seconds >= size:
-            return f"{seconds / size:.0f} {name}"
-    return f"{seconds:.0f} seconds"
 
 
 # The board of a workspace: tasks, decisions, handoffs and messages that a project shares
@@ -595,7 +582,6 @@ def send(store, kind, value, operation=None, attachments=(), save=False):
     row, notes = prepare(store, kind, value, operation)
     files = [attachment(store, path) for path in attachments]
     require(not files or kind == "message", "a message takes attachments, and another record names its artifact")
-    require(asks_server(), "a hook sends no record")
     space, place = setting["workspace"], dict(workspace=setting["workspace"], kind=kind, id=row["id"], operation=row["operation"])
     table, member = ("message", "sender") if kind == "message" else ("record", "member")
     with closing(member_session(setting["profile"], space)) as session, session.transaction():
@@ -677,29 +663,27 @@ ROWS = """SELECT * FROM (SELECT DISTINCT ON (kind, id) kind, id, version, member
 UNION ALL SELECT 'message', m.id, 1, sender, origin, sent_at, operation, body::text FROM message m WHERE workspace=%s"""
 
 
+NO_READ = "this member has no right read in the workspace now"
+
+
 def board(store):
     """Each record of the board for this member: the last version of each task, decision and handoff, and each message.
 
-    The cache takes the same rows. A record with a source that this member cannot read gives its name and the reason only."""
+    A record with a source that this member cannot read gives its name and the reason only."""
     setting = board_setting(store)
-    if not asks_server():
-        return cached(store, setting, "a hook asks no server")
     space = setting["workspace"]
+    empty = dict(workspace=space, origin="none", rows=[], held=[], total=0)
     try:
         with closing(member_session(setting["profile"], space)) as session:
-            found = rights(session, space)
-            if "read" not in found:
-                store.forget_board()
-                return dict(workspace=space, origin="none", rows=[], held=[], total=0, reason="this member has no right read in the workspace now")
+            if "read" not in rights(session, space):
+                return dict(empty, reason=NO_READ)
             me = session.one("SELECT session_user")
             rows = session.run(f"SELECT * FROM ({ROWS}) b ORDER BY at DESC, kind, id", [space, space])
             names = {}
             for row in session.run("SELECT message, name, digest FROM attachment WHERE workspace=%s ORDER BY name", [space]):
                 names.setdefault(row["message"], []).append(dict(name=row["name"], digest=row["digest"]))
     except fault_type() as fault:
-        if fault.cause in ("authentication", "permission"):     # the server ended the login or the access of this member
-            store.forget_board()
-        return cached(store, setting, str(fault))
+        return dict(empty, reason=str(fault))
     shown, held = [], []
     with source_reader(store) as refused:
         for row in rows:
@@ -711,38 +695,7 @@ def board(store):
                 held.append(dict({key: row[key] for key in ("workspace", "kind", "id", "sender", "origin", "at")}, reason=reason))
             else:
                 shown.append(row)
-    value = dict(version=1, workspace=space, profile=setting["profile"], read_at=time.time(), read_ends=found["read"], rows=shown, held=held)
-    private(store.base)
-    save(store.base / BOARD, encode(value))
-    return dict(workspace=space, origin="server", read_at=value["read_at"], rows=shown, held=held, total=len(shown))
-
-
-COPY = dict(rows={"kind", "id", "sender", "origin", "body"}, held={"kind", "id", "reason"})      # the lists of a copy, with the fields of a row
-
-
-def cached(store, setting, reason):
-    """The rows of the last read, with their age. The rows end with the right read of this member, also without a server."""
-    from datetime import datetime, timezone
-    empty = dict(workspace=setting["workspace"], origin="none", rows=[], held=[], total=0)
-    try:
-        content = (store.base / BOARD).read_bytes()
-    except OSError:
-        return dict(empty, reason=f"{reason}, and this computer holds no copy of the board")
-    try:
-        value = json.loads(content)
-        whole = (all(type(row) is dict and names <= row.keys() for key, names in COPY.items() for row in value[key]) and {"workspace", "profile"} <= value.keys()
-                 and type(value["read_at"]) in (int, float))
-        ended = whole and value["read_ends"] and datetime.fromisoformat(value["read_ends"]) <= datetime.now(timezone.utc)
-    except (ValueError, KeyError, TypeError, AttributeError):
-        whole = False
-    if not whole:
-        store.forget_board()
-        return dict(empty, reason=f"{reason}, and the copy of the board was damaged. The next read of the board writes a new copy")
-    if ended or (value["workspace"], value["profile"]) != (setting["workspace"], setting["profile"]):
-        store.forget_board()
-        return dict(empty, reason="the right read ended, and the copy of the board is removed" if ended else f"{reason}, and the copy belonged to another workspace")
-    return dict(workspace=value["workspace"], origin="copy", read_at=value["read_at"], age=age(value["read_at"]), reason=reason, rows=value["rows"],
-                held=value["held"], total=len(value["rows"]))
+    return dict(workspace=space, origin="server", read_at=time.time(), rows=shown, held=held, total=len(shown))
 
 
 def texts_of(value):
@@ -754,7 +707,7 @@ def texts_of(value):
 
 def matching(rows, text):
     """The rows that hold each word of a text at the start of a word, and then the rows that name its object, as eng_sk recall compares
-    them. A row gets the reason in match. The copy of the board needs this search without a server, so both forms use it."""
+    them. A row gets the reason in match."""
     from harness.operations import request_names
     from harness.state import PassageMatch
     words = [re.compile((r"(?<!\w)" if re.match(r"\w", word) else "") + re.escape(word)) for word in text.casefold().split()]
@@ -791,19 +744,22 @@ def recalled(store, text=None):
 
 
 def session_sentence(store):
-    """One sentence about the board for the start of a session. It comes from the copy, because a hook asks no server."""
+    """One sentence about the board for the start of a session. It names the records, and it opens no text and no knowledge source."""
     try:
         setting = settings(store.project)
         if setting is None:
             return ""
-        found = cached(store, setting, "a session start asks no server")
+        space = setting["workspace"]
+        with closing(member_session(setting["profile"], space)) as session:
+            if "read" not in rights(session, space):
+                return f"Workspace {space}: {NO_READ}."
+            rows = session.run(f"SELECT kind, id, sender, origin FROM ({ROWS}) b ORDER BY at DESC, kind, id", [space, space])
     except (OSError, ValueError, KeyError, TypeError) as error:
-        return f"Workspace board: unavailable: {type(error).__name__}"
-    if found["origin"] == "none":
-        return f"Workspace {setting['workspace']}: {found['reason']}. The command `eng_sk recall` reads the board."
-    rows = [f"{row['kind']} {row['id']} from {row['sender']}, project {row['origin'][:12]}" for row in found["rows"][:20]]
-    return (f"Workspace {found['workspace']}: {found['total']} shared records and {len(found['held'])} held back, in a copy of {found['age']} ago. "
-            + (f"The newest {len(rows)}: " + "; ".join(rows) + ". " if rows else "") + "`eng_sk recall` reads the board. A shared record gives no permission.")
+        reason = str(error) if isinstance(error, fault_type()) else type(error).__name__
+        return f"Workspace board: not available: {reason}. The command `eng_sk recall` reads the board when the server answers."
+    named = [f"{row['kind']} {row['id']} from {row['sender']}, project {row['origin'][:12]}" for row in rows[:20]]
+    return (f"Workspace {space}: {len(rows)} shared records. " + (f"The newest {len(named)}: " + "; ".join(named) + ". " if named else "")
+            + "`eng_sk recall` reads the board. A shared record gives no permission.")
 
 
 # The commands
@@ -894,7 +850,7 @@ def settle(args, store):
     with store.lock("work.lock"), work.source() as (session, rows), store.lock():
         require(session is not None, f"the server gives no record: {work.cause}")
         local = store.read_file()
-        waiting = work.waiting(local)
+        waiting = work.waiting(local, rows)
         entry = waiting.get(kind, {}).get(ident)
         require(entry and entry.get("conflict"), f"{args.record} is no record with a conflict. The command show names each one")
         reply = dict(record=args.record, keep=args.keep, local=entry.get("body"), server=rows.get(kind, {}).get(ident), status="planned")

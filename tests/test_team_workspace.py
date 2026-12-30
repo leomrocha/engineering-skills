@@ -1,11 +1,9 @@
-"""The board of a team workspace: rights, send, read, held texts, the copy for a hook and the end of a membership.
+"""The board of a team workspace: rights, send, read, held texts, the start of a session and the end of a membership.
 
 Each task, decision and message of these tests is invented: the work state of a new project holds none.
 """
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -17,7 +15,6 @@ import postgres_fixture as fixture  # noqa: E402
 from work_fixture import DRIVER, WorkCase  # noqa: E402
 from harness import interface, workspace  # noqa: E402
 from harness.session_start import recorded_work  # noqa: E402
-from harness.state import Store, local_only  # noqa: E402
 
 SHARE = tuple(part for name in workspace.TYPES for part in ("--share", name))
 TASK = dict(object="feed pump", goal="measure the seal", status="open", artifact=dict(name="drawing", revision="C"), open_checks=["leak test"])
@@ -191,46 +188,37 @@ class Board(WorkCase):
         project.root, project.home = store.project, store.project.parent
         return project
 
-    def test_a_hook_reads_the_copy_and_the_end_of_the_membership_removes_it(self):
+    def test_a_session_start_reads_the_board_until_the_right_ends(self):
         first = self.desk("first")
         workspace.send(first, "task", dict(TASK, id="seal"), save=True)
-        end = datetime.now(timezone.utc) + timedelta(days=1)
-        self.command("harness/workspace.py", "member", self.settings["second"]["user"], "--profile", "first", "--workspace", self.space, "--permission", "read",
-                     "--end", "--until", end.isoformat(), "--save")
         second = self.desk("second")
-        found = workspace.board(second)
-        self.assertEqual((found["origin"], found["total"]), ("server", 1))
-        with local_only(), patch.object(workspace, "member_session", side_effect=AssertionError("a hook asks the server")):
-            found = workspace.board(second)
-            self.assertEqual((found["origin"], found["total"], found["age"].split()[1]), ("copy", 1, "seconds"))
-            self.assertIn(f"Workspace {self.space}: 1 shared records", recorded_work(second.project))
-            value = json.loads((second.base / workspace.BOARD).read_bytes())
-            (second.base / workspace.BOARD).write_text(json.dumps(dict(value, read_ends="2020-01-01T00:00:00+00:00")))
-            self.assertEqual((workspace.board(second)["total"], (second.base / workspace.BOARD).exists()), (0, False))
-        workspace.board(second)
-        self.assertTrue((second.base / workspace.BOARD).exists())
+        self.assertEqual(workspace.board(second)["total"], 1)
+        with patch.object(workspace, "source_reader", side_effect=AssertionError("a hook opens a knowledge source")):
+            self.assertIn(f"Workspace {self.space}: 1 shared records. The newest 1: task seal from", recorded_work(second.project))
         self.command("harness/workspace.py", "member", self.settings["second"]["user"], "--profile", "first", "--workspace", self.space, "--permission", "read",
                      "--end", "--save")
-        self.assertIn("no right read", workspace.board(second)["reason"])
-        self.assertFalse((second.base / workspace.BOARD).exists())
+        found = workspace.board(second)
+        self.assertEqual((found["origin"], found["rows"], found["reason"]), ("none", [], workspace.NO_READ))
+        self.assertIn(workspace.NO_READ, recorded_work(second.project))
+        self.assertEqual([path.name for path in second.base.glob("*-cache.json")], [])
 
-    def test_a_lost_server_gives_the_copy_with_its_reason(self):
+    def test_a_lost_server_gives_its_reason_and_stops_no_hook(self):
         host, _, port = fixture.ADDRESS.rpartition(":")
         relay = fixture.Relay((host, int(port)))
         project = self.project("first", *SHARE, port=relay.port)
         store = self.store(project)
         workspace.send(store, "message", dict(text="hello"), save=True)
-        workspace.board(store)
+        self.assertEqual(workspace.board(store)["total"], 1)
         relay.close()
-        found = workspace.board(store)
-        self.assertEqual((found["origin"], found["total"]), ("copy", 1))
+        found = workspace.recalled(store)
+        self.assertEqual((found["origin"], found["total"]), ("none", 0))
         self.assertIn("profile first", found["reason"])
         event = json.dumps(dict(hook_event_name="UserPromptSubmit", prompt="continue the seal", session_id="s", cwd=str(project.root)))
         done = subprocess.run([sys.executable, "-B", str(fixture.ROOT / "scripts/eng_sk.py"), "hook"], cwd=project.root, input=event, text=True, capture_output=True,
                               env=project.environment())
         self.assertEqual(done.returncode, 0, done.stderr)
 
-    def test_the_end_of_the_access_to_the_database_removes_the_copy(self):
+    def test_the_end_of_the_access_to_the_database_gives_its_reason(self):
         first = self.desk("first")
         workspace.send(first, "task", dict(TASK, id="seal"), save=True)
         second = self.desk("second")
@@ -239,28 +227,14 @@ class Board(WorkCase):
         self.owner.execute(f"REVOKE CONNECT {names[0]} FROM {names[1]}")
         self.addCleanup(self.owner.execute, f"GRANT CONNECT {names[0]} TO {names[1]}")
         found = workspace.board(second)
-        self.assertEqual((found["origin"], found["rows"], (second.base / workspace.BOARD).exists()), ("none", [], False))
+        self.assertEqual((found["origin"], found["rows"]), ("none", []))
         self.assertIn("no access", found["reason"])
 
-    def test_a_damaged_copy_and_a_wrong_profile_end_no_recall(self):
+    def test_a_wrong_profile_ends_no_recall(self):
         project = self.project("first", *SHARE)
         store = self.store(project)
         with store.transaction() as state:
             state["reported_work"]["own"] = dict(object="feed pump", goal="measure the seal")
-        workspace.send(store, "task", dict(TASK, id="seal"), save=True)
-        workspace.board(store)
-        whole = (store.base / workspace.BOARD).read_text()
-        project.profiles(first=dict(self.settings["first"], port=1))
-        for text in ("", "{", "[]", "{}", "null", '{"workspace": 1}', json.dumps(dict(json.loads(whole), rows=[1])), json.dumps(dict(json.loads(whole), read_ends=7))):
-            with self.subTest(text[:20]):
-                (store.base / workspace.BOARD).write_text(text)
-                with local_only():
-                    self.assertIn("damaged", workspace.board(store)["reason"])
-                self.assertFalse((store.base / workspace.BOARD).exists())
-                (store.base / workspace.BOARD).write_text(text)
-                self.assertEqual(workspace.recalled(store)["rows"], [])
-        (store.base / workspace.BOARD).write_text(whole)
-        self.assertEqual((workspace.recalled(store)["origin"], workspace.recalled(store)["total"]), ("copy", 1))
         project.profiles(first=self.settings["first"], desk=self.settings["desk"])
         path = workspace.settings_file(project.root)
         path.write_text(json.dumps(dict(json.loads(path.read_text()), profile="desk", work_state="local")))

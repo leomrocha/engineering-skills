@@ -4,6 +4,7 @@ import logging
 import math
 import os
 from pathlib import Path
+import queue
 import re
 import socket
 import struct
@@ -30,6 +31,23 @@ def driver():
     return psycopg
 
 
+def addresses(host, port, seconds):
+    """The addresses of a host name. The system sets no time limit for a name server, so a thread asks and this call waits for seconds."""
+    found = queue.SimpleQueue()
+
+    def ask():
+        try:
+            found.put(socket.getaddrinfo(host, port, type=socket.SOCK_STREAM))
+        except (OSError, UnicodeError):
+            found.put([])
+
+    threading.Thread(target=ask, daemon=True).start()
+    try:
+        return found.get(timeout=seconds)
+    except queue.Empty:
+        return []
+
+
 def probe(profile, seconds=None):
     """Ask the address for TLS as a client does. Return the network address that answered, or None for a socket.
 
@@ -40,11 +58,7 @@ def probe(profile, seconds=None):
     if host.startswith('/'):
         targets = [(socket.AF_UNIX, socket.SOCK_STREAM, 0, f'{host}/.s.PGSQL.{port}')]
     else:
-        try:
-            targets = [(family, kind, number, address) for family, kind, number, _, address in
-                       socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
-        except (OSError, UnicodeError):
-            raise silent from None
+        targets = [(family, kind, number, address) for family, kind, number, _, address in addresses(host, port, seconds)]
     for place, (family, kind, number, address) in enumerate(targets):
         left = None if end is None else (end - time.monotonic()) / (len(targets) - place)
         if left is not None and left <= 0:

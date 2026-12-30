@@ -292,7 +292,6 @@ def project_root():
 
 # The variable that gives the path of the workspace settings of a project, and its default value.
 SETTINGS_VARIABLE, SETTINGS_FILE = "ENGINEERING_SKILLS_WORKSPACE_FILE", ".engineering-skills/workspace.json"
-BOARD = "board-cache.json"      # the copy of the board of a workspace, in the private folder of a Store
 _NAMED = set()                  # the absent settings files that this process already named
 
 
@@ -307,22 +306,22 @@ def settings_name(project):
     return str(path.relative_to(project) if path.is_relative_to(project) else path)
 
 
-_LOCAL_ONLY = 0     # a count for the process: a hook can read the state in more than one thread
+_HOOKS = 0      # a count for the process: a hook can read the state in more than one thread
 
 
 @contextmanager
-def local_only():
-    """Ask no server for the work state inside this block. A hook waits for no server, and its change stays in the local file."""
-    global _LOCAL_ONLY
-    _LOCAL_ONLY += 1
+def in_hook():
+    """Mark the work of a hook. It waits for a server for hook_seconds of the profile only, and it waits for no other program."""
+    global _HOOKS
+    _HOOKS += 1
     try:
         yield
     finally:
-        _LOCAL_ONLY -= 1
+        _HOOKS -= 1
 
 
-def asks_server():
-    return not _LOCAL_ONLY
+def hook_runs():
+    return _HOOKS > 0
 
 
 def state_connection(base, name, *, write=False, timeout=60):
@@ -411,8 +410,7 @@ class Store:
         try:
             info = os.lstat(path)
         except (FileNotFoundError, NotADirectoryError):
-            self.forget_board()
-            if os.environ.get(SETTINGS_VARIABLE) and asks_server() and path not in _NAMED:
+            if os.environ.get(SETTINGS_VARIABLE) and not hook_runs() and path not in _NAMED:
                 _NAMED.add(path)
                 print(f"work state: {SETTINGS_VARIABLE} names no file: {settings_name(self.project)}. This command uses state.json and no workspace",
                       file=sys.stderr, flush=True)
@@ -423,13 +421,6 @@ class Store:
 
             self._work = stamp, workspace.WorkState.of(self)
         return self._work[1]
-
-    def forget_board(self):
-        """Remove the shared rows from this computer. The own work state stays."""
-        try:
-            (self.base / BOARD).unlink(missing_ok=True)
-        except OSError as error:
-            print(f"work state: the copy of the board stays on this computer ({type(error).__name__})", file=sys.stderr, flush=True)
 
     def read_state(self):
         try:
@@ -535,12 +526,17 @@ class Store:
                 continue  # A process holds the lock, or the file is no lock file of this user.
 
     @contextmanager
-    def lock(self, name="state.lock"):
+    def lock(self, name="state.lock", wait=True):
+        """Hold one lock file and give True. Without wait, the block gets False when another program holds the file."""
         private(self.base)
         fd = os.open(self.base / name, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "r+") as stream:
-            fcntl.flock(stream, fcntl.LOCK_EX)
-            yield
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held = True
+            except BlockingIOError:
+                held = False
+            yield held
 
     @contextmanager
     def transaction(self):

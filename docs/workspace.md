@@ -36,9 +36,12 @@ The key `work_waiting` of `state.json` holds each work record that the server do
 
 ## A server without an answer
 
-- A hook asks no server. It reads `work-cache.json`, the copy of the last read, and leaves its change in `state.json`. The next command that writes a record sends the change. A command that only reads leaves it in the file, and `show` counts it in `not_sent`.
-- Each other command does the same after an outage. It names the cause and the age of the copy on standard error.
-- A command writes each change into `state.json` first. After a stop at any point, the next command that writes a record sends it.
+- No copy of the server records stands on the computer. Without the server, a read gives the records of `state.json` only: the private records and the changes that wait.
+- A command and a hook read and write the server directly. Without an answer, each one names the cause and leaves its change in `state.json`. The next command or hook that reaches the server sends the change. A command that only reads leaves it in the file, and `show` counts it in `not_sent`.
+- A hook waits at most `hook_seconds` of the profile, 1 second by default, for the connection, for each statement and for a lock of the server. After the first fault, this hook asks the server no more. One read of a server on the same computer took 0.1 second, with the start of the driver.
+- A hook does not wait for another command of the project. While a command writes, the change of the hook stays in `state.json`, and the next write sends it.
+- A program writes each change into `state.json` first. After a stop at any point, the next command that writes a record sends it.
+- An entry that a program added to a list without the server, for example to `history`, goes behind the entries of the server.
 
 ## A conflict between the file and the server
 
@@ -78,15 +81,17 @@ The board of a workspace holds tasks, decisions, handoffs and messages. A projec
 
 A program gives a shared record with knowledge sources only after it read each source with the knowledge profile of the reader. Otherwise `held` names the record, its sender and the reason: the role has no right, the database does not answer, or the source names no complete record. The sender reads its own record without this check.
 
-### Copy for a hook and the end of a membership
+### Start of a session and the end of a membership
 
-The file `board-cache.json` in the private state folder holds the rows of the last read. The start of a session names their count and their age. The program removes this file when the right `read` ended, when the server refuses the login or the access to the database, when the project selects another workspace, or when the settings file is absent. Without a server, the end time in the copy decides. A damaged copy gives no row, and the next read of the board writes a new one. A fault of the board ends no `eng_sk recall`: the key `workspace` names the reason beside the own records.
+The start of a session reads the board on the server. It names the count of the shared records and the newest 20 with type, ID, sender and project. It shows no text of a record and opens no knowledge source. Without an answer in `hook_seconds`, it says that the board is not available, and the session starts.
+
+A read of the board gives no row when the right `read` ended, when the server refuses the login, or when the server does not answer. `reason` names the cause. A fault of the board ends no `eng_sk recall`: the key `workspace` names the reason beside the own records.
 
 ## Limits of the protection
 
 - The owner of the tables and a superuser of the server pass each row rule. Give their passwords to no member.
 - The check of the knowledge sources is a check of the program. The row rules of the server know no knowledge right: a member with the right `read` can read a text of `held` with an own SQL statement. Send no text to a workspace whose members must not see it.
-- A member who read a text can keep it outside the program. The end of a right removes the copy of this program only.
+- A member who read a text can keep it outside the program. This program keeps no copy of the board.
 - `private_findings` finds the forms of private text that it knows. Read the reply of a command without `--save` before you send a text.
 
 ## Return to the local file

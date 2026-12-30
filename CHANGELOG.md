@@ -4,6 +4,8 @@
 
 ### 0.6.031
 
+- A hook [reads and writes the team workspace on the server](docs/workspace.md#a-server-without-an-answer). The files `board-cache.json` and `work-cache.json` do not exist any more. Without an answer in `hook_seconds`, 1 second by default, the change stays in `state.json` and the work goes on.
+
 - A knowledge base record that breaks a rule of its table keeps each broken rule in the column `check_errors`. `create`, `load`, a row copy and the media writer keep this column, and the tools `statements`, `passages` and `facts` show the reason. The programs work with a file with or without the column.
 
 - The programs in [`scripts/analysis/`](scripts/analysis/README.md) find two reports of one bug, count the DreamOn records, measure the speed of corrections and study groups.

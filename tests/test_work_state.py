@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -16,7 +17,7 @@ import postgres_fixture as fixture  # noqa: E402
 from work_fixture import DRIVER, WorkCase  # noqa: E402
 from harness import workspace  # noqa: E402
 from harness.checks import collected_warnings  # noqa: E402
-from harness.state import Store, encode, local_only, state_database  # noqa: E402
+from harness.state import Store, encode, in_hook, state_database  # noqa: E402
 
 # The jobs of a new project are empty, so these records are invented. Each names one property of a record that a form can lose.
 RECORDS = {
@@ -91,10 +92,9 @@ class FileForm(unittest.TestCase):
 
     def test_a_variable_that_names_no_file_gives_a_notice_and_loses_no_change(self):
         fill(self.store)
-        (self.store.base / workspace.BOARD).write_text("{}")
         with patch.dict(os.environ, ENGINEERING_SKILLS_WORKSPACE_FILE="absent/none.json"):
             with contextlib.redirect_stderr(io.StringIO()) as notice:
-                with local_only():
+                with in_hook():
                     self.store.read_state()
                 self.assertEqual(notice.getvalue(), "")
                 with self.store.transaction() as state:
@@ -102,7 +102,6 @@ class FileForm(unittest.TestCase):
                 self.store.read_state()
         self.assertEqual(notice.getvalue().count("ENGINEERING_SKILLS_WORKSPACE_FILE names no file: absent/none.json"), 1)
         self.assertEqual(self.store.read_state()["jobs"]["late"], dict(status="NEW"))
-        self.assertFalse((self.store.base / workspace.BOARD).exists())
 
     def test_the_settings_name_a_wrong_field(self):
         for changes, words in ((dict(shares=[]), "unknown fields: shares"), (dict(share=["reports"]), "share can hold"), (dict(work_state="sqlite"), "local or postgresql"),
@@ -140,6 +139,24 @@ class FileForm(unittest.TestCase):
         self.assertEqual((state["jobs"], [row["event"] for row in state["history"]]), ({"b": dict(RECORDS["jobs"]["b"], status="ENDED")}, ["two", "three"]))
         self.assertIn("absent", self.store.work().describe()["reason"])
 
+    def test_a_silent_server_costs_a_hook_one_wait_and_loses_no_change(self):
+        """The name server never answers here. The event ends the thread that asks it."""
+        self.choose(work_state="postgresql", profile="far")
+        self.project.profiles(far=dict(host="server.invalid", database="d", user="u", hook_seconds=0.01))
+        asked, end = [], threading.Event()
+        self.addCleanup(end.set)
+        self.addCleanup(workspace.DOWN.clear)
+        workspace.DOWN.clear()
+        workspace.NAMED.clear()
+        with patch("socket.getaddrinfo", side_effect=lambda *args, **names: asked.append(args) or end.wait()), \
+                contextlib.redirect_stderr(io.StringIO()) as notice, in_hook():
+            fill(self.store)
+            state = self.store.read_state()
+            sentence = workspace.session_sentence(self.store)
+        self.assertEqual((state["jobs"], [row["event"] for row in state["history"]]), ({"b": dict(RECORDS["jobs"]["b"], status="ENDED")}, ["two", "three"]))
+        self.assertEqual((len(asked), notice.getvalue().count("profile far gives no answer")), (1, 1))
+        self.assertIn("Workspace board: not available: the server of profile far gives no answer", sentence)
+
 
 class ServerForm(WorkCase):
     def test_both_forms_give_the_same_state(self):
@@ -151,7 +168,7 @@ class ServerForm(WorkCase):
         fill(store)
         self.assertEqual(encode(store.snapshot()), encode(expected))
         self.assertEqual(self.local(store), {})
-        (store.base / workspace.CACHE).unlink()
+        self.assertEqual([path.name for path in store.base.glob("*-cache.json")], [])
         self.assertEqual(encode(Store(on_server.root).snapshot()), encode(expected))
         self.assertNotIn("jobs", json.loads((store.base / "state.json").read_bytes()))
         self.assertNotIn("preferences", {kind for kind, in self.sql("SELECT DISTINCT kind FROM record WHERE workspace=%s", self.space)})
@@ -196,21 +213,15 @@ class ServerForm(WorkCase):
         self.assertEqual(sorted(store.read_state()["reported_work"]), ["open", f"other task of {mail}", f"task of {mail}"])
         self.assertEqual(store.work().describe()["local_records"], dict(private=3, conflict=0, not_sent=0))
 
-    def test_a_hook_asks_no_server_and_the_next_command_sends_its_change(self):
-        host, _, port = fixture.ADDRESS.rpartition(":")
-        relay = fixture.Relay((host, int(port)))
-        self.addCleanup(relay.close)
-        store = self.store(self.project(port=relay.port))
+    def test_a_hook_writes_to_the_server(self):
+        store = self.store(self.project())
         fill(store)
-        accepted, hook = relay.accepted, Store(store.project)
-        with local_only():
+        with in_hook():
+            hook = Store(store.project)
             with hook.transaction() as state:
                 state["jobs"]["b"]["stopped"] = True
             self.assertEqual(hook.read_state()["jobs"]["b"]["stopped"], True)
-        self.assertEqual(relay.accepted, accepted)
-        self.assertEqual(list(self.local(store)["jobs"]), ["b"])
-        with store.transaction():
-            pass
+        self.addCleanup(lambda: [session.close() for _, session in hook.work().server.free])
         self.assertEqual((self.local(store), store.read_state()["jobs"]["b"]["stopped"]), ({}, True))
 
     def test_a_hook_writes_while_a_command_holds_the_server(self):
@@ -218,19 +229,19 @@ class ServerForm(WorkCase):
         fill(store)
         hook = Store(store.project)
         with store.transaction() as state:
-            with local_only(), hook.transaction() as other:
+            with in_hook(), hook.transaction() as other:
                 other["jobs"]["hook"] = dict(status="READY")
                 other["sessions"]["hook"] = {}
             state["jobs"]["command"] = dict(status="READY")
         state = store.read_state()
         self.assertEqual((sorted(state["jobs"]), list(state["sessions"]), self.local(store)), (["b", "command", "hook"], ["hook"], {}))
         with self.assertRaisesRegex(ValueError, "jobs/b"), store.transaction() as state:
-            with local_only(), hook.transaction() as other:
+            with in_hook(), hook.transaction() as other:
                 other["jobs"]["b"]["status"] = "STOPPED"
             state["jobs"]["b"]["status"] = "RUNNING"
         self.assertEqual(store.read_state()["jobs"]["b"]["status"], "STOPPED")
 
-    def test_a_lost_server_keeps_the_reads_and_the_changes(self):
+    def test_a_lost_server_keeps_the_changes(self):
         host, _, port = fixture.ADDRESS.rpartition(":")
         relay = fixture.Relay((host, int(port)))
         project = self.project(port=relay.port)
@@ -239,15 +250,19 @@ class ServerForm(WorkCase):
         expected = store.snapshot()
         relay.close()
         with patch("sys.stderr"):
-            self.assertEqual(encode(store.snapshot()), encode(expected))
             with store.transaction() as state:
+                self.assertEqual((state["jobs"], state["history"]), ({}, []))
                 state["jobs"]["later"] = dict(status="READY")
+                state["history"] += [dict(event="four"), dict(event="five")]
             found = store.work().describe()
-        self.assertEqual((found["server"], found["local_records"]["not_sent"], sorted(store.read_state()["jobs"])), (False, 1, ["b", "later"]))
+        self.assertEqual((found["server"], found["local_records"]["not_sent"], sorted(store.read_state()["jobs"])), (False, 3, ["later"]))
         project.profiles(first=self.settings["first"])
         with store.transaction():
             pass
-        self.assertEqual((self.local(store), sorted(store.read_state()["jobs"]), store.work().describe()["server"]), ({}, ["b", "later"], True))
+        state = store.read_state()
+        self.assertEqual((self.local(store), store.work().describe()["server"]), ({}, True))
+        self.assertEqual((sorted(state["jobs"]), state["jobs"]["b"], [row["event"] for row in state["history"]]),
+                         (["b", "later"], expected["jobs"]["b"], ["two", "three", "four", "five"]))
 
     def test_a_conflict_keeps_both_records_until_a_person_settles_it(self):
         for keep, status in (("local", "HERE"), ("server", "THERE")):
@@ -255,7 +270,7 @@ class ServerForm(WorkCase):
                 project = self.project()
                 store = self.store(project)
                 fill(store)
-                with local_only(), store.transaction() as state:
+                with store.lock("work.lock"), in_hook(), store.transaction() as state:
                     state["jobs"]["b"]["status"] = "HERE"
                 with store.work().server.session() as session:      # a second computer with the same user and the same path
                     session.run("UPDATE record SET body=%s, digest='other' WHERE workspace=%s AND origin=%s AND kind='jobs'",

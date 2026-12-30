@@ -94,7 +94,7 @@ uv run --extra postgresql python -B kb/server_admin.py setup --profile admin --k
 
 `--kind work` makes a database for operational data (tasks, messages, queues). Give it its own database and its own roles.
 
-A server that accepts a connection and sends no answer delays the first call by `connect_seconds` of the profile, 10 seconds by default. For `test_most_seconds` after it, 60 seconds by default, each call of the same process waits `test_first_seconds`, 1 second by default. A server that answers again serves the next call.
+A server that accepts a connection and sends no answer delays the first call by `connect_seconds` of the profile, 10 seconds by default. For `test_most_seconds` after it, 60 seconds by default, each call of the same process waits `test_first_seconds`, 1 second by default. A server that answers again serves the next call. `connect_seconds` also limits the wait for the name server. A hook of the [team workspace](../docs/workspace.md) waits at most `hook_seconds`, 1 second by default.
 
 ## Keep a knowledge base in PostgreSQL
 
