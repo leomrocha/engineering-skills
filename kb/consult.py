@@ -106,6 +106,13 @@ def read_observations(rows):
             raise ValueError(f"observation {row['id']}: an origin is required, and an evidence_id except for an assumption")
         if not isinstance(row.get('applicability', {}), dict):
             raise ValueError(f"observation {row['id']}: applicability is an object with the conditions of the value")
+        for field in ('datatype', 'language'):
+            if not isinstance(row.get(field), (str, type(None))):
+                raise ValueError(f"observation {row['id']}: {field} is no text")
+        try:
+            json.dumps(row, ensure_ascii=False).encode('utf-8')
+        except UnicodeEncodeError:
+            raise ValueError(f"observation {row['id']!r}: a field holds a character that UTF-8 cannot store") from None
         datatype = row.get('datatype')
         terms = (*triple, kind, short_name(datatype) if isinstance(datatype, str) else datatype, row.get('language'))
         facts.setdefault(reasoning.fact_id(*terms), (terms, []))[1].append(row)

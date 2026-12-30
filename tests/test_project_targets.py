@@ -55,6 +55,11 @@ class ProjectTargets(unittest.TestCase):
         return subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / program), *map(str, arguments)], cwd=cwd or self.base,
                               capture_output=True, text=True, timeout=120)
 
+    def test_an_entry_with_a_name_of_the_package_is_left_out_with_its_reason(self):
+        database(self.project / 'own.sqlite3')
+        self.catalogue({'engineering': 'own.sqlite3', 'mosses': 'own.sqlite3'})
+        self.assertEqual(self.names(self.found()), (['mosses'], {'engineering': 'the package owns this name'}))
+
     def test_three_subjects_give_one_target_each(self):
         for name in ('bearings', 'lampshades', 'mosses'):
             database(self.project / f'kb/{name}/{name}.sqlite3')

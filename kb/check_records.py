@@ -62,6 +62,7 @@ RULE_KINDS = ('owl2rl', 'kb', 'case')
 NO_ENTRY = ('rdf', 'rdfs', 'owl', 'xsd', 'kb')
 PATTERN = ('body', 'head', 'negated', 'filters', 'body_pattern', 'body_sql', 'head_predicate')
 UNDETERMINED = 'und'
+INTEGERS = range(-2 ** 63, 2 ** 63)  # the integers that a column of the database can hold
 ERRORS = ('refused', 'waiting', 'field_removed')  # the other values of status report no error
 TERM = re.compile(r'[A-Za-z][\w.-]*:\S+')
 QUOTES = str.maketrans({'‘': "'", '’': "'", '‚': "'", '“': '"', '”': '"', '„': '"', '\u00ad': None, '‐': '-', '‑': '-',
@@ -88,6 +89,42 @@ class RecordError(ValueError):
         super().__init__(message)
         self.field = field
         self.waiting_for = list(waiting_for)
+
+
+def unwritable(value):
+    """True for a value with a character that UTF-8 cannot store: one half of a surrogate pair."""
+    try:
+        json.dumps(value, ensure_ascii=False).encode('utf-8')
+    except UnicodeEncodeError:
+        return True
+    return False
+
+
+def json_text(value, indent=1):
+    """The value as JSON for a UTF-8 file. A value that UTF-8 cannot store gets the escapes of JSON."""
+    text = json.dumps(value, ensure_ascii=False, indent=indent)
+    try:
+        text.encode('utf-8')
+    except UnicodeEncodeError:
+        return json.dumps(value, indent=indent)
+    return text
+
+
+def is_text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def complete_exception(exception):
+    return isinstance(exception, dict) and is_text(exception.get('negated_predicate')) and is_text(exception.get('description'))
+
+
+def without_values(error):
+    """The text of an error without the values of the record, so that equal errors of many records have one text."""
+    text = str(error)
+    for ident in sorted(error.waiting_for, key=len, reverse=True):
+        text = re.sub(rf'(?<!\w){re.escape(ident)}(?!\w)', 'VALUE', text)
+    text = TERM.sub('VALUE', re.sub(r"'[^']*'|\"[^\"]*\"|\b\d[\w.-]*", 'VALUE', text))
+    return re.sub(r'(VALUE(?: \([a-z ]+\))?)(?:, VALUE(?: \([a-z ]+\))?)+', r'\1', text)
 
 
 def folded(text, joined):
@@ -239,7 +276,7 @@ def write_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(f'.{path.name}.{os.getpid()}.part')
-    part.write_text(json.dumps(value, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
+    part.write_text(json_text(value) + '\n', encoding='utf-8')
     os.replace(part, path)
 
 
@@ -293,6 +330,7 @@ class Checker:
         self.meanings, self.domains = meanings, domains
         self.clean = None
         self.accepted, self.waiting, self.rejected = {}, [], []
+        self.stops = {}         # (list, field, text without values) of each refusal: [the first error, the count]
         self.own = {'entities': set(), 'meanings': set(), 'domains': set()}
         self.refused = {'entities': set(), 'meanings': set(), 'domains': set()}
         self.removed, self.changed, self.noted = [], [], []
@@ -539,12 +577,21 @@ class Checker:
                 if field == 'version':
                     raise RecordError('version is no integer', field)
                 self.remove(record, field, f'{field} is no integer')
+            elif field in record and record[field] not in INTEGERS:
+                if field == 'version':
+                    raise RecordError('version is an integer that the database cannot store', field)
+                self.remove(record, field, f'{field} is an integer that the database cannot store')
+        # Without head_predicate, the pattern gives it. Only a pattern in the form body gives body_pattern again.
+        self.optional_text(record, 'head_predicate', 'body_pattern')
         self.choice(record, 'status', ('active', 'withdrawn'), required=False)
         self.dates(record)
         self.passage(record)
         if self.rules_as_case:
             self.as_case(record)
-        given, incomplete = record.get('exceptions') or [], False
+        given = record.get('exceptions')
+        if not given:
+            record.pop('exceptions', None)
+            given = []
         if not isinstance(given, list):
             given = record['exceptions'] = [given]
             self.changed.append(('exceptions', 'exceptions is no list: its value becomes the only exception'))
@@ -552,12 +599,9 @@ class Checker:
             if isinstance(exception, dict) and exception.get('passage_id') not in (None, *self.pages):
                 self.removed.append(('exceptions', f"passage_id {exception['passage_id']!r} is no passage of the source"))
                 exception.pop('passage_id')
-            if not isinstance(exception, dict) or not all(
-                    isinstance(exception.get(k), str) and exception[k] for k in ('negated_predicate', 'description')):
-                incomplete = True
-        if incomplete:
-            # The rule keeps the text of the exception in its condition. No program applies the rule without the exception.
-            self.changed.append(('exceptions', 'an exception needs negated_predicate and description, so its text goes into the condition'))
+        if not all(map(complete_exception, given)):
+            # The rule keeps the exception in its condition. No program applies the rule without the exception.
+            self.changed.append(('exceptions', 'an exception needs negated_predicate and description as text, so it goes into the condition'))
             self.as_case(record)
         if record['kind'] == 'kb' and 'body' not in record and not record.get('body_sql'):
             # The schema stores a rule with a condition and an action, and without a pattern, as kind case.
@@ -570,13 +614,16 @@ class Checker:
             if compiled.get('body_sql') is not None:
                 reasoning.check_negation(compiled['body_sql'],
                                          [e['negated_predicate'] for e in compiled.get('exceptions') or []])
+                if '\0' in compiled['body_sql']:
+                    raise ValueError('the body holds a null character')
+            terms = rule_terms(record)
         except (KeyError, TypeError, IndexError, AttributeError, ValueError) as error:
             raise RecordError(f'body: {type(error).__name__}: {error}', 'body') from error
-        self.terms([t for t in rule_terms(record) if needs_entry(t)], 'body')
+        self.terms([t for t in terms if needs_entry(t)], 'body')
 
     def as_case(self, record):
         """Keep the condition and the action of a rule, and drop its pattern: kind case. The text of an exception
-        without a negated predicate goes into the condition, and its complete JSON when it has no description."""
+        without a negated predicate goes into the condition. Another incomplete exception goes there as its complete JSON."""
         if record['kind'] == 'case' and not any(record.get(field) for field in PATTERN):
             before = None
         else:
@@ -587,14 +634,13 @@ class Checker:
         kept, texts = [], []
         exceptions = record.pop('exceptions', None) or []
         for exception in exceptions if isinstance(exceptions, list) else [exceptions]:
-            if isinstance(exception, dict):
+            if complete_exception(exception):
+                kept.append(exception)
+                continue
+            text = exception
+            if isinstance(exception, dict) and exception.get('negated_predicate') in (None, ''):
                 text = exception.get('description')
-                if isinstance(exception.get('negated_predicate'), str) and exception['negated_predicate'] and text:
-                    kept.append(exception)
-                    continue
-            else:
-                text = exception
-            texts.append(text.strip() if isinstance(text, str) and text.strip() else json.dumps(exception, ensure_ascii=False))
+            texts.append(text.strip() if is_text(text) else json.dumps(exception, ensure_ascii=False))
         if kept:
             record['exceptions'] = kept
         if texts:
@@ -607,6 +653,20 @@ class Checker:
         entry = dict(list=name, table=TABLES[name], index=index, record_id=record_id(name, record), field=field,
                      error=error, waiting_for=list(waiting_for), status=status, record=record)
         (self.waiting if status == 'waiting' else self.rejected).append(entry)
+        if status == 'refused':
+            stopped = sys.exc_info()[1]
+            if not isinstance(stopped, RecordError):
+                try:
+                    raise RecordError(error, field)     # record_stop takes the place from the traceback
+                except RecordError as raised:
+                    stopped = raised
+            self.stops.setdefault((name, field, without_values(stopped)), [stopped, 0])[1] += 1
+
+    def record_stops(self):
+        """One event for each different reason of a refusal, with the count of its records and without their values."""
+        for (name, _, reason), (error, number) in self.stops.items():
+            record_stop(RecordError(f'{name}: {reason} (records: {number})').with_traceback(error.__traceback__))
+        self.stops = {}
 
     def check_list(self, name, rows):
         test = getattr(self, f'check_{name}', None)
@@ -620,6 +680,8 @@ class Checker:
             key = record_id(name, record)
             key = (key, str(record.get('passage_id'))) if name == 'facts' and key is not None else key
             try:
+                if unwritable(record):
+                    raise RecordError('the record holds a character that UTF-8 cannot store')
                 if test is not None:
                     test(record)
                 if key is not None and key in seen:
@@ -685,6 +747,7 @@ def check(data, pages, entities, source_id=None, meanings=(), domains=None, expe
     """Check the records data (the object of `load`). pages: read_pages. entities: a container of the known entity IDs.
     meanings, domains, expected, rules_as_case: see Checker. Return (accepted, waiting, rejected)."""
     checker = Checker(pages, entities, source_id, meanings, domains, expected, rules_as_case).run(data)
+    checker.record_stops()
     return checker.accepted, checker.waiting, checker.rejected
 
 
@@ -747,7 +810,7 @@ def main(argv=None):
                          for e in rejected if e['status'] == 'note' and e['index'] is not None])
     if args.out:
         result['files'] = {k: str(v) for k, v in write_results(args.out, name, accepted, waiting, rejected).items()}
-    print(json.dumps(result, ensure_ascii=False, indent=1))
+    print(json_text(result))
     return 1 if errors else 0
 
 

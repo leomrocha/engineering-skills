@@ -646,13 +646,22 @@ class Catalog(unittest.TestCase):
         self.assertFalse((self.root/'absent').exists())
 
     def test_invalid_config(self):
-        for data, error in [('{"kb":"first","kb":"second"}', 'duplicate'), ('{"../x":"x"}', 'alias'), ('{"engineering":"other.db"}', 'canonical')]:
+        for data, error in [('{"kb":"first","kb":"second"}', 'duplicate'), ('{"../x":"x"}', 'alias')]:
             self.config.write_text(data)
             with client('mcp', '--config', self.config) as send:
                 self.assertIn('list_kbs', [item['name'] for item in send('tools/list')['tools']])
                 reply = send('tools/call', dict(name='list_kbs', arguments={}))
                 self.assertTrue(reply['isError'])
                 self.assertIn(error, reply['content'][0]['text'])
+
+    def test_an_entry_with_a_name_of_the_package_stays_out_with_a_warning(self):
+        self.config.write_text('{"engineering":"other.db","own":"other.db"}')
+        with client('mcp', '--config', self.config) as send:
+            reply = send('tools/call', dict(name='list_kbs', arguments={}))
+        self.assertFalse(reply['isError'], reply)
+        self.assertIn('own', [row['kb'] for row in reply['structuredContent']['result']])
+        warning, = {text.split(': ', 1)[1] for text in reply['structuredContent']['warnings']}
+        self.assertIn("the package owns the names ['engineering']", warning)
 
     def test_alias_annotation_extension_requires_type_and_visibility(self):
         self.config.write_text(json.dumps({'one': {'path':'one.sqlite3', 'annotation_extensions': {

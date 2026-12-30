@@ -139,8 +139,8 @@ def project_targets(project):
     """The knowledge bases of a project that its improvement loop can change, in the form of tools/improvement-loop/targets.json.
 
     kbs and targets hold each SQLite file inside the project with the ontology tables, one time. The alias of the catalogue
-    names it, else the name of the discovery. left_out names each other alias with its reason. The aliases of the package stand
-    in no list. The function writes nothing, contacts no server and opens no knowledge base outside the project."""
+    names it, else the name of the discovery. left_out names each other alias with its reason. The knowledge bases of the package
+    stand in no list. The function writes nothing, contacts no server and opens no knowledge base outside the project."""
     from mcp_catalog import CANONICAL_FILE, mini_file, project_aliases, read_config
 
     project = Path(project).resolve(strict=True)
@@ -183,9 +183,11 @@ def project_targets(project):
                         files_dir=f'_local/sources/{name}'))
         targets.append(dict(name=name,kb=name,domain_id=described.get('domain'),label=described.get('domain_label') or name))
 
+    for name in read_config(config) if config else ():
+        if name not in aliases:
+            leave(name,'the package owns this name')
     for name,path in aliases.items():
-        if name not in canonical:
-            add(name,path)
+        add(name,path)
     inside = []
     for place in data.get('inputs',[]):
         if (project/place).resolve().is_relative_to(project):

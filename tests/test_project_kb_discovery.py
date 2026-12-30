@@ -92,7 +92,7 @@ class DiscoveryTests(TestCase):
         with patch('sys.stderr'):
             reply = project_targets(self.project)
         names = [row['name'] for row in reply['left_out']]
-        self.assertEqual(('mosses' in names,'engineering' in names,reply['kbs']),(True,False,[]))
+        self.assertEqual(('mosses' in names,'engineering' in names,reply['kbs']),(True,True,[]))
 
     def test_command_registers_root_once_and_cross_project_private_query_fails(self):
         external = self.project/'references'

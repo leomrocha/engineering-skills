@@ -1,10 +1,13 @@
 """kb/check_records.py: one result per record, removal of one wrong field, waiting records, rules as kind case."""
+from contextlib import closing
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / 'kb'), str(ROOT / 'tests')]
@@ -12,6 +15,7 @@ import check_records  # noqa: E402
 import reasoning  # noqa: E402
 from test_consult import P as STORED  # noqa: E402
 from test_consult_fresh import kb as fresh_kb  # noqa: E402
+from harness import checks  # noqa: E402
 
 P = 'psg:S1:page-000001'
 PAGES = {P: dict(passage_id=P, section_id='sec:S1', ordinal=1, locator='PDF physical page 1',
@@ -182,6 +186,54 @@ class CheckRecords(unittest.TestCase):
             db = fresh_kb([dict(triple=['ex:Axle', 'ex:partOf', 'ex:Wheel'], passage_id=STORED)], [dict(found, passage_id=STORED)])
             self.addCleanup(db.close)
             self.assertEqual(db.execute("SELECT subject,predicate,object FROM kb_fact WHERE origin='derived'").fetchall(), conclusions)
+
+    def test_a_wrong_field_of_a_rule_breaks_no_load_of_the_other_records(self):
+        pattern = dict(body=[['?x', 'ex:partOf', 'ex:Wheel']], head=['?x', 'rdf:type', 'ex:Gear'])
+        case = dict(kind='case')
+        exceptions = [[dict(dict(negated_predicate='ex:partOf', description='d'), **{field: value})]
+                      for field in ('description', 'negated_predicate') for value in ({'@value': 'n'}, ['n'], 5, '\ud800')]
+        given = [dict(pattern, exceptions=value) for value in exceptions] + [
+            dict(more, **{field: value}) for more in (pattern, case) for field, value in (
+                ('head_predicate', {'a': 1}), ('head_predicate', ['a']), ('body_pattern', {'a': 1}), ('exceptions', None), ('head', 5),
+                ('stratum', 2 ** 70), ('version', 2 ** 70), ('condition', '\ud800'), ('valid_from', '\ud800'))]
+        rules = [rule(rule_id=f'w{number}', **fields) for number, fields in enumerate(given)] + [rule(rule_id='right', **pattern)]
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            text = json.dumps(data(rules=rules, meanings=[], forms=[], facts=[])).replace(P, STORED)
+            (folder / 'S1.records.json').write_text(text)
+            (folder / 'p.jsonl').write_text(json.dumps(dict(PAGES[P], passage_id=STORED)) + '\n')
+            (folder / 'e.jsonl').write_text(''.join(json.dumps(dict(entity_id=e)) + '\n' for e in KNOWN))
+            with closing(sqlite3.connect(folder / 'k.sqlite3')) as file, closing(fresh_kb([], run=False)) as db:
+                db.backup(file)
+            checked = subprocess.run([sys.executable, '-B', str(ROOT / 'kb/check_records.py'), str(folder / 'S1.records.json'),
+                                      str(folder / 'p.jsonl'), '--entities', str(folder / 'e.jsonl'), '--out', str(folder)],
+                                     capture_output=True, text=True)
+            self.assertEqual(checked.returncode, 1, checked.stderr)
+            loaded = subprocess.run([sys.executable, '-B', str(ROOT / 'kb/ontology.py'), '--db', str(folder / 'k.sqlite3'), 'load',
+                                     str(folder / 'S1.accepted.json')], capture_output=True, text=True)
+            self.assertEqual(loaded.returncode, 0, loaded.stderr)
+            with closing(sqlite3.connect(folder / 'k.sqlite3')) as db:
+                stored = {ident: (kind, condition) for ident, kind, condition in db.execute(
+                    "SELECT rule_id,kind,condition FROM kb_inference_rule WHERE kind<>'owl2rl'")}
+        self.assertEqual(stored['right'], ('kb', 'c'))
+        self.assertEqual(stored['w0'], ('case', 'c Exception: {"negated_predicate": "ex:partOf", "description": {"@value": "n"}}'))
+        self.assertEqual(stored['w6'], ('case', 'c Exception: {"negated_predicate": 5, "description": "d"}'))
+        refused = {row['record_id'].split()[0]: row['error'] for row in json.loads(checked.stdout)['errors'] if row['status'] == 'refused'}
+        self.assertEqual(set(stored) | set(refused), {row['rule_id'] for row in rules})
+        self.assertFalse(set(stored) & set(refused))
+
+    def test_a_refusal_leaves_one_event_for_each_reason_without_the_values(self):
+        facts = [dict(triple=['ex:Wheel', 'ex:partOf', f'ex:Private{number}'], passage_id=P) for number in range(50)]
+        events = []
+        with mock.patch.object(checks, '_record', lambda kind, place, reason, **fields: events.append((kind, place, reason))):
+            self.check(facts=[*facts, 'text'], forms=[dict(meaning_id=f'x{n}', written_form='g', language='en', form_type='canonical') for n in range(3)])
+            self.check()
+        self.assertEqual([(kind, reason) for kind, _, reason in events], [
+            ('check.stop', 'forms: meaning_id VALUE is in no file: the known meanings and this file do not hold it (records: 3)'),
+            ('check.stop', 'facts: triple: missing entity IDs: VALUE (in no file) (records: 50)'),
+            ('check.stop', 'facts: the record is no JSON object (records: 1)')])
+        for _, place, _ in events:
+            self.assertRegex(place, r'^kb/check_records\.py:\d+$')
 
     def test_command(self):
         with tempfile.TemporaryDirectory() as folder:

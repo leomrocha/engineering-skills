@@ -196,6 +196,15 @@ class ServerTests(Folder):
         self.assertEqual([(row['status'], row['information'], len(row['missing'])) for row in (proof, alone)],
                          [('holds', 'INCOMPLETE', 1), ('does_not_hold', 'INCOMPLETE', 1)])
 
+    def test_a_field_with_a_wrong_type_or_character_names_its_observation(self):
+        wrong = [dict(SUPPLY, id='o2', **fields) for fields in (dict(datatype=['x']), dict(datatype={'a': 1}), dict(datatype=5),
+                                                                dict(language=['en']), dict(applicability={'a': '\ud800'}), dict(unit='\ud800'))]
+        for observation, found in zip(wrong, self.results(*[('consult_case', dict(observations=[VIBRATION, row], as_of=DAY)) for row in wrong])):
+            with self.subTest(observation=ascii(observation)):
+                self.assertEqual([row['triple'] for row in found['conclusions']], [['my:fan', 'ex:needs', 'ex:Balance']])
+                self.assertEqual([row['field'] for row in found['missing']], ['observations[1]'])
+                self.assertRegex(found['missing'][0]['reason'], "observation '?o2'?: (datatype|language) is no text|UTF-8 cannot store")
+
     def test_server_answers_after_a_refused_call(self):
         bad, good = self.ask(('consult_case', dict(observations=[VIBRATION, VIBRATION])), ('consult_case', dict(observations=[VIBRATION])))
         self.assertEqual((bad['isError'], good['isError']), (True, False))
