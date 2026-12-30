@@ -34,13 +34,15 @@
      "issuer": "Fixture log",
      "locator": "row 2",
      "wave": "B6",
+     "what": "Reading of one gauge",
      "action": "Read gauge",
+     "plan": "COMPLETE",
      "model": "Synthetic fixture",
      "state": "DONE"
    }
    ```
 
-   The renderer returns the heading `Execution Status`, five numbered fields and a table with the columns `Wave`, `Name`, `Tasks executed here`, `Model` and `Status`. The record field `language` with the value `fr` gives the column names `Vague`, `Nom`, `Tâches exécutées ici`, `Modèle` and `Statut`. An absent field stays absent: the text shows `(not supplied)`, and one section names each absent field and the item that it affects. The table row contains `B6`, `Fixture gauge`, `Read gauge`, `Synthetic fixture` and `DONE`. The JSON record is preserved.
+   The renderer returns the heading `Execution Status`, five numbered fields and a table with the columns `Wave`, `Name`, `What it is`, `Tasks executed here`, `Plan`, `Model` and `Status`. The record field `language` with the value `fr` gives the column names `Vague`, `Nom`, `Définition`, `Tâches exécutées ici`, `Plan`, `Modèle` and `Statut`. An absent field stays absent: the text shows `(not supplied)`, and one section names each absent field and the item that it affects. The table row contains `B6`, `Fixture gauge`, `Reading of one gauge`, `Read gauge`, `COMPLETE`, `Synthetic fixture` and `DONE`. The skill [Engineering format](../skills/engineering-format/SKILL.md) defines each status word. The JSON record is preserved.
 
 5. The outer skill performs one bounded review of the final wording and requested structure. Direct Format owns the review of its rendered revision. Format used inside Writing or Discussion supplies checks to the existing owner. The review record, when retained by the caller, identifies the request, review owner, exact output revision and disposition. It is an operator record. The drafting workflow has no automatic review log.
 

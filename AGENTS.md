@@ -113,8 +113,16 @@ assignments.
 
 18. For a requested execution-status report, cover the current session
     unless the author requests another period. Use exactly these columns:
-    “Wave”, “Name”, “Tasks executed here”, “Model”, “Status”.
-    Use observed states such as DONE, RUNNING, BLOCKED, FAILED or UNKNOWN.
+    “Wave”, “Name”, “What it is”, “Tasks executed here”, “Plan”, “Model”,
+    “Status”. Use observed states: DONE, RUNNING, WAITING, READY, BACKLOG,
+    BLOCKED, STOPPED, FAILED or UNKNOWN. READY: the plan is complete and an
+    agent can start. BACKLOG: the plan is incomplete or absent. The status
+    states the condition of the work and never refers to the reader.
+    Give one table for each group: Running, Ready, Waiting, Backlog, Done.
+    A cell without a value contains only a dash.
+    Each known error is an assignment. Each READY assignment has an agent.
+    An open decision is an open question: give its subject, its problem, the
+    facts and propositions, and no closed list of choices.
     Separate individual check failures from the overall assignment status.
 
 

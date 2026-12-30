@@ -19,7 +19,7 @@ SHARED = 'engineering-controlled-language'
 WRITING = 'engineering-writing'
 DISCUSSION = 'engineering-discussion'
 FORMAT = 'engineering-format'
-COLUMNS = '| Wave | Name | Tasks executed here | Model | Status |'
+COLUMNS = '| Wave | Name | What it is | Tasks executed here | Plan | Model | Status |'
 ANSWER = 'The fixture gauge indicated 8 kPa at the test port.'
 CORRECTION = 'The fixture gauge indicated 9 kPa at the test port.'
 WAIT = 'Mechanical engineer selected.'
@@ -203,8 +203,8 @@ class ControlledLanguageTests(unittest.TestCase):
                       format_instructions)
         fields = dict(result='Gauge inspection complete.', component='Fixture gauge', detail='Closed',
                       classification='observed fact', conditions='8 kPa at the test port', claim='8 kPa',
-                      issuer='Fixture log', locator='row 2', wave='B3', action='Read gauge',
-                      model='Synthetic fixture', state='DONE')
+                      issuer='Fixture log', locator='row 2', wave='B3', what='Reading of one gauge',
+                      action='Read gauge', plan='COMPLETE', model='Synthetic fixture', state='DONE')
         record = nested / 'record.json'
         record.write_text(json.dumps(fields))
         rendered = run(nested, sys.executable, '-B', installed / FORMAT / 'render.py',
@@ -216,8 +216,8 @@ class ControlledLanguageTests(unittest.TestCase):
                          '3. Evidence class — observed fact.\n'
                          '4. Conditions and units — 8 kPa at the test port.\n'
                          '5. Source claim — 8 kPa (Fixture log, row 2).\n\n'
-                         f'{COLUMNS}\n|---|---|---|---|---|\n'
-                         '| B3 | Fixture gauge | Read gauge | Synthetic fixture | DONE |\n')
+                         f'{COLUMNS}\n|---|---|---|---|---|---|---|\n'
+                         '| B3 | Fixture gauge | Reading of one gauge | Read gauge | COMPLETE | Synthetic fixture | DONE |\n')
         self.verify_delivery([FORMAT, SHARED], rendered, rendered)
         self.verify_delivery([WRITING, FORMAT, SHARED], rendered, rendered)
 
