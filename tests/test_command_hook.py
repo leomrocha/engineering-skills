@@ -39,7 +39,7 @@ class CommandHookTests(unittest.TestCase):
                      tool_name="Bash", tool_input=dict(command=command))
         event.update(fields)
         variables = {key: value for key, value in os.environ.items() if not key.startswith("CLAUDE")}
-        variables.update(XDG_STATE_HOME=str(self.state), **dict(env))
+        variables.update(ENGINEERING_SKILLS_STATE=str(self.state), **dict(env))
         return subprocess.run([sys.executable, "-I", "-S", "-B", str(program), client, str(self.project)],
                               input=json.dumps(event) if raw is None else raw, text=True, capture_output=True,
                               env=variables, timeout=60)
@@ -225,7 +225,7 @@ class CommandHookTests(unittest.TestCase):
         self.assertEqual(sorted(found, key=str), [None] * 7 + ["warn"])
 
     def test_the_file_off_turns_the_hook_off(self):
-        folder = self.state / "engineering-skills/command-hook"
+        folder = self.state / "command-hook"
         folder.mkdir(parents=True)
         (folder / "off").touch()
         for command in ("git push", "git stash", f"rm {BASE}"):

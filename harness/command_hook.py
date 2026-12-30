@@ -2,7 +2,7 @@
 
 command_hook.py CLIENT PROJECT, with the event of the client on standard input. CLIENT is claude, crush or pi.
 The rules stand in command_rules.json beside this file. They apply to the work in PROJECT.
-The file STATE/engineering-skills/command-hook/off turns the hook off. STATE is XDG_STATE_HOME or ~/.local/state.
+The file STATE/command-hook/off turns the hook off. STATE is ENGINEERING_SKILLS_STATE or _local/state of PROJECT.
 The hook finds mistakes. It is no security barrier: it does not read `bash -c "..."`, a script or a command of `ssh`.
 A fault of the hook gives no output and exit code 0, and the command runs.
 """

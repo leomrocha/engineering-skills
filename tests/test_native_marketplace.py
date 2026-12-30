@@ -510,7 +510,7 @@ class NativeMarketplace(unittest.TestCase):
                          tool_input=dict(command=text), **fields)
             done = subprocess.run(command, shell=True, input=json.dumps(event) + "\n", text=True, capture_output=True, env={
                 **{key: value for key, value in os.environ.items() if not key.startswith("CLAUDE")},
-                "CLAUDE_PLUGIN_ROOT": str(plugin), "XDG_STATE_HOME": str(work / "command-state")})
+                "CLAUDE_PLUGIN_ROOT": str(plugin), "ENGINEERING_SKILLS_STATE": str(work / "command-state")})
             self.assertEqual(done.returncode, 0, done.stderr)
             return json.loads(done.stdout)["hookSpecificOutput"] if done.stdout else {}
 

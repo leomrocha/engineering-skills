@@ -276,7 +276,7 @@ A project can be bound to a runtime that predates the event `SubagentStart`. For
 
 The hook finds mistakes. It is no security barrier. It does not read `bash -c "..."`, `"$(...)"` between double quotes, `find -delete`, a script, a loop variable or a command of `ssh`.
 
-The owner turns the hook off with the empty file `engineering-skills/command-hook/off` in the state folder (`XDG_STATE_HOME`, default `~/.local/state`), and on again without this file. The same folder holds one empty file for each message that an agent got.
+The owner turns the hook off with the empty file `command-hook/off` in the state folder of the project (`ENGINEERING_SKILLS_STATE`, default `_local/state`), and on again without this file. The same folder holds one empty file for each message that an agent got.
 
 Pi has no field for a warning before a command, so the warning stands at the end of the result of the command. Pi asks the owner when it has a user interface.
 

@@ -264,7 +264,8 @@ def first(folder, session, agent, rule):
 
     The creation of the file is one step of the file system, so two processes at the same moment give one True."""
     try:
-        os.makedirs(os.path.dirname(folder), mode=0o700, exist_ok=True)     # The state folder needs owner rights.
+        if not os.path.lexists(os.path.dirname(folder)):    # The state folder needs owner rights.
+            os.makedirs(os.path.dirname(folder), mode=0o700, exist_ok=True)
         folder += "/" + re.sub(r"[^\w-]", "_", session)
         os.makedirs(folder, mode=0o700, exist_ok=True)
         os.close(os.open(folder + "/" + re.sub(r"[^\w-]", "_", agent or "main") + "." + rule,
