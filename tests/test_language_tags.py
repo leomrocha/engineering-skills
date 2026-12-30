@@ -340,6 +340,13 @@ class LanguageCheckStep(unittest.TestCase):
             self.assertEqual(build.source_language(dict(id='p', language='FR'), {}), 'fr')
             self.build()
         self.assertIn('source list entry p: key language: ', warnings[0])
+        # The step language-check asks for the language of this source, as for a source without the key language.
+        self.assertEqual(self.build()['next']['inputs']['sources'], ['p'])
+        self.assertEqual(self.build(language_check='wait')['next']['step'], 'language-check')
+        self.assertEqual(build.unsure_language_results(self.out, self.listing), ['p'])
+        self.write_result(language='fr', sure=True)
+        self.build()
+        self.assertIn(('pompe', 'fr'), self.forms())
 
     def test_markdown_source_is_checked_and_a_knowledge_base_source_is_not(self):
         (self.tmp / 'src' / 'a.md').write_text('# Titel\n\nDie Pumpe fördert das Wasser.\n', encoding='utf-8')

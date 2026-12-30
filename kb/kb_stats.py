@@ -681,7 +681,8 @@ def main(argv=None):
             requested = args.db or args.path
             open_rows = [row for row in result['collections'] if row['state'] != 'complete'
                          and (requested or row['store'] is not None)]
-            code = INTERRUPTED if result['scope']['interrupted'] else INCOMPLETE if open_rows else OK
+            unknown = set(args.db or ()) - {row['alias'] for row in result['collections']}
+            code = INTERRUPTED if result['scope']['interrupted'] else INCOMPLETE if open_rows or unknown else OK
         folder = None if args.no_save else save(result, args.output)
     except (ValueError, OSError) as error:
         record_stop(error)

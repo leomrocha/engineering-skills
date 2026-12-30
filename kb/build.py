@@ -203,8 +203,9 @@ language). In mode log, the step finishes: the record of the step holds the warn
 in the key undetermined. The record of the step holds mode, languages ({ID: TAG} of each source with a language) and
 undetermined. Step import gives the language of each source to kb/rdfimport.py write --language and to
 kb/table_import.py import_source; the digest of the key imported holds the language (import_digest). Step terms gives
-each document the key language: the language of the source, else und. A key language that is no language tag stops
-the build with a ValueError that names the source (source_language). An automated build without a user (kb/improve.py
+each document the key language: the language of the source, else und. A key language that is no language tag
+gives a warning, and the source counts as one without a key language. A result with such a language stops
+the build with a ValueError that names the source (read_language_results). An automated build without a user (kb/improve.py
 probe builds, tools/improvement-loop) runs with --language-check log after unsure_language_results: each source without
 a language gets a result that is not sure, by code. A build state that finished step import before step
 language-check existed finishes step language-check with no check (reason LANGUAGE_EARLIER_STATE); the finished import
@@ -656,7 +657,6 @@ def source_language(entry, results):
         try:
             return acquire.language_tag(entry['language'])
         except ValueError as error:
-            # TODO: the code after this check must handle the missing value
             check_warning(False, f"source list entry {entry['id']}: key language: {error}")
     result = results.get(entry['id']) or {}
     return result['language'] if result.get('sure') else None
@@ -672,7 +672,7 @@ def unsure_language_results(out, source_list, reason=AUTOMATED_LANGUAGE_REASON):
     data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {'sources': {}}
     written = []
     for entry in acquire.read_source_list(source_list):
-        if not entry.get('language') and entry['id'] not in data['sources']:
+        if source_language(entry, {}) is None and entry['id'] not in data['sources']:
             data['sources'][entry['id']] = dict(language=None, sure=False, by='code', reason=reason)
             written.append(entry['id'])
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -694,9 +694,10 @@ def language_stop(out, source_list, mode):
     None when the step finishes, else the stop of the step; record is the record of the finished step."""
     results = read_language_results(out)
     sources = language_sources(out, source_list)
-    without = [(item, entry) for item, entry in sources if not entry.get('language')]
-    record = dict(mode=mode, languages={entry['id']: source_language(entry, {}) for _, entry in sources
-                                        if entry.get('language')}, undetermined=[])
+    # An entry whose key language is no language tag has no language, so the step checks it too.
+    known = {entry['id']: source_language(entry, {}) for _, entry in sources}
+    without = [(item, entry) for item, entry in sources if known[entry['id']] is None]
+    record = dict(mode=mode, languages={ident: tag for ident, tag in known.items() if tag is not None}, undetermined=[])
     if not without:
         return None, record
 
@@ -732,7 +733,7 @@ def language_start_stop(out, source_list, mode, state):
     list has no key language. Else None."""
     if mode is not None or 'init' in state['finished'] or not Path(source_list).is_file():
         return None
-    without = [entry['id'] for entry in acquire.read_source_list(source_list) if not entry.get('language')]
+    without = [entry['id'] for entry in acquire.read_source_list(source_list) if source_language(entry, {}) is None]
     if not without:
         return None
     return {'step': LANGUAGE_STEP, 'description': 'Ask the user for the mode of the language check before the build.',

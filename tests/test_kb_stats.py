@@ -545,6 +545,12 @@ class Scope(Case):
         self.assertEqual((result['overlap']['sum_of_store_counts'], result['overlap']['distinct_originals'],
                           result['overlap']['originals_in_several_stores']), (2, 1, 1))
 
+    def test_an_unknown_alias_beside_a_complete_one_gives_an_incomplete_result(self):
+        project, _ = self.project()
+        for names, code in ((['first'], kb_stats.OK), (['first', 'other'], kb_stats.INCOMPLETE)):
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(kb_stats.main(['--project', str(project), '--no-save', *(part for name in names for part in ('--db', name))]), code)
+
     def test_private_store_needs_the_project_permission(self):
         project, _ = self.project()
         path = project / 'kb' / 'private.sqlite3'
