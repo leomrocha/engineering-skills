@@ -566,17 +566,8 @@ def project_guard(project):
 @contextmanager
 def activation_guard(*projects):
     with ExitStack() as stack:
-        for project in sorted(set(projects)):
+        for project in sorted({*projects, Path.home()}):    # The lock of the home folder protects its shared files.
             stack.enter_context(project_guard(project))
-        with shared_guard():
-            yield
-
-
-@contextmanager
-def shared_guard():
-    lock = private(Path.home() / ".local/state/engineering-skills-activation") / "activation.lock"
-    with os.fdopen(os.open(lock, os.O_NOFOLLOW | os.O_CREAT | os.O_RDWR, 0o600), "r+") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
         yield
 
 

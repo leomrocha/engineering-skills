@@ -255,8 +255,8 @@ def check(rules, command, project, folder, session_inside):
     return found
 
 
-def state_folder():
-    return (os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")) + "/engineering-skills/command-hook"
+def state_folder(project):
+    return os.path.join(project, os.environ.get("ENGINEERING_SKILLS_STATE", "_local/state"), "command-hook")
 
 
 def first(folder, session, agent, rule):
@@ -264,6 +264,7 @@ def first(folder, session, agent, rule):
 
     The creation of the file is one step of the file system, so two processes at the same moment give one True."""
     try:
+        os.makedirs(os.path.dirname(folder), mode=0o700, exist_ok=True)     # The state folder needs owner rights.
         folder += "/" + re.sub(r"[^\w-]", "_", session)
         os.makedirs(folder, mode=0o700, exist_ok=True)
         os.close(os.open(folder + "/" + re.sub(r"[^\w-]", "_", agent or "main") + "." + rule,
@@ -292,7 +293,7 @@ def answer(client, event, project, rules):
     found = check(rules, command, project, folder, session_inside)
     if not found:
         return None
-    state, session, agent = state_folder(), str(event.get("session_id") or "none"), event.get("agent_id")
+    state, session, agent = state_folder(root), str(event.get("session_id") or "none"), event.get("agent_id")
     if os.path.lexists(state + "/off"):
         return None
     for rule, detail in found:
