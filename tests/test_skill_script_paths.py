@@ -70,7 +70,9 @@ class ClaudePlugin(unittest.TestCase):
         manifest = json.loads((self.plugin / 'engineering-package.json').read_text())
         self.assertNotIn('command_skills', manifest)
         self.assertEqual(manifest['files'], source['files'])
+        # The build writes these files itself. hooks/command_* is the command hook, and engineering-package.json names none of them.
         own = {'.mcp.json', '.claude-plugin/plugin.json', 'hooks/hooks.json', 'hooks/session_start.py', 'bin/eng_sk',
+               'hooks/command_hook.sh', 'hooks/command_hook.py', 'hooks/command_check.py', 'hooks/command_rules.json',
                *(f'agents/{path.name}' for path in (ROOT / 'installers/native/claude_agents').glob('*.md'))}
         present = {path.relative_to(self.plugin).as_posix() for path in self.plugin.rglob('*') if path.is_file()}
         self.assertEqual(present - own, set(manifest['files']))

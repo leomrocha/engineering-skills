@@ -79,8 +79,10 @@ class OutsideCatalogTest(unittest.TestCase):
             canonical = json.loads((ROOT / 'kb' / 'mcp-catalog.json').read_text())
             with ExitStack() as stack:
                 catalog, connections = mcp_catalog.open_catalog(config, stack, settings.ROOT)
-                # A query on each package knowledge base answers next to the missing alias.
-                for alias in canonical:
+                # A query on each package knowledge base answers next to the missing alias. A checkout can lack a database file of
+                # the package: Git ignores the largest one, and a copy of a commit holds none.
+                held = [alias for alias, path in canonical.items() if (ROOT / path).is_file()]
+                for alias in [*held, 'present']:
                     tables = connections[alias].execute("SELECT count(*) FROM sqlite_master WHERE type = 'table'")
                     self.assertGreater(tables.fetchone()[0], 0, alias)
             self.assertEqual(catalog['medical']['error'], 'missing file or not a regular file')
@@ -89,8 +91,8 @@ class OutsideCatalogTest(unittest.TestCase):
             self.assertNotIn('error', catalog['present'])
             self.assertIn('statements', catalog['present']['tools'])
             for alias in canonical:
-                self.assertNotIn('error', catalog[alias], alias)
-                self.assertIn(alias, connections)
+                self.assertEqual(catalog[alias].get('error'), None if alias in held else 'missing file or not a regular file', alias)
+                self.assertEqual(alias in connections, alias in held, alias)
 
 
 if __name__ == '__main__':
