@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 
 from . import planning
-from .state import binding_damage, digest
+from .state import digest
 
 MANIFEST = "engineering-package.json"
 COMMANDS = "contracts/engineering-commands.json"
@@ -436,8 +436,6 @@ def _installed(root, files):
         path = root / ".engineering-skills/binding.json"
         if path.resolve(strict=True) != path:
             return dict(status="indirect runtime binding")
-        if binding_damage(path):
-            return dict(status="damaged runtime binding")
         binding = json.loads(path.read_bytes())
         if binding.get("code_binding_version") != 1:
             return dict(status="runtime binding version unsupported")
@@ -451,7 +449,7 @@ def _installed(root, files):
                           else "matches selected source" if digest(present) == pin
                           else "different source revision")
         return dict(status="checked selected paths", paths=pins)
-    except ERRORS:
+    except (*ERRORS, AttributeError):       # a binding with a wrong type has no get
         return dict(status="runtime or installed entry unavailable")
 
 
