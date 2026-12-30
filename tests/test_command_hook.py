@@ -105,6 +105,12 @@ class CommandHookTests(unittest.TestCase):
                         "git checkout HEAD -- docs/a.md", "git restore docs/a.md", "git clean -f", "git clean -fd",
                         "git stash", "git stash push -q docs", "git stash pop"],
             "branch": ["git worktree add ../w", "git checkout -b x", "git switch -c x"],
+            "skip-hooks": ["git revert HEAD", "git revert --no-edit a..b", "git cherry-pick x", "git cherry-pick --skip",
+                           "git am x.patch", "git am --continue", "git rebase main", "git rebase -i HEAD~2",
+                           "git rebase --continue", "git commit --no-verify -m x", "git commit -m x --no-verify",
+                           "git commit -n -m x", "git commit -qnm x", "git merge --no-verify x",
+                           "git -c core.hooksPath=/dev/null commit -m x", "git -C . -c core.hookspath=x merge y",
+                           "cd docs && git revert HEAD"],
         }
         for rule, commands in cases.items():
             for command in commands:
@@ -122,7 +128,13 @@ class CommandHookTests(unittest.TestCase):
                         "cat <<\\E\ngit push\nE", "cat <<A <<B\ngit push\nA\nsudo x\nB\nls", "cat <<E\ngit push\n  E\nsudo x\nE",
                         "cat <<E\ngit push", "echo $'a\\'; sudo x'", "echo \"$(echo \"a b\") ; sudo x\"",
                         "git commit -m \"a $(cat <<'E-2'\nsay \"x; sudo y\"\nit's\nE-2\n) b\"; ls",
-                        "case $c in ls|sudo) echo x;; esac"):
+                        "case $c in ls|sudo) echo x;; esac", "git commit -m 'git revert --no-verify'", "echo git rebase main",
+                        "cat <<'E'\ngit am x\nE", "git commit -mn", "git commit -m x && git log -n 2", "git merge -n x",
+                        "git merge x", "git commit --no-edit", "git revert --abort", "git revert --quit",
+                        "git revert --continue", "git revert --no-commit x", "git revert -n x", "git cherry-pick --abort",
+                        "git cherry-pick --quit", "git cherry-pick --continue", "git cherry-pick -n x", "git rebase --abort",
+                        "git rebase --quit", "git am --abort", "git am --show-current-patch", "git log --grep revert",
+                        "git config core.hooksPath", "git log --grep=--no-verify"):
             with self.subTest(command):
                 self.assertEqual(self.names(command), [])
 
@@ -134,6 +146,8 @@ class CommandHookTests(unittest.TestCase):
             with self.subTest(command):
                 self.assertEqual(self.names(command), [])
         self.assertEqual(self.names("git stash", self.other), [])
+        self.assertEqual(self.names("git rebase main", self.other), [])
+        self.assertEqual(self.names("cd tmp/copy && git commit -n -m x"), [])
         for command in ("(cd tmp/copy && ls); git stash", "cd docs; git stash", "cd $UNKNOWN_FOLDER; git stash"):
             with self.subTest(command):
                 self.assertEqual(self.names(command), ["discard"])
