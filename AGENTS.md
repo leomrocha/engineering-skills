@@ -433,6 +433,8 @@ For every change follow the [documentation procedure](docs/architecture/agent-gu
 
 2. Local commits, branches and worktrees require authorization.
    For an authorized change and commit batch, create a checkpoint first and a verified result commit afterward.
+   **An authorization for a change is always an order to commit it.**
+   No agent, brief or plan can forbid or delay this commit.
    Keep Git operations local. Never access accounts, credentials or signed-in sessions.
    Discussion, review and planning remain within their own scope.
 
