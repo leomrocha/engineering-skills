@@ -339,6 +339,25 @@ class RunPermission(effects.Grants):
             raise
         self.assertEqual((proof["before"], proof["after"]), ("failure", "passed"))
 
+    def test_an_earlier_commit_that_changes_tests_only_closes_the_finding_with_a_warning(self):
+        tests = engine_fixture.TESTS + engine_fixture.NEW_TEST
+        findings = self.root / dreamon.loop_folder(self.store, self.area) / "findings.jsonl"
+        findings.write_text(json.dumps(dict(item="torque-limit", check="limit", evidence=["harness/torque.py", "tests/test_torque.py"])) + "\n")
+        self.update_baseline("tests/test_torque.py", tests)
+        self.update_baseline("tests/test_torque.py", tests.replace("self.assertTrue(torque.limit(60))", "self.assertTrue(True)"))
+        _, packet = self.start()
+        self.earlier_answer(packet, self.head, effects.CHECKS["failure"])
+        reply = self.run_again()
+        self.assertEqual(reply["stops"], {"already_corrected": 1})
+        closed, = reply["already_corrected"]
+        self.assertEqual((closed["finding"], closed["commit"]), (packet["finding_id"], self.head))
+        warning, = closed["warnings"]
+        self.assertEqual(warning["file"], "tests/test_torque.py")
+        self.assertIn("changes tests only", warning["reason"])
+        with runner.dreamon.open_log(self.store) as (_, log):
+            entry = [record for _, record in log.after(None) if record["author"] == "DreamOn"][-1]
+        self.assertIn(warning["reason"], entry["text"])
+
     def test_an_error_of_the_test_alone_proves_no_earlier_correction(self):
         read = "\n\ndef read(text):\n    return float(text)\n"
         self.update_baseline("harness/torque.py", engine_fixture.CODE + read)
@@ -558,8 +577,8 @@ class RunPermission(effects.Grants):
         path.write_text(engine_fixture.CODE)
         self.assertEqual(len(self.run_again()["fixes"]), 1)
 
-    def ended_run(self, name, call=1):
-        """A DreamOn run in its own process that ends at this call of a function of kb/improve.py, as after a kill."""
+    def ended_run(self, name, call=1, *, after=False):
+        """A DreamOn run in its own process that ends at this call of a function of kb/improve.py, or after it, as after a kill."""
         try:
             self.improve.loop_sandbox.available()
         except self.improve.loop_sandbox.SandboxUnavailable as error:
@@ -572,6 +591,8 @@ class RunPermission(effects.Grants):
                 def end(*args, **options):
                     seen.append(1)
                     if len(seen) == call:
+                        if after:
+                            original(*args, **options)
                         os._exit(9)
                     return original(*args, **options)
 
@@ -620,6 +641,65 @@ class RunPermission(effects.Grants):
             self.assertEqual((self.root / "tests/test_torque.py").read_text(), engine_fixture.TESTS)
         self.git("commit", "-qam", "Another agent ends its change")
         self.assertEqual(self.run_again()["open_patch"]["left"], {})
+
+    LONG = engine_fixture.CODE + "\n\n\n\n\nUNIT = 'N m'\n"
+
+    def long_answer(self, limit):
+        """Return a patch that writes this limit into a program with a line far below it. The method gives the other agent's change of this line."""
+        self.update_baseline("tests/test_torque.py", engine_fixture.TESTS)
+        self.update_baseline("harness/torque.py", self.LONG)
+        _, packet = self.start()
+        self.patch_answer(packet, engine_fixture.diff("harness/torque.py", self.LONG, self.LONG.replace("> 60", limit)) + engine_fixture.TEST_PATCH)
+        path = self.root / "harness/torque.py"
+
+        def other(commit=True):
+            path.write_text(path.read_text().replace("N m", "Nm"))
+            if commit:
+                self.git("commit", "-qm", "Another agent changes the unit", "--", "harness/torque.py")
+        return path, other
+
+    def test_a_wrong_patch_in_a_commit_of_another_agent_has_its_name_in_each_reply(self):
+        path, other = self.long_answer("> 61")
+        self.ended_run("run_tests", 2)
+        other()
+        commit = self.git("rev-parse", "HEAD")[:12]
+        path.write_text(path.read_text() + "MORE = 1\n")
+        kept = path.read_text()
+        for reply in (dreamon_effect.take_back_open(self.store), self.run_again()["open_patch"]):
+            self.assertEqual(list(reply["left"]), ["harness/torque.py"])
+            self.assertIn(f"the commit {commit} holds this patch", reply["left"]["harness/torque.py"])
+            self.assertEqual(path.read_text(), kept)
+            self.assertEqual((self.root / "tests/test_torque.py").read_text(), engine_fixture.TESTS)
+        path.write_text(kept.replace("> 61", ">= 60"))
+        self.git("commit", "-qam", "Include the limit")
+        self.assertEqual(dreamon_effect.take_back_open(self.store)["left"], {})
+        self.assertIsNone(dreamon_effect.take_back_open(self.store))
+
+    def test_the_refusal_names_the_commit_that_took_a_wrong_patch_during_the_trial(self):
+        _, other = self.long_answer("> 61")
+        original, seen = self.improve.run_tests, []
+
+        def run_tests(*args, **options):
+            seen.append(1)
+            if len(seen) == 2:
+                other()
+            return original(*args, **options)
+
+        with mock.patch.object(self.improve, "run_tests", side_effect=run_tests):
+            reply = self.run_again()
+        reason, = [text for text in reply["missing"] if "does not pass after the change" in text]
+        self.assertIn(f"DreamOn did not take the patch back in harness/torque.py: the commit {self.git('rev-parse', 'HEAD')[:12]} holds this patch", reason)
+        question, = [new["question"] for run in reply["iterations"] for new in run.get("pending_assignments", ())]
+        self.assertIn("holds this patch", question)
+
+    def test_the_next_start_keeps_a_committed_correction_in_a_file_with_an_open_change(self):
+        path, other = self.long_answer(">= 60")
+        self.ended_run("commit_change", after=True)
+        other(commit=False)
+        reply = self.run_again()
+        self.assertEqual(reply["open_patch"]["left"], {})
+        self.assertEqual(path.read_text(), self.LONG.replace("> 60", ">= 60").replace("N m", "Nm"))
+        self.assertNotIn("open_patch", self.run_again())
 
     def test_another_commit_during_the_work_starts_the_check_again(self):
         _, packet = self.start()

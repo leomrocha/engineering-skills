@@ -61,6 +61,8 @@ A patch without this proof leaves the project: `git apply --reverse` takes back 
 
 When a process ends during a trial, the next `run`, `implement` or other DreamOn tool that changes the queue finds the record and takes the patch back first. The field `open_patch` of its reply lists the files. `open_patch.left` names each file in which the reverse patch does not fit, with the reason. DreamOn leaves this file as it is. Correct it by hand. The record ends when no file holds a part of the patch.
 
+Another agent can commit a file during the trial, and the commit then holds the patch without a proof. DreamOn leaves this commit and the file as they are. `open_patch.left`, or the reason of the refusal in `missing`, names the file and the commit. Each later start names them again until Git HEAD holds no part of the patch. A person who keeps the change deletes the record `P-K.open`. When the commit is the correction of DreamOn itself, the file keeps the correction and each open change, and the record ends.
+
 The test runs in the sandbox of `kb/loop_sandbox.py`. It reads the project and writes only its own temporary folder. It cannot read `.git`, a path that Git ignores or a file with a private name, for example `tmp/`, `_local/` and `.env.local`. On macOS it sees a path that Git ignores as absent, as in a new clone. So a test that fails only without an ignored file fails here too. It can read the installed packages, and the databases `kb/**/*.sqlite3` and a `.env` that Git tracks. `kb/settings.py` then warns that the values of `.env.local` do not count.
 
 ```mermaid

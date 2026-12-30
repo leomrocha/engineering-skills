@@ -3581,12 +3581,47 @@ def foreign_changes(root, patch, files):
     return [name for name in files if content_id(root, name) != wanted.get(name, '')]
 
 
-def take_back(root, patch, files):
+def holds_patch(root, patch, name, revision):
+    """True when the file name of the commit revision holds the patch or a part of it: the reverse of a hunk fits there."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        before = commit_service.git(root, 'cat-file', 'blob', f'{revision}:{name}') if content_id(root, name, revision) else None
+        if before is not None:
+            path.write_bytes(before)
+        # The ceiling keeps Git from a repository above a temporary folder.
+        subprocess.run(['git', 'apply', '--reverse', '--reject', f'--include={name}', str(Path(patch).resolve())], cwd=folder,
+                       env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(Path(folder).resolve().parent)), capture_output=True)
+        return (path.read_bytes() if path.is_file() else None) != before
+
+
+def commit_with_patch(root, patch, name, head):
+    """The first commit after head that holds the patch or a part of it in the file name, when HEAD holds it too, else None."""
+    if content_id(root, name, 'HEAD') == content_id(root, name, head) or not holds_patch(root, patch, name, 'HEAD'):
+        return None
+    commits = git(root, '--literal-pathspecs', 'rev-list', '--reverse', f'{head}..HEAD', '--', name).stdout.split()
+    return next((commit for commit in commits if holds_patch(root, patch, name, commit)), None) or head_commit(root)
+
+
+def own_commit(root, commit, head, message):
+    """True when commit is the correction with this message that DreamOn made on head, after its proof."""
+    return (git(root, 'rev-parse', '--verify', '-q', f'{commit}^').stdout.strip() == head
+            and commit_service.same_message(git(root, 'show', '-s', '--format=%B', commit).stdout.rstrip('\n'), message))
+
+
+def take_back(root, patch, files, head=None, message=None):
     """Take the patch back from each of the files, one after the other (git apply --reverse). A file with the content of HEAD
-    stays as it is, and so does each other change in a file. Result: file to reason, for each file in which the reverse patch does not fit."""
+    stays as it is, and so does each other change in a file. With head, the commit at the start of the trial: a file stays as it is
+    too when a later commit holds the patch, and the result names it unless this commit is the correction itself (own_commit).
+    Result: file to reason, for each file in which this function did not take the patch back."""
     left, patch = {}, str(Path(patch).resolve())
     with COMMIT_LOCK:
         for name in files:
+            if head and (commit := commit_with_patch(root, patch, name, head)):
+                if not own_commit(root, commit, head, message):
+                    left[name] = (f'the commit {commit[:12]} holds this patch or a part of it, and this trial did not prove the patch. '
+                                  'DreamOn leaves the commit and the file as they are')
+                continue
             if content_id(root, name) == content_id(root, name, 'HEAD'):
                 continue
             made = git(root, 'apply', '--reverse', f'--include={name}', patch)
@@ -3598,29 +3633,29 @@ def take_back(root, patch, files):
 
 def take_back_record(root, record):
     """End the trial of a process that ended in the middle: take its patch back from the files that its record names, then delete the
-    record. Result: (files, left) with left of take_back. The record stays while a file holds a part of the patch."""
+    record. Result: (files, left) with left of take_back. The record stays while a file or HEAD holds a part of the patch without a proof."""
     kept, patch = read_json(record, 'record of an open patch'), record.with_name(record.name.removesuffix(OPEN_PATCH) + '.patch')
     if not patch.is_file() or sha256(patch) != kept['patch_sha256']:
         left = {name: f'the patch {patch.name} of its trial is absent or changed' for name in kept['files']
                 if content_id(root, name) != content_id(root, name, 'HEAD')}
     else:
-        left = take_back(root, patch, kept['files'])
+        left = take_back(root, patch, kept['files'], kept.get('head'), kept.get('message'))
     if not left:
         record.unlink()
     return kept['files'], left
 
 
-def trial_in_place(root, patch, files, tests, folder):
+def trial_in_place(root, patch, files, tests, folder, message=None):
     """Run the tests of a change two times in the files of root: with the test files of the patch only, then with the complete
-    patch. A patch of test files only runs first against the unchanged files. A record beside the patch (OPEN_PATCH) names the files before each write.
-    The patch stays in the files; correct_in_place commits it or takes it back. Result: as replay."""
-    runs, cause, written, record = [], None, [], Path(patch).with_suffix(OPEN_PATCH)
+    patch. A patch of test files only runs first against the unchanged files. A record beside the patch (OPEN_PATCH) names the files before each write,
+    the commit at the start and the message of the correction. The patch stays in the files; correct_in_place commits it or takes it back. Result: as replay."""
+    runs, cause, written, record, head = [], None, [], Path(patch).with_suffix(OPEN_PATCH), head_commit(root)
     part = [] if tests_only(files) else [name for name in files if any(covers(place, name) for place in TEST_FOLDERS)]
     named = {}
     for step, names in (('before', part), ('after', [name for name in files if name not in part])):
         if names:
             written += names
-            write_json(record, dict(patch_sha256=sha256(patch), files=written))
+            write_json(record, dict(patch_sha256=sha256(patch), files=written, head=head, message=message))
             made = git(root, 'apply', *(f'--include={name}' for name in names), str(Path(patch).resolve()))
             if made.returncode != 0:
                 cause = f'git apply: {made.stderr.strip()}'
@@ -3653,7 +3688,7 @@ def correct_in_place(root, patch, files, tests, folder, message, *, before_effec
             raise ValueError(f'git apply --check: {check.stderr.strip()}')
         record = Path(patch).with_suffix(OPEN_PATCH)
         try:
-            proof = trial_in_place(root, patch, files, tests, folder)
+            proof = trial_in_place(root, patch, files, tests, folder, message)
             if proof['cause']:
                 raise ValueError(proof['cause'])
             if names := foreign_changes(root, patch, files):
@@ -3666,7 +3701,7 @@ def correct_in_place(root, patch, files, tests, folder, message, *, before_effec
             if record.is_file():
                 _, left = take_back_record(root, record)
                 if left:
-                    raise ValueError(f'{error}; the reverse patch does not fit in ' + '; '.join(f'{name}: {text}' for name, text in left.items())) from error
+                    raise ValueError(f'{error}; DreamOn did not take the patch back in ' + '; '.join(f'{name}: {text}' for name, text in left.items())) from error
             raise
         record.unlink(missing_ok=True)
         return commit

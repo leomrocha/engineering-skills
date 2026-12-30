@@ -1918,7 +1918,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                           f" AND area IN ({','.join('?' * len(areas))})", tuple(areas)).fetchone()[0]
         reply["remaining"] = remaining_count(db, areas)
         return dict(reply, ended_by=ended, examined=summary["examined"], total=summary["total"], stops=dict(stop_counts),
-                    fixes=summary.get("fixes", []), **({"log_warnings": summary["log_warnings"]} if "log_warnings" in summary else {}),
+                    fixes=summary.get("fixes", []), **{key: summary[key] for key in ("already_corrected", "log_warnings") if key in summary},
                     incomplete=gaps, helpers_started=started, helpers_waiting=counts["waiting"], helpers_open=counts["open"],
                     continuation=[dict(reason=name, count=number, action=ACTIONS[name])
                                   for name, number in waiting.items() if name in ACTIONS])
@@ -2608,6 +2608,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         finding=row["id"], commit=row["receipt"]["commit"], tests=run["correction"].get("checks"), result="PASSED",
                         **({"warnings": found} if (found := row["receipt"].get("warnings")) else {})))
                 if applied or reason == "already_corrected":
+                    if not applied:
+                        summary.setdefault("already_corrected", []).append(dict(finding=row["id"], **{
+                            key: row["closure"][key] for key in ("commit", "test", "warnings") if key in row["closure"]}))
                     with db:
                         if not applied:
                             keep(row, 4)

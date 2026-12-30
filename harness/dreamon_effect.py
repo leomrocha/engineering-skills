@@ -234,7 +234,7 @@ def program_error(improve, text, tree, test):
 
 def verify_earlier(store, row, ident, earlier):
     """Prove that a commit of the present history corrected a finding: its test fails on the commit before it and passes on
-    Git HEAD, and the commit changes a file that the finding names. Return the proof.
+    Git HEAD, and the commit changes a file that the finding names. Return the proof, with a warning when the commit changes tests only.
 
     The first commit of a file or of a test can already hold the correction. A patch that puts the bug back then takes the
     place of the commit before the correction."""
@@ -304,7 +304,10 @@ def verify_earlier(store, row, ident, earlier):
     require(outcomes["before"] in ("failure", "error"),
             f"the test {test} does not fail {place_before} ({outcomes['before']})")
     require(outcomes["after"] == "passed", f"the test {test} does not pass on the present commit ({outcomes['after']})")
-    return dict(**(dict(patch=back) if back else dict(commit=commit)), test=test, **outcomes)
+    # A commit that only weakens the test gives the same two outcomes. The program can still hold the bug.
+    warnings = [] if back or not improve.tests_only(files) else [
+        dict(file=name, reason="the commit changes tests only, so it proves no change of a program") for name in files]
+    return dict(**(dict(patch=back) if back else dict(commit=commit)), test=test, **outcomes, **({"warnings": warnings} if warnings else {}))
 
 
 def take_back_open(store):
