@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- [`kb/ontology.py load`](kb/ONTOLOGY.md#load-a-record-with-an-error), `load --per-record`, `kb/ingest_loop.py` and `kb/build.py import-batch` write a record with an absent or a wrong value, with its reason in the column `check_errors`. Before, they refused this record. The reply key `incomplete` names it, and the log line has the status `incomplete`. An item, a link or a media reference of the loop gets the same line. The same record with the correct value completes the row. A file without this column refuses the record as before.
+- [`kb/ontology.py load`](kb/ONTOLOGY.md#load-a-record-with-an-error), `load --per-record` and `kb/build.py import-batch` write a record with an absent or a wrong value, with its reason in the column `check_errors`. Before, they refused this record. The reply key `incomplete` names it, and the log line has the status `incomplete`. `kb/ingest_loop.py` writes an item, a link or a media reference in the same way. It checks each other record with `kb/check_records.py` before the load, and a record that this check refuses stays outside the file. The same record with the correct value completes the row. A file without this column refuses the record as before.
 
 - `kb/build.py mark-batch-ready` names a record with an error in `incomplete_records` of `batch.json`, and no longer in `refused_records`.
 
