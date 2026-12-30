@@ -192,8 +192,9 @@ def _with(value, path, rows):
 
 
 def _lists(value, path=()):
-    """The path of each list that holds only objects or a wrong record between objects."""
-    if isinstance(value, list) and any(isinstance(row, dict) for row in value):
+    """The path of each list that holds an object, and of each list in a field of the request that holds wrong records only."""
+    if isinstance(value, list) and value and (any(isinstance(row, dict) for row in value)
+                                              or not any(isinstance(key, int) for key in path)):
         yield path
     for key, row in value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ():
         yield from _lists(row, (*path, key))

@@ -155,6 +155,10 @@ class ChecksTest(unittest.TestCase):
         with self.assertRaises(KeyError):
             checks.usable(lambda request: min(row["value"] for row in request["rows"]), dict(rows=[dict(id=1)]))
 
+    def test_a_list_that_holds_only_texts_gives_a_gap_for_each_one(self):
+        value, gaps = self.usable(["text", "more"])
+        self.assertEqual((value, [(gap["record"], gap["value"]) for gap in gaps]), ([], [("rows[0]", "text"), ("rows[1]", "more")]))
+
     def test_a_permission_stop_and_a_function_that_is_off_pass_through(self):
         store, _ = self.project()
         shared = store.project / "shared"
