@@ -263,7 +263,7 @@ A project can be bound to a runtime that predates the event `SubagentStart`. For
 | `add-all` | `git add -A`, `git add .`, `git commit -a` | Warning |
 | `discard` | `git reset --hard`, `git checkout -- PATH`, `git restore PATH`, `git clean -f`, `git stash` | Warning |
 | `branch` | `git worktree add`, `git checkout -b`, `git switch -c` | Warning |
-| `skip-hooks` | `git revert`, `git cherry-pick`, `git am`, `git rebase`, `git commit --no-verify`, `git commit -n`, `git merge --no-verify`, `git -c core.hooksPath=...` | Warning |
+| `skip-hooks` | `git revert`, `git cherry-pick`, `git am`, `git rebase`, `git pull --rebase`, `git pull -r`, `git commit --no-verify`, `git commit -n`, `git merge --no-verify`, `git pull --no-verify`, `git -c core.hooksPath=...` | Warning |
 
 - **Warning.** The command runs. The agent gets the text one time for each rule and session. The text names the safe way.
 - **First stop.** The command does not run. The text tells the agent to go on with the other work.

@@ -6,6 +6,16 @@
 
 - A DreamOn assignment holds [each named function complete and the five most probable tests](docs/dreamon-effects.md#answer-each-missing-item). `/eng_sk_dreamon review --focus TEXT --material` gives [one sheet for each group of findings](docs/dreamon-effects.md#choose-a-focus-for-a-run) before a run. An answer that names an earlier correction quotes the line of code that stops the failure of its finding. Without this line DreamOn warns, names the finding and goes on.
 
+- A search in PostgreSQL [names the fields that it does not read](kb/RESOURCES.md#keep-a-knowledge-base-in-postgresql), such as alias, subject and scope, and its outcome is `incomplete`.
+
+- A PostgreSQL server that gives no answer [delays the first call by 10 seconds and each call of the next minute by 1 second](kb/RESOURCES.md#prepare-a-postgresql-server). Before, each call waited 10 seconds.
+
+- `eng_sk recall` names the database that it does not read in `databases` of the source `knowledge`.
+
+- The command hook [also warns before `git pull --rebase`](docs/harness.md), `git pull -r` and `git pull --no-verify`.
+
+- DreamOn gives a helper [no text of a database](docs/dreamon-effects.md#answer-each-missing-item) that a finding names. Before, the read of one assignment could use more than 3 GB of memory. The test of a trial sees the project [as a new clone](docs/dreamon-effects.md#prove-a-patch-in-the-files-of-the-project). A commit that corrected a test only can prove an earlier correction. The write of an answer no longer holds the project state during the read of the evidence.
+
 - The knowledge server and the commands [start with a damaged `binding.json`](installers/multiclient/README.md#correct-a-damaged-binding). The package of the client answers with the settings of `data.json`, and each reply warns with the file, the damage and the command that writes the file again. The project runtime and a `run.py` with another digest do not start.
 
 - DreamOn [proves and commits a patch in the files of the project](docs/dreamon-effects.md#prove-a-patch-in-the-files-of-the-project), without a copy. It takes back only this patch when the test does not pass, leaves a file with an open change as it is and goes on with the next bug. The next start takes back the patch of a process that ended in the middle.
