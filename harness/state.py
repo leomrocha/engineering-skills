@@ -357,6 +357,9 @@ def state_database(base, name, **options):
             db.close()
 
 
+STATE_FOLDER = os.environ.get("ENGINEERING_SKILLS_STATE", "_local/state")
+
+
 class Store:
     """The interface of the work state: read_state, snapshot, transaction, hold_claims, history and mark. The function
     state_connection opens each state file of SQLite.
@@ -373,9 +376,7 @@ class Store:
         self.actor = str(os.getuid())
         self.session = session
         self.key = digest([self.actor, str(self.project)])
-        base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-        require(base.is_absolute(), "use an absolute state directory")
-        self.base = base / "engineering-skills" / self.key
+        self.base = self.project / STATE_FOLDER
         self._work = None
 
     def empty(self):
