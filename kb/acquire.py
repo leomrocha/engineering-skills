@@ -96,9 +96,12 @@ class InvalidSource(ValueError):
 
 class SamePublisher(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, url):
-        target = urllib.parse.urlsplit(url)
-        if target.scheme != 'https' or target.netloc != urllib.parse.urlsplit(req.full_url).netloc:
-            raise ValueError('review cross-publisher redirect separately')
+        target, asked = urllib.parse.urlsplit(url), urllib.parse.urlsplit(req.full_url)
+        if target.scheme != 'https' or target.netloc != asked.netloc:
+            # The user name, the password, the query and the fragment can hold a secret, so the reason leaves them out.
+            shown = urllib.parse.urlunsplit((target.scheme, target.netloc.rpartition('@')[2], target.path, '', ''))
+            raise ValueError(f'the publisher {asked.netloc} redirects to {shown}. The permission of the owner covers only '
+                             f'https://{asked.netloc}, so the download of this source stops')
         return super().redirect_request(req, fp, code, msg, headers, url)
 
 
@@ -109,7 +112,7 @@ def acquire(url, save=None, *, guard=None):
     The temporary file becomes save only after the full response passes the checks.
     An existing save path is never replaced. On failure no file remains.
     InvalidSource when the publisher answers with an HTTP error status, when the connection fails, when a redirect
-    leaves the publisher, when the response exceeds LIMIT or when the response holds no byte.
+    leaves the publisher (the message names the new address), when the response exceeds LIMIT or when the response holds no byte.
     """
     target = urllib.parse.urlsplit(url)
     if target.scheme != 'https' or target.username or target.password:

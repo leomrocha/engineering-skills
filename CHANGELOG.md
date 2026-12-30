@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- One wrong record stops less work: `consult_case` and `answer_goal` [name a wrong observation in `missing`](kb/RESOURCES.md) and go on, a rule with an incomplete exception loads as kind `case`, and a wrong name in a project catalogue gives a warning. A redirect to another publisher still stops the download of this source, and its record [names the new address](kb/EXTRACT.md).
+
 - `kb/extract.py` [reads `.rst`, `.Rmd`, `.asc` and `.org` files](kb/EXTRACT.md) as plain text and records their type in `text_format`. An `.asc` file with a PGP signature or key stays `unsupported` with its reason.
 
 - The [execution status](skills/engineering-format/SKILL.md#review-the-rendered-record) has two new columns: `What it is` and `Plan`. The skill defines each status word. `READY` names work with a complete plan, and `BACKLOG` names work without one.
