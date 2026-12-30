@@ -56,21 +56,21 @@ When the client has not installed `engineering-controlled-language` and cannot r
 
 ## Write a plan or proposal
 
-Start with the result that the user can see or use. The first step delivers a part of it. The user looks at it before the next steps start, unless the user authorized those steps.
+Start with the result that the user can see or use. The first step delivers a part of it. The user looks at it before the next steps start, unless the user authorized those steps. A plan is a list of the work. Write no history: no earlier plan, no removed point, no answered question, and no account of who said, did or measured something.
 
 Give each proposal subject a numbered heading using the two-empty-line rule in “Format the content”. Under it, use these six unnumbered field headings in this order: What, Why, Goal, Inputs, How, Expected output. Leave one blank line before and after each unnumbered field heading. Do not apply numbered-title spacing to unnumbered field headings. Leave a field empty when no content exists for it.
 
 **What**
 
-State the problem or the work product in the first sentence. List every subject that the item covers. A split of the item is a decision of the project owner.
+Say in the first sentence what the item is about. Then name what is wrong and what is incomplete today, when the item changes a present part.
 
 **Why**
 
-Name the statement of the user that the item serves, and the decision or dependency that it supports. Remove an item without such a statement.
+Give the reason in one sentence.
 
 **Goal**
 
-State the observable result that ends the work. Keep the Goal separate from the Why.
+List in words what must be true at the end.
 
 **Inputs**
 
@@ -82,21 +82,21 @@ Give the steps in dependency order, one numbered action per line. State what mus
 
 **Expected output**
 
-Name the deliverable and the check that establishes completion. State what each materially different outcome would mean. Give multiple outputs or checks their own numbered lines. State the format of each output. Name the change that each test proves. Run a test once for one state of the files, and give later agents its command, result and output path. Run the complete suite once, at the end, when the change can affect it. For the look of a screen, the view of the user is the check.
+Name the deliverable and the check that establishes completion. State what each materially different outcome would mean. Give multiple outputs or checks their own numbered lines. State the format of each output. Name the change that each test proves. Run a test once for one state of the files, and give later agents its command, result and output path. For the look of a screen, the view of the user is the check.
 
 Keep proposals separate from decisions of the project owner and from executed work. Follow the applicable execution authorization before taking any planned action.
 
-1. Use the owning project's plan format. For a revision, change the affected points in place and preserve the order, wording and assignments of unaffected points.
+1. Use the owning project's plan format. For a revision, change the affected points in place and preserve the order, wording and assignments of unaffected points. Write an answer of the project owner into the item that it changes, and remove the question.
 2. Use one agent. Add an agent for a different output that can be ready at the same time, or for a check that the user or a project rule asks for. Give no other question to two agents. For each delegated action, specify the role, requested model, exact instructions, inputs, output location and verification method. For an independent concept assignment, supply requirements and leave the solution choice to the assignee. Report the actual model identity when available.
 3. Check completed work before assigning another iteration. If an item stalls, follow the project's failure procedure and advance an independent item only when its work and dependencies permit it.
 4. Title each plan item with its actor, its action and its object, for example "Extracting tables from the supplier PDF files with one agent".
 5. Present an order of steps as an assumption until a dependency analysis exists. Name the analysis that supports the order.
 6. Describe a procedure that runs once per item as a loop: steps, inputs, outputs, the conditions that select a different step, and the steps that run in parallel.
 7. After a correction of one item, recheck every item of the plan for the same cause.
-8. Search the code, the project log and the earlier plans first. Describe the current state in its own section, with file and line for each observation. Write "uses X" or "new, because X is absent" for each item. Give each proposition against that state in a second section, under the label "Proposition".
+8. Search the functions, the project log and the earlier plans first: `eng_sk recall "WHAT IT DOES" --source helpers`. Name in **Inputs** each part that the item uses or changes, with file and function. Write each program that the planning needs into `_local/tools/` and commit it there.
 9. Use the design, the tools and the file formats that the project owner stated. Add an intermediate file, a step, a tool or a format only for a named need, and name the need.
 10. Give the agent count. Give the estimated tokens when a measured use exists. When an item uses twice its estimate without a usable part, deliver what works, log the cause, report the rest and go on with the next item.
-11. Before the first delivery, read the new items once more only to remove items. Name each removed item.
+11. Before the first delivery, read the new items once more only to remove items.
 
 ## Write a brief for delegated work
 
@@ -107,7 +107,7 @@ Pass the existing task or request reference, its current revision and only the c
 3. Carry current project instructions, applicable route obligations and tool or environment constraints. Do not treat parent conversation, an earlier-session receipt or a digest string as delivery evidence.
 4. Require the result, evidence locator, unresolved input, and checks actually run. State a retry only when its input changes. Start no action without its authority. When a dependency blocks one part, try another way, finish the other parts and name the blocked one.
 
-`eng_sk delegate` reads `request`, `task`, `inputs` and `outputs` and gives these fields. Keep the `receipt`, and send only the `assignment`. Run `eng_sk delegate --check` on the return before you use its result.
+Make each brief with `eng_sk delegate`, also for research and planning. The command adds the functions that agree with the task and the rules for the work. For research, add `documents` to the sources of `evidence_lookup`. Write a missing general rule into the project instructions. Keep the `receipt`, and send only the `assignment`. Run `eng_sk delegate --check` on the return before you use its result.
 
 Do not repeat unchanged task history. For a script-determined next action, run the script instead of creating a worker handoff.
 
