@@ -247,7 +247,7 @@ PDF_ROUTE_VARIABLE = "ENG_SK_PDF_ROUTE"  # environment variable with the default
 CONVERTED_DIR = "converted"  # folder OUT/converted/ of kb/docling_convert.py: documents, run files and OCR lines
 TEXT_SUFFIX = ".txt"  # suffix of a text document without markup
 TEXT_SUFFIXES = (TEXT_SUFFIX, *PLAIN_MARKUP_SUFFIXES)  # text_document writes the DoclingDocument file of these suffixes
-PGP_START = b"-----BEGIN PGP"  # first text of an .asc file that holds a signature or a key
+PGP_START = "-----BEGIN PGP"  # first text of an .asc file that holds a signature or a key
 TEXT_MIMETYPE = "text/plain"  # mimetype of the origin of the DoclingDocument of a text document
 LOCATOR_META = "source__locator"  # item meta key of the locator of an item (kb/passages.py LOCATOR_META)
 # Folder of the Docling extractions without --extractions and without the key extractions of kb.json:
@@ -737,16 +737,26 @@ def row_entry(entry):
     return entry.get("class") == "structured" and Path(entry["file"]).suffix.lower() in ROW_SUFFIXES
 
 
-PGP_REASON = "the file starts with -----BEGIN PGP: a signature, a key or a signed message"
+PGP_REASON = "a line of the file starts with -----BEGIN PGP: a signature, a key or a signed message"
 
 
 def is_pgp_file(src):
-    """True when the first line with text of the .asc file src starts with PGP_START."""
+    """True when a line of the .asc file src starts with PGP_START. A block of AsciiDoc between two equal delimiter lines can
+    show such a line as an example, and it does not count."""
     if Path(src).suffix.lower() != ".asc":
         return False
-    with open(src, "rb") as stream:
-        first = next((line for line in stream if line.strip(b"\xef\xbb\xbf \t\r\n")), b"")
-    return first.lstrip(b"\xef\xbb\xbf \t").startswith(PGP_START)
+    data = Path(src).read_bytes()
+    encoding = next((name for mark, name in TEXT_BYTE_ORDER_MARKS if data.startswith(mark)), None) or (
+        "utf-16-le" if data[1:2] == b"\0" else "utf-16-be" if data[:1] == b"\0" else "utf-8")
+    block = None
+    for line in data.decode(encoding, errors="windows_1252_bytes" if encoding == "utf-8" else "replace").lstrip("\ufeff \t\r\n\f\xa0").splitlines():
+        line = line.lstrip("\ufeff\xa0").rstrip()
+        if block is None and line.startswith(PGP_START):
+            return True
+        mark = re.match(r"(?:-{4,}|\.{4,}|\+{4,}|/{4,})$|`{3,}", line)
+        if mark:
+            block = mark[0] if block is None else None if mark[0] == block else block
+    return False
 
 
 def has_database_header(src):

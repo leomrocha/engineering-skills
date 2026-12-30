@@ -115,6 +115,18 @@ class TextDocumentTest(unittest.TestCase):
         self.assertEqual([row["reason"] for row in extract.inventory(listing)["unsupported"]], [extract.PGP_REASON])
         self.assertEqual(extract.main(listing, out)["kept"], [name[0] for name in texts])
 
+    def test_each_form_of_a_pgp_file_is_unsupported_and_an_example_in_a_block_is_not(self):
+        header = "-----BEGIN PGP SIGNATURE-----\n\nabcd\n-----END PGP SIGNATURE-----\n"
+        forms = dict(a=header.encode("utf-16"), b=header.encode("utf-16-le"), c=b"\f" + header.encode(), d=("\xa0" + header).encode(),
+                     e=b"\xa0" + header.encode(), f=("The signature of the file:\n" + header).encode(), g=header.encode("utf-8-sig"))
+        guide = ("= Check a file\n\nThe file looks like this:\n\n----\n" + header + "----\n\nThe load is 5 kN.\n").encode()
+        for name, data in dict(forms, h=guide).items():
+            (self.tmp / f"{name}.asc").write_bytes(data)
+        listing = self.tmp / "sources.jsonl"
+        acquire.write_source_list(listing, [dict(id=name, path=f"{name}.asc") for name in (*forms, "h")])
+        rows = extract.inventory(listing)["unsupported"]
+        self.assertEqual([(row["id"], row["reason"]) for row in rows], [(name, extract.PGP_REASON) for name in forms])
+
     def test_a_missing_or_changed_docling_file_gives_a_new_extraction(self):
         (self.tmp / "notes.txt").write_text(TEXT, encoding="utf-8")
         listing = self.tmp / "sources.jsonl"
