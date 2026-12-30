@@ -134,13 +134,18 @@ class Phase1Intent(unittest.TestCase):
     def setUp(self):
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)
+        config = tempfile.TemporaryDirectory()
+        self.addCleanup(config.cleanup)
         self.root = Path(workspace.name).resolve()
         self.project = self.root / "project"
         self.project.mkdir()
         isolated = patch.dict(os.environ, HOME=str(self.root), CODEX_HOME=str(self.root / ".codex"),
-                              XDG_STATE_HOME=str(self.root / "state"))
+                              XDG_STATE_HOME=str(self.root / "state"),
+                              XDG_CONFIG_HOME=config.name,
+                              XDG_CACHE_HOME=str(self.root / ".cache"))
         isolated.start()
         self.addCleanup(isolated.stop)
+        operations.local_models.change(classifier=False, vectors=False)
         self.store = Store(self.project)
 
     def state(self):
