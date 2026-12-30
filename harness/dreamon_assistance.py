@@ -809,8 +809,7 @@ def _current_assignment(store, db, run, packet):
         require(claim and claim["runner"] == run["id"] and claim["phase"] == "started",
                 "milestone no longer accepts dispatch")
     row = dreamon_run.pinned_work(db, run, claim)
-    current = dreamon_run.evidence(store, [row["area"]], state, False, [])
-    require(_matches_finding(row, current.get((row["area"], row["id"]))),
+    require(_matches_finding(row, dreamon_run.present_finding(store, row["area"], row["id"], state=state, db=db)),
             "stale DreamOn host assignment")
     for req in row.get("assistance", ()):
         if req.get("assignment") == packet["assignment"]:
@@ -1075,6 +1074,16 @@ def acknowledge_result(store, answer):
     return dict(status="REPORTED", iteration=ident, delivery_id=delivery_id, delivery_digest=observed,
                 original_acknowledgment=repeated, authority="NONE")
 
+
+def _present(store, row):
+    """The present source of one finding. The table `inputs` saves the read of all findings while their sources stay equal."""
+    from contextlib import closing
+    from . import dreamon_run
+
+    with closing(dreamon_run.database(store, False)) as db:
+        return dreamon_run.present_finding(store, row["area"], row["id"], db=db)
+
+
 def receive(store, answer, *, host=None):
     """Match one handoff in the private queue. Never evaluate text as a command."""
     from contextlib import closing
@@ -1114,8 +1123,7 @@ def receive(store, answer, *, host=None):
                 "different historical worker return")
         fresh = request(store, row, req["stage"], req["question"])
         packet = delivery(store, row, fresh, include_received=True)
-        current = dreamon_run.evidence(store, [row["area"]], store.snapshot(), False, [])
-        applies = (_matches_finding(row, current.get((row["area"], row["id"])))
+        applies = (_matches_finding(row, _present(store, row))
                    and packet is not None and packet["receipt"] == prior["delivery_receipt"])
         return dict(status="REPORTED", assignment=req["assignment"], authority="NONE",
                     receipt=prior["delivery_receipt"], original_return=True, applicable_now=applies, **stored_report(prior))
@@ -1124,8 +1132,7 @@ def receive(store, answer, *, host=None):
         checked["return_digest"] = digest(answer)
     # The read of the complete evidence can need more than 10 seconds. It ends before the transaction, because each other write
     # of the project state, for example of a hook, waits for the end of the transaction.
-    current = dreamon_run.evidence(store, [row["area"]], store.snapshot(), False, [])
-    require(_matches_finding(row, current.get((row["area"], row["id"]))), "stale finding")
+    require(_matches_finding(row, _present(store, row)), "stale finding")
     # The transaction of the project state serializes the answers. A DreamOn run can work for hours, so an answer never
     # waits for the project lock.
     with store.transaction() as state:

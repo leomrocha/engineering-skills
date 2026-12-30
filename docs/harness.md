@@ -838,6 +838,10 @@ DreamOn writes each refused, committed or earlier correction into the project lo
 
 The permission covers no push, no `sudo`, no deletion of a project file, no knowledge base content, no hidden folder, no agent instruction file and no file with open changes. A run that an event starts has no such permission.
 
+#### One read of the findings for each run
+
+A DreamOn run reads all findings one time. DreamOn consolidate stores a mark of their sources in the table `inputs`: the entries and the compact results of the project log, the files of the loop folder and the bug log. Each correction of the run, `review --assignment` and `eng_sk record` take the finding from this read while the mark stays equal. A log entry of another agent changes the mark, and DreamOn then reads all findings again. The log entry that a run writes about its own correction changes no finding, so the run keeps its read. A finding of a check that stopped or warned, of the work journal or of an earlier effect always gets a new read.
+
 #### One cause is one bug
 
 DreamOn consolidate groups the findings. Findings of one area with the same cause text, component, check and knowledge base are one bug. One finding stands for the bug in the queue. `review` lists the other findings under `occurrence_ids`, and `run --finding` with one of them works on the bug. A generated identifier is no part of the cause text. A number is a part of it. Only for a finding about knowledge base content, a text of the form `CHECK.NAME: ITEM` gives the check as the cause, because the item is only the place. For another finding, only an item of one word with a digit is no part of the cause, and only when the name before it is not the file of the finding. A text that states no cause gives a bug of its own.

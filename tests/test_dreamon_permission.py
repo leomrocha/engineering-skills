@@ -550,7 +550,8 @@ class RunPermission(effects.Grants):
                 self.assertFalse(list(self.root.rglob("P-*.open")))
                 packet, = [new for run in reply["iterations"] for new in run.get("pending_assignments", ())]
 
-    def test_an_open_change_stays_and_the_run_corrects_the_next_bug(self):
+    def two_patches(self):
+        """Give one run two findings of different files, each with its patch."""
         folder = self.root / dreamon_effect.dreamon.loop_folder(self.store, self.area)
         with (folder / "findings.jsonl").open("a") as stream:
             stream.write(json.dumps(dict(item="search-value", check="limit", evidence=["kb/search.py"])) + "\n")
@@ -565,6 +566,65 @@ class RunPermission(effects.Grants):
                                       checks=dict(failure="test_search.Search.test_value"))
                 else:
                     self.patch_answer(packet)
+
+    def log_area(self):
+        """Give the project no component map, so its area `project` holds the findings of the project log."""
+        self.git("rm", "-q", str(dreamon.TARGETS))
+        self.git("commit", "-qm", "No component map")
+        self.head = self.git("rev-parse", "HEAD")
+        self.project_finding()
+
+    def other_entry(self):
+        """Another agent writes one entry into the project log."""
+        with runner.dreamon.open_log(self.store) as (book, log):
+            log.append(dict(kind="failure", author="agent", component="docs/other.md", text="Another bug of another agent."),
+                       book.tokenizer(log.state["reader"]))
+
+    def test_two_corrections_read_the_findings_one_time(self):
+        self.log_area()
+        self.two_patches()
+        with mock.patch.object(runner, "evidence", wraps=runner.evidence) as read:
+            reply = self.run_again()
+        self.assertEqual((len(reply["fixes"]), read.call_count), (2, 1))
+
+    def test_a_log_entry_of_another_agent_starts_a_new_read(self):
+        self.log_area()
+        self.two_patches()
+        original, seen = dreamon_effect._modules()[1].trial_in_place, []
+
+        def trial(*args, **options):
+            if not seen:
+                self.other_entry()
+            seen.append(1)
+            return original(*args, **options)
+
+        with mock.patch.object(dreamon_effect._modules()[1], "trial_in_place", side_effect=trial), \
+                mock.patch.object(runner, "evidence", wraps=runner.evidence) as read:
+            reply = self.run_again()
+        self.assertEqual((len(reply["fixes"]), read.call_count), (2, 2))
+
+    def test_a_question_and_its_answer_use_the_read_of_the_run(self):
+        self.log_area()
+        _, packet = self.start()
+        review = ["review", "--assignment", packet["assignment"]]
+        with mock.patch.object(runner, "evidence", wraps=runner.evidence) as read:
+            first = runner.command(self.store, review)
+            self.assertEqual(read.call_count, 0)
+            self.other_entry()
+            self.assertEqual(runner.command(self.store, review), first)
+            self.assertEqual(read.call_count, 1)
+        runner.command(self.store, ["consolidate", "project"])
+        with mock.patch.object(runner, "evidence", wraps=runner.evidence) as read:
+            self.assertEqual(self.patch_answer(packet)["status"], "REPORTED")
+            self.assertEqual(read.call_count, 0)
+        self.other_entry()
+        # The stored finding gives no answer after a change: here the new read does not hold the finding.
+        with mock.patch.object(runner, "evidence", return_value={}), \
+                self.assertRaisesRegex(ValueError, "stale DreamOn host assignment"):
+            runner.command(self.store, review)
+
+    def test_an_open_change_stays_and_the_run_corrects_the_next_bug(self):
+        self.two_patches()
         path = self.root / "harness/torque.py"
         open_text = path.read_text() + "\nOPEN = True\n"
         path.write_text(open_text)

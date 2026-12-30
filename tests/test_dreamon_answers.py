@@ -375,6 +375,7 @@ class AnswerTest(Project):
 
     def test_a_write_of_the_project_state_never_waits_for_the_read_of_the_evidence(self):
         _, packet = self.start()
+        self.log(kind="failure", component="pump/limit.py", text="An entry of another agent starts a new read.")
         read, writes = runner.evidence, []
 
         def write():

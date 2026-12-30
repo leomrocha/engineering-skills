@@ -60,6 +60,11 @@ def outside(args):
         timed("snapshot", store.snapshot)
         timed("evidence of the area engine (one _current_finding)",
               lambda: dreamon_run.evidence(store, ["engine"], store.snapshot(), False, []))
+        last = dict(mark={}, rows={})
+        last["rows"] = dreamon_run.evidence(store, ["engine"], store.snapshot(), False, [], mark=last["mark"])
+        ident = next((ident for (_, ident), row in last["rows"].items() if dreamon_run.marked(row)), None)
+        timed("one _current_finding after this read, with equal sources",
+              lambda: dreamon_run.present_finding(store, "engine", ident, last=last))
         timed("policy_digest", lambda: dreamon_effect.policy_digest(store))
         if hasattr(sandbox, "project_masks"):
             timed("project_masks (each test process in the repository)", lambda: sandbox.project_masks(ROOT))

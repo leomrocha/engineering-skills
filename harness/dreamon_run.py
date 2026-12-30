@@ -2,6 +2,7 @@
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from collections import Counter, deque
+from copy import deepcopy
 from decimal import Decimal
 import fcntl
 import json
@@ -161,6 +162,7 @@ def database(store, write):
         CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, body TEXT);
         CREATE TABLE IF NOT EXISTS milestones(id TEXT PRIMARY KEY, body TEXT);
         CREATE TABLE IF NOT EXISTS progress(area TEXT PRIMARY KEY, cursor TEXT);
+        CREATE TABLE IF NOT EXISTS inputs(area TEXT PRIMARY KEY, mark TEXT, absent TEXT);
         CREATE TABLE IF NOT EXISTS run_work(
           runner TEXT PRIMARY KEY, reservation TEXT, generation INTEGER, area TEXT, id TEXT,
           revision TEXT, position INTEGER, body TEXT, active INTEGER);
@@ -410,11 +412,12 @@ def answer_arrived(store, db, summary, result, seconds):
     return False
 
 
-def log_correction(store, row, ident, kind, result, errors):
+def log_correction(store, row, ident, kind, result, errors, last=None):
     """Write one tried correction into the project log at once, with the case of its finding. Return the warnings of the log:
     each line that can hold a private value.
 
-    The field `conditions` keeps the entry out of the group of the finding, so the finding keeps its revision."""
+    The field `conditions` keeps the entry out of the group of the finding, so the finding keeps its revision. This entry alone
+    asks for no new read: the mark of `last` then goes on with it. An entry of another agent keeps the mark different."""
     try:
         if not (dreamon.log_folder(store) / "state.json").is_file():
             return []
@@ -429,10 +432,13 @@ def log_correction(store, row, ident, kind, result, errors):
                          short or "not stated")
             text = f"Finding {row['id']}. Cause: {cause}. Method: {method or 'not stated'}. {result}"
             log.recover()
+            before = log_mark(store)
             log.finish_boundary()
             entry = dict(kind=kind, author="DreamOn", project=store.project.name, conditions="correction by DreamOn", text=text,
                          **({"case": case} if case else {}), **({"outcome": "fixed"} if kind == "correction" else {}))
             receipt = log.append(entry, book.tokenizer(log.state["reader"]))
+            if last and last["mark"] and last["mark"]["log"] == before:
+                last["mark"] = dict(last["mark"], log=log_mark(store))
         return [dict(ref=receipt["ref"], **row) for row in receipt.get("warnings", ())]
     except FAULTS as exc:
         errors.append("project log: " + str(exc))
@@ -1125,9 +1131,69 @@ def work_revision(source):
     return digest(source)
 
 
-def evidence(store, areas, state, compact, errors, permission=None, tools=None):
+def owner_area_of(store):
+    """The area that holds the findings of the project log."""
+    return "engine" if (store.project / dreamon.TARGETS).is_file() else "project"
+
+
+def log_mark(store):
+    """Identify the entries and the compact results of the project log by its state file, without a read of the entries."""
+    state = json.loads((dreamon.log_folder(store) / "state.json").read_bytes())
+    return digest([state.get("cursors"), state.get("results")])
+
+
+def input_mark(store, area):
+    """Identify the sources of the findings that `marked` accepts: the project log, the files of the loop folder and the bug
+    log. Return None for an area without the project log or for a source that is not readable. The findings then need a read."""
+    from .dreamon_levels import bug_log
+
+    if area != owner_area_of(store):
+        return None
+    try:
+        folder, files = store.project / dreamon.loop_folder(store, area), []
+        for path in (folder / "findings.jsonl", *sorted((folder / "investigations").glob("*"))):
+            if os.path.lexists(path):
+                info = path.lstat()
+                files.append((path.name, info.st_ino, info.st_mtime_ns, info.st_size))
+        return dict(log=log_mark(store), files=digest([str(dreamon.log_folder(store)), str(folder), files, bug_log(store)]))
+    except FAULTS:
+        return None
+
+
+def marked(row):
+    """True for a finding whose complete source `input_mark` covers. The events, the journal and an effect need their own read."""
+    return (row.get("kind") == "failure" and row.get("check") not in capture.CHECK_KINDS
+            and not any(row.get(name) for name in ("journal", "journal_links", "observations", "observation_gaps",
+                                                   "unresolved_journal_refs", "effect_review")))
+
+
+def present_finding(store, area, ident, *, state=None, db=None, last=None):
+    """Return the present source of one finding, or None. A run reads all findings one time.
+
+    `last` holds the last read of a run: its `mark` and its `rows`. `db` holds the findings and the mark of the last DreamOn
+    consolidate, for a command of its own. While the mark stays equal, the finding comes from there. Each change of a source,
+    for example a log entry of another agent, starts a new read, and `last` keeps it."""
+    mark, found = input_mark(store, area), None
+    if mark and last and last["mark"] == mark:
+        found = last["rows"].get((area, ident))
+    elif mark and db is not None and _table(db, "inputs"):
+        found = db.execute("SELECT w.revision,w.body FROM work w JOIN inputs i ON i.area=w.area WHERE w.area=? AND w.id=? "
+                           "AND w.position<4 AND i.mark=? AND NOT EXISTS (SELECT 1 FROM json_each(i.absent) WHERE value=w.id)",
+                           (area, ident, encode(mark).decode())).fetchone()
+        found = found and dict(json.loads(found[1], object_pairs_hook=unique_object), revision=found[0])
+    if found and marked(found):
+        return deepcopy(found)
+    fresh = {}
+    rows = evidence(store, [area], store.snapshot() if state is None else state, False, [], mark=fresh)
+    if last is not None and fresh:
+        last.update(mark=fresh, rows=rows)
+    return rows.get((area, ident))
+
+
+def evidence(store, areas, state, compact, errors, permission=None, tools=None, mark=None):
+    """Read the findings of each area. `mark` receives the `input_mark` of the area with the project log, from before the read."""
     common = []
-    owner_area = "engine" if (store.project / dreamon.TARGETS).is_file() else "project"
+    owner_area = owner_area_of(store)
     if (compact and owner_area in areas and (permission is None or permission(owner_area) is None)
             and (dreamon.log_folder(store) / "state.json").is_file()):
         try:
@@ -1145,6 +1211,8 @@ def evidence(store, areas, state, compact, errors, permission=None, tools=None):
                 errors.append("another compaction holds the reader position")
         except FAULTS as exc:
             errors.append(str(exc))
+    if mark is not None and owner_area in areas:
+        mark.update(input_mark(store, owner_area) or {})
     ended = set()
     if owner_area in areas and (permission is None or permission(owner_area) is None):
         try:
@@ -1337,11 +1405,21 @@ def documented_causes(db, areas, kind=None):
     return sorted(found.values(), key=lambda entry: -entry["count"])
 
 
-def read_inputs(db, store, areas, compact, errors, permission=None, tools=None):
+def save_mark(db, area, rows, mark):
+    """Store the mark of the inputs of a consolidated area, with the open findings that these inputs do not hold."""
+    if mark:
+        absent = [ident for ident, in db.execute("SELECT id FROM work WHERE area=? AND position<4", (area,))
+                  if (area, ident) not in rows]
+        db.execute("INSERT OR REPLACE INTO inputs VALUES(?,?,?)", (area, encode(mark).decode(), encode(absent).decode()))
+    else:
+        db.execute("DELETE FROM inputs WHERE area=?", (area,))
+
+
+def read_inputs(db, store, areas, compact, errors, permission=None, tools=None, mark=None):
     from .dreamon_evidence import documented_kind
 
-    state = store.snapshot()
-    rows = evidence(store, areas, state, compact, errors, permission, tools)
+    state, mark = store.snapshot(), {} if mark is None else mark
+    rows = evidence(store, areas, state, compact, errors, permission, tools, mark)
     if permission is not None:
         areas = [area for area in areas if permission(area) is None]
         rows = {key: row for key, row in rows.items() if key[0] in areas}
@@ -1377,6 +1455,8 @@ def read_inputs(db, store, areas, compact, errors, permission=None, tools=None):
                 cursor = digest([row["revision"] for row in area_rows])
                 db.execute("INSERT INTO progress VALUES(?,?) ON CONFLICT(area) DO UPDATE SET cursor=excluded.cursor "
                            "WHERE cursor<>excluded.cursor", (area, cursor))
+                if area == owner_area_of(store):
+                    save_mark(db, area, rows, mark)
                 new.extend(area_new)
             else:
                 db.execute("ROLLBACK TO area_progress")
@@ -1654,6 +1734,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
 
     start, clock = usage(store), time.time()
     errors, stages, results = [], [], []
+    last = dict(mark={}, rows={})       # The last read of the findings with the mark of its inputs, for the corrections of this run.
     dispatches, wave_known = {}, set()
     active_run = None
     # A complete run examines each eligible finding. A blocked finding never stops the next one.
@@ -1980,13 +2061,13 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             row["position"] = 2
 
     if original is not None:
-        live, new = ({}, []) if claim else read_inputs(db, store, areas, compact, errors, tools=tools)
+        live, new = ({}, []) if claim else read_inputs(db, store, areas, compact, errors, tools=tools, mark=last["mark"])
         if resumed["stop"] == "assistance_pending":
             if claim:
                 state = store.snapshot()
                 require(resumed["receiver"] == digest([store.key, store.actor, store.session])
                         and not state.get("dreamon_stops", {}).get(resumed["id"]), "milestone assistance stopped or out of scope")
-                live = evidence(store, areas, state, False, errors)
+                live = evidence(store, areas, state, False, errors, mark=last["mark"])
                 require(assistance._matches_finding(original, live.get((original["area"], original["id"]))),
                         "stale milestone assistance input")
                 waiting = [packet for packet in resumed["pending_assignments"]
@@ -2028,10 +2109,11 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         note_tool(tools, measure)
         live, new = {}, []
     else:
-        live, new = read_inputs(db, store, areas, compact, errors, permission if auto else None, tools)
+        live, new = read_inputs(db, store, areas, compact, errors, permission if auto else None, tools, last["mark"])
         if compact:
             stages.append(observe("consolidate", list(live.values()), start, clock, store, errors, new))
             note_tool(tools, stages[-1])
+    last["rows"] = live
     receiver = digest([store.key, store.actor, store.session])
     if focus:
         # DreamOn consolidate can add a finding of the focus or join two findings.
@@ -2529,7 +2611,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                                                 before_effect=guard_effect,
                                                 recovery_check=lambda: permission(area, "implement", check_budget=False),
                                                 remaining_seconds=None if deadline is None else
-                                                max(0, deadline - elapsed(store, start)["seconds"]))
+                                                max(0, deadline - elapsed(store, start)["seconds"]), last=last)
                             if aid["outcome"] == "check_at_replay" and receipt["status"] == "applied":
                                 aid["outcome"] = "counterexample_verified"
                             records = [dict(row, receipt=receipt, fix_assistance=aid)]
@@ -2634,9 +2716,14 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 if ends or reason == "already_corrected":
                     proof = row.get("closure") or dict(commit=(row.get("receipt") or {}).get("commit"),
                                                        tests=(run.get("correction") or {}).get("checks"))
+                    earlier = last["mark"]
                     if found := log_correction(store, row, ident, "test" if refusal else "correction",
-                                               f"Refused: {refusal}" if refusal else f"Proof: {encode(proof).decode()}", errors):
+                                               f"Refused: {refusal}" if refusal else f"Proof: {encode(proof).decode()}", errors, last):
                         summary.setdefault("log_warnings", []).extend(found)
+                    if last["mark"] != earlier:
+                        with db:        # The entry of this run changes no stored finding.
+                            db.execute("UPDATE inputs SET mark=? WHERE area=? AND mark=?", (
+                                encode(last["mark"]).decode(), owner_area_of(store), encode(earlier).decode()))
                 if not applied:
                     run.pop("scoped_effect", None)
                 try:

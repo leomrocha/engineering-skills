@@ -481,10 +481,11 @@ def authorize(store, proposal_path, confirm):
     return dict(status="RECORDED", iteration=grant["runner"], original_grant=original_grant)
 
 
-def _current_finding(store, area, row, *, scoped=False):
-    from .dreamon_run import evidence
+def _current_finding(store, area, row, *, scoped=False, last=None):
+    """Refuse a finding that differs from its present source. `last` is the last read of the run."""
+    from .dreamon_run import present_finding
 
-    current = evidence(store, [area], store.snapshot(), False, []).get((area, row.get("id")))
+    current = present_finding(store, area, row.get("id"), last=last)
     require(current is not None and current["revision"] == row["revision"],
             "the finding revision differs from the current input")
     for key in ("journal_links", "item", "check", "kb", "component", "finding_revision", "input_revision", "scope",
@@ -830,8 +831,9 @@ def _close_observations(store, row, receipt, engine, improve, custody, check):
 
 
 def implement(store, row, held, *, automatic=False, resource_check=None, remaining_seconds=None,
-              before_effect=None, recovery_check=None):
-    """Apply one authorized proposal, or reconcile its earlier effect within the same receipt."""
+              before_effect=None, recovery_check=None, last=None):
+    """Apply one authorized proposal, or reconcile its earlier effect within the same receipt. `last` is the last read of the
+    findings of this run, so a second correction reads them again only after a change of their sources."""
     started = monotonic()
     deadline = None
     blocked_resource = None
@@ -895,7 +897,7 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
                     grant[key] == earlier["grant"][key] for key in grant.keys() - {"expires_at", "automatic", "policy"}),
                     "current grant changes the interrupted correction")
         scoped = grant["version"] == 2
-        _current_finding(store, area, row, scoped=scoped)
+        _current_finding(store, area, row, scoped=scoped, last=last)
         baseline = _git_head(store)
         require(grant["head"] == baseline, "current Git HEAD differs from the grant")
         path, folder, proposal, patch, files = _proposal(store, area, row, grant, improve, custody)
@@ -905,7 +907,7 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
             require(_git_head(store) == baseline, "Git HEAD changed during verification")
             if "permission" not in grant:
                 # A second report of the bug during the trial of a permitted run makes no proven correction wrong.
-                _current_finding(store, area, row, scoped=scoped)
+                _current_finding(store, area, row, scoped=scoped, last=last)
             _proposal(store, area, row, grant, improve, custody)
             _verify_checks(proof, grant["checks"])
             check_resources()
