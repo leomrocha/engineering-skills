@@ -169,7 +169,7 @@ Use `/eng_sk_dreamon memory-decision ITERATION accept` or `reject` in the truste
 
 `eng_sk /eng_sk_dreamon review --focus TEXT` lists the same findings with ID, level, file and one sentence. It writes nothing. Both commands use the function `focused` in `harness/dreamon_levels.py`.
 
-DreamOn consolidate reads the project log at the start of the run, so a new log entry can belong to the focus. When no open finding matches, the run examines nothing, starts no helper and names the next step. A focus stays with its run. DreamOn saves no setting.
+DreamOn consolidate reads the project log at the start of the run, so a new log entry can belong to the focus. A log entry with the `case` of a finding and the outcome `fixed` or `obsolete` ends this finding, also when the loop file still holds its row. When no open finding matches, the run examines nothing, starts no helper and names the next step. A focus stays with its run. DreamOn saves no setting.
 
 The field `focus` of the reply and of `last_run` in the status holds the result: `corrected` with each commit, `closed`, and `open` with the reason and the action for each finding. `open` holds at most 100 findings, `open_total` counts all, and `rest` names the command for the complete list. `without_finding` names each TEXT without a finding.
 

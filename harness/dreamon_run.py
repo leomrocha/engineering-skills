@@ -853,7 +853,8 @@ def journal_event_scope(store, state, events):
             for event, values in matches.items()}
 
 
-def groups(store, state, errors):
+def groups(store, state, errors, ended=None):
+    """The open groups of the project log. ended receives the references of each group that a fixed or obsolete entry ends."""
     folder = dreamon.log_folder(store)
     if not (folder / "state.json").is_file():
         errors.append("missing project log")
@@ -877,6 +878,8 @@ def groups(store, state, errors):
     result = []
     for group in data["groups"]:
         if group["states"] and set(group["states"]).issubset(book.ENDED):
+            if ended is not None:
+                ended.update(group["refs"])
             continue
         if not group["defects"] and not group["candidate"]:
             continue
@@ -967,8 +970,9 @@ def local_source(store, state, area, row):
     return finalize_checks(store, state, source)
 
 
-def sources(store, area, state, common, errors, compact=False, before_write=None):
-    """Use saved evidence only. A malformed row does not discard its neighbours."""
+def sources(store, area, state, common, errors, compact=False, before_write=None, ended=frozenset()):
+    """Use saved evidence only. A malformed row does not discard its neighbours. ended: the log references of ended groups. A
+    row of the loop file that names only such references has ended too, also when the file still says not fixed."""
     if area == "knowledge":
         from . import acquisition
         try:
@@ -1012,6 +1016,8 @@ def sources(store, area, state, common, errors, compact=False, before_write=None
                         row = json.loads(line, object_pairs_hook=unique_object)
                         require(type(row) is dict and row.get("item") is not None, "missing finding item")
                         if row.get("status") in dreamon.ENDED or row.get("origin") == "dreamon":
+                            continue
+                        if row.get("refs") and ended.issuperset(row["refs"]) and "journal_links" not in row:
                             continue
                         ident = digest([row.get("kb"), row.get("check"), row["item"]])
                         source = dict(row, id=ident, kind=row.get("kind", "failure"), finding_revision=digest(row),
@@ -1092,9 +1098,10 @@ def evidence(store, areas, state, compact, errors, permission=None, tools=None):
                 errors.append("another compaction holds the reader position")
         except FAULTS as exc:
             errors.append(str(exc))
+    ended = set()
     if owner_area in areas and (permission is None or permission(owner_area) is None):
         try:
-            common = groups(store, state, errors)
+            common = groups(store, state, errors, ended)
         except FAULTS as exc:
             errors.append(str(exc))
     rows = {}
@@ -1107,7 +1114,7 @@ def evidence(store, areas, state, compact, errors, permission=None, tools=None):
             continue
         try:
             for source in sources(store, area, state, common, errors, compact,
-                                  before_write=before_write if permission is not None else None):
+                                  before_write=before_write if permission is not None else None, ended=ended):
                 try:
                     ident = str(source["id"])
                     if source.get("investigation_error"):

@@ -29,6 +29,28 @@ class CorrectionEntry(BugTest):
             self.assertEqual((errors, entry["case"], entry["text"]), (
                 [], "limit", f"Finding {ref}. Cause: {shown}. Method: not stated. Proof: one test"))
 
+    def test_an_entry_that_ends_a_case_also_ends_its_row_of_the_loop_file(self):
+        with runner.dreamon.open_log(self.store) as (book, log):
+            def append(**row):
+                return log.append(dict(author="agent", component="harness/torque.py", **row), book.tokenizer(log.state["reader"]))["ref"]
+
+            refs = [append(kind="failure", case=case, outcome="not fixed", text=f"The {case} limit is wrong.") for case in ("low", "high")]
+        folder = self.root / runner.dreamon.loop_folder(self.store, "engine")
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "findings.jsonl").write_text("".join(json.dumps(dict(
+            item=case, kb=None, check="log.issue", status="not fixed", refs=[ref], text="[high] A limit is wrong.")) + "\n"
+            for case, ref in zip(("low", "high"), refs)))
+        self.assertEqual(self.command_rows(), {"low", "high"})
+        with runner.dreamon.open_log(self.store) as (book, log):
+            append(kind="correction", case="low", outcome="obsolete", text="A commit deleted this limit.")
+        self.assertEqual(self.command_rows(), {"high"})
+
+    def command_rows(self):
+        runner.capture.logbook().compact(runner.dreamon.log_folder(self.store))
+        errors, ended = [], set()
+        common = runner.groups(self.store, self.store.snapshot(), errors, ended)
+        return {row["item"] for row in runner.sources(self.store, "engine", self.store.snapshot(), common, errors, ended=ended) if "item" in row}
+
 
 class Content(BugTest):
     def content(self, *names):
