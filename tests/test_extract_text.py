@@ -96,6 +96,25 @@ class TextDocumentTest(unittest.TestCase):
         manifest = extract.main(listing, out)
         self.assertEqual((manifest["extracted"], manifest["kept"]), ([], ["T1"]))
 
+    def test_each_markup_text_gives_its_text_and_its_type_and_a_pgp_file_stays_unsupported(self):
+        texts = {"a.rst": "Title\n=====\n\nThe load is 5 kN.\n", "b.Rmd": "# Title\n\nThe load is 5 kN.\n",
+                 "c.asc": "= Title\n\nThe load is 5 kN.\n", "d.ORG": "* Title\n\nThe load is 5 kN.\n",
+                 "e.asc": "\n-----BEGIN PGP SIGNATURE-----\n\nabcd\n-----END PGP SIGNATURE-----\n"}
+        for name, text in texts.items():
+            (self.tmp / name).write_text(text, encoding="utf-8")
+        listing, out = self.tmp / "sources.jsonl", self.tmp / "out"
+        acquire.write_source_list(listing, [dict(id=name[0], path=name) for name in texts])
+        found = {row["id"]: row for row in extract.main(listing, out)["files"]}
+        from docling_core.types.doc import DoclingDocument
+        for name, form in (("a", "rst"), ("b", "rmd"), ("c", "asc"), ("d", "org")):
+            self.assertEqual((found[name]["class"], found[name]["text_format"]), ("docling", form))
+            document = DoclingDocument.load_from_json(out / found[name]["docling"])
+            self.assertEqual(items(document)[-1], ("The load is 5 kN.", "line 4" if name == "a" else "line 3"))
+        self.assertEqual((found["e"]["class"], found["e"]["class_reason"], found["e"]["docling"]),
+                         ("unsupported", extract.PGP_REASON, None))
+        self.assertEqual([row["reason"] for row in extract.inventory(listing)["unsupported"]], [extract.PGP_REASON])
+        self.assertEqual(extract.main(listing, out)["kept"], [name[0] for name in texts])
+
     def test_a_missing_or_changed_docling_file_gives_a_new_extraction(self):
         (self.tmp / "notes.txt").write_text(TEXT, encoding="utf-8")
         listing = self.tmp / "sources.jsonl"
