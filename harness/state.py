@@ -325,24 +325,18 @@ def hook_runs():
 
 
 def state_connection(base, name, *, write=False, timeout=60):
-    """A connection to one SQLite state file in the private folder of a Store, or None for a read of an absent file.
+    """Open one SQLite state file without changing its existing access rights.
 
-    A file of the owner that another user can read gets the rights 0600 and a warning, and the work goes on."""
+    Return None when a read names an absent file."""
     path = base / name
     if write:
-        private(base)
+        base.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.close(os.open(path, os.O_CREAT | os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, 0o600))
     elif not os.path.lexists(path):
         return None
-    folder, info = base.stat(), path.lstat()
-    rights = stat.S_IMODE(info.st_mode)
-    require(path.parent.resolve() == base and stat.S_ISREG(info.st_mode) and info.st_nlink == 1
-            and all(row.st_uid == os.getuid() for row in (folder, info)) and not folder.st_mode & 0o077,
-            f"a state file must be direct and owner-private: {name} has the rights {rights:04o}, "
-            f"its folder has {stat.S_IMODE(folder.st_mode):04o}")
-    if rights & 0o077:
-        path.chmod(0o600)       # The folder of the owner is private, so no other user can replace the file here.
-        check_warning(False, f"the state file {name} had the rights {rights:04o}. It has 0600 now")
+    info = path.lstat()
+    require(path.parent.resolve() == base and stat.S_ISREG(info.st_mode) and info.st_nlink == 1,
+            f"a state file must be direct and regular: {name}")
     return open_database(path, 'rw' if write else 'ro', wait=timeout)
 
 

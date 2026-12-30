@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -110,24 +111,30 @@ class FileForm(unittest.TestCase):
             with self.subTest(changes), self.assertRaisesRegex(ValueError, words):
                 self.store.read_state()
 
-    def test_a_state_file_of_sqlite_is_private(self):
+    def test_a_state_file_of_sqlite_keeps_group_access(self):
         with state_database(self.store.base, "notes.sqlite3") as db:
             self.assertIsNone(db)
         with state_database(self.store.base, "notes.sqlite3", write=True) as db, db:
             db.execute("CREATE TABLE note(text)")
-        with state_database(self.store.base, "notes.sqlite3") as db:
-            self.assertEqual(db.execute("SELECT count(*) FROM note").fetchone(), (0,))
-        (self.store.base / "notes.sqlite3").chmod(0o644)
+        path = self.store.base / "notes.sqlite3"
+        path.chmod(0o664)
+        self.store.base.chmod(0o775)
         with collected_warnings() as notice, state_database(self.store.base, "notes.sqlite3") as db:
             self.assertEqual(db.execute("SELECT count(*) FROM note").fetchone(), (0,))
-        self.assertIn("notes.sqlite3 had the rights 0644. It has 0600 now", "".join(notice))
-        self.assertEqual((self.store.base / "notes.sqlite3").stat().st_mode & 0o777, 0o600)
-        self.store.base.chmod(0o755)
-        with self.assertRaisesRegex(ValueError, "notes.sqlite3 has the rights 0600, its folder has 0755"), \
-                state_database(self.store.base, "notes.sqlite3"):
-            pass
-        self.store.base.chmod(0o700)
-        (self.store.base / "link.sqlite3").symlink_to(self.store.base / "notes.sqlite3")
+        with collected_warnings() as write_notice, state_database(self.store.base, "notes.sqlite3", write=True) as db, db:
+            db.execute("INSERT INTO note VALUES ('kept')")
+        self.assertEqual((notice, write_notice), ([], []))
+        self.assertEqual((self.store.base.stat().st_mode & 0o777, path.stat().st_mode & 0o777), (0o775, 0o664))
+        path.chmod(0o444)
+        with self.assertRaises((PermissionError, sqlite3.OperationalError)):
+            with state_database(self.store.base, "notes.sqlite3", write=True) as db, db:
+                db.execute("INSERT INTO note VALUES ('denied')")
+        with state_database(self.store.base, "notes.sqlite3") as db:
+            self.assertEqual(db.execute("SELECT text FROM note").fetchone(), ("kept",))
+        self.assertEqual(path.stat().st_mode & 0o777, 0o444)
+        path.chmod(0o664)
+        self.assertEqual((self.store.base.stat().st_mode & 0o777, path.stat().st_mode & 0o777), (0o775, 0o664))
+        (self.store.base / "link.sqlite3").symlink_to(path)
         with self.assertRaises((OSError, ValueError)), state_database(self.store.base, "link.sqlite3", write=True):
             pass
 
