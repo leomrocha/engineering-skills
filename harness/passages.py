@@ -16,6 +16,7 @@ import posixpath
 import re
 import stat
 import subprocess
+import textwrap
 import time
 from urllib.parse import unquote
 
@@ -24,9 +25,10 @@ from .state import (
     digest, object_terms, private, require, save,
 )
 
-VERSIONS = {"documents": 4, "helpers": 6}  # Raise the number of a source when its stored words or passages change.
+VERSIONS = {"documents": 4, "helpers": 7}  # Raise the number of a source when its stored words or passages change.
 LANGUAGES = {**dict.fromkeys((".ts", ".tsx", ".mts", ".cts"), "TypeScript"), **dict.fromkeys((".js", ".jsx", ".mjs", ".cjs"), "JavaScript")}
-SUFFIXES = {"documents": (".md",), "helpers": (".py", *LANGUAGES)}
+SUFFIXES = {"documents": (".md",), "helpers": (".py", ".sh", *LANGUAGES)}
+TOOLS = Path("_local/tools")  # Programs that agents share. The Git of the project ignores them.
 EXCERPT = 600
 UNREAD_NAMES = 100  # The paths without a reader that one reply names for each suffix.
 PAGE = 40  # The hits of the first page of a reply. A reader looks at the first 3 to 5 references of a search by words.
@@ -126,13 +128,17 @@ def document_passages(name, content):
 
 
 def function_row(first, last, body, name, description, context, signature, label=""):
-    """Return one function, method or class. Its name, its description and its label weigh more than its body."""
+    """Return one function, method or class. Its name, its description and its label weigh more than its body.
+
+    The last value is the digest of the code. Equal code has the same digest.
+    """
     weights = Counter({word: 0.15 * min(count, 6) for word, count in Counter(text_words(body)).items()})
     for words, weight in ((text_words(description), 2), (text_words(label), 2), (text_words(name), 4)):
         for word in words:
             weights[word] += weight
     return [first, last, {word: round(weight, 2) for word, weight in weights.items()}, list(dict.fromkeys(context)), name,
-            " ".join([signature, *SENTENCE.split(description.replace("\n", " "), 1)[0].split(), *label.split()])]
+            " ".join([signature, *SENTENCE.split(description.replace("\n", " "), 1)[0].split(), *label.split()]),
+            digest(textwrap.dedent(body).strip().encode())[:20]]
 
 
 def opens_for_write(node):
@@ -160,6 +166,11 @@ def opens_for_write(node):
     return False
 
 
+def program_row(name, source, description):
+    """Return one row for a complete program without a function."""
+    return function_row(1, len(LINES.split(source)), source, Path(name).stem, description, text_words(name), Path(name).name)
+
+
 def python_passages(name, source):
     """Return a passage for each function, method and class, with its name and its first lines, and the labels of the file."""
     tree, lines, place, found = ast.parse(source), LINES.split(source), text_words(name), []
@@ -182,6 +193,8 @@ def python_passages(name, source):
                 walk(child, parents)
 
     walk(tree, [])
+    if not found and tree.body:
+        found.append(program_row(name, source, ast.get_docstring(tree) or ""))
     labels = [Path(name).stem, *(node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))),
               *(key.value for node in tree.body if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict)
                 for key in node.value.keys if isinstance(key, ast.Constant) and isinstance(key.value, str))]
@@ -401,6 +414,10 @@ def read_file(project, source, name):
     require(path.is_file(), "no regular file")
     before, raw = file_stamp(path), path.read_bytes()
     entry = dict(stamp=before if file_stamp(path) == before else None, sha256=digest(raw))
+    if source == "helpers" and Path(name).suffix.lower() == ".sh":
+        content = raw.decode("utf-8-sig")
+        about = next((line[1:].strip() for line in LINES.split(content) if re.match(r"#[^!]", line)), "")
+        return dict(entry, passages=[program_row(name, content, about)], labels=[Path(name).stem])
     if source == "helpers" and Path(name).suffix.lower() not in LANGUAGES:
         found, labels = python_passages(name, importlib.util.decode_source(raw))
         return dict(entry, passages=found, labels=labels)
@@ -435,6 +452,12 @@ class Passages:
             for path in (store.project / "scripts").glob("*.py"):
                 if (name := path.relative_to(store.project).as_posix()) + " (file unavailable)" not in self.unread:
                     names.setdefault(name, os.path.islink(path))
+            if (store.project / TOOLS).is_dir():
+                more, gaps, places, rest = project_files(store.project, SUFFIXES[source], store.project / TOOLS)
+                names.update(more)
+                self.unread.extend(gaps)
+                programs.update(places)
+                others.extend(rest)
         cache = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
         target = Path(cache).resolve() / "engineering-skills" / "recall" / f"{store.key}-{source}.json"
         head = f'{{"version":{VERSIONS[source]},"project":"{store.key}","sha256":"'
@@ -454,7 +477,7 @@ class Passages:
                 others.append(name)
                 continue
             except (OSError, RuntimeError, ValueError, SyntaxError, RecursionError):
-                language = LANGUAGES.get(path.suffix.lower(), "Python" if source == "helpers" else "UTF-8")
+                language = {**LANGUAGES, ".sh": "Shell"}.get(path.suffix.lower(), "Python" if source == "helpers" else "UTF-8")
                 self.unread.append(f"{name} (not a readable {language} file)")
                 continue
             if entry.get("damaged"):
@@ -475,7 +498,7 @@ class Passages:
         self.vocabulary = set().union(*(row[2] for entry in self.files.values() for row in entry["passages"]),
                                       *(text_words(" ".join(entry["labels"])) for entry in self.files.values() if "labels" in entry))
         self.reading = dict(files_read=new, files_stored=len(self.files) - new, seconds=round(time.perf_counter() - start, 2))
-        self.languages = sorted({LANGUAGES.get(Path(name).suffix.lower(), "Python") for name in self.files}) if source == "helpers" else None
+        self.languages = sorted({{**LANGUAGES, ".sh": "Shell"}.get(Path(name).suffix.lower(), "Python") for name in self.files}) if source == "helpers" else None
 
     @staticmethod
     def stored(target, head):
@@ -563,7 +586,8 @@ class Hit:
         self.index, self.name, self.first, self.last, self.match, self.score = index, name, first, last, match, score
         self.named, self.text, self.row, self.weights = named, text, row, weights or {}
         self.pin, self.exclusion, self.few = index.files[name]["sha256"], None, few
-        self.column = row[6] if row and len(row) > 6 else 0
+        self.column = row[7] if row and len(row) > 7 else 0
+        self.equal = 0  # The number of the other functions with the same code.
         self.identifier = named or identifier  # True when the passage names an identifier of the request.
         self.writer = writer  # True when the request asks for the writers of a database and the function has this label.
         self.words = held[2].keys() | set(held[3])  # The words of the passage and of its context.
@@ -748,8 +772,45 @@ def search(index, ask):
                 hit.named = False
                 hits.append(hit)
     hits.sort(key=Hit.order)
+    if index.source == "helpers":
+        hits = one_of_equal(index, hits)
+        # A script of `scripts` that its names give stands there for the complete program too.
+        given = {hit.name for hit in hits if hit.row is not None and len(hit.row) > 4 and hit.row[4] is None}
+        hits = [hit for hit in hits if not (hit.name in given and hit.row is not None and len(hit.row) > 6
+                                            and hit.row[5].startswith(Path(hit.name).name))]
     absent = [word for word in words if (not agreed[word][0] or agreed[word][1]) and word not in stated]
     return hits, dict(absent=absent, near={word: index.near(word) for word in absent}, main=main_words(hits, agreed, weights, passages))
+
+
+def one_of_equal(index, hits):
+    """Return the hits with each equal code one time, at the place of its first hit.
+
+    The shown function is in a file of the project, or else in the file of `TOOLS` with the newest date.
+    """
+    same = {}
+    for name, entry in index.files.items():
+        for row in entry["passages"]:
+            if len(row) > 6:
+                same.setdefault(row[6], []).append((name, row))
+
+    def rank(place):
+        name, row = place
+        return Path(name).is_relative_to(TOOLS), -(index.files[name]["stamp"] or [0] * 5)[3], name, row[0]
+
+    found, shown = [], set()
+    for hit in hits:
+        key = hit.row[6] if hit.row is not None and len(hit.row) > 6 else None
+        if key is None or len(same.get(key, ())) < 2:
+            found.append(hit)
+            continue
+        if key in shown:
+            continue
+        shown.add(key)
+        name, row = min(same[key], key=rank)
+        hit.name, hit.row, hit.first, hit.last, hit.pin = name, row, row[0], row[1], index.files[name]["sha256"]
+        hit.column, hit.equal, hit.text = row[7] if len(row) > 7 else 0, len(same[key]) - 1, None
+        found.append(hit)
+    return found
 
 
 def main_words(hits, agreed, weights, passages):

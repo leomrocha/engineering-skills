@@ -12744,6 +12744,8 @@ def passage_rows(store, source, ask, shape):
     for hit in hits:
         place, lines = f"{hit.name}#L{hit.first}" + (f"C{hit.column}" if hit.column else ""), f"L{hit.first}" + (f"-L{hit.last}" if hit.last > hit.first else "")
         ident, reason, fields = shape(hit, place, lines)
+        if hit.equal:
+            fields["equal_functions"] = hit.equal
         if folder := index.tests.get(hit.name):
             fields["origin"], reason = "test data", f"{reason}; the folder {folder} holds the tests of a program"
         rows.append(found_row(source, kind, ident, hit.pin, hit.pin, hit.match, reason, hit=hit, **fields))
