@@ -1,9 +1,12 @@
 """The one interface for the databases: kb/database.py with SQLite, with PostgreSQL and with both.
 
-The class Server needs the PostgreSQL test server of postgres_fixture.py. It makes its own database and removes it."""
+The classes Server and Reads need the PostgreSQL test server of postgres_fixture.py. Each one makes its own database and removes it.
+Reads copies the tracked file kb/engineering/engineering.sqlite3 with its real records. Its pages and media records are invented."""
 from contextlib import closing, nullcontext
 import json
+import os
 from pathlib import Path
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -17,6 +20,7 @@ from postgres_fixture import ADDRESS, ROOT, SECRET, SOFTWARE, Project, connect, 
 
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
 import database  # noqa: E402
+import discovery  # noqa: E402
 import table_rules  # noqa: E402
 
 KB = 'software-engineering'
@@ -26,6 +30,22 @@ WRONG = dict(WHOLE, statement_id='st-wrong', statement_kind='x')
 DAMAGED = dict(fact_id='fact-damaged', subject='a:pool', predicate='states', object='12', object_kind='literal', origin='asserted', passage_id='psg-pool',
                annotations='{"unit":"mm","producer_note":"internal\0"')
 INCOMPLETE = [dict(statement_id='st-new', statement_text='A new \0statement.', colour='red'), dict(statement_id='st-pool', statement_text='Other text.')]
+
+
+def server_database(project, clean):
+    """Make a database on the test server and the profile desk for it. clean registers its removal."""
+    name = 'test_database_' + uuid.uuid4().hex[:8]
+
+    def remove():
+        with connect() as db:
+            db.execute(f'DROP DATABASE {name} WITH (FORCE)')
+
+    with connect() as db:
+        db.execute(f'CREATE DATABASE {name}')
+    clean(remove)
+    host, _, port = ADDRESS.rpartition(':')
+    project.profiles(desk=dict(host=host, port=int(port), database=name, user='postgres', sslmode='disable', password=dict(file=str(Path(SECRET).resolve()))))
+    return name
 
 
 class Case(unittest.TestCase):
@@ -85,10 +105,12 @@ class Settings(Case):
         with self.project.session() as call:
             found = call('search_kbs', term='retry', sources=[KB])
             other = call('impact', kb=KB, kind='statement', id='st-retry')
+            case = call('answer_goal', kb=KB, triple=['a', 'b', 'c'])
         self.assertEqual({row['database'] for row in found['matches']}, {'sqlite'})
         self.assertEqual(found['outcome'], 'incomplete')
         self.assertIn('desk', found['databases'][1]['reason'])
-        self.assertIn('SQLite only', other['databases'][1]['reason'])
+        self.assertIn('desk', other['databases'][1]['reason'])
+        self.assertIn('SQLite only', case['databases'][1]['reason'])
 
     def test_a_write_into_sqlite(self):
         self.choose('sqlite', 'sqlite')
@@ -140,30 +162,6 @@ class Settings(Case):
         self.project.settings.unlink()
         records.write_text('[]')
         self.assertIn('binding.json: the field package_version is absent', self.command('write', str(records), '--table', 'kb_domain')[1])
-
-
-class Search(unittest.TestCase):
-    def test_the_reply_names_the_fields_that_the_search_in_postgresql_does_not_read(self):
-        from types import SimpleNamespace
-        from postgres_database import PostgresDatabase as Server, TABLES
-        session = SimpleNamespace(run=lambda *_: [dict(n=0)])
-
-        def outcomes(**args):
-            reply = database.answer(None, 'search_kbs', dict(args, sources=['plant']), None, lambda: None)
-            state, = reply['databases']
-            return {reply['outcome'], reply['sources'][0]['outcome'], state['outcome']}, state.get('reason')
-
-        with patch.multiple(Server, __init__=lambda self, profile: None, reader=lambda self: nullcontext(session), aliases=lambda *_: ['plant'],
-                            enter=lambda *_: dict.fromkeys(TABLES.values())), patch.object(
-                database, 'storage_settings', return_value=dict(main='postgresql', read=['postgresql'], profile='desk')):
-            for more in ({}, dict(detail='references')):
-                found, reason = outcomes(term='second try', **more)
-                self.assertEqual(found, {'incomplete'})
-                for field in ('alias', 'subject', 'scope', 'limits', 'kind', 'annotations'):
-                    self.assertIn(field, reason)
-            self.assertNotIn('annotations', outcomes(term='second try', kinds=['statement'])[1])
-            for args in (dict(term='st-retry', mode='exact'), dict(term='')):
-                self.assertEqual(outcomes(**args), ({'complete'}, None))
 
 
 class SilentLine:
@@ -248,18 +246,9 @@ class Silence(unittest.TestCase):
 class Server(Case):
     def setUp(self):
         super().setUp()
-        self.name = 'test_database_' + uuid.uuid4().hex[:8]
-        with connect() as db:
-            db.execute(f'CREATE DATABASE {self.name}')
-        self.addCleanup(self.remove)
-        host, _, port = ADDRESS.rpartition(':')
-        self.project.profiles(desk=dict(host=host, port=int(port), database=self.name, user='postgres', sslmode='disable', password=dict(file=str(Path(SECRET).resolve()))))
+        self.name = server_database(self.project, self.addCleanup)
         self.choose('postgresql', 'sqlite', 'postgresql')
         self.moved, _ = self.command('migrate')
-
-    def remove(self):
-        with connect() as db:
-            db.execute(f'DROP DATABASE {self.name} WITH (FORCE)')
 
     def test_migrate_and_export_keep_each_row(self):
         counts = self.counts(self.project.complete)
@@ -299,7 +288,11 @@ class Server(Case):
             self.assertEqual(found('open connections', mode='phrase'), ['st-pool'])
             self.assertEqual(found('pen conn', mode='substring'), ['st-pool'])
             self.assertEqual((found("' & | !"), len(found(''))), ([], 6))
-            self.assertIn('language', call('search_kbs', term='retry', language='en'))
+            self.assertEqual((found('retry', language='en'), found('retry', language='de')), (['st-retry'], []))
+            self.assertIn('subject', call('search_kbs', term='retry', subject='pumps'))
+            self.assertIn('rule', call('search_kbs', term='retry', kinds=['rule']))
+            for term in ('second try', 'Software', 'requirement'):      # an alias, the scope and the kind of the statement
+                self.assertIn('st-retry', found(term), term)
 
     def test_a_row_that_breaks_a_rule_keeps_its_reason_on_the_server_and_in_the_file(self):
         reply, printed = self.write([WRONG, WHOLE])
@@ -348,6 +341,172 @@ class Server(Case):
         self.assertEqual((found['result']['statement_text'], found['result']['section_id'], found['result']['database']), ('A new statement.', None, 'postgresql'))
         self.assertEqual([row['id'] for row in self.project.call('search_kbs', dict(term='new statement', kinds=['statement']))['matches']][-1], 'st-new')
         self.assertNotIn('st-new', self.project.call('search_kbs', dict(term='', kinds=['statement'], sources=['bench']))['matches'])
+
+    def test_a_write_renews_the_words_of_each_record_that_reads_the_row(self):
+        self.choose('postgresql', 'postgresql')
+        found = lambda: [(row['kind'], row['id']) for row in self.project.call('search_kbs', dict(term='breaker', kinds=['statement', 'passage']))['matches']]
+        self.assertEqual(found(), [])
+        self.assertEqual(self.write(dict(label='breaker', language='en', statement_id='st-pool'), 'term_alias')[0]['written'], 1)
+        self.assertEqual(sorted(found()), [('passage', 'psg-pool'), ('statement', 'st-pool')])
+
+    def test_a_write_brings_the_copy_of_an_earlier_program_to_the_present_form(self):
+        self.choose('postgresql', 'postgresql')
+        with connect(self.name) as db:
+            schema = 'kb_' + KB
+            for view, in db.execute('SELECT viewname FROM pg_views WHERE schemaname=%s', [schema]).fetchall():
+                db.execute(f'DROP VIEW IF EXISTS "{schema}"."{view}" CASCADE')
+            db.execute(f"""DROP TABLE "{schema}".search_document; DROP FUNCTION "{schema}".normalized;
+                ALTER TABLE "{schema}".source_statement ADD COLUMN search_text text, ALTER COLUMN statement_text TYPE text COLLATE "default" """)
+        self.assertIn('an earlier program copied', self.project.call('statements', dict(kb=KB)))
+        self.assertEqual(self.write(WHOLE)[0]['written'], 1)
+        self.assertEqual(len(self.project.call('search_kbs', dict(term='', kinds=['statement']))['matches']), 7)
+        self.assertEqual(len(self.project.call('statements', dict(kb=KB))['result']), 7)
+
+
+# (key, source, digest, page, title, text, status) of the invented pages, and (key, type, title, language) of the media records
+PAGES = [
+    ('p1', 'manual', 'a', 1, 'Seals', 'A flexible coupling accommodates the misalignment of two shafts. Check the seal of the shaft each month.', 'ready'),
+    ('p2', 'manual', 'a', 2, 'Naïve Größe', 'The ÉLÉVATION of the pump-housing and the café façade: state-of-the-art seals, 12.5 mm wide.', 'ready'),
+    ('p3', 'copy', 'a', 1, 'Seals', 'A flexible coupling accommodates the misalignment of two shafts. Check the seal of the shaft each month.', 'ready'),
+    ('p5', 'manual', 'a', 4, 'Removed', 'This page holds the coupling of a removed chapter.', 'excluded'),
+    ('p7', 'guide', 'b', 2, 'Dichtung', 'Die Dichtung der Welle: 軸の密封 and the seal αβγ of the ﬁrst stage.', 'ready')]
+MEDIA = [('m1', 'image', 'Drawing of the shaft seal', 'en'), ('m2', 'video', 'Assembly of the coupling', 'en')]
+TIME = '2026-01-01T00:00:00Z'
+REAL = 'engineering'
+
+
+def add_records(path):
+    """Add the pages and the media records to a copy of a real file."""
+    with closing(sqlite3.connect(path)) as db, db:
+        def put(table, **row):
+            db.execute(f"INSERT INTO {table}({','.join(row)}) VALUES({','.join('?' * len(row))})", list(row.values()))
+        for name in ('discovery', 'media_reference'):
+            db.executescript((ROOT / f'kb/{name}.sql').read_text(encoding='utf-8'))
+        common = dict(edition_id='e', source_kind='pdf', text_status='native_text_verified', ocr_status='not_needed')
+        for source, digest in sorted({row[1:3] for row in PAGES}):
+            put('discovery_source', source_id=source, source_sha256=digest * 64, title=source, discovery_status='ready', updated_at=TIME, **common)
+        for key, source, digest, number, title, text, status in PAGES:
+            put('discovery_record', discovery_id=key, source_id=source, source_sha256=digest * 64, page_number=number, locator=f'page {number}', title=title, source_title=source,
+                metadata_text=f'{source} handbook', content=text, ngram_text=discovery._ngram_text(text), language='de' if key == 'p7' else 'en',
+                discovery_status=status, created_at=TIME, **common)
+        statement, = db.execute('SELECT min(statement_id) FROM src_source_passage').fetchone()
+        for key, kind, title, language in MEDIA:
+            put('media_reference', media_reference_id=key, provider='invented', record_id=key, revision='', canonical_uri=f'urn:invented:{key}', media_type=kind,
+                mime_type='text/plain', title=title, language=language, observed_at=TIME, source_statement_id=statement)
+        put('media_segment', segment_id='s1', media_reference_id='m2', segment_type='transcript', start_ms=0, end_ms=10, text='Place the coupling on the shaft.')
+
+
+@unittest.skipIf(server_reason(), server_reason())
+class Reads(unittest.TestCase):
+    """Each tool gives the same reply from the file and from PostgreSQL."""
+    maxDiff = 2000
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.project = project = Project(folder.name)
+        file = project.data / f'kb/{REAL}/{REAL}.sqlite3'
+        file.parent.mkdir(parents=True)
+        shutil.copy(ROOT / f'kb/{REAL}/{REAL}.sqlite3', file)
+        add_records(file)
+        server_database(project, cls.addClassCleanup)
+        cls.read('postgresql')
+        moved = project.run('kb/database.py', 'migrate', '--kb', REAL, *project.places())
+        if moved.returncode:
+            raise RuntimeError(moved.stderr)
+        with closing(sqlite3.connect(file)) as db:
+            one = lambda sql: db.execute(sql).fetchone()
+            cls.resource = one('SELECT resource_id, revision, kind, scope, goal FROM resource_revision ORDER BY 1 LIMIT 1 OFFSET 40')
+            cls.compared = [row[0] for row in db.execute('SELECT DISTINCT resource_id FROM reasoning_comparison ORDER BY 1 LIMIT 5')]
+            cls.derived, cls.statement, cls.passage = (one(sql)[0] for sql in (
+                "SELECT fact_id FROM kb_fact WHERE origin='derived'", 'SELECT statement_id FROM source_statement', 'SELECT passage_id FROM src_source_passage'))
+
+    @classmethod
+    def read(cls, *databases):
+        cls.project.settings.write_text(json.dumps(dict(main=databases[0], read=databases, profile='desk')))
+
+    def both(self, calls):
+        """The replies of the file and of PostgreSQL, without the values that name a database, a score or the state of the source."""
+        def plain(value):
+            if isinstance(value, dict):
+                return {key: plain(item) for key, item in value.items() if key not in (
+                    'database', 'databases', 'recovery', 'snapshot', 'score', 'cache_identity', 'copy', 'subset', 'vectors')}
+            return [plain(item) for item in value] if isinstance(value, list) else value
+        replies = []
+        for name in database.DATABASES:
+            self.read(name)
+            with self.project.session() as call:
+                replies.append([plain(call(tool, **args)) for tool, args in calls])
+        for reply in [reply for part in replies for reply in part if isinstance(reply, dict)]:
+            reply.pop('revision', None)
+        return replies
+
+    def test_each_tool_gives_the_reply_of_the_file(self):
+        ident, revision, kind, scope, goal = self.resource
+        refused = [('get', dict(id='absent')), ('source', dict(id='absent')), ('media_record', dict(id='absent'))]
+        calls = [(tool, dict(args, kb=REAL)) for tool, args in (
+            *refused, ('get', dict(id=ident)), ('get', dict(id=ident, rev=revision)), ('source', dict(id=ident)),
+            ('discover', dict(kind=kind, limit=5)), ('discover', dict(term='absentword')), ('select', dict(kind=kind, scope=scope, goal=goal)),
+            *(('evaluate', dict(id=key, facts={})) for key in self.compared),
+            ('media_record', dict(id='m2')), ('discovery_record', dict(source_id='manual', record_id='p2')),
+            ('discovery_record', dict(source_id='manual')), ('discovery_record', dict(source_id='absent')),
+            ('find_rules', dict(task='A client retries a failed request without a limit.')), ('find_rules', dict(task='version number', as_of='2026-12-01', limit=3)),
+            ('meanings', dict(term='bearing')), ('meanings', dict(term='event', as_of='2026-01-01')), ('statements', dict(term='bearing', limit=20)),
+            ('passages', dict(term='design', limit=20)), ('facts', dict(term='class', limit=20)), ('fact_record', dict(id=self.derived)),
+            ('statement_source', dict(id=self.statement)), ('passage_source', dict(id=self.passage)),
+            ('impact', dict(kind='statement', id=self.statement)), ('impact', dict(kind='fact', id=self.derived)), ('impact', dict(kind='resource', id=ident, rev=revision)))]
+        file, server = self.both(calls)
+        for (tool, args), one, two in zip(calls, file, server):
+            with self.subTest(tool=tool, **args):
+                self.assertEqual(one, two)
+                self.assertEqual(isinstance(two, dict), (tool, {key: item for key, item in args.items() if key != 'kb'}) not in refused, two)
+        # The rank of the words differs, and the found records are the same.
+        file, server = self.both([('discover', dict(kb=REAL, term='verification preparation')), ('select', dict(kb=REAL, kind=kind, scope='another scope', goal=goal))])
+        self.assertEqual(*({row['id'] for row in reply[0]['result']} for reply in (file, server)))
+        self.assertEqual(file[1]['search'], server[1]['search'])
+        self.assertTrue(server[0]['result'] and server[1]['result'])
+
+    def test_a_search_finds_each_kind(self):
+        self.read('postgresql')
+        with self.project.session() as call:
+            found = lambda term, *kinds, **more: [row['id'] for row in call('search_kbs', term=term, sources=[REAL], kinds=list(kinds), **more)['matches']]
+            self.assertEqual(sorted(found('misalignment', 'discovery')), ['p1', 'p3'])
+            self.assertEqual([found(term, 'discovery') for term in ('elevation cafe', '密封', 'removed chapter')], [['p2'], ['p7'], []])
+            self.assertEqual(found('coupling', 'media'), ['m2'])
+            self.assertEqual(found(self.resource[0], 'resource', mode='exact'), [self.resource[0]])
+            self.assertIn(self.resource[0], found(self.resource[4], 'resource'))
+            page, = call('search_kbs', term='elevation', sources=[REAL], kinds=['discovery'], detail='references')['matches']
+            record = call(page['expand']['tool'], **page['expand']['arguments'])['result']['records'][0]
+            self.assertEqual((page['expand']['tool'], record['discovery_id']), ('discovery_record', 'p2'))
+            listed, = (row for row in call('list_kbs') if row['kb'] == REAL)
+        self.assertLessEqual({'discover', 'find_rules', 'media_record', 'discovery_record'}, {*listed['tools']})
+        self.assertNotIn('answer_goal', listed['tools'])
+
+    def test_both_databases_answer_a_tool_with_a_list_and_with_one_record(self):
+        self.read(*database.DATABASES)
+        with self.project.session() as call:
+            listed = call('discover', kb=REAL, term='verification preparation')
+            one = call('get', kb=REAL, id=self.resource[0])
+        self.assertEqual({row['database'] for row in listed['result']}, set(database.DATABASES))
+        self.assertEqual(listed['databases'][0]['total'], listed['databases'][1]['total'])
+        self.assertEqual((one['result']['database'], one['further_results'][0]['database']), database.DATABASES)
+
+    def test_the_retrieval_of_the_harness_reads_the_server(self):
+        from harness import knowledge_retrieval
+        from harness.state import Store
+        import mcp_catalog
+        found = {}
+        for name in database.DATABASES:
+            self.read(name)
+            with patch.dict(os.environ, self.project.environment(), clear=True), patch.object(mcp_catalog, 'launch_paths', return_value=(self.project.catalog, self.project.data)):
+                store = Store(self.project.root)
+                found[name] = (knowledge_retrieval.find_records(store, [REAL, 'absent'], 'verification preparation', seconds=600),
+                               knowledge_retrieval.read_record(store, REAL, 'statement_source', self.statement, seconds=600))
+        (_, file), (reply, record) = found.values()
+        self.assertTrue(reply['matches'], reply)
+        self.assertIn(dict(kb='absent', status='source absent'), reply['unavailable'])
+        self.assertEqual((record['status'], record['record']['statement_text']), ('read', file['record']['statement_text']))
 
 
 if __name__ == '__main__':

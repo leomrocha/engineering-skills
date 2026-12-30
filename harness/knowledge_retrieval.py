@@ -340,6 +340,7 @@ def reuse_context(store, row, query, authority):
 
 def _catalog(store, query, remaining, until, permit, primary=None, fallback_reason=None):
     from catalog_search import catalog_revision
+    from database import answer, server_only
     from mcp_catalog import CATALOG_TOOLS, catalog_dispatch, catalog_metadata, launch_paths, open_until
     from resource_mcp import validate_arguments
     from resources import query as resource_query
@@ -348,24 +349,26 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
     if binding and Path(binding).resolve().parent.parent != store.project:
         return dict(status="another project owns the current binding")
     configured, official = launch_paths(None, None)
-    metadata = catalog_metadata(configured, official, project=store.project, compact=True)
-    sources = query["sources"]
-    known = set(sources).intersection(metadata[1])
-    state = [dict(kb=alias, status="source absent") for alias in sources if alias not in known]
-    if not known:
-        result = dict(status="no local sources", sources=state)
-        meaning = query.get("meaning")
-        if type(meaning) is dict and meaning.get("definition_source") == "contract":
-            from kb.vocabulary_projection import lookup
-
-            def unavailable(_):
-                raise ValueError("catalogue unavailable")
-            result["meanings"] = lookup(meaning, unavailable)
-        return result
+    sources, server = query["sources"], server_only(store.project)
+    metadata = None if server else catalog_metadata(configured, official, project=store.project, compact=True)
     with ExitStack() as stack:
+        catalogue, databases = server.readers(stack, sources) if server else ({}, {})
+        known = set(sources).intersection(databases if server else metadata[1])
+        state = [dict(kb=alias, status="source absent") for alias in sources if alias not in known]
+        if not known:
+            result = dict(status="no local sources", sources=state)
+            meaning = query.get("meaning")
+            if type(meaning) is dict and meaning.get("definition_source") == "contract":
+                from kb.vocabulary_projection import lookup
+
+                def unavailable(_):
+                    raise ValueError("catalogue unavailable")
+                result["meanings"] = lookup(meaning, unavailable)
+            return result
         access = {}
-        catalogue, databases = open_until(until, stack, official, project=store.project, selected=known,
-                                          metadata=metadata, access=access)
+        if not server:
+            catalogue, databases = open_until(until, stack, official, project=store.project, selected=known,
+                                              metadata=metadata, access=access)
         for alias in known:
             if alias not in databases:
                 status = "source access denied" if catalogue.get(alias, {}).get("_availability") == "denied" else (
@@ -379,7 +382,8 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
                 raise ValueError("local knowledge access changed")
             validate_arguments(name, args, CATALOG_TOOLS)
             # Match the ordinary JSON transport, including numeric keys in proof trees.
-            return json.loads(json.dumps(dispatch(databases, name, args), ensure_ascii=False, allow_nan=False))
+            reply = answer(store.project, name, args, lambda name, args: dispatch(databases, name, args), lambda: None)
+            return json.loads(json.dumps(reply, ensure_ascii=False, allow_nan=False))
 
         def exact_current(alias, pin):
             return alias in databases and catalog_revision(databases[alias], catalogue[alias])[0] == pin

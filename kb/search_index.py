@@ -236,7 +236,7 @@ def _documents(source: sqlite3.Connection, only: dict | None = None, kinds=None)
         return (not kinds or kind in kinds) and (only is None or bool(only.get(kind)))
 
     tables = {r[0] for r in source.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
-    empty="SELECT NULL AS statement_id,'' AS labels,'' AS languages WHERE 0"
+    empty="SELECT NULL AS statement_id,'' AS labels,'' AS languages WHERE false"
     alias_rows=("SELECT statement_id,group_concat(label,char(31)) AS labels,"
                 "group_concat(language,',') AS languages FROM (SELECT statement_id,label,language "
                 "FROM term_alias ORDER BY statement_id,label,language) GROUP BY statement_id" if 'term_alias' in tables else empty)
@@ -311,7 +311,7 @@ def _documents(source: sqlite3.Connection, only: dict | None = None, kinds=None)
     if "resource_revision" in tables and needed("resource"):
         details=("SELECT resource_id,revision,group_concat(property_value,' ') AS detail FROM (SELECT resource_id,revision,property_value "
                  "FROM resource_detail ORDER BY resource_id,revision,property_name) GROUP BY resource_id,revision" if 'resource_detail' in tables else
-                 "SELECT NULL AS resource_id,NULL AS revision,'' AS detail WHERE 0")
+                 "SELECT NULL AS resource_id,NULL AS revision,'' AS detail WHERE false")
         query=("SELECT r.resource_id,r.revision,r.title,r.goal,r.scope,r.kind,r.statement_id,s.statement_text,"
                "a.labels,a.languages,subjects.labels,d.detail FROM resource_revision r "
                "JOIN source_statement s USING(statement_id) LEFT JOIN ("+alias_rows+") a USING(statement_id) "
@@ -995,6 +995,37 @@ class Found:
         return len({(kind, ident) for kind, idents in self.only.items() for ident in idents} | {key[:2] for key in self.removed})
 
 
+def documents_of(source, tables, changed):
+    """({kind: IDs} of the search documents that read a changed row, True when a meaning or a written form changed).
+
+    changed(table, column) gives the values of a column in the changed rows of a table. tables: the tables of the source."""
+    named = changed('term_alias', 'statement_id') | changed('statement_subject', 'statement_id')
+    subjects = changed('subject', 'subject_id') | changed('subject_alias', 'subject_id')
+    if 'statement_subject' in tables:
+        named |= _related(source, 'SELECT statement_id FROM statement_subject WHERE subject_id IN '
+                          '(SELECT value FROM json_each(?))', subjects)
+    only = {
+        'statement': changed('source_statement', 'statement_id') | named,
+        'passage': changed('src_source_passage', 'passage_id'), 'fact': changed('kb_fact', 'fact_id'),
+        'resource': changed('resource_revision', 'resource_id') | changed('resource_detail', 'resource_id'),
+        'media': changed('media_reference', 'media_reference_id') | changed('media_segment', 'media_reference_id')}
+    if 'src_source_passage' in tables:
+        only['passage'] |= _related(source, 'SELECT passage_id FROM src_source_passage WHERE statement_id IN '
+                                    '(SELECT value FROM json_each(?))', named)
+    if 'resource_revision' in tables:
+        only['resource'] |= _related(source, 'SELECT resource_id FROM resource_revision WHERE statement_id IN '
+                                     '(SELECT value FROM json_each(?))', only['statement'])
+    entities, meanings, forms = (changed(table, column) for table, column in SOURCE_ROWS if table in NAME_TABLES)
+    names = bool(entities or meanings or forms)
+    if NAME_TABLES | {'kb_fact'} <= tables:
+        meanings |= _related(source, 'SELECT meaning_id FROM kb_meaning_form WHERE form_id IN (SELECT value FROM json_each(?))', forms)
+        entities |= _related(source, 'SELECT entity_id FROM kb_meaning WHERE meaning_id IN (SELECT value FROM json_each(?))', meanings)
+        for column in ('subject', 'object'):
+            only['fact'] |= _related(source, f'SELECT fact_id FROM kb_fact WHERE {column} IN '
+                                     '(SELECT value FROM json_each(?))', entities)
+    return only, names
+
+
 def _changed_records(source, index, token) -> Found:
     """Compare a source with its older index. token names the state of the source at the build of the index."""
     parts = token.removeprefix('stale:').split(':')
@@ -1028,30 +1059,8 @@ def _changed_records(source, index, token) -> Found:
                 values.add(row[0])
         return values
 
-    named = changed('term_alias', 'statement_id') | changed('statement_subject', 'statement_id')
-    subjects = changed('subject', 'subject_id') | changed('subject_alias', 'subject_id')
-    if 'statement_subject' in tables:
-        named |= _related(source, 'SELECT statement_id FROM statement_subject WHERE subject_id IN '
-                          '(SELECT value FROM json_each(?))', subjects)
-    only = found.only = {
-        'statement': changed('source_statement', 'statement_id') | named,
-        'passage': changed('src_source_passage', 'passage_id'), 'fact': changed('kb_fact', 'fact_id'),
-        'resource': changed('resource_revision', 'resource_id') | changed('resource_detail', 'resource_id'),
-        'media': changed('media_reference', 'media_reference_id') | changed('media_segment', 'media_reference_id')}
-    if 'src_source_passage' in tables:
-        only['passage'] |= _related(source, 'SELECT passage_id FROM src_source_passage WHERE statement_id IN '
-                                    '(SELECT value FROM json_each(?))', named)
-    if 'resource_revision' in tables:
-        only['resource'] |= _related(source, 'SELECT resource_id FROM resource_revision WHERE statement_id IN '
-                                     '(SELECT value FROM json_each(?))', only['statement'])
-    entities, meanings, forms = (changed(table, column) for table, column in SOURCE_ROWS if table in NAME_TABLES)
-    found.names = bool(entities or meanings or forms)
-    if NAME_TABLES | {'kb_fact'} <= tables:
-        meanings |= _related(source, 'SELECT meaning_id FROM kb_meaning_form WHERE form_id IN (SELECT value FROM json_each(?))', forms)
-        entities |= _related(source, 'SELECT entity_id FROM kb_meaning WHERE meaning_id IN (SELECT value FROM json_each(?))', meanings)
-        for column in ('subject', 'object'):
-            only['fact'] |= _related(source, f'SELECT fact_id FROM kb_fact WHERE {column} IN '
-                                     '(SELECT value FROM json_each(?))', entities)
+    found.only, found.names = documents_of(source, tables, changed)
+    only = found.only
     needs = {'media': 'media_segment', 'resource': 'source_statement'}
     for kind, (table, columns) in RECORD_KEYS.items():
         ident, revision = columns.split(',')

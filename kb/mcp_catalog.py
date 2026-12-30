@@ -1483,10 +1483,10 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
         return public
 
     def recovered(databases, alias, name, args, page):
-        """The key recovery of a list tool that gives no row for a text."""
+        """The key recovery of a list tool that gives no row for a text. The recovery reads the search index of a file, and a server has none."""
         from search_recovery import needed, page_of
         page_of(args)
-        if not needed(args.get('term'), [], page['total']):
+        if '_search' in catalog[alias] or not needed(args.get('term'), [], page['total']):
             return {}
         from catalog_search import LINK_SECONDS, TOOLS, recover_search
         kinds = [TOOLS[name]] if name in TOOLS else []

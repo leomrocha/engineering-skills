@@ -156,7 +156,9 @@ def file_token(path, expected=None):
 
 
 def catalog_revision(db, info, *, cache=False):
-    """Fingerprint file metadata and the WAL, without opening a persistent read transaction."""
+    """Fingerprint file metadata and the WAL, without opening a persistent read transaction. A server reader has its own revision."""
+    if hasattr(db, 'revision'):
+        return db.revision, None
     try:
         filename = db.execute('PRAGMA database_list').fetchone()[2]
         if not filename:

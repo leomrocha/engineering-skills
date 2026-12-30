@@ -938,10 +938,10 @@ def tool_query(db, args, revision):
     if offset < 0:
         raise ValueError('offset must be nonnegative')
     before, file = revision(), db.execute('PRAGMA database_list').fetchone()[2]
-    if before is None or not file:
+    if before is None:
         raise ValueError('database revision unavailable, repeat the call')
     deterministic = args.get('deterministic', False)
-    model = None if deterministic else choice(file)
+    model = None if deterministic else choice(file) if file else 'PostgreSQL holds no vectors of the rules'
     rules, vectors, groups = _prepared(db, file, before, day, model)
     options = dict(answers=args.get('answers', ()), show=args.get('show') or STATES, order=args.get('order', 'task'),
                    start=offset + 1, page_size=limit)

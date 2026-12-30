@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The tools `meanings`, `discover`, `get`, `source`, `select`, `evaluate`, `find_rules`, `impact`, `media_record` and `discovery_record` [read a knowledge base in PostgreSQL](kb/RESOURCES.md#keep-a-knowledge-base-in-postgresql). `answer_goal`, `consult_case` and `search_autocomplete` read SQLite only.
+
+- A search in PostgreSQL finds resources, media records and page texts. It finds a statement by its alias, subject, scope, limits and kind, and it takes the filter `language`. A copy of an earlier version gets this with the next `migrate` or `write`.
+
+- With `read` set to `postgresql` alone, the search of the harness for a method or a source reads PostgreSQL.
+
 - [`kb/database.py write`](kb/RESOURCES.md#keep-a-knowledge-base-in-postgresql) tests the rules of a table and writes each broken rule into the column `check_errors` of the row. Each table in PostgreSQL has this column. A SQLite file takes such a row when its table has the column. `migrate` and `export` carry the reasons. `refused` names a row whose value the file permits one time, for example a second entity with one IRI. Before, `export` lost this row without a word.
 
 - A hook [reads and writes the team workspace on the server](docs/workspace.md#a-server-without-an-answer). The files `board-cache.json` and `work-cache.json` do not exist any more. Without an answer in `hook_seconds`, 1 second by default, the change stays in `state.json` and the work goes on.

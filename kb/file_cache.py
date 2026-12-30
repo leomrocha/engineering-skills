@@ -23,7 +23,9 @@ _LOCK = threading.Lock()
 
 
 def file_stamp(db):
-    """Return the path and the stamp of the main database file, or None when the value must not stay."""
+    """Return the path and the stamp of the main database file, or None when the value must not stay. A server reader has its own stamp."""
+    if hasattr(db, 'stamp'):
+        return db.stamp
     path = next((row[2] for row in db.execute('PRAGMA database_list') if row[1] == 'main'), '')
     if not path or db.in_transaction:
         return None

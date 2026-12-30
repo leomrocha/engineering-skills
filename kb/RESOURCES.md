@@ -118,7 +118,7 @@ The package gives each knowledge base as one SQLite file. The user chooses SQLit
    uv run --extra postgresql python -B kb/database.py migrate --kb controlled-language
    ```
 
-   `migrate` copies each table of the SQLite file into the schema `kb_ALIAS`. The SQLite file stays as it is. A second call adds the rows whose key PostgreSQL does not have. It gives an equal row its absent reason in `check_errors`. No program compares the two databases later.
+   `migrate` copies each table of the SQLite file into the schema `kb_ALIAS`. The SQLite file stays as it is. The schema also gets the views of the file and one table with the search words of each record. `warnings` names each view without a form in PostgreSQL. A second call adds the rows whose key PostgreSQL does not have. It gives an equal row its absent reason in `check_errors`. No program compares the two databases later.
 
 
 3. **Write rows.**
@@ -127,12 +127,20 @@ The package gives each knowledge base as one SQLite file. The user chooses SQLit
    uv run --extra postgresql python -B kb/database.py write --kb ALIAS --table NAME FILE.json
    ```
 
-   `FILE.json` has one JSON object, or a list with one object for each row. A row whose key exists stays as it is, and `kept` counts these rows. PostgreSQL takes an incomplete row, and `warnings` names each absent value. The program removes a NUL character and gives a warning. It tests the rules of the table. A row that breaks a rule goes in, and its column `check_errors` names the column, the rule, the value and the reason. A SQLite file takes such a row only when its table has the column `check_errors`. `refused` names each row that the file does not take, with its key and the reason: a rule without this column, a reference to an absent record, or a value that the file permits one time. Each other load program, for example `kb/ontology.py load`, writes into the SQLite file. It gives a warning when `main` is `postgresql`.
+   `FILE.json` has one JSON object, or a list with one object for each row. A row whose key exists stays as it is, and `kept` counts these rows. PostgreSQL takes an incomplete row, and `warnings` names each absent value. The program removes a NUL character and gives a warning. It tests the rules of the table. The first write into a copy of an earlier program version also gives this copy the present search words and views. A row that breaks a rule goes in, and its column `check_errors` names the column, the rule, the value and the reason. A SQLite file takes such a row only when its table has the column `check_errors`. `refused` names each row that the file does not take, with its key and the reason: a rule without this column, a reference to an absent record, or a value that the file permits one time. Each other load program, for example `kb/ontology.py load`, writes into the SQLite file. It gives a warning when `main` is `postgresql`.
 
 
 4. **Read one database or both.**
 
-   The tools `search_kbs`, `list_kbs`, `statements`, `passages`, `facts`, `statement_source`, `passage_source` and `fact_record` ask each database of `read`, one after the other. Each row names its `database`. A record of both databases stands in the reply two times. `page_size` and `limit` count the rows of one database, and `page.total` counts the rows of both. `databases` gives the count of each database, or the reason for no result. Each other tool reads SQLite only, and its `databases` says so. PostgreSQL searches statements, passages and facts, without vectors and without filters such as `language`. It finds no statement by its alias, subject, scope, limits or kind. The reply to such a search has the outcome `incomplete`, and `reason` in `databases` names the fields that the search does not read. `eng_sk recall` and the local browser page read SQLite.
+   These tools ask each database of `read`, one after the other:
+
+   - Search and list: `search_kbs`, `list_kbs`, `statements`, `passages`, `facts`, `meanings`, `discover`.
+   - One record: `statement_source`, `passage_source`, `fact_record`, `media_record`, `discovery_record`, `get`, `source`.
+   - Methods and rules: `select`, `evaluate`, `find_rules`, `impact`.
+
+   Each row names its `database`. A record of both databases stands in the reply two times. `page_size` and `limit` count the rows of one database, and `page.total` counts the rows of both. `databases` gives the count of each database, or the reason for no result. `answer_goal`, `consult_case` and `search_autocomplete` read SQLite only, and `databases` in their replies says so. With `read` set to `postgresql` alone, the search of the harness for a method or a source also reads PostgreSQL.
+
+   A search in PostgreSQL finds statements, passages, facts, resources, media records and page texts. It finds a statement also by its alias, subject, scope, limits and kind. PostgreSQL ranks the matches, so their order can differ from SQLite. The search takes the filter `language`. It uses no vectors. For another filter or the kind `rule`, `reason` in `databases` names the filter or the kind. A `snapshot` or a `source_revision` belongs to one database, and the other database gives no result for it. `eng_sk recall` and the local browser page read SQLite.
 
    With two active databases, the start of a session and `/eng_sk_status` show `WARNING: 2 databases active. Expect duplicates. Migrate to one.`
 

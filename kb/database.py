@@ -1,5 +1,5 @@
 """The one place for the databases of kb/ and harness/. open_database opens a SQLite file. SqliteDatabase and PostgresDatabase
-(kb/postgres_database.py) give the same operations on a knowledge base: write, read, search and list.
+(kb/postgres_database.py) give the same operations on a knowledge base: write, search, list the knowledge bases, and call a tool of the knowledge server.
 
 The file .engineering-skills/storage.json of a project names main (the database of each write), read (the databases of a read)
 and profile (the PostgreSQL server). Without this file SQLite alone answers.
@@ -20,9 +20,10 @@ import sys
 DATABASES = ('sqlite', 'postgresql')
 WARNING = 'WARNING: 2 databases active. Expect duplicates. Migrate to one.'
 # The tools of the knowledge server that read each database, with their operation. Each other tool reads SQLite.
-SHARED = dict(search_kbs='search', list_kbs='inventory', statements='list', passages='list', facts='list', statement_source='read',
-              passage_source='read', fact_record='read')
-ROWS = dict(search='matches', inventory='aliases', list='result', read='result')
+SHARED = dict(search_kbs='search', list_kbs='inventory', **dict.fromkeys((
+    'statements', 'passages', 'facts', 'meanings', 'statement_source', 'passage_source', 'fact_record', 'media_record', 'discovery_record',
+    'discover', 'get', 'select', 'evaluate', 'source', 'find_rules', 'impact'), 'call'))
+ROWS = dict(search='matches', inventory='aliases', call='result')
 UNSTORED = re.compile('[\0\ud800-\udfff]')      # PostgreSQL stores no text with one of these characters
 
 
@@ -135,10 +136,10 @@ class SqliteDatabase:
     def __init__(self, call=None, path=None):
         self.call, self.path = call, path
 
-    def read(self, tool, args):
+    def search(self, tool, args):
         return self.call(tool, args)
 
-    search = list = inventory = read
+    inventory = search
 
     def write(self, alias, table, rows):
         from one_database import open_whole
@@ -176,6 +177,18 @@ class SqliteDatabase:
         return dict(written=len(lines) - kept - len(refused), kept=kept, refused=refused, lacks=lacks)
 
 
+def server_only(project):
+    """The PostgreSQL part of a project that reads PostgreSQL alone, or None."""
+    try:
+        chosen = storage_settings(project)
+    except Exception:       # SQLite alone answers then, as in answer
+        return None
+    if chosen is None or 'sqlite' in chosen['read']:
+        return None
+    from postgres_database import PostgresDatabase
+    return PostgresDatabase(chosen['profile'])
+
+
 def answer(project, tool, args, call, permitted):
     """The reply of one call of the knowledge server. call(tool, args) reads the SQLite files.
 
@@ -203,9 +216,8 @@ def answer(project, tool, args, call, permitted):
             faults.append(error)
             states.append(_state(name, 'no result', reason=_cause(error)))
             continue
-        page = reply.get('page', {}) if isinstance(reply, dict) else {}
-        states.append(_state(name, **{key: page[key] for key in ('total', 'next_offset') if page.get(key) is not None},
-                             **(reply.pop('searched', {}) if isinstance(reply, dict) else {})))
+        page = reply.get('page') or reply.get('search') or {} if isinstance(reply, dict) else {}
+        states.append(_state(name, **{key: page[key] for key in ('total', 'next_offset') if page.get(key) is not None}))
         replies.append((name, reply))
     if not replies:
         raise faults[0]
@@ -231,7 +243,9 @@ def joined(replies, states, key):
         return rows + [dict(kb=state['database'], tools=[], error=state['reason']) for state in states if 'reason' in state]
     if not isinstance(first[key], list):        # an exact read
         return marked(dict(first, **{key: rows[0]}, **({'further_results': rows[1:]} if rows[1:] else {})), states)
-    pages = [reply['page'] for _, reply in replies]
+    pages = [reply.get('page') for _, reply in replies]
+    if None in pages:       # discover gives the totals of its steps in the key search
+        return marked(dict(first, **{key: rows}), states)
     following = [page['next_offset'] for page in pages if page.get('next_offset') is not None]
     page = dict(pages[0], has_more=any(page['has_more'] for page in pages), next_offset=min(following, default=None))
     if all('total' in page for page in pages):
