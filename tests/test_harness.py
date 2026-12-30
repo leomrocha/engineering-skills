@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from harness import dispatch, operations, policy, providers, registry, worker
+from harness import disclosure, dispatch, operations, policy, providers, registry, worker
 from harness.cli import control, prompt_hook
 from harness.state import Store, digest
 
@@ -751,7 +751,7 @@ class Work(unittest.TestCase):
                     else contract
                 )
                 facts = {"extra": "unknown"} if case == "unknown" else {}
-                result = operations.evidence(current, {"facts": facts})
+                result = operations.evidence(current, {"facts": facts}, store=self.store)
                 coverage = result["coverage"][0]
                 self.assertEqual(
                     result["coverage_complete"],
@@ -1033,9 +1033,17 @@ class Work(unittest.TestCase):
                 self.assertIn("ne cherche pas sur le web" if "Bonjour" in prompt else "do not search the web", self.ask(prompt).lower())
         self.assertNotIn("Restrictions", self.ask(f"I am at home. {work}"))
         self.assertEqual(self.ask("Good morning. Do not tell anyone."), "")
-        long = self.ask(f"I am at home. {work} " + " ".join(f"Do not search archive {number} {'x' * 90}." for number in range(60)))
-        self.assertIn("60 restrictions stand in the request", long)
-        self.assertIn("Work instructions", long)
+        orders = [f"Do not search archive {number} {'x' * 90}." for number in range(60)]
+        long = f"I am at home. {work} " + " ".join(orders)
+        # A client without a limit gets each restriction. A client with a limit gets their count and the work instructions.
+        full = self.ask(long)
+        self.assertEqual([order for order in orders if order.rstrip(".") not in full], [])
+        with disclosure.prompt_delivery(live=True, capabilities={"context_bytes": operations.MAX_HOOK_BYTES}):
+            short = prompt_hook(self.store, dict(hook_event_name="UserPromptSubmit", prompt=long))
+        self.assertLessEqual(operations.hook_size(short), operations.MAX_HOOK_BYTES)
+        short = short["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("60 restrictions stand in the request", short)
+        self.assertIn("Work instructions", short)
 
     def test_the_first_prompt_names_an_open_vpn_order_once(self):
         rules = self.project / "AGENTS.md"
@@ -1644,16 +1652,16 @@ class Work(unittest.TestCase):
 
         with patch("mcp_catalog.coordinator") as coordinator:
             coordinator.return_value.__enter__.return_value = (query, None)
-            self.assertTrue(operations.evidence(contract, {})["applicable"])
+            self.assertTrue(operations.evidence(contract, {}, store=self.store)["applicable"])
             self.assertFalse(
-                operations.evidence(contract, {"scope": "unrelated"})["applicable"]
+                operations.evidence(contract, {"scope": "unrelated"}, store=self.store)["applicable"]
             )
             selected[0].update(outcome="UNKNOWN", missing_facts=["width"])
-            unknown = operations.evidence(contract, {})
+            unknown = operations.evidence(contract, {}, store=self.store)
             self.assertFalse(unknown["applicable"])
             self.assertEqual(unknown["evaluation"]["missing_facts"], ["width"])
             selected[0]["rev"] = 2
-            self.assertFalse(operations.evidence(contract, {})["applicable"])
+            self.assertFalse(operations.evidence(contract, {}, store=self.store)["applicable"])
             self.assertEqual(len(evaluations), 1)
 
     def test_required_search_recheck_and_gap(self):
