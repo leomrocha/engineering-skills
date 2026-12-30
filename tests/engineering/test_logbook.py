@@ -844,6 +844,12 @@ class CompactionTests(unittest.TestCase):
             self.assertEqual((row['kind'],row['scope'],'scope' in [item['field'] for item in wrong]),('finding','PROJECT',True))
             self.assertIn('field scope: COMMON',row['text'])
 
+    def test_an_author_that_utf_8_cannot_store_stays_out_and_the_entry_stands(self):
+        reply=self.cli('append',data=dict(kind='failure',author='\ud800',text='The pump stops.'))
+        self.assertEqual([row['field'] for row in reply['fields']],['author'])
+        entry=self.cli('original',reply['ref'])
+        self.assertEqual((entry['author'],entry['text']),('not supplied','The pump stops.\nfield author: "\\ud800"'))
+
     def test_a_relocated_log_keeps_results_and_pointers(self):
         self.add('Leak.')
         self.compact()

@@ -911,7 +911,7 @@ def storable(event):
     moved={}
     wrong={}
     def wrong_fields():
-        for name in sorted(set(row)-{'author','text','kind'},key=str):
+        for name in sorted(set(row)-{'text','kind'},key=str):
             try:
                 encode(row[name])
             except (TypeError,ValueError) as error:
