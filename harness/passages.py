@@ -29,10 +29,11 @@ VERSIONS = {"documents": 4, "helpers": 7}  # Raise the number of a source when i
 LANGUAGES = {**dict.fromkeys((".ts", ".tsx", ".mts", ".cts"), "TypeScript"), **dict.fromkeys((".js", ".jsx", ".mjs", ".cjs"), "JavaScript")}
 SUFFIXES = {"documents": (".md",), "helpers": (".py", ".sh", *LANGUAGES)}
 TOOLS = Path("_local/tools")  # Programs that agents share. The Git of the project ignores them.
-REUSE = """It fits: use it.
+REUSE = """A program of the results does it: use it.
+It fits: use it.
 It almost fits, and it stands in _local/tools/ or in a file of your order: change it, keep its callers working and commit it. The project Git does not track _local/tools/, so each agent can improve these functions.
 It almost fits, and its file is outside your order: leave it unchanged. Write a new function in _local/tools/, name the similar one in your report, and continue.
-Nothing fits: use a library of pyproject.toml. Without one, write a new function in _local/tools/. Request an absent library in one entry of the project log with the component pyproject.toml."""
+Nothing fits: write a new function in _local/tools/. Request an absent program or library in one entry of the project log with the component pyproject.toml. The user answers it."""
 EXCERPT = 600
 UNREAD_NAMES = 100  # The paths without a reader that one reply names for each suffix.
 PAGE = 40  # The hits of the first page of a reply. A reader looks at the first 3 to 5 references of a search by words.
@@ -582,6 +583,15 @@ class Passages:
 FEW_WORDS = "it holds few words of the request"
 
 
+class ProgramWords(Passages):
+    """The names and the descriptions of programs or libraries, for `search`. It reads no file and keeps no cache."""
+
+    def __init__(self, rows):
+        self.source, self.agreements, self.names, self.tests = "helpers", {}, {}, {}
+        self.files = {name: dict(sha256="", passages=[function_row(1, 1, "", name, text, [], name)[:6]]) for name, text in rows.items()}
+        self.vocabulary = set().union(*(entry["passages"][0][2] for entry in self.files.values()))
+
+
 class Hit:
     """One passage that agrees with a request."""
 
@@ -817,11 +827,11 @@ def one_of_equal(index, hits):
     return found
 
 
-def record_search(store, text, page, total):
+def record_search(store, text, page, total, programs=()):
     """Append one search to `searches.jsonl` of `TOOLS`. Return its call ID, or None when the file takes no line."""
     call = f"search-{time.time_ns() // 1000000}"
     row = dict(call=call, at=time.strftime("%Y-%m-%dT%H:%M:%S"), session=store.session, question=text,
-               functions=[row["reference"]["id"] for row in page if row["source"] == "helpers"], total=total)
+               functions=[row["reference"]["id"] for row in page if row["source"] == "helpers"], programs=list(programs), total=total)
     try:
         with (store.project / TOOLS / "searches.jsonl").open("a", encoding="utf-8") as file:
             file.write(json.dumps(row, ensure_ascii=False) + "\n")

@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -12778,6 +12779,37 @@ def find_helpers(store, state, ask):
     return passage_rows(store, "helpers", ask, shape)
 
 
+def find_programs(project, ask, size):
+    """Return the keys `programs` and `libraries` of a search of functions, each with its total and at most `size` rows.
+
+    A program of the table of pyproject.toml stands before another program. An absent program of this table gives the
+    program of its entry `instead`. A program that the computer no longer has gives no row.
+    """
+    from . import programs
+
+    def best(rows):
+        hits = passages.search(passages.ProgramWords(rows), ask)[0] if rows else []
+        return {hit.name: hit for hit in hits}
+
+    libraries = programs.libraries()
+    libraries = [dict(name=name, work=libraries[name]) for name in best(libraries)]
+    result = dict(libraries=dict(total=len(libraries), rows=libraries[:size]))
+    stored = programs.read(project)
+    if stored is None:
+        return dict(result, programs=dict(status="not_checked", command="eng_sk programs"))
+    installed, absent = stored["programs"], stored["absent"]
+    hits = best({name: row["work"] for name, row in (*installed.items(), *absent.items())})
+    found = {}
+    for name in sorted(hits, key=lambda name: (hits[name].few, not (name in absent or installed[name].get("table")))):
+        if name in absent:
+            name = absent[name].get("instead")
+        if name in installed and name not in found and shutil.which(installed[name]["program"]):
+            row = installed[name]
+            found[name] = dict(name=name, work=row["work"], example=row["example"])
+    rows = list(found.values())
+    return dict(result, programs=dict(total=len(rows), rows=rows[:size]))
+
+
 def stated_texts(store, operation, revision, contract):
     """Return the texts of the author for the recall of a procedure, and name each text that the recall withholds."""
     from .procedure import command_line
@@ -13140,12 +13172,21 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
         return dict(result, status="UNKNOWN", offset=None, references=[],
                     reason="the records changed or the cursor belongs to another search; start the search again",
                     next=f"{tool} without the cursor" if tool else command(sources=names))
+    more = {}
     if "helpers" in names and text is not None:
-        result["reuse"] = dict(instruction=passages.REUSE, call=passages.record_search(store, text, page, total))
+        if after is None:
+            more = find_programs(store.project, ask, {None: PASSAGE_PAGE, "all": EVERY_MATCH}.get(limit, limit))
+            for row in more.values():
+                if row.get("total", 0) > len(row.get("rows", ())):
+                    row["more"] = recall_command(store, repeat, operation=operation, task=task, sources=("helpers",), limit="all")
+        shown = [row["name"] for row in more.get("programs", {}).get("rows", ())]
+        result["reuse"] = dict(instruction=passages.REUSE, call=passages.record_search(store, text, page, total, shown))
+        result.update({key: more[key] for key in ("programs",) if key in more})
     end = offset + len(page) - unsteady
     status = "FOUND" if total else "EMPTY" if all(
         states[name]["outcome"].startswith("complete") for name in names) else "INCOMPLETE"
-    return dict(result, status=status, offset=offset, references=page,
+    libraries = {key: more[key] for key in ("libraries",) if key in more}
+    return dict(result, status=status, offset=offset, references=page, **libraries,
                 next=None if end >= reachable else next_call(tool, after=f"{receipt}:{end}") if tool
                 else command(sources=names, after=f"{receipt}:{end}"))
 
