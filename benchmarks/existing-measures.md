@@ -7,7 +7,7 @@ The suite `existing-tools` ([existing.py](../harness/benchmark/suites/existing.p
 | Measure | State | Place or reason |
 |---|---|---|
 | `benchmarks/phase1_replay.py`, 43 frozen cases in `tests/fixtures/phase1-replay.json` | called | Case `phase1-replay`, kind `replay`. 29 cases have input. 14 cases have the state `UNKNOWN`, because they need an owner manifest or external input. The metric `existing.unknown_cases` holds that count. |
-| `benchmarks/reasoning_cases.py`, 73 cases | called | Case `reasoning-cases`. One failure record for each case that fails. |
+| `benchmarks/reasoning_cases.py`, 74 cases | called | Case `reasoning-cases`. One failure record for each case that fails. |
 | `benchmarks/kb_search_production.py`: scan, index, recall, precision, query time, index size and build | called | Case `production-search-N`, variants `scan` and `index`. The quality counters use the first 10 records of a page, as in the original code. |
 | `benchmarks/kb_search_production.py`: freshness after a change, pages | called | Case `search-freshness-N` |
 | `benchmarks/kb_search_production.py` on a packaged database | separate | The original command takes `--existing`. The database is not a file of the package. |
