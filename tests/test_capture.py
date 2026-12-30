@@ -468,6 +468,70 @@ class CaptureTests(unittest.TestCase):
         path.write_text(json.dumps(records))
         return path
 
+    # Stops and warnings
+
+    def test_each_place_that_stops_is_one_finding_and_the_highest_count_goes_first(self):
+        self.launcher("capture", "on")
+        program = """
+import sys
+from harness import capture, checks, incidents, state
+from harness.state import Store
+store = Store(sys.argv[1])
+incidents._bound_store = lambda: store
+
+def stop(call):
+    try:
+        call()
+    except ValueError as error:
+        checks.record_stop(error)
+
+def warn():
+    checks._RECORDED.clear()        # as a new process
+    checks.check_warning(False, "the unit is absent")
+
+stop(lambda: capture.run(store, "status", log="other"))
+for _ in range(5):
+    warn()
+for value in ("", "", None):
+    stop(lambda: state.text(value))
+"""
+        subprocess.run([sys.executable, "-B", "-c", program, str(self.root)], cwd=PACKAGE, env=self.env, check=True, capture_output=True)
+        self.launcher("/eng_sk_dreamon", "consolidate")
+        code = ("import json, sys; from harness import dreamon_run as d; from harness.state import Store; "
+                "from harness.dreamon_levels import rank; from kb.dreamon_analysis import rank_inputs; store = Store(sys.argv[1]); "
+                "db = d.database(store, False); print(json.dumps(rank_inputs(rank(store.snapshot(), d.pending(db, d.AREAS), {}))))")
+
+        def found():
+            done = subprocess.run([sys.executable, "-B", "-c", code, str(self.root)], cwd=PACKAGE, env=self.env, check=True,
+                                  text=True, capture_output=True)
+            return [row for row in json.loads(done.stdout) if row["id"].startswith("check:")]
+
+        first = found()
+        self.assertEqual([(row["check"], row["component"], row["occurrences"]) for row in first],
+                         [("check.stop", "harness/state.py", 3), ("check.stop", "harness/capture.py", 1), ("check.warning", "<string>", 5)])
+        self.assertEqual(first[0]["cause"], "text in harness/state.py stops the work.")
+        self.assertEqual(first[0]["text"], "Stops: 3. Reasons: expected text (3)")
+        self.assertEqual(self.entries(), [])        # The count needs no log entry.
+        # A further stop at another line of the same function adds to the count.
+        lines = (PACKAGE / "harness/state.py").read_text().splitlines()
+        place = next(number for number, line in enumerate(lines, 1) if line.startswith("def text("))
+        self.add(kind="check.stop", event_id="later", place=f"harness/state.py:{place}", reason="another reason")
+        self.add(kind="check.stop", event_id="bad", place=7)
+        self.launcher("/eng_sk_dreamon", "consolidate")
+        second = found()
+        self.assertEqual((second[0]["id"], second[0]["occurrences"], len(second)), (first[0]["id"], 4, 4))
+        self.assertIn("another reason (1)", second[0]["text"])
+
+    def test_a_failure_of_the_count_keeps_the_other_findings(self):
+        self.launcher("capture", "on")
+        self.add(kind="check.stop", event_id="stop", place="harness/state.py:1", reason="absent")
+        program = ("import sys; from harness import capture, dreamon_run as d; from harness.state import Store; store = Store(sys.argv[1]); "
+                   "capture.check_findings = lambda events: 1 / 0; errors = []; "
+                   "d.workflow_usage._completion_findings = lambda rows: [dict(event_id='kept', finding='omission')]; "
+                   "print([row['id'] for row in d.ordinary_findings(store, store.snapshot(), errors)], errors)")
+        done = subprocess.run([sys.executable, "-B", "-c", program, str(self.root)], cwd=PACKAGE, env=self.env, text=True, capture_output=True)
+        self.assertEqual(done.stdout, "['review:kept'] ['stops and warnings: ZeroDivisionError: division by zero']\n", done.stderr)
+
     def test_a_knowledge_load_leaves_one_event_before_and_one_after_it(self):
         self.bound()
         start, end = self.writes()

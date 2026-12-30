@@ -914,6 +914,13 @@ def ordinary_findings(store, state, errors):
     events, diagnostics = incidents.events(store)
     if diagnostics != ["incident capture is disabled"]:
         errors.extend(diagnostics)
+    try:
+        # The program of a check knows no session, so each session of the project counts.
+        checks = capture.check_findings(r for r in events if r.get("project") == store.key)
+    except Exception as exc:        # The other findings go on.
+        errors.append(f"stops and warnings: {type(exc).__name__}: {exc}")
+        checks = []
+    yield from checks
     events = [r for r in events if r.get("session") == store.session and r.get("project") == store.key
               and r.get("origin") != "dreamon" and r.get("kind") in ("goal", "operation", "question", "workflow.question")]
     counts = Counter(r["event_id"] for r in events)

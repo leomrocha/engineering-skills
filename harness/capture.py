@@ -1,5 +1,7 @@
 """Owner setting of the event capture, and the step that turns events into entries of the project log."""
 
+import ast
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import importlib.util
@@ -14,7 +16,7 @@ import sys
 
 from . import incidents
 from .reply_check import CAUSES, RULE, reply_findings
-from .state import state_database
+from .state import digest, state_database
 
 PACKAGE = Path(__file__).resolve().parents[1]
 LOGBOOK = PACKAGE / "skills/verified-improvement/logbook.py"
@@ -22,6 +24,8 @@ EVENTS, LOG = "_local/workflow-evidence.md", "_local/project-log"
 SETTLE_SECONDS = 60     # A submission without its route event can still get a signal during this time.
 _SIGNAL_KINDS = (("correction", incidents.CORRECTION_SIGNALS),
                  ("repetition", {"repeat_order"}), ("frustration", {"frustration", "rage", "insult"}))
+CHECK_KINDS = {"check.stop": ("stops the work", "Stops"), "check.warning": ("gives a warning", "Processes with this warning")}
+REASONS = 100           # Different reasons in the text of one place. The text states the total, and `evidence` names each event.
 
 
 def _program(name, path):
@@ -494,6 +498,57 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
             before_write()
         result["compaction"] = book.dispatch(setting["log"], "compact")
     return result
+
+
+def _functions(path):
+    """Return the first line, the last line and the name of each function and class of a program. An inner one follows its outer one."""
+    found = []
+
+    def visit(node, names):
+        for child in ast.iter_child_nodes(node):
+            inner = names
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                inner = (*names, child.name)
+                found.append((child.lineno, child.end_lineno, ".".join(inner)))
+            visit(child, inner)
+
+    try:
+        visit(ast.parse(path.read_bytes()), ())
+    except (OSError, SyntaxError, ValueError, RecursionError):
+        return []           # The place keeps its line.
+    return found
+
+
+def check_findings(events):
+    """Return one finding for each function whose check stopped or warned, with the count of its events. The highest count comes first.
+
+    An event holds the file and the line. The present program gives the function of the line."""
+    programs, places = {}, {}
+    for event in events:
+        if event.get("kind") not in CHECK_KINDS:
+            continue
+        place = str(event.get("place") or "unknown place")
+        file, _, line = place.rpartition(":")
+        if file and line.isdecimal():
+            if file not in programs:
+                programs[file] = _functions(PACKAGE / file)
+            names = [name for first, last, name in programs[file] if first <= int(line) <= last]
+            place = f"{names[-1]} in {file}" if names else place
+        places.setdefault((event["kind"], file or place, place), {}).setdefault(event["event_id"], str(event.get("reason")))
+    rows = []
+    for (kind, file, place), found in places.items():
+        verb, counted = CHECK_KINDS[kind]
+        reasons = Counter(found.values())
+        text = f"{counted}: {len(found)}. Reasons: " + "; ".join(
+            f"{reason} ({count})" for reason, count in reasons.most_common(REASONS))
+        if len(reasons) > REASONS:
+            text += f". The text shows {REASONS} of {len(reasons)} reasons. The events of `evidence` hold each one"
+        ident = "check:" + digest([kind, place])
+        # A warning lets the work go on, so its priority puts it after each stop.
+        rows.append(dict(id=ident, item=ident, check=kind, kb=None, kind="failure", component=file, cause=f"{place} {verb}.",
+                         text=text, occurrences=len(found), priority=-1 if kind == "check.warning" else 0, refs=[],
+                         evidence=list(found)))
+    return sorted(rows, key=lambda row: (-row["priority"], -row["occurrences"]))
 
 
 def orders(setting):
