@@ -422,11 +422,11 @@ class ExclusionTest(CacheFileCase):
     def test_a_program_that_does_not_start_shows_no_process(self):
         programs = self.base / 'programs'
         programs.mkdir()
-        for name in ('ps', 'lsof'):
-            (programs / name).write_text('#!/an/absent/program\n')
+        # The path holds no other ps, because a start that fails goes on to the next folder of the path.
+        for name, first in (('git', '/bin/sh'), ('ps', '/an/absent/program'), ('lsof', '/an/absent/program')):
+            (programs / name).write_text(f'#!{first}\nexec "{shutil.which(name)}" "$@"\n')
             (programs / name).chmod(0o755)
-        self.stays(self.file, 'no program can show the processes', env=dict(
-            self.env, PATH=f'{programs}{os.pathsep}{self.env["PATH"]}'))
+        self.stays(self.file, 'no program can show the processes', env=dict(self.env, PATH=str(programs)))
 
     def test_never_and_links(self):
         self.write('_local/cleanup.json', json.dumps(dict(never=['tmp/parts/a'])))
