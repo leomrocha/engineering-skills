@@ -419,6 +419,15 @@ class ExclusionTest(CacheFileCase):
             (programs / name).symlink_to(shutil.which(name))
         self.stays(self.file, 'no program can show the processes', env=dict(self.env, PATH=str(programs)))
 
+    def test_a_program_that_does_not_start_shows_no_process(self):
+        programs = self.base / 'programs'
+        programs.mkdir()
+        for name in ('ps', 'lsof'):
+            (programs / name).write_text('#!/an/absent/program\n')
+            (programs / name).chmod(0o755)
+        self.stays(self.file, 'no program can show the processes', env=dict(
+            self.env, PATH=f'{programs}{os.pathsep}{self.env["PATH"]}'))
+
     def test_never_and_links(self):
         self.write('_local/cleanup.json', json.dumps(dict(never=['tmp/parts/a'])))
         self.stays(self.file, 'the policy keeps this path')

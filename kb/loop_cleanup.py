@@ -130,12 +130,14 @@ def matches(pattern, name):
 # The state of the computer
 
 def program_lines(*command):
-    """The output lines of a program that shows the processes, or None when it is absent or shows nothing."""
+    """The output lines of a program that shows the processes, or None when it is absent, does not start or shows nothing."""
     if shutil.which(command[0]) is None:
         return None
-    # In the C locale, ps and lsof write codes in place of the bytes of an accent.
-    lines = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, env=dict(os.environ, LC_ALL='C.UTF-8')
-                           ).stdout.decode('utf-8', 'surrogateescape').splitlines()
+    try:        # In the C locale, ps and lsof write codes in place of the bytes of an accent.
+        lines = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, env=dict(os.environ, LC_ALL='C.UTF-8')
+                               ).stdout.decode('utf-8', 'surrogateescape').splitlines()
+    except OSError:     # A sandbox can deny the start.
+        return None
     return lines or None
 
 
