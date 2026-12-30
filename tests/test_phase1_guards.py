@@ -105,16 +105,61 @@ class GuardTests(unittest.TestCase):
         self.fixture.event("local", "stop-queued", "stop")
         stopped = self.invoke("status", **options)
         self.assertEqual(stopped["control"]["command"], "eng_sk decide")
-        with patch.object(registry, "invoke") as worker:
-            with self.assertRaisesRegex(ValueError, "stop|execution authorization|cancellation requested"):
-                self.run_job("guarded")
-            denied = self.mcp("eng_sk_execute", "guarded")
-            self.assertRegex(denied["error"]["message"], "stop|execution authorization|cancellation requested")
+        denied_reason = "stop|execution authorization|cancellation requested"
+        with (patch.object(registry, "invoke") as worker,
+              patch.object(operations, "publish_candidate") as publish):
+            for action in ("execute", "resume"):
+                with self.subTest(action=action):
+                    with self.assertRaisesRegex(ValueError, denied_reason):
+                        if action == "execute":
+                            self.invoke("execute", job["request"], operation="measure")
+                        else:
+                            self.run_job("guarded", action)
+                    denied = self.mcp(f"eng_sk_{action}", "guarded")
+                    self.assertRegex(denied["error"]["message"], denied_reason)
             worker.assert_not_called()
+            publish.assert_not_called()
         self.assertEqual(digest(target.read_bytes()), previous)
         self.assertFalse((self.project / "wrong.json").exists())
         self.assertEqual(self.conversion("independent")["status"], "PENDING")
         self.assertEqual(self.run_job("independent")["status"], "VERIFIED")
+
+    def test_withdrawn_queued_write_requires_new_narrow_choice_and_authorization(self):
+        target = self.project / "narrow.json"
+        before = b'{"previous": true}'
+        target.write_bytes(before)
+        previous = digest(before)
+        self.assertEqual(self.prepare_write("wide", target.name, previous)["status"], "PENDING")
+        self.fixture.event("local", "withdraw-wide", "withdraw", authorization_event_id="auth-wide")
+
+        route = self.fixture.request["routes"][0]
+        route.update(revision=2, scope="narrow fixture scope")
+        self.fixture.write(self.fixture.case_path, self.fixture.request)
+        plan = self.invoke("plan", self.fixture.request, case=None)
+        choice = dict(self.fixture.choice, event_id="narrow-choice", route_revision=2,
+                      scope=route["scope"], plan_digest=plan["digest"],
+                      route_digest=plan["alternatives"][0]["digest"])
+        for field, value in (("plan_digest", "changed"), ("route_digest", "changed"),
+                             ("route_id", "other-route"), ("scope", "wider scope"),
+                             ("artifact_revision", "R2"), ("route_revision", 3)):
+            with self.subTest(choice_field=field), self.assertRaises(ValueError):
+                self.invoke("decide", dict(choice, **{field: value}))
+        self.invoke("decide", choice)
+        self.fixture.route_revision = 2
+        self.fixture.scope = route["scope"]
+        with (patch.object(registry, "invoke") as worker,
+              patch.object(operations, "publish_candidate") as publish):
+            with self.assertRaisesRegex(ValueError, "authorization|revision|supersed"):
+                self.run_job("wide")
+            with self.assertRaisesRegex(ValueError, "complete stage_ref|authorization"):
+                self.governed("narrow", self.fixture.ref("local"), target.name, previous_digest=previous)
+            worker.assert_not_called()
+            publish.assert_not_called()
+        self.assertEqual(target.read_bytes(), before)
+        self.assertEqual(self.prepare_write("narrow", target.name, previous)["status"], "PENDING")
+        self.assertEqual(self.run_job("narrow")["status"], "VERIFIED")
+        self.assertEqual(self.conversion("separate")["status"], "PENDING")
+        self.assertEqual(self.run_job("separate")["status"], "VERIFIED")
 
     def test_governed_write_without_output_authority_cannot_dispatch(self):
         ref = self.fixture.authorize("local", "measure", "unbound")
@@ -126,6 +171,70 @@ class GuardTests(unittest.TestCase):
         self.assertFalse((self.project / "unbound.json").exists())
         self.assertEqual(self.prepare_write("bound", "bound.json")["status"], "PENDING")
         self.assertEqual(self.run_job("bound")["status"], "VERIFIED")
+
+    def test_read_only_plan_recall_and_hook_preserve_queued_write(self):
+        target = self.project / "read-only.json"
+        target.write_bytes(b'{"previous":true}')
+        self.assertEqual(self.prepare_write("queued-read", target.name, digest(target.read_bytes()))["status"],
+                         "PENDING")
+        journal = self.store.base / "state.json"
+        before = journal.read_bytes(), target.read_bytes()
+        with (patch.object(registry, "invoke") as worker,
+              patch.object(operations, "publish_candidate") as publish):
+            proposal = self.invoke("plan", self.fixture.request, case=None)
+            self.assertTrue(proposal["alternatives"])
+            reply = self.invoke("hook", {"hook_event_name": "UserPromptSubmit",
+                                         "prompt": "Please search the project archive",
+                                         "host_capabilities": {"context_bytes": 8192, "references": 8}})
+            self.assertTrue(reply)
+            recall = self.invoke("recall", text="queued-read")
+            self.assertIn("queued-read", json.dumps(recall))
+            status = self.invoke("status", request_id="queued-read", detail="task", since=None, reference=None)
+            self.assertEqual(status["control"]["command"], "eng_sk cancel queued-read")
+            worker.assert_not_called()
+            publish.assert_not_called()
+        self.assertEqual((journal.read_bytes(), target.read_bytes()), before)
+
+    def test_queued_identity_and_forced_recheck_reject_foreign_receipts(self):
+        self.prepare_write("bound-pins", "bound-pins.json")
+        original = self.store.snapshot()["jobs"]["bound-pins"]
+        for field in ("project", "actor", "session"):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "different project, operator or session"):
+                operations.check_identity(self.store, dict(original, **{field: "foreign"}))
+        for field in ("input", "conditions", "stage_ref", "output_path"):
+            changed = dict(original["request"], **{field: "changed"})
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "prepared request identity"):
+                operations.check_identity(self.store, dict(original, request=changed))
+        self.assertEqual(self.run_job("bound-pins")["status"], "VERIFIED")
+        with patch.object(registry, "invoke") as worker:
+            for prior in ("absent", "bound-pins"):
+                with self.subTest(previous=prior), self.assertRaisesRegex(ValueError, "requires a completed receipt"):
+                    self.conversion("forced", recheck={"reason": "force another effect", "previous_request_id": prior})
+            worker.assert_not_called()
+        self.assertNotIn("forced", self.store.snapshot()["jobs"])
+
+    def test_stop_after_dispatch_quarantines_output_and_preserves_previous_target(self):
+        target = self.project / "stop-publication.json"
+        before = b'{"previous":true}'
+        target.write_bytes(before)
+        self.prepare_write("late-stop", target.name, digest(before))
+
+        def stop_after_dispatch(*_args):
+            self.fixture.event("local", "stop-publication", "stop")
+            return {"result": 2}
+
+        with (patch.object(registry, "invoke", side_effect=stop_after_dispatch) as worker,
+              patch.object(operations, "publish_candidate") as publish):
+            reply = self.run_job("late-stop")
+            worker.assert_called_once()
+            publish.assert_not_called()
+        self.assertEqual(reply["status"], "QUARANTINED")
+        self.assertEqual(target.read_bytes(), before)
+        stored = self.store.snapshot()["jobs"]["late-stop"]
+        self.assertEqual(stored["status"], "QUARANTINED")
+        self.conversion("after-stop")
+        self.assertEqual(self.run_job("after-stop")["status"], "VERIFIED")
+        self.assertEqual(stored["gap"], "stage stopped")
 
     def test_wrong_output_digest_and_indirect_path_are_blocked(self):
         real = self.project / "actual.json"
@@ -147,6 +256,25 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(result["status"], "QUARANTINED")
         self.assertIn("authorized digest", result["gap"])
         self.assertEqual(real.read_bytes(), b'{"keep": 1}')
+        self.assertEqual(self.store.snapshot()["jobs"]["wrong-digest"]["status"], "QUARANTINED")
+
+    def test_effect_readback_requires_actual_target_digest_and_expected_value(self):
+        target = self.project / "readback.json"
+        target.write_bytes(b'{"observed":true}')
+        pin = digest(target.read_bytes())
+        expected = dict(target=target.name, artifact_revision="R1", checks={"sha256": pin, "inserted": True})
+        observed = dict(target=target.name, artifact_revision="R1", evidence="fixture:readback",
+                        values={"sha256": pin, "inserted": True})
+        self.assertEqual(operations.check_effect(expected, observed)["status"], "VERIFIED")
+        for field, readback, status in (
+            ("target", dict(observed, target="other.json"), "UNKNOWN"),
+            ("sha256", dict(observed, values=dict(observed["values"], sha256="0" * 64)), "NO_EFFECT"),
+            ("inserted", dict(observed, values=dict(observed["values"], inserted=False)), "NO_EFFECT"),
+        ):
+            with self.subTest(field=field):
+                result = operations.check_effect(expected, readback)
+                self.assertEqual((result["status"], result["field"]), (status, field))
+                self.assertEqual(digest(target.read_bytes()), pin)
 
     def test_cancel_keeps_independent_stage_available(self):
         self.prepare_write("cancelled", "cancelled.json")
@@ -188,21 +316,23 @@ class GuardTests(unittest.TestCase):
         request = dict(request_id="first", input={"value": 2}, conditions=self.conditions)
         alias = dict(request, request_id="alias")
 
-        def evidence(revision):
-            return dict(lookup={"sources": ["fixture"]},
-                        search=dict(outcome="complete", matches=[{"id": "pin"}],
-                                    sources=[dict(kb="fixture", revision=revision)]))
+        def evidence(revision="rev-1", *, source="fixture", record_id="pin"):
+            return dict(lookup={"sources": [source]},
+                        search=dict(outcome="complete", matches=[{"id": record_id}],
+                                    sources=[dict(kb=source, revision=revision)]))
 
         with patch.object(operations, "evidence", return_value=evidence("rev-1")):
             self.assertEqual(self.invoke("execute", request, operation="fixture-evidence")["status"], "VERIFIED")
             self.assertEqual(self.invoke("execute", alias, operation="fixture-evidence")["reuse"]["id"], "first")
-        with (patch.object(operations, "evidence", return_value=evidence("rev-2")) as reader,
-              patch.object(registry, "invoke") as worker):
-            for previous in (request, alias):
-                with self.assertRaisesRegex(ValueError, "required knowledge changed"):
-                    self.invoke("execute", previous, operation="fixture-evidence")
-            self.assertGreaterEqual(reader.call_count, 2)
-            worker.assert_not_called()
+        for field, changed in (("revision", evidence("rev-2")), ("alias", evidence(source="another")),
+                               ("record", evidence(record_id="other-pin"))):
+            with (self.subTest(pin=field), patch.object(operations, "evidence", return_value=changed) as reader,
+                  patch.object(registry, "invoke") as worker):
+                for previous in (request, alias):
+                    with self.assertRaisesRegex(ValueError, "required knowledge changed"):
+                        self.invoke("execute", previous, operation="fixture-evidence")
+                self.assertGreaterEqual(reader.call_count, 2)
+                worker.assert_not_called()
         with patch.object(operations, "evidence", return_value=evidence("rev-1")):
             self.assertEqual(self.invoke("execute", alias, operation="fixture-evidence")["status"], "VERIFIED")
 
@@ -292,18 +422,67 @@ class GuardTests(unittest.TestCase):
         with patch.object(registry, "invoke", wraps=registry.invoke) as worker:
             result = self.run_job("original")
             self.assertEqual(result["status"], "VERIFIED")
-            self.assertEqual(self.run_job("original"), result)
-            repeat = self.prepare_write("repeat", "result.json", result["output_digest"])
-            self.assertEqual(repeat["reuse"]["id"], "original")
-            self.assertEqual(self.run_job("repeat")["receipt"]["output_digest"], result["output_digest"])
+            with patch.object(operations, "publish_candidate", wraps=operations.publish_candidate) as publish:
+                self.assertEqual(self.run_job("original"), result)
+                repeat = self.prepare_write("repeat", "result.json", result["output_digest"])
+                self.assertEqual(repeat["reuse"]["id"], "original")
+                self.assertEqual(self.run_job("repeat")["receipt"]["output_digest"], result["output_digest"])
+                publish.assert_not_called()
             worker.assert_called_once()
+        original = self.store.snapshot()["jobs"]["original"]
         with self.assertRaisesRegex(ValueError, "request ID conflict"):
             self.conversion("original", input={"value": 3})
+        self.assertEqual(self.store.snapshot()["jobs"]["original"], original)
         self.assertEqual(self.prepare_write("new-target", "separate.json")["status"], "PENDING")
         with patch.object(registry, "invoke", wraps=registry.invoke) as worker:
             new = self.run_job("new-target")
             self.assertEqual(new["status"], "VERIFIED")
             worker.assert_called_once()
+
+    def test_artifact_mutation_excludes_only_its_receipt_and_restoration_recovers(self):
+        for request_id in ("affected", "independent"):
+            self.conversion(request_id, output_path=f"{request_id}.json")
+            self.assertEqual(self.run_job(request_id)["status"], "VERIFIED")
+        state = self.store.snapshot()
+        target = self.project / "affected.json"
+        original_bytes = target.read_bytes()
+        for action in ("changed", "removed", "restored"):
+            with self.subTest(artifact=action):
+                if action == "removed":
+                    target.unlink()
+                else:
+                    target.write_bytes(original_bytes if action == "restored" else b'{"value":3}')
+                for request_id in ("affected", "independent"):
+                    prior = state["jobs"][request_id]
+                    candidate = dict(prior, request_id=f"check-{request_id}", status="PENDING")
+                    comparison = operations.compare_reuse_candidates(self.store, state, candidate)
+                    eligible = [row["request_id"] for row in comparison["candidates"]]
+                    if request_id == "affected" and action != "restored":
+                        self.assertEqual(eligible, [])
+                        self.assertIn({"id": request_id, "reason": "verified result artifact missing or digest changed"},
+                                      comparison["excluded"])
+                    else:
+                        self.assertEqual(eligible, [request_id])
+
+    def test_execution_key_changes_with_independent_semantic_pins(self):
+        self.conversion("key", conditions=dict(self.conditions, datum="centerline"))
+        job = self.store.snapshot()["jobs"]["key"]
+        snapshot = {"host": registry.host()}
+        key = operations.execution_key(job, snapshot)
+        conditions = job["request"]["conditions"]
+        for pin in ("project", "input_digest", "evidence_digest", "revision", "policy_revision",
+                    "object", "purpose", "stage", "datum", "host"):
+            with self.subTest(pin=pin):
+                candidate = dict(job)
+                host = snapshot
+                if pin in conditions:
+                    candidate["request"] = dict(job["request"], conditions=dict(conditions, **{pin: "changed"}))
+                elif pin == "host":
+                    host = {"host": "changed-script-host"}
+                else:
+                    candidate[pin] = "changed"
+                self.assertNotEqual(operations.execution_key(candidate, host), key)
+                self.assertEqual(operations.execution_key(job, snapshot), key)
 
     def test_stable_failure_reuses_receipt_and_authorized_recheck(self):
         self.conversion("failed")
@@ -1441,7 +1620,9 @@ class GuardTests(unittest.TestCase):
             return {"result": 2}
 
         with patch.object(registry, "invoke", side_effect=late):
-            self.assertEqual(self.run_job("late-withdrawal")["status"], "QUARANTINED")
+            withdrawn = self.run_job("late-withdrawal")
+            self.assertEqual(withdrawn["status"], "QUARANTINED")
+            self.assertEqual(withdrawn["gap"], "execution authorization unavailable or withdrawn")
         withdraw("withdrawn")
         with patch.object(registry, "invoke") as worker:
             with self.assertRaisesRegex(ValueError, "current state"):
@@ -1616,9 +1797,12 @@ class GuardTests(unittest.TestCase):
         for filename, pin, expected in ((path.name, digest(path.read_bytes()), "PASS"),
                                         (path.name, "1" * 64, "FAIL"),
                                         ("missing.json", "1" * 64, "UNKNOWN")):
-            reply = self.invoke("prepare", dict(request_id="bytes", input=dict(path=filename, sha256=pin)),
-                                operation="verify-bytes")
+            with patch.object(registry, "invoke") as worker:
+                reply = self.invoke("prepare", dict(request_id="bytes", input=dict(path=filename, sha256=pin)),
+                                    operation="verify-bytes")
+                worker.assert_not_called()
             self.assertEqual(reply["status"], expected)
+            self.assertNotIn("assessment", reply)
         measurement = dict(object="fixture", paired_revision="A/B", view="orthographic",
                            units="mm", datum="centerline", frame="local", feature="bore",
                            comparison_scope="diameter", intended_claim="dimensional agreement", delta=0.576)
@@ -1708,6 +1892,15 @@ class GuardTests(unittest.TestCase):
                 else:
                     self.assertEqual(result["limit_diagnostic"]["failure_code"], "incompatible-limit-scope")
                     self.assertIn(key, result["limit_diagnostic"]["actual"])
+        original = dict(measurement, locator="fixture:1", limit=0.5)
+        self.fixture.write("source.json", original)
+        sourced = dict(measurement, id="limit-1", limit=0.5, disposition="proposed",
+                       source=dict(path="source.json", sha256=digest(original), locator="fixture:1"))
+        self.fixture.write("limit.json", sourced)
+        data["limit_reference"] = dict(id="limit-1", path="limit.json", sha256=digest(sourced))
+        verified = self.invoke("prepare", dict(request_id="compare", input=data), **options)
+        self.assertEqual((verified["delta"], verified["units"], verified["limit"], verified["assessment"]),
+                         (0.576, "mm", 0.5, "FAIL"))
         self.assertEqual(journal.read_bytes(), before)
 
     def test_worker_handoff_reports_blocked_ready_and_endpoint_without_dispatch(self):
@@ -1736,6 +1929,15 @@ class GuardTests(unittest.TestCase):
         result = self.invoke("execute", request, operation="measure")
         self.assertEqual(result["next_stage"]["status"], "BLOCKED")
         self.assertEqual(result["next_stage"]["blockers"][0]["stage"], "next")
+        self.assertEqual(result["next_stage"]["blockers"][0]["reason"], "current authorization required")
+        with patch.object(registry, "invoke") as worker:
+            proposal = self.invoke("plan", definition, case=None)
+            self.assertIn("next", [stage["id"] for alternative in proposal["alternatives"]
+                                   for stage in alternative["stages"]])
+            status = self.invoke("status", request_id="first", detail="task", since=None, reference=None)
+            self.assertEqual(status["control"], result["next_stage"])
+            worker.assert_not_called()
+        self.assertNotIn("next", self.store.snapshot()["jobs"])
         self.invoke("decide", dict(first, stage_id="next", event_id="auth-next", disposition="authorize",
                                    operation="measure", request_id="next",
                                    input_digest=digest(self.fixture.sample), effects=[]))
@@ -1820,6 +2022,8 @@ class GuardTests(unittest.TestCase):
                            if row["request_id"] == "through-after"))
 
     def test_narrow_dependency_impact_and_coverage_recovery(self):
+        self.conversion("independent-impact")
+        independent = self.run_job("independent-impact")
         source = dict(kb="fixture", id="root", revision=1)
         dependent = dict(kb="fixture", id="dependent", revision=2)
         artifact = {"sha256": "1" * 64}
@@ -1828,8 +2032,9 @@ class GuardTests(unittest.TestCase):
         evidence = dict(source=source, dependent=dependent, artifact=artifact,
                         choice=choice, separate=separate)
         graph = dict(stages=[
-            dict(id="finish", required_observations=["choice"], prerequisites=["detail"]),
+            dict(id="finish", required_observations=["choice"], prerequisites=["detail", "side"]),
             dict(id="detail", required_observations=["dependent", "artifact"], prerequisites=["base"]),
+            dict(id="side", required_observations=[], prerequisites=["base"]),
             dict(id="base", required_observations=["source"], prerequisites=[]),
             dict(id="independent", required_observations=["separate"], prerequisites=[]),
         ])
@@ -1837,11 +2042,20 @@ class GuardTests(unittest.TestCase):
             impact = dict(result=dict(root=source, dependents=[dependent], outcome=outcome))
             observed = planning.affected_stages(graph, evidence, [source], [impact])
             self.assertEqual([(row["stage"], row["status"]) for row in observed],
-                             [("base", expected), ("detail", expected), ("finish", expected)])
+                             [("base", expected), ("detail", expected), ("side", expected), ("finish", expected)])
+            with patch.object(registry, "invoke") as worker:
+                self.assertEqual(self.run_job("independent-impact"), independent)
+                worker.assert_not_called()
         self.assertEqual([row["stage"] for row in planning.affected_stages(graph, evidence, [artifact])],
                          ["detail", "finish"])
         self.assertEqual([row["stage"] for row in planning.affected_stages(graph, evidence, [choice])], ["finish"])
-        self.assertEqual(planning.affected_stages(graph, evidence, [dict(source, revision=2)]), [])
+        for field, value in (("kb", "another-alias"), ("id", "another-record"), ("revision", 2)):
+            with self.subTest(changed_pin=field):
+                changed = dict(source, **{field: value})
+                self.assertEqual(planning.affected_stages(graph, evidence, [changed]), [])
+                rebound = dict(evidence, source=changed)
+                self.assertEqual([row["stage"] for row in planning.affected_stages(graph, rebound, [changed])],
+                                 ["base", "detail", "side", "finish"])
         path_pin = {"path": "evidence/source.json", "unknown": True,
                     "failure_code": "prior-digest-missing", "observed_revision": "R2"}
         path_graph = dict(stages=[
@@ -1862,7 +2076,7 @@ class GuardTests(unittest.TestCase):
         evidence["last"] = last
         for edges in (reverse_edges, list(reversed(reverse_edges))):
             self.assertEqual([row["stage"] for row in planning.affected_stages(graph, evidence, [source], edges)],
-                             ["base", "detail", "finish", "linked"])
+                             ["base", "detail", "side", "finish", "linked"])
 
 
 if __name__ == "__main__":

@@ -431,6 +431,8 @@ class Integration(unittest.TestCase):
             self.assertFalse(disabled["entries"][0]["effective"])
             reason = self.cli("resume", request_id, code=2)["reason"]
             self.assertIn("required skill is disabled: cad-ocs-engineering", reason)
+            denied = self.mcp([("execute", dict(request_id=request_id))])
+            self.assertIn("required skill is disabled: cad-ocs-engineering", denied[2]["error"]["message"])
             self.assertEqual(self.cli("status", request_id)["status"], "PENDING")
             self.cli("control", "/eng_sk_skills enable cad-ocs-engineering")
             self.assertEqual(self.cli("resume", request_id)["status"], "VERIFIED")

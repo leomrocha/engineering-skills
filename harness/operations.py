@@ -6304,9 +6304,17 @@ def stage_eligibility(
         and auth.get("actor") == store.actor
         and auth.get("session") == store.session
         and auth.get("authority") == control["journal"]
-        and auth["record"]["disposition"] == "authorize"
-        and authorization_is_current(events, auth),
+        and auth["record"]["disposition"] == "authorize",
         "execution authorization unavailable or withdrawn",
+    )
+    invalidating = next(
+        (event for event in events if not authorization_is_current([event], auth)),
+        None,
+    )
+    require(
+        invalidating is None,
+        "stage stopped" if invalidating and invalidating["record"]["disposition"] == "stop"
+        else "execution authorization unavailable or withdrawn",
     )
     authority = auth["record"]
     require(
