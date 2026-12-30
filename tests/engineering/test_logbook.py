@@ -838,6 +838,15 @@ class CompactionTests(unittest.TestCase):
         for wrong in (dict(kind='failure',author='A'),dict(author='A',text='T'),dict(kind='bug',author='A',text='T')):
             self.assertIn(', '.join(log.KINDS),self.cli('append',data=wrong,error=True)['error'])
 
+    def test_a_wrong_field_does_not_split_the_repeats_of_one_error(self):
+        for more in (dict(severity='low'),dict(severity='high'),dict(severity='mid',note='The valve was open.'),{}):
+            self.cli('append',data=dict(kind='failure',author='A',text='The pump stops.',**more))
+        self.add('The pump stops at 5 kPa.',project=None)
+        self.compact()
+        found=self.groups()
+        self.assertEqual([(row['count'],row['cause']) for row in found['groups']],[(4,'The pump stops.'),(1,'The pump stops at 5 kPa.')])
+        self.assertEqual(self.cli('original','1:2')['text'],'The pump stops.\nfield severity: high')
+
     def test_a_shared_scope_needs_an_author_and_a_complete_interaction(self):
         for event in (dict(kind='finding',text='T'),dict(kind='interaction',author='A',text='T')):
             row,wrong=log.storable(dict(event,scope='COMMON'))

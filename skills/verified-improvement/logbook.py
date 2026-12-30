@@ -1004,12 +1004,20 @@ def named_entries(row):
     return list(dict.fromkeys(name for name in found if name))
 
 
+FIELD_LINES=re.compile(r'(?:\nfield (?:"[^\n]*"|[^\s:]+): [^\n]*)+\Z')
+
+
 def compact_row(ref,row):
-    """What a compaction result keeps of one entry. The original stays in its segment."""
+    """What a compaction result keeps of one entry. The original stays in its segment.
+
+    The lines of the wrong fields (field_line) at the end of a text state no cause. They stand in `fields`, so repeats of one error join.
+    """
+    said=FIELD_LINES.sub('',row['text'])
+    added=row['text'][len(said):].split('\n')[1:]
     content={k:v for k,v in row.items() if k!='date'}
     return dict({k:row[k] for k in (*CONTEXT,*KEPT,'event_id') if row.get(k) is not None},ref=ref,date=row['date'],
-                sha256=digest(encode(content))[:32],text_sha256=digest(normal(row['text']).encode())[:32],
-                text=' '.join(row['text'].split()),**({'same_as':names} if (names:=named_entries(row)) else {}))
+                sha256=digest(encode(content))[:32],text_sha256=digest(normal(said).encode())[:32],
+                text=' '.join(said.split()),**(dict(fields=added) if added else {}),**({'same_as':names} if (names:=named_entries(row)) else {}))
 
 
 def row_refs(row):
