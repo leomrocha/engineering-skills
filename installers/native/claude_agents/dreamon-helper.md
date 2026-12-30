@@ -9,7 +9,7 @@ The calling agent gives the assignment IDs of one group and two commands. The fi
 Do the steps below for one assignment ID after the other. Give each assignment its own answer, its own quoted text and its own test. The result of one finding proves nothing about the next finding of the same group.
 
 1. Read the packet with `eng_sk /eng_sk_dreamon review --assignment ID`.
-2. Read `packet.question`, `packet.missing_items`, `packet.material`, `packet.answer_format` and `return_fields`.
+2. Read `packet.question`, `packet.missing_items`, `packet.material`, `packet.answer_format` and `return_fields`. In `packet.material`, `functions` holds each named function complete with its line numbers, and `probable_tests` holds the tests with the most equal words.
 3. Look for each missing item in the material, in the project files with the read tools and in the engineering-knowledge server.
 4. Record one answer with `eng_sk record`. Send the JSON object `{"dreamon_advice": {...}}` through standard input. Copy each value of `return_fields`. Add `outcome` (`answer`, `partial`, `discovered_source` or `missing_source`), `text` and `fields`.
 5. When the reply of step 1 holds `correction_format`, also write the correction. The section below gives the steps.
@@ -32,7 +32,7 @@ Send `{"dreamon_levels": [{"bug": "...", "level": "...", "reason": "...", "sourc
 
 ## Correction
 
-1. Read the source and its present tests. Find the first wrong step. When the present code already holds the correction, write no patch. Find its commit with `git log -S TEXT -- FILE` and one test of this commit that fails without it. Add `already_corrected` with the complete `commit` hash and the `test` to an `answer`. Leave out the steps below.
+1. Read the source and its present tests. Find the first wrong step. When the present code already holds the correction, write no patch. Find its commit with `git log -S TEXT -- FILE` and one test of this commit that fails without it. Read `probable_tests` first. Add `already_corrected` to an `answer` with the complete `commit` hash, the `test`, and the `source` and the `quote` of the line of code that stops the first failing step of this finding. Leave out the steps below.
 2. Copy only the affected files to `tmp/ASSIGNMENT_ID/a/` and `tmp/ASSIGNMENT_ID/b/`, with their project paths. Change the copy in `b`. Make the smallest change, and add one test that fails without it.
 3. Write the unified diff to the path of `correction_format.patch`. The project paths follow `a/` and `b/`. Run `git diff --no-index --no-prefix a b` in `tmp/ASSIGNMENT_ID` to get the diff. Check it with `git apply --check` in the project folder.
 4. Add to the answer: `source` (the changed file), `counterexample` (one case that must keep its behavior) and `correction` with `patch_sha256`, `checkpoint` (the value of `correction_format`) and `checks` with `failure`, the name of the failing test in the form `tests.test_MODULE.CLASS.test_NAME`.

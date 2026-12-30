@@ -166,7 +166,7 @@ class AnswerTest(Project):
         read = self.call("review", "--assignment", packet["assignment"])["packet"]["material"]
         files = {entry["file"]: [row["text"] for row in entry["passages"]] for entry in read["files"]}
         self.assertEqual(files[NOTE], lines)
-        self.assertEqual(files["pump/limit.py"][2:], ["# " + line for line in lines])
+        self.assertEqual(files["pump/limit.py"], ["# " + line for line in lines])
         self.assertIn("Set " + lines[1], [row["subject"] for row in read["commits"]["shown"]])
         self.assertNotIn("withheld", json.dumps(read))
         warned = {(row["field"], row["line"]) for row in read["warnings"]}
@@ -296,7 +296,9 @@ class AnswerTest(Project):
         # A path of this computer hides no line of the record.
         self.assertIn(f"The reader found it under {self.root}.", record["text"])
         files = {entry["file"]: entry for entry in material["files"]}
-        self.assertIn(dict(locator="pump/limit.py:2", text="    return torque > 60"), files["pump/limit.py"]["passages"])
+        self.assertEqual(material["functions"], [dict(name="limit", locator="pump/limit.py:1",
+                                                      text="1: def limit(torque):\n2:     return torque > 60")])
+        self.assertEqual(files["pump/limit.py"]["passages"], [])
         self.assertIn(BENCH, [entry["text"] for entry in files[NOTE]["passages"]])
         self.assertEqual(material["commits"]["total"], 1)
         self.assertIn("tests/test_limit.py:1", [entry["locator"] for entry in material["tests"]["shown"]])
@@ -317,6 +319,59 @@ class AnswerTest(Project):
         self.write("pump/long.py", "".join(f"x{number} = {number}\n" for number in range(1, 60)))
         code, = (entry for entry in search.material(dict(row, evidence=["pump/long.py:30"]))["files"] if entry["file"] == "pump/long.py")
         self.assertEqual(len(code["passages"]), 2 * evidence.CONTEXT_LINES + 1)
+
+    def test_a_named_function_stands_complete_in_the_material(self):
+        value = "pass" + 'word = "test123"'
+        self.write("pump/long.py", "x = 1\n\n\ndef read_limit(name):\n" + "".join(f"    y{number} = {number}\n" for number in range(60))
+                   + f"    {value}\n    return y1\n\n\ndef other():\n    return 2\n")
+        self.git("add", "pump/long.py")
+        search = evidence.local_search(self.store)
+        value = search.material(dict(id="one", component="pump/long.py", text="`read_limit` gives no unit", evidence=["pump/long.py:30"]))
+        function, = value["functions"]
+        self.assertEqual((function["name"], function["locator"]), ("read_limit", "pump/long.py:4"))
+        self.assertTrue(function["text"].startswith("4: def read_limit(name):\n5:     y0 = 0\n"))
+        self.assertTrue(function["text"].endswith("\n66:     return y1"))
+        self.assertEqual([(entry["field"], entry["line"]) for entry in value["warnings"]], [("pump/long.py", 65)])
+        # Each line stands one time.
+        file, = (entry for entry in value["files"] if entry["file"] == "pump/long.py")
+        self.assertFalse({f"pump/long.py:{number}" for number in range(4, 67)} & {entry["locator"] for entry in file["passages"]})
+
+    def test_the_material_names_the_test_of_an_earlier_correction(self):
+        self.write("tests/test_reader.py", "import unittest\nfrom pump import limit\n\n\nclass Reader(unittest.TestCase):\n" + "".join(
+            f"    def test_step_{number}(self):\n        self.assertEqual({number}, {number})\n\n" for number in range(20))
+            + "    def test_an_empty_line_gives_no_unit(self):\n        self.assertIsNone(limit.unit(''))\n")
+        self.git("add", "tests/test_reader.py")
+        search = evidence.local_search(self.store)
+        row = dict(id="one", component="pump/limit.py", text="An empty line of the bench gives a wrong unit", evidence=[])
+        value = search.material(row)
+        first = value["probable_tests"][0]
+        self.assertEqual((first["name"], first["locator"]),
+                         ("tests.test_reader.Reader.test_an_empty_line_gives_no_unit", "tests/test_reader.py:66"))
+        self.assertIn("self.assertIsNone(limit.unit(''))", first["text"])
+        self.assertLessEqual(len(value["probable_tests"]), evidence.PROBABLE_TESTS)
+        # The program reads the tests one time for all findings, and again after a change.
+        known = search.all_tests()
+        search.material(dict(row, id="two"))
+        self.assertIs(search.all_tests(), known)
+        self.write("tests/test_reader.py", "def test_an_empty_line_of_the_bench():\n    assert True\n")
+        self.assertEqual(search.material(row)["probable_tests"][0]["name"], "tests.test_reader.test_an_empty_line_of_the_bench")
+
+    def test_a_focus_with_material_gives_each_group_one_sheet(self):
+        self.write("load.py", "def load_table(name):\n    return name\n")
+        self.git("add", "load.py")
+        for number, text in enumerate(("`load_table` gives a wrong sum", "`load_table` gives a wrong label", "The page is slow")):
+            self.log(kind="failure", case=f"load-{number}", component="load.py" if number < 2 else "page", outcome="not fixed", text=text)
+        self.call("consolidate")
+        reply = self.call("review", "--focus", "wrong", "--focus", "slow", "--material")
+        self.assertEqual(reply["total"], 3)
+        sheets = {sheet["group"]: sheet for sheet in reply["sheets"]}
+        self.assertEqual(sorted(sheets), ["alone: no file", "same function: load.py:load_table"])
+        shared = sheets["same function: load.py:load_table"]
+        self.assertEqual(shared["text"].count("1: def load_table(name):\n2:     return name"), 1)
+        for text in ("gives a wrong sum", "gives a wrong label", *shared["findings"]):
+            self.assertIn(text, shared["text"])
+        self.assertIn("own answer and its own test", reply["rules"][0])
+        self.assertNotIn("sheets", self.call("review", "--focus", "wrong"))
 
     def test_a_database_that_the_finding_names_gives_no_text(self):
         (self.root / "pump/limits.sqlite3").write_bytes(b"SQLite format 3\0" + b"limit.limit\n" * 2000)

@@ -158,7 +158,9 @@ def stage_arguments(line):
     verb, *options = args
     if verb in ("run", "review") and "--focus" in options:
         texts, options = focus_texts(options)
-        require(verb == "run" or not options, "Use review --focus TEXT without another option")
+        if verb == "review" and options == ["--material"]:
+            return (verb, *(word for text in texts for word in ("--focus", text)), "--material")
+        require(verb == "run" or not options, "Use review --focus TEXT, alone or with --material")
         require("--finding" not in options, "Use --focus or --finding, not both")
         rest = stage_arguments(shlex.join([DREAMON_SLASH, verb, *options]))
         return (rest[0], *(word for text in texts for word in ("--focus", text)), *rest[1:])

@@ -2,6 +2,8 @@
 
 import ast
 from collections import Counter, defaultdict
+from functools import cache
+from math import log
 from pathlib import Path, PurePosixPath
 import re
 import time
@@ -348,6 +350,7 @@ def verify_route_observations(store, row, *, permit=None):
 SHOWN = 100
 STORED = 10     # The database keeps the first locators and the total. The packet of an assignment lists the sources.
 CONTEXT_LINES = 20
+PROBABLE_TESTS = 5      # A finding shows this number of tests. The field `tests` names the other tests of its files.
 FILE_FINDINGS = 40      # A file with more findings joins none of them. The function or the report then decides.
 KNOWLEDGE_SECONDS = 10**7     # No limit of this package. A limit of the caller replaces this number.
 RECORD_REF = re.compile(r"(?:log:)?([1-9][0-9]*):([1-9][0-9]*)")
@@ -357,6 +360,8 @@ FILE_REF = re.compile(r"(.+?)(?::([1-9][0-9]*)|#([1-9][0-9]*))?")
 NAMED_FILE = re.compile(r"(?<![\w./~-])((?:[\w.-]+/)*[\w-][\w.-]*\.[A-Za-z][\w]*|(?:[\w.-]+/)+[\w.-]+)(?:[:#]([1-9][0-9]*))?")
 NAMED_CODE = re.compile(r"(?<![\w./-])[A-Za-z_]\w*(?:[._]\w+)+(?![\w/])")
 CODE_PLACE = re.compile(NAMED_FILE.pattern + r"(?:\s*\(([^)]*)\))?")      # A file, its line and its functions in brackets.
+WORD = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+")      # A part of a name such as `read_limit` or `ReadLimit` is a word.
+BLOCK = re.compile(r"^([ \t]*)(?:async )?(def|class) (\w+)", re.M)
 SEGMENT = re.compile(r"segment-([0-9]{8})\.jsonl")
 RECORD_TEXT = ("subject", "text", "first_failing_step", "expected_behavior", "cause", "repair", "signal", "outcome",
                "component", "case", "same_cause_as")
@@ -379,6 +384,20 @@ CLOSED_FOLDERS = {"..", ".git", ".engineering-skills", ".agents", ".codex"}
 
 def flat(value):
     return " ".join(value.split())
+
+
+@cache
+def _stem(word):
+    return re.sub(r"(ing|ed|es|s)$", "", word.lower())
+
+
+def word_counts(text):
+    """Count the words of a text without their endings."""
+    found = Counter()
+    for word, count in Counter(WORD.findall(text)).items():
+        if len(word) > 2:
+            found[_stem(word)] += count
+    return found
 
 
 def is_test(name):
@@ -440,7 +459,7 @@ class LocalSearch:
         self.stopped = None         # A DreamOn run gives the function that reads its stop order.
         self.knowledge = {}
         self.texts, self.histories, self.test_lines, self.deletions = {}, {}, {}, {}
-        self._log = self._log_key = self._tracked = self._git_key = self._git_folder = self._programs = None
+        self._log = self._log_key = self._tracked = self._git_key = self._git_folder = self._programs = self._all_tests = None
         self.definitions = {}
 
     # Sources
@@ -751,6 +770,78 @@ class LocalSearch:
                                      if path.stem in line and pattern.search(line)]
         return self.test_lines[name]
 
+    def own_text(self, row, records=None):
+        """Return the complete text of a finding: its own log records, or its row without a readable record."""
+        try:
+            records = self.records(row) if records is None else records
+        except (OSError, ValueError):
+            records = {}
+        own = [record_text(records[ref]) for ref in self.own_refs(row) if ref in records]
+        return "\n".join(own or dict.fromkeys(f"{name}: {row[name]}" for name in ("component", "cause", "text") if row.get(name)))
+
+    def function_texts(self, row, text):
+        """Return each complete function that the text names in the files of the finding, by its place. Each line has its number."""
+        words, found = {word for word in re.findall(r"\w+", text) if len(word) > 3}, {}
+        for name in self.code_files(row):
+            lines = [] if self.allowed_file(row, name) else (self.text(name) or "").splitlines()
+            for function, (first, last) in self.functions(name).items() if lines else ():
+                if function in words:
+                    found[f"{name}:{first}"] = function, "\n".join(
+                        f"{number}: {line}" for number, line in enumerate(lines[first - 1:last], first))
+        return found
+
+    def all_tests(self):
+        """Read each Python test of the project one time: its place, its text and its words, and the tests of each word."""
+        texts = {name: text for name in self.test_files() if name.endswith(".py") and (text := self.text(name))}
+        if self._all_tests is None or self._all_tests[0] != texts:
+            tests = {}
+            for file, text in texts.items():
+                blocks, classes = list(BLOCK.finditer(text)), []
+                for number, block in enumerate(blocks, 1):
+                    depth, (kind, name) = len(block[1]), block.groups()[1:]
+                    classes = [entry for entry in classes if entry[0] < depth]
+                    if kind == "class":
+                        classes.append((depth, name))
+                    elif name.startswith("test"):
+                        end = next((later.start() for later in blocks[number:] if len(later[1]) <= depth), len(text))
+                        body = text[block.start():end].rstrip()
+                        label = ".".join([*PurePosixPath(file).with_suffix("").parts, *(entry[1] for entry in classes), name])
+                        tests[label] = file, block.start(), body, word_counts(body), word_counts(name).keys()
+            self._all_tests = texts, tests, Counter(word for test in tests.values() for word in test[3])
+        return self._all_tests
+
+    def probable_tests(self, row, text):
+        """Return the tests that share the most and the rarest words with a finding, by name, with their place and their text.
+        A test of an earlier correction is probably one of them. A test whose file names a file of the finding comes first."""
+        texts, tests, known = self.all_tests()
+        wanted, stems, marks = word_counts(text), {PurePosixPath(name).stem for name in self.code_files(row)}, {}
+        near = {file for file, body in texts.items() if any(stem in body for stem in stems)}
+        for name, (file, _, _, words, title) in tests.items():
+            if shared := wanted.keys() & words.keys():
+                size = 0.3 + 0.9 * words.total() / 120
+                marks[name] = (1.5 if file in near else 1) * sum(log(1 + len(tests) / known[word]) * (
+                    words[word] * 2.2 / (words[word] + size) + 2 * (word in title)) for word in shared)
+        best = sorted(marks, key=lambda name: (-marks[name], name))[:PROBABLE_TESTS]
+        return {name: (f"{tests[name][0]}:{texts[tests[name][0]].count(chr(10), 0, tests[name][1]) + 1}", tests[name][2]) for name in best}
+
+    def sheets(self, rows):
+        """Return one sheet for each group of findings: the text of each finding, then each named function and each probable test
+        one time. The names after a finding tell which code and which tests belong to it."""
+        found = []
+        for reason, file, members in self.work_groups(rows):
+            parts, code, tests = [f"# {reason}: {file or 'no file'}, findings: {len(members)}"], {}, {}
+            for row in members:
+                text = self.own_text(row)
+                functions, near = self.function_texts(row, text), self.probable_tests(row, text)
+                code.update(functions)
+                tests.update(near)
+                parts.append(f"## {row['id']}\n{text}\ncode: " + (", ".join(f"{name} {place}" for place, (name, _) in functions.items())
+                             or "the finding names no function of its files") + "\nprobable tests: " + ("; ".join(near) or "none"))
+            parts += ["# Code of the present files", *(f"{place}\n{body}" for place, (_, body) in sorted(code.items())),
+                      "# Probable tests", *(f"{name} ({place})\n{body}" for name, (place, body) in tests.items())]
+            found.append(dict(group=f"{reason}: {file or 'no file'}", findings=[row["id"] for row in members], text="\n\n".join(parts)))
+        return found
+
     def search_knowledge(self, row, records, add):
         """Search the knowledge bases that the finding names. The permitted reader decides the access."""
         from . import knowledge_retrieval
@@ -802,7 +893,11 @@ class LocalSearch:
         entries = [dict(locator="log:" + ref, kind=record.get("kind"), date=record.get("date"), text=record_text(record),
                         own=ref in self.own_refs(row)) for ref, record in records.items()]
         texts = {entry["locator"]: entry["text"] for entry in entries}
-        named, files = self.named_files(row, records), []
+        named, files, own = self.named_files(row, records), [], self.own_text(row, records)
+        functions, inside = self.function_texts(row, own), defaultdict(set)       # A named function stands complete, one time.
+        for place, (_, body) in functions.items():
+            name, _, first = place.rpartition(":")
+            inside[name].update(range(int(first), int(first) + body.count("\n") + 1))
         words = {word for text in (row.get("text"), *map(record_text, records.values())) if isinstance(text, str)
                  for word in NAMED_CODE.findall(text)}
         for name, lines in named.items():
@@ -826,13 +921,15 @@ class LocalSearch:
                     named_code[word] = len(places)
                     # A word on many lines is a field of a data file. The count stands without the lines.
                     picked.update(places if len(places) <= SHOWN and (around or not lines) else ())
-            picked = sorted(number for number in picked if 0 < number <= len(rows) and rows[number - 1].strip())
+            picked = sorted(number for number in picked - inside[name] if 0 < number <= len(rows) and rows[number - 1].strip())
             passages = [dict(locator=f"{name}:{number}", text=rows[number - 1]) for number in picked[:10 * SHOWN]]
             # The empty lines keep the line numbers of the file.
-            visible = set(picked[:10 * SHOWN])
+            visible = inside.pop(name, set()) | set(picked[:10 * SHOWN])
             texts[name] = "\n".join(line if number in visible else "" for number, line in enumerate(rows, 1))
             files.append(dict(file=name, lines=len(rows), sha256=digest(text.encode()), passages=passages,
                               passages_total=len(picked), named_code=named_code, rest=f"read {name} in the project"))
+        for name, visible in inside.items():
+            texts[name] = "\n".join(line if number in visible else "" for number, line in enumerate(self.text(name).splitlines(), 1))
         public = [name for name in named if not self.private_place(name)]
         commits = {}
         for name in public if self.tracked() is not None else ():
@@ -850,8 +947,10 @@ class LocalSearch:
             commits=dict(total=len(commits), shown=list(commits.values())[:SHOWN], rest="git log -- FILE"),
             tests=dict(total=len(tests), shown=[dict(locator=name, text=text) for name, text in tests.items()][:SHOWN],
                        rest="search the tests for the file name"),
+            functions=[dict(name=name, locator=place, text=body) for place, (name, body) in functions.items()],
+            probable_tests=[dict(name=name, locator=place, text=body) for name, (place, body) in self.probable_tests(row, own).items()],
             knowledge=knowledge)
-        for entry in (*value["commits"]["shown"], *value["tests"]["shown"], *knowledge):
+        for entry in (*value["commits"]["shown"], *value["tests"]["shown"], *value["probable_tests"], *knowledge):
             texts[entry["locator"]] = entry.get("subject") or entry.get("text") or ""
         if warnings := private_warnings(texts, self.store.project):
             value["warnings"] = warnings

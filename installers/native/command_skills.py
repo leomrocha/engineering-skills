@@ -38,7 +38,8 @@ DREAMON_PROCESS = (
     "run. Read its progress with `eng_sk /eng_sk_dreamon status`. The user stops it with `/eng_sk_dreamon stop`. "
     "Otherwise run `eng_sk /eng_sk_dreamon run` with the options of the user.",
     "When the user names a file, a folder, a level, a log reference or words, add `--focus TEXT` for each one. "
-    "`eng_sk /eng_sk_dreamon review --focus TEXT` lists the findings of a focus without a run.",
+    "`eng_sk /eng_sk_dreamon review --focus TEXT` lists the findings of a focus without a run. When you prepare the answers "
+    "before a run, add `--material`. The reply holds one sheet for each group: its findings, the named code and the probable tests.",
     "2. Read the assignment IDs under `helper_assignments` in the status or under `pending_assignments` in the result. "
     "`--helpers N` is the number of helpers that work at one time. The default is 10. The run waits for the answers, takes "
     "each one and saves the next assignment. Read the status again after each answer.",

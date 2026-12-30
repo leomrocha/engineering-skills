@@ -5,7 +5,7 @@ import time
 import unittest
 from unittest import mock
 
-from harness import dreamon_assistance as assistance, dreamon_effect, dreamon_run as runner
+from harness import dreamon, dreamon_assistance as assistance, dreamon_effect, dreamon_run as runner
 from harness.dreamon_evidence import LocalSearch
 from harness.state import digest
 import test_dreamon_effect as effects
@@ -258,11 +258,11 @@ class RunPermission(effects.Grants):
         with runner.dreamon.open_log(self.store) as (_, log):
             self.assertIn(line, dict(log.after(None))[warning["ref"]]["text"])
 
-    def earlier_answer(self, packet, commit, test):
+    def earlier_answer(self, packet, commit, test, **line):
         binding = {key: packet[key] for key in ("assignment_version", "assignment", "revision", "receipt")}
         return assistance.receive(self.store, dict(binding, outcome="answer", source="harness/torque.py",
                                                    text="The present code holds the correction",
-                                                   already_corrected=dict(commit=commit, test=test)))
+                                                   already_corrected=dict(commit=commit, test=test, **line)))
 
     def test_an_earlier_correction_with_a_passing_test_closes_the_finding(self):
         (self.root / "harness/torque.py").write_text(engine_fixture.FIXED)
@@ -271,13 +271,39 @@ class RunPermission(effects.Grants):
         self.update_baseline("docs/other.md", "later work")
         _, packet = self.start()
         self.assertIn("already_corrected", packet["question"])
-        self.earlier_answer(packet, corrected, effects.CHECKS["failure"])
+        warning, = self.earlier_answer(packet, corrected, effects.CHECKS["failure"])["warnings"]
+        self.assertEqual((warning["field"], warning["finding"]), ("already_corrected", packet["finding_id"]))
         reply = self.run_again()
         self.assertEqual((reply["stops"], reply["fixes"]), ({"already_corrected": 1}, []))
         self.assertFalse([run for run in reply["iterations"] if run.get("pending_assignments")])
         self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
         self.assertFalse([path.name for path in (self.root / "tmp").iterdir() if path.name.startswith(packet["assignment"])])
         self.assertEqual(self.run_again()["examined"], 0)
+
+    def test_a_common_test_closes_only_the_finding_of_its_answer(self):
+        findings = self.root / dreamon.loop_folder(self.store, self.area) / "findings.jsonl"
+        findings.write_text(findings.read_text() + json.dumps(dict(item="torque-text", check="text", evidence=["harness/torque.py"])) + "\n")
+        (self.root / "harness/torque.py").write_text(engine_fixture.FIXED)
+        self.git("commit", "-qam", "Include the limit")
+        corrected = self.git("rev-parse", "HEAD")
+        self.update_baseline("docs/other.md", "later work")
+        reply = runner.command(self.store, ["run", "--helpers", "5", "project"])
+        first, second = [packet for run in reply["iterations"] for packet in run.get("pending_assignments", ())]
+        number, line = next((number, line) for number, line in enumerate(engine_fixture.FIXED.splitlines(), 1) if ">=" in line)
+
+        def answer(packet, quote):
+            reply = self.earlier_answer(packet, corrected, effects.CHECKS["failure"], source=f"harness/torque.py:{number}", quote=quote)
+            return [entry for entry in reply.get("warnings", ()) if entry.get("field") == "already_corrected"]
+
+        self.assertEqual(answer(first, line.strip()), [])
+        self.assertEqual(self.run_again()["stops"], {"already_corrected": 1})
+        self.assertEqual([row["id"] for row in runner.command(self.store, ["review", "project"])["pending"]], [second["finding_id"]])
+        # The second finding needs its own answer. A line that the file does not hold gives a warning, and the work goes on.
+        warning, = answer(second, "return the line of a neighbour")
+        self.assertEqual(warning["finding"], second["finding_id"])
+        self.assertIn("quotes no line of code that stops the first failing step", warning["reason"])
+        self.assertEqual(self.run_again()["stops"], {"already_corrected": 1})
+        self.assertEqual(runner.command(self.store, ["review", "project"])["pending"], [])
 
     def test_an_earlier_correction_without_its_proof_closes_nothing(self):
         self.git("rm", "-q", "harness/torque.py")

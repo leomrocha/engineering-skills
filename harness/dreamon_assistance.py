@@ -324,11 +324,18 @@ def contribution(store, row, pending, answer, *, delegated=None):
         from .dreamon_effect import _check_roles
         earlier = answer["already_corrected"]
         require(outcome == "answer" and "correction" not in answer and pending["stage"] in ("investigate", "propose")
-                and type(earlier) is dict and set(earlier) in ({"commit", "test"}, {"patch_sha256", "test"})
+                and type(earlier) is dict and earlier.keys() - {"source", "quote"} in ({"commit", "test"}, {"patch_sha256", "test"})
                 and re.fullmatch(r"[a-f0-9]{64}" if "patch_sha256" in earlier else r"[a-f0-9]{40}|[a-f0-9]{64}",
                                  str(earlier.get("commit") or earlier.get("patch_sha256"))), "invalid earlier correction")
         _check_roles(dict(failure=earlier["test"]), scoped=True)
         fields += ("already_corrected",)
+        from .dreamon_evidence import local_search
+        line = local_search(store).check(row, earlier.get("source"), earlier.get("quote"))
+        if line["result"] == "PASS" and re.match(r"(?:log|commit|knowledge):", line["locator"]):
+            line = dict(reason="the source is no line of a file")
+        if line.get("reason"):      # The test decides. A neighbour with a similar text can mislead the helper.
+            warnings.append(dict(field="already_corrected", finding=row["id"], reason="the answer quotes no line of code that stops "
+                                 f"the first failing step of this finding: {line['reason']}"))
     if delegated is not None:
         from .delegation import check_delegation
         check = check_delegation(store, delegated)
@@ -845,7 +852,9 @@ def read_assignment(store, ident):
             checkpoint=_head(store), test="tests.test_MODULE.CLASS.test_NAME", required=["source", "counterexample", "correction.patch_sha256", "correction.checkpoint",
                       "correction.checks.failure"],
             already_corrected=dict(commit="the complete hash of the commit that corrected this finding",
-                                   test="tests.test_MODULE.CLASS.test_NAME of this commit",
+                                   test="tests.test_MODULE.CLASS.test_NAME of this commit. Each finding needs its own test",
+                                   source="FILE:LINE of the present code that stops the first failing step of this finding",
+                                   quote="the exact text of this line",
                                    without_commit="When the first commit of the file or of the test already holds the correction, return "
                                    "patch_sha256 in the place of commit. This patch puts the bug back and changes no test."))
     return with_warnings(store, dict(status="OK", packet=fresh, context=context, iteration=run["id"], **optional,

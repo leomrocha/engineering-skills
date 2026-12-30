@@ -162,6 +162,7 @@ class HookTest(BASE):
                            ("run --fixes 2 --focus kb/a.py --area memory --focus 'two words'",
                             ("run", "--focus", "kb/a.py", "--focus", "two words", "--fixes", "2", "memory")),
                            ("review --focus memory", ("review", "--focus", "memory")),
+                           ("review --focus high --material", ("review", "--focus", "high", "--material")),
                            ("run --helpers 3 --area engine", ("run", "--helpers", "3", "engine")),
                            ("off automatic-full", ("off", "automatic-full"))):
             self.assertEqual(commands.parse("/eng_sk_dreamon " + line).dreamon_args, args)
