@@ -110,7 +110,9 @@ class CommandHookTests(unittest.TestCase):
                            "git rebase --continue", "git commit --no-verify -m x", "git commit -m x --no-verify",
                            "git commit -n -m x", "git commit -qnm x", "git merge --no-verify x",
                            "git -c core.hooksPath=/dev/null commit -m x", "git -C . -c core.hookspath=x merge y",
-                           "cd docs && git revert HEAD"],
+                           "cd docs && git revert HEAD", "git pull --rebase", "git pull -r", "git pull -q -r origin main",
+                           "git pull -qr", "git pull origin main --rebase", "git pull --rebase=merges",
+                           "git pull --rebase --autostash && ls", "git -C . pull --rebase", "git pull --no-verify"],
         }
         for rule, commands in cases.items():
             for command in commands:
@@ -134,7 +136,10 @@ class CommandHookTests(unittest.TestCase):
                         "git revert --continue", "git revert --no-commit x", "git revert -n x", "git cherry-pick --abort",
                         "git cherry-pick --quit", "git cherry-pick --continue", "git cherry-pick -n x", "git rebase --abort",
                         "git rebase --quit", "git am --abort", "git am --show-current-patch", "git log --grep revert",
-                        "git config core.hooksPath", "git log --grep=--no-verify"):
+                        "git config core.hooksPath", "git log --grep=--no-verify",
+                        "git pull", "git pull --no-rebase", "git pull --rebase=false", "git pull --rebase=no origin main",
+                        "git pull -X ours", "git pull -Xours", "git pull --recurse-submodules", "git config pull.rebase true",
+                        "git commit -m 'git pull --rebase'", "git pull && git log -r"):
             with self.subTest(command):
                 self.assertEqual(self.names(command), [])
 

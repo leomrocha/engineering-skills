@@ -1,5 +1,5 @@
 {
-  "words": "git&push|sudo|kb,_local,sqlite,.db,project-log,clean,rm -&rm ,unlink ,shred ,truncate ,mv ,cp ,tee ,clean |sqlite,.db,project-log&>|pip&install|git&add -,add .,add :,commit -|git&--hard,checkout,restore,clean,stash|git&worktree,checkout -,switch|git&revert,cherry-pick, am,rebase,commit -,--no-veri,hooksPath,hookspath",
+  "words": "git&push|sudo|kb,_local,sqlite,.db,project-log,clean,rm -&rm ,unlink ,shred ,truncate ,mv ,cp ,tee ,clean |sqlite,.db,project-log&>|pip&install|git&add -,add .,add :,commit -|git&--hard,checkout,restore,clean,stash|git&worktree,checkout -,switch|git&revert,cherry-pick, am,rebase,pull,commit -,--no-veri,hooksPath,hookspath",
   "start": "(?:^|[;|&(\\n`{])[ \\t]*(?:(?:then|do|else|if|while|until|!|env|nohup|time|command|exec|timeout[ \\t]+\\S+|xargs(?:[ \\t]+-\\S+)*|[A-Za-z_]\\w*=[^\\s;&|]*)[ \\t]+)*",
   "git": "<start>(?:\\S*/)?git(?:[ \\t]+(?:(?:-[Cc]|--git-dir|--work-tree)[ \\t]+\\S+|--?(?![cC][ \\t])[a-zA-Z][\\w-]*(?:=\\S+)?))*[ \\t]+",
   "databases": "^(?!(?:.*/)?cache/)(?:_local/project-log(?:/|$)|(?:kb|_local)/(?:.*/)?[^/]*\\.(?:sqlite3?|db)(?:-wal|-shm|-journal)?$)",
@@ -75,8 +75,8 @@
       "name": "skip-hooks",
       "action": "warn",
       "applies": "folder",
-      "words": [[["git"], ["revert", "cherry-pick", " am", "rebase", "commit -", "--no-veri", "hooksPath", "hookspath"]]],
-      "pattern": "<git>(?:commit(?![\\w-])(?=[^\\n;&|]*?[ \\t](?:--no-veri(?:fy?)?|-[aeiopqsvz]*n[a-zA-Z]*)(?=$|[\\s;&|)]))|merge(?![\\w-])(?=[^\\n;&|]*?[ \\t]--no-veri(?:fy?)?(?=$|[\\s;&|)]))|(?:revert|cherry-pick)(?![^\\n;&|]*[ \\t](?:--abort|--quit|--continue|--no-commit|-[efrsx]*n[efrsx]*)(?=$|[\\s;&|)]))(?=$|[\\s;&|)])|am(?![^\\n;&|]*[ \\t](?:--abort|--quit|--show-current-patch(?:=\\S+)?)(?=$|[\\s;&|)]))(?=$|[\\s;&|)])|rebase(?![^\\n;&|]*[ \\t](?:--abort|--quit|--show-current-patch|--edit-todo)(?=$|[\\s;&|)]))(?=$|[\\s;&|)]))|<start>(?:\\S*/)?git(?:[ \\t]+(?:-[Cc][ \\t]+\\S+|--?[a-zA-Z][\\w-]*(?:=\\S+)?))*?[ \\t]+-c[ \\t]+(?i:core\\.hookspath)=",
+      "words": [[["git"], ["revert", "cherry-pick", " am", "rebase", "pull", "commit -", "--no-veri", "hooksPath", "hookspath"]]],
+      "pattern": "<git>(?:commit(?![\\w-])(?=[^\\n;&|]*?[ \\t](?:--no-veri(?:fy?)?|-[aeiopqsvz]*n[a-zA-Z]*)(?=$|[\\s;&|)]))|(?:merge|pull)(?![\\w-])(?=[^\\n;&|]*?[ \\t]--no-veri(?:fy?)?(?=$|[\\s;&|)]))|pull(?![\\w-])(?=[^\\n;&|]*?[ \\t](?:--reb[ase]*(?!=(?:false|no|off|0)(?=$|[\\s;&|)]))(?=$|[\\s=;&|)])|-[aefknpqtuv46]*r(?=$|[\\s;&|)])))|(?:revert|cherry-pick)(?![^\\n;&|]*[ \\t](?:--abort|--quit|--continue|--no-commit|-[efrsx]*n[efrsx]*)(?=$|[\\s;&|)]))(?=$|[\\s;&|)])|am(?![^\\n;&|]*[ \\t](?:--abort|--quit|--show-current-patch(?:=\\S+)?)(?=$|[\\s;&|)]))(?=$|[\\s;&|)])|rebase(?![^\\n;&|]*[ \\t](?:--abort|--quit|--show-current-patch|--edit-todo)(?=$|[\\s;&|)]))(?=$|[\\s;&|)]))|<start>(?:\\S*/)?git(?:[ \\t]+(?:-[Cc][ \\t]+\\S+|--?[a-zA-Z][\\w-]*(?:=\\S+)?))*?[ \\t]+-c[ \\t]+(?i:core\\.hookspath)=",
       "text": "this command skips the Git hook `pre-commit` or `commit-msg`. An agent change of the marked text of a person can then go into a commit without a notice.",
       "instead": "After the command, look at `git show --stat` of each new commit. Tell the owner when a file with marked text changed."
     }
