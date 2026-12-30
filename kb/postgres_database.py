@@ -24,6 +24,9 @@ READS = dict(statement_source='statements', passage_source='passages', fact_reco
 TABLES = {tool: table.split()[1] for tool, table in LIST_TABLES.items()}
 TEXTS = {TABLES[tool]: [field.rpartition('.')[2] for field in fields] for tool, (_, _, fields) in SEARCH.items()}
 FILTERS = ('language', 'subject', 'annotation_filters', 'media_types', 'source_id', 'edition_id', 'source_kind', 'discovery_status', 'text_status')
+# The fields that the search index of a SQLite file holds (_documents of kb/search_index.py) and that search_words does not hold.
+NOT_SEARCHED = dict(statement='kind, scope, limits, alias, subject', passage='statement ID, alias, subject',
+                    fact='names of the subject and the object, annotations')
 SEARCHED = 250_000      # characters of one record that the search reads: the server takes at most 1 MB for one tsvector
 
 
@@ -208,10 +211,12 @@ class PostgresDatabase:
         hits = [dict(kb=row['kb'], kind=KINDS[row['tool']], id=row['id'], revision=None, record=records[row['kb'], row['tool'], row['place']],
                      match_explanation=dict(method=f'PostgreSQL full text: {rule}', matched_fields=[])) for row in found]
         more = offset + len(hits) < total
-        reply = dict(requested=asked, selected=asked, sources=[dict(kb=alias, outcome='complete', index='ready') if alias in objects else dict(
+        missed = [] if mode == 'exact' or not term.strip() else [f'{kind} ({NOT_SEARCHED[kind]})' for kind in KINDS.values() if kind in kinds]
+        reply = dict(requested=asked, selected=asked, sources=[dict(kb=alias, outcome='incomplete' if missed else 'complete', index='ready') if alias in objects else dict(
             kb=alias, outcome='unavailable', reason=f'PostgreSQL holds no knowledge base {alias}') for alias in asked], linked=[], links=[],
-            outcome='complete' if len(objects) == len(asked) else 'incomplete', searched=dict(
-                kinds=[kind for kind in KINDS.values() if kind in kinds], not_there=[alias for alias in asked if alias not in objects]),
+            outcome='complete' if len(objects) == len(asked) and not missed else 'incomplete', searched=dict(
+                kinds=[kind for kind in KINDS.values() if kind in kinds], not_there=[alias for alias in asked if alias not in objects],
+                **(dict(outcome='incomplete', reason='the search in PostgreSQL does not read these fields: ' + '; '.join(missed)) if missed else {})),
             page=dict(offset=offset, page_size=size or 0, total=total, has_more=more, next_offset=offset + len(hits) if more and hits else None, snapshot=None))
         if not compact:
             return dict(reply, matches=hits)

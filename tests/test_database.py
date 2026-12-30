@@ -119,6 +119,30 @@ class Settings(Case):
         self.assertIn('binding.json: the field package_version is absent', self.command('write', str(records), '--table', 'kb_domain')[1])
 
 
+class Search(unittest.TestCase):
+    def test_the_reply_names_the_fields_that_the_search_in_postgresql_does_not_read(self):
+        from types import SimpleNamespace
+        from postgres_database import PostgresDatabase as Server, TABLES
+        session = SimpleNamespace(run=lambda *_: [dict(n=0)])
+
+        def outcomes(**args):
+            reply = database.answer(None, 'search_kbs', dict(args, sources=['plant']), None, lambda: None)
+            state, = reply['databases']
+            return {reply['outcome'], reply['sources'][0]['outcome'], state['outcome']}, state.get('reason')
+
+        with patch.multiple(Server, __init__=lambda self, profile: None, reader=lambda self: nullcontext(session), aliases=lambda *_: ['plant'],
+                            enter=lambda *_: dict.fromkeys(TABLES.values())), patch.object(
+                database, 'storage_settings', return_value=dict(main='postgresql', read=['postgresql'], profile='desk')):
+            for more in ({}, dict(detail='references')):
+                found, reason = outcomes(term='second try', **more)
+                self.assertEqual(found, {'incomplete'})
+                for field in ('alias', 'subject', 'scope', 'limits', 'kind', 'annotations'):
+                    self.assertIn(field, reason)
+            self.assertNotIn('annotations', outcomes(term='second try', kinds=['statement'])[1])
+            for args in (dict(term='st-retry', mode='exact'), dict(term='')):
+                self.assertEqual(outcomes(**args), ({'complete'}, None))
+
+
 class SilentLine:
     """A cursor on a line that sends nothing. It gives no row when nobody ends the line in 5 seconds."""
 
