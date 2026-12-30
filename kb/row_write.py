@@ -7,6 +7,9 @@ of the last insert or update of the row. Both values have the form YYYY-MM-DDTHH
 The function `write` sets both columns. Every tool writes rows through `write`. A table without the row time
 columns (an FTS5 index table, a table of an earlier schema) gets its rows without them.
 
+A row that breaks a rule of its table goes in with its reason, when the table has the column ERROR_COLUMN
+(kb/table_rules.py). A later change of the row that keeps the rule removes the reason.
+
 The function `add_time_columns` adds the row time columns to each table of an existing database that has no row
 time columns. The existing rows keep null in both columns: the database holds no time for them. `update_kbs.py`
 reads null as a time before every install.
@@ -112,8 +115,7 @@ def write(db, table, values=None, *, columns=None, rows=None, select=None, param
           delete=False, conflict=None, times=None):
     """Write rows into a table and set the row time columns. Return the cursor.
 
-    Insert of one row: values (a sequence). columns: the column names of values; default: the columns of the table
-    without the row time columns and ERROR_COLUMN, in table order.
+    Insert of one row: values (a sequence). columns: the column names of values; default: value_columns.
     Insert of many rows: rows (a sequence of sequences), with columns as for values.
     Insert of the result of a query: select (an SQL SELECT statement) and params; columns as for values, but the default
     holds ERROR_COLUMN: the query copies it.
@@ -122,8 +124,12 @@ def write(db, table, values=None, *, columns=None, rows=None, select=None, param
     Delete: delete=True, where and params.
     times: (_created_at, _last_updated_at) of the written rows; default: the current UTC time in both columns.
     An update sets _last_updated_at to the second value of times. An insert sets both columns.
+
+    In a table with ERROR_COLUMN, an insert of one row and an update write a row that breaks a rule with its reason. A
+    reference to an absent record, an absent key and a repeated key stay an error.
     """
-    timed = has_times(db, table)
+    present = all_columns(db, table)
+    timed = set(TIME_COLUMNS) <= set(present)
     created, updated = times or (utc_now(),) * 2
     if delete:
         return db.execute(f'DELETE FROM {table}' + (f' WHERE {where}' if where else ''), tuple(params))
@@ -133,12 +139,17 @@ def write(db, table, values=None, *, columns=None, rows=None, select=None, param
         if timed and '_last_updated_at' not in changes:
             names.append('_last_updated_at')
             values.append(updated)
+        if ERROR_COLUMN in present:
+            from table_rules import change_rows
+            return change_rows(db, table, dict(zip(names, values)), where, params)
         sql = f'UPDATE {table} SET ' + ','.join(f'{c}=?' for c in names)
         if where:
             sql += f' WHERE {where}'
         return db.execute(sql, values + list(params))
     if columns is None:
-        columns = [c for c in content_columns(db, table) if c != ERROR_COLUMN or select is not None]
+        columns = [c for c in present if c not in TIME_COLUMNS]
+        if select is None and (values is None or len(values) != len(columns)):
+            columns = [c for c in columns if c != ERROR_COLUMN]
     columns = list(columns)
     added = [c for c in TIME_COLUMNS if timed and c not in columns]
     stamp = {'_created_at': created, '_last_updated_at': updated}
@@ -155,7 +166,18 @@ def write(db, table, values=None, *, columns=None, rows=None, select=None, param
         return db.executemany(f'{target} VALUES ({marks})', [list(r) + extra for r in rows])
     if len(values) != len(columns):
         raise ValueError(f'{table}: {len(values)} values for {len(columns)} columns')
-    return db.execute(f'{target} VALUES ({marks})', list(values) + extra)
+    values = list(values) + extra
+    try:
+        cursor = db.execute(f'{target} VALUES ({marks})', values)
+    except (sqlite3.IntegrityError, sqlite3.InterfaceError, sqlite3.ProgrammingError) as error:
+        if ERROR_COLUMN not in present:
+            raise
+        from table_rules import insert_with_reason
+        return insert_with_reason(db, table, verb, dict(zip(columns + added, values)), error)
+    if ERROR_COLUMN in columns and getattr(db, 'row_errors', None) is not None:
+        from table_rules import tell
+        tell(db, table, dict(zip(columns + added, values)))
+    return cursor
 
 
 def add_time_columns(db, schema='main'):

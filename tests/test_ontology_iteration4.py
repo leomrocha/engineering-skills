@@ -253,9 +253,10 @@ class DecisionReviewTests(unittest.TestCase):
                                 (dict(document_id=self.document), 'no form decision'),
                                 (dict(reviewer=' '), 'reviewer is missing'),
                                 (dict(reviewer=None), 'reviewer is missing'),
-                                (dict(reviewed_on='2026-12-7'), 'reviewed_on is no date'),
-                                (dict(reviewed_on=None), 'reviewed_on is no date')):
-            with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, message):
+                                (dict(reviewed_on='2026-12-7'), 'reviewed_on IS date'),
+                                (dict(reviewed_on=None), 'NOT NULL.*reviewed_on')):
+            # The file has no column check_errors, so the rules of the table refuse a wrong date.
+            with self.subTest(fields=fields), self.assertRaisesRegex((ValueError, sqlite3.IntegrityError), message):
                 ontology.load(self.db, dict(decision_reviews=[self.review(**fields)]))
         self.assertEqual(self.db.execute('SELECT count(*) FROM tmp_build_decision_review').fetchone()[0], 0)
 

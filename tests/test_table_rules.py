@@ -51,6 +51,13 @@ def store(db, table, *entries, **values):
     write(db, table, list(values.values()), columns=list(values))
 
 
+def insert(db, table, *entries, **values):
+    """Insert one row with the plain statement, so SQLite alone decides."""
+    if entries:
+        values[ERROR_COLUMN] = table_rules.error_text(entries)
+    db.execute(f'INSERT INTO {table}({",".join(values)}) VALUES({",".join("?" * len(values))})', list(values.values()))
+
+
 def build_earlier(path):
     """The file that a program of before ERROR_COLUMN makes."""
     with mock.patch.object(ontology, 'cover_new_tables'):
@@ -92,7 +99,7 @@ class RuleTextTests(unittest.TestCase):
             store(db, 't', ('a b', 'NOT NULL', None, 'absent'), ('data', 'json_valid(data)', '{bad', 'damaged'), id='1',
                   **{'"a b"': None}, word='a)')
             with self.assertRaisesRegex(sqlite3.IntegrityError, 'json_valid'):
-                store(db, 't', ('data', 'json_valid(data)', '{bad', 'damaged'), id='2', data='{bad again')
+                insert(db, 't', ('data', 'json_valid(data)', '{bad', 'damaged'), id='2', data='{bad again')
 
     def test_an_error_in_the_new_text_leaves_the_table(self):
         with closing(sqlite3.connect(':memory:')) as db:
@@ -120,7 +127,7 @@ class RowTests(unittest.TestCase):
 
     def test_a_wrong_row_enters_with_the_reason_of_each_broken_rule_only(self):
         db = self.open(self.changed)
-        refused = lambda *entries, **values: self.assertRaises(sqlite3.IntegrityError, store, db, 'kb_fact', *entries, **values)
+        refused = lambda *entries, **values: self.assertRaises(sqlite3.IntegrityError, insert, db, 'kb_fact', *entries, **values)
         wrong = ('object_kind', LIST, 'thing', 'unknown word')
         store(db, 'kb_fact', **FACT)
         refused(**{**FACT, 'fact_id': 'f2', 'object_kind': 'thing'})
@@ -160,7 +167,30 @@ class RowTests(unittest.TestCase):
             self.assertEqual(added['inserted'], {'kb_entity': 2})
             self.assertEqual(db.execute("SELECT kind FROM kb_entity WHERE entity_id='a:x'").fetchone(), ('class',))
             with self.assertRaises(sqlite3.IntegrityError):
-                write(db, 'kb_entity', ('a:w', 'wrong'), columns=('entity_id', 'kind'))
+                insert(db, 'kb_entity', entity_id='a:w', kind='wrong')
+
+    def test_write_gives_a_wrong_row_its_reason_and_a_correct_value_removes_it(self):
+        db = self.open(self.changed)
+        row = lambda: dict(zip(all_columns(db, 'kb_fact'), db.execute("SELECT * FROM kb_fact WHERE fact_id='f1'").fetchone()))
+        columns = lambda: [entry['column'] for entry in table_rules.entries_of(row()[ERROR_COLUMN])]
+        write(db, 'kb_fact', list({**FACT, 'object_kind': 'thing', 'subject': None, 'passage_id': None}.values()), columns=list(FACT))
+        self.assertEqual(columns(), ['subject', 'object_kind', ''])
+        change = lambda **changes: write(db, 'kb_fact', changes=changes, where='fact_id=?', params=('f1',)).rowcount
+        self.assertEqual((change(subject='a:x'), columns()), (1, ['object_kind', '']))
+        self.assertEqual((change(passage_id='p-1'), columns()), (1, ['object_kind']))
+        self.assertEqual((change(object_kind='literal', annotations='{"n":1}'), row()[ERROR_COLUMN]), (1, None))
+        self.assertEqual((change(annotations='{bad'), columns(), row()['annotations']), (1, ['annotations'], None))
+        self.assertEqual((change(valid_from='2020-01-01'), columns()), (1, ['annotations']))
+        self.assertEqual((change(annotations='{}'), row()[ERROR_COLUMN]), (1, None))
+        write(db, 'kb_domain', ('d', ['a', 'list'], None, None))
+        label, errors = db.execute(f"SELECT label,{ERROR_COLUMN} FROM kb_domain WHERE domain_id='d'").fetchone()
+        self.assertEqual((label, table_rules.entries_of(errors)[0]['value']), ('["a", "list"]', ['a', 'list']))
+        with self.assertRaisesRegex(sqlite3.IntegrityError, 'NOT NULL constraint failed: kb_meaning_form.form_type'):
+            write(db, 'kb_meaning_form', ('m', 'f', None, None))
+        with self.assertRaisesRegex(sqlite3.IntegrityError, 'UNIQUE'):
+            write(db, 'kb_fact', list({**FACT, 'object_kind': 'thing'}.values()), columns=list(FACT))
+        with closing(sqlite3.connect(self.earlier)) as earlier, self.assertRaisesRegex(sqlite3.IntegrityError, 'CHECK constraint'):
+            write(earlier, 'kb_fact', list({**FACT, 'object_kind': 'thing'}.values()), columns=list(FACT))
 
     def wrong_package(self):
         """A changed file with a wrong entity, a wrong passage and a correct fact that names this passage."""
@@ -189,7 +219,7 @@ class RowTests(unittest.TestCase):
                 self.assertEqual(json.loads(text)[0]['value'], 'thing')
                 self.assertEqual(db.execute("SELECT passage_id FROM kb_fact WHERE fact_id='f1'").fetchall(), [('p-2',)])
                 with self.assertRaises(sqlite3.IntegrityError):
-                    store(db, 'kb_entity', entity_id='a:other', kind='thing')
+                    insert(db, 'kb_entity', entity_id='a:other', kind='thing')
 
     def test_a_merge_with_a_broken_reference_writes_nothing(self):
         package = self.wrong_package()
@@ -262,7 +292,7 @@ class FileTests(unittest.TestCase):
             ontology.create(db)
             self.assertIn('src_review_gap', table_rules.reason_tables(db))
             self.assertEqual(lacking(db), [])
-            refused = lambda *entries, **values: self.assertRaises(sqlite3.IntegrityError, store, db, 'kb_fact', *entries, **values)
+            refused = lambda *entries, **values: self.assertRaises(sqlite3.IntegrityError, insert, db, 'kb_fact', *entries, **values)
             fact = {**FACT, 'passage_id': 'p-17'}
             refused(**fact)
             absent = [(c, 'NOT NULL', None, 'no source gives this passage') for c in ('section_id', 'locator')]

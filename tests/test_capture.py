@@ -663,7 +663,7 @@ for kind in ("test", "correction"):
         start, end = self.writes()
         self.assertEqual((start["status"], end["status"], start["operation"]), ("STARTED", "COMPLETED", "ontology.init"))
         entity = dict(entity_id="ex:Pump", kind="class")
-        path = self.load_file(namespaces={"ex": "https://example.org/x#"}, entities=[entity, dict(entity_id="ex:Fan", kind="wrong")])
+        path = self.load_file(namespaces={"ex": "https://example.org/x#"}, entities=[entity, dict(kind="class")])
         self.script("kb/ontology.py", "--db", "kb.sqlite3", "load", path, "--per-record", "--error-log", "errors.jsonl", code=1)
         start, end = self.writes()[2:]
         self.assertEqual((start["status"], end["status"], start["attempt_id"]), ("STARTED", "COMPLETED", end["attempt_id"]))
@@ -673,7 +673,7 @@ for kind in ("test", "correction"):
 
     def test_a_failed_load_leaves_a_failure_event_and_a_killed_one_only_its_start(self):
         self.bound()
-        path = self.load_file(entities=[dict(entity_id="ex:Fan", kind="wrong")])
+        path = self.load_file(entities=[dict(kind="class")])
         self.script("kb/ontology.py", "--db", "kb.sqlite3", "load", path, code=2)
         start, end = self.writes()[2:]
         self.assertEqual((start["status"], end["status"], bool(end["failure_code"])), ("STARTED", "FAILED", True))

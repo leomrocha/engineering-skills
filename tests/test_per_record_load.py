@@ -6,10 +6,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'kb'))
 import ontology  # noqa: E402
+import reasoning  # noqa: E402
+from row_write import ERROR_COLUMN  # noqa: E402
+from table_rules import entries_of  # noqa: E402
 
 P = 'psg:t1'
 KEYS = {'time', 'source_id', 'file', 'table', 'record_id', 'field', 'error', 'record', 'waiting', 'status'}
@@ -59,8 +63,18 @@ class PerRecordLoad(unittest.TestCase):
                         body=[['?x','a','b']], head=['?x','b','a'])
             rule.update(bad)
             result = self.load(dict(entities=[dict(entity_id=f'ex:Good{i}', kind='class')], rules=[rule]))
-            self.assertEqual(result['loaded']['entities'], 1)
-            self.assertEqual(len(result['refused']), 1)
+            self.assertEqual(result['loaded'], dict(entities=1, rules=1))
+            self.assertEqual([line['field'] for line in result['incomplete']], ['body_sql', None])
+        # No run evaluates such a rule. Its reason holds the given body, and a corrected record completes it.
+        self.assertEqual(self.one('SELECT DISTINCT body_sql,body_pattern FROM kb_inference_rule'), [(None, None)])
+        self.assertEqual(self.errors('kb_inference_rule', "rule_id='r0'")[0]['value']['body'], 1)
+        self.assertEqual(len(reasoning.reason(self.db, None)['excluded_rules']), 4)
+        self.load(dict(rules=[dict(rule, rule_id='r0', negated=[], body=[['?x', 'a', 'b']])]))
+        self.assertEqual(self.errors('kb_inference_rule', "rule_id='r0'"), [])
+        self.assertIn('SELECT', self.one("SELECT body_sql FROM kb_inference_rule WHERE rule_id='r0'")[0][0])
+
+    def errors(self, table, where):
+        return entries_of(self.one(f'SELECT {ERROR_COLUMN} FROM {table} WHERE {where}')[0][0])
 
     def test_wrong_records_stop_no_other_record(self):
         result = self.load(dict(
@@ -70,18 +84,103 @@ class PerRecordLoad(unittest.TestCase):
             forms=[form('mA', 'a'), form('mC', 'c')],
             facts=[dict(triple=['ex:A', 'ex:B', 'ex:C'], passage_id=P), dict(triple=['ex:A', 'ex:B', 'ex:A'], passage_id=P)],
             other=[1]))
-        self.assertEqual(result['loaded'], dict(entities=2, meanings=1, forms=1, facts=1))
+        self.assertEqual(result['loaded'], dict(entities=3, meanings=2, forms=2, facts=2))
         lines = self.lines()
         self.assertTrue(all(set(line) == KEYS for line in lines))
-        self.assertEqual({(x['table'], x['record_id']) for x in lines if x['waiting']},
-                         {('kb_meaning', 'mC'), ('kb_meaning_form', 'mC c en canonical'), ('kb_fact', 'ex:A ex:B ex:C')})
-        self.assertEqual({(x['table'], x['record_id'], x['field']) for x in lines if not x['waiting']},
-                         {('kb_entity', 'ex:C', 'kind'), ('kb_entity', None, 'entity_id'), ('kb_entity', None, None),
-                          ('kb_meaning', 'mP', 'passage_id'), ('other', None, None)})
+        self.assertEqual({(x['table'], x['record_id'], x['field'], x['status']) for x in lines},
+                         {('kb_entity', 'ex:C', 'kind', 'incomplete'), ('kb_entity', None, 'entity_id', 'refused'),
+                          ('kb_entity', None, None, 'refused'), ('kb_meaning', 'mP', 'passage_id', 'refused'),
+                          ('other', None, None, 'refused')})
         self.assertEqual(self.one("SELECT replaced_by FROM kb_entity WHERE entity_id='ex:A'"), [('ex:B',)])
-        self.assertEqual(self.one("SELECT count(*) FROM kb_lexical_form WHERE written_form='c'"), [(0,)])
         self.assertEqual(self.one('PRAGMA foreign_key_check'), [])
         self.assertFalse(self.db.in_transaction)
+
+    def test_a_record_that_names_a_refused_record_waits(self):
+        """In a file without the column check_errors, a wrong record writes nothing, as in the earlier versions."""
+        for column, table in self.one("SELECT 'check_errors',name FROM sqlite_schema WHERE sql LIKE '%check_errors%' AND type='table'"):
+            self.assertIn(column, ontology._columns(self.db, table))
+        with mock.patch.object(ontology, 'cover_new_tables'):
+            self.db = self.new('earlier.sqlite3')
+        result = self.load(dict(
+            entities=[dict(entity_id='ex:A', kind='class'), dict(entity_id='ex:C', kind='thing')],
+            meanings=[meaning('mA', 'ex:A', 'first'), meaning('mC', 'ex:C', 'c'), {**meaning('mN', 'ex:A', 'n'), 'authority': None}],
+            forms=[form('mC', 'c')], facts=[dict(triple=['ex:A', 'ex:B', 'ex:C'], passage_id=P), dict(triple=['ex:A', 'ex:B'], passage_id=P)]))
+        self.assertEqual((result['loaded'], result['incomplete']), (dict(entities=1, meanings=1), []))
+        self.assertEqual({(x['table'], x['record_id']) for x in result['waiting']},
+                         {('kb_meaning', 'mC'), ('kb_meaning_form', 'mC c en canonical'), ('kb_fact', 'ex:A ex:B ex:C')})
+        self.assertEqual({(x['record_id'], x['field'], x['error'].split(':')[0]) for x in result['refused']},
+                         {('ex:C', 'kind', 'CHECK constraint failed'), ('mN', 'authority', 'authority is missing'),
+                          ('ex:A ex:B', 'object', 'object is missing')})
+        self.assertEqual(self.one("SELECT count(*) FROM kb_lexical_form WHERE written_form='c'"), [(0,)])
+
+    WRONG = dict(
+        passages=[dict(passage_id='psg:t2', section_id='S', span_sha256='short')],
+        domains=[dict(domain_id='d')],
+        entities=[dict(entity_id='ex:A', kind='thing', status='old')],
+        meanings=[dict(meaning_id='m1', entity_id='ex:A', domain_id='general', definitions=[{'@value': 'x'}], definition='text'),
+                  dict(meaning_id='m2', entity_id='ex:A', domain_id='general', authority='domain_passage', passage_id=P,
+                       definition='other', definitions=[{'@value': 'x', '@language': 'en'}], examples='none')],
+        forms=[dict(meaning_id='m2', written_form='a', form_type='canonical')],
+        occurrences=[dict(occurrence_id='o1', written_form='a', language='en', candidate_meaning_ids='m2', review_reason=5)],
+        facts=[dict(triple=['ex:A', 'ex:p', 'ex:B'], passage_id=P, status='old', annotations=[1]),
+               dict(triple=['ex:A', 'ex:q'], passage_id=P), dict(triple=['ex:A', 'ex:r', 'v'], object_kind='text')],
+        rules=[dict(rule_id='r', version=1, kind='case')],
+        decisions=[dict(written_form='b', language='en', decision='maybe', reason='x', triage_rule_id='t')],
+        decision_reviews=[dict(written_form='b', language='en', reviewer='run-1', reviewed_on='soon')])
+    REASONS = {
+        ('src_source_passage', 'locator'), ('src_source_passage', 'span_sha256'), ('kb_domain', 'label'), ('kb_entity', 'kind'),
+        ('kb_entity', 'status'), ('kb_meaning', 'definitions'), ('kb_meaning', 'authority'), ('kb_meaning', None),
+        ('kb_meaning', 'definition'), ('kb_meaning', 'examples'), ('kb_lexical_form', 'language'),
+        ('src_entity_occurrence', 'passage_id'), ('src_entity_occurrence', 'method'),
+        ('src_occurrence_review', 'candidate_meaning_ids'), ('src_occurrence_review', 'reason'), ('kb_fact', 'status'),
+        ('kb_fact', 'annotations'), ('kb_fact', 'object'), ('kb_fact', 'object_kind'), ('kb_fact', None),
+        ('kb_inference_rule', 'condition'), ('kb_inference_rule', 'action'), ('kb_inference_rule', 'passage_id'),
+        ('tmp_build_form_decision', 'decision'), ('tmp_build_form_decision', 'triage_rule_id'), ('tmp_build_decision_review', 'reviewed_on')}
+
+    def test_each_list_stores_a_wrong_record_with_its_reasons(self):
+        count = {name: len(rows) for name, rows in self.WRONG.items()}
+        result = self.load(self.WRONG)
+        self.assertEqual((result['loaded'], result['refused'], result['waiting']), (count, [], []))
+        self.assertEqual({(x['table'], x['field']) for x in self.lines()}, self.REASONS)
+        self.assertEqual({x['status'] for x in self.lines()}, {'incomplete'})
+        again = self.load(self.WRONG)
+        self.assertEqual((again['stored'], again['refused'], again['incomplete']), (count, [], []))
+        other = self.new('b.sqlite3')
+        self.assertEqual({(x['table'], x['field']) for x in ontology.load(other, self.WRONG, {})['incomplete']}, self.REASONS)
+        # export-records gives each wrong value back: the new file gets the same rows and reasons. It takes rules of kind kb only.
+        copied = self.new('c.sqlite3')
+        for data in ontology.export_records(other):
+            ontology.load(copied, data, {})
+        rows = lambda db, table: db.execute(f'SELECT {",".join(ontology.content_columns(db, table))} FROM {table} ORDER BY 1,2').fetchall()
+        for table in {table for table, _ in self.REASONS} - {'kb_inference_rule'}:
+            self.assertEqual(rows(copied, table), rows(other, table), table)
+
+    def test_a_complete_record_completes_the_stored_row(self):
+        self.load(self.WRONG)
+        good = dict(
+            passages=[dict(passage_id='psg:t2', section_id='S', locator='page 2', span_sha256='a' * 64)],
+            entities=[dict(entity_id='ex:A', kind='class', status='active')],
+            meanings=[dict(meaning_id='m1', entity_id='ex:A', domain_id='general', authority='domain_passage', passage_id=P,
+                           definitions=[{'@value': 'text', '@language': 'en'}], definition='text')],
+            facts=[dict(triple=['ex:A', 'ex:p', 'ex:B'], passage_id=P, status='active', annotations=dict(unit='mm')),
+                   dict(triple=['ex:A', 'ex:r', 'v'], object_kind='text', passage_id=P)],
+            rules=[dict(rule_id='r', version=1, kind='case', condition='c', action='a', passage_id=P)])
+        result = self.load(good)
+        self.assertEqual(result['refused'] + result['waiting'], [])
+        self.assertEqual({(x['table'], x['field']) for x in result['incomplete']}, {('kb_fact', 'object_kind')})
+        for table, where in (('src_source_passage', "passage_id='psg:t2'"), ('kb_entity', "entity_id='ex:A'"), ('kb_meaning', "meaning_id='m1'"),
+                             ('kb_fact', "predicate='ex:p'"), ('kb_inference_rule', "rule_id='r'")):
+            self.assertEqual(self.errors(table, where), [], table)
+        self.assertEqual(self.one("SELECT passage_id FROM kb_fact WHERE predicate='ex:r'"), [(P,)])
+        self.assertEqual(self.one("SELECT annotations FROM kb_fact WHERE predicate='ex:p'"), [('{"unit":"mm"}',)])
+
+    def test_a_wrong_value_changes_no_stored_correct_row(self):
+        fact = dict(triple=['ex:A', 'ex:p', 'ex:B'], passage_id=P)
+        self.load(dict(facts=[fact]))
+        result = self.load(dict(facts=[dict(fact, annotations=[1]), dict(fact, status='withdrawn')]))
+        self.assertEqual([x['error'].split(': ')[-1] for x in result['refused']],
+                         ['annotations is a JSON object', 'a withdrawn fact record needs valid_until'])
+        self.assertEqual(self.errors('kb_fact', '1'), [])
 
     def test_same_rows_as_load(self):
         """Accepted records, their tags and their marks equal the rows of a load of the same file."""
@@ -130,7 +229,7 @@ class PerRecordLoad(unittest.TestCase):
 
     def test_command(self):
         path = self.dir / 'load.json'
-        path.write_text(json.dumps(dict(entities=[dict(entity_id='ex:A', kind='class'), dict(entity_id='ex:B', kind='x')])))
+        path.write_text(json.dumps(dict(entities=[dict(entity_id='ex:A', kind='class'), dict(kind='class'), dict(entity_id='ex:B', kind='x')])))
         self.db.close()
         base = [sys.executable, '-B', str(ROOT / 'kb/ontology.py'), '--db', str(self.dir / 'a.sqlite3'), 'load', str(path)]
         done = subprocess.run(base, capture_output=True, text=True)
@@ -140,8 +239,10 @@ class PerRecordLoad(unittest.TestCase):
         self.assertNotEqual(subprocess.run(base + ['--per-record'], capture_output=True).returncode, 0)
         done = subprocess.run(base + ['--per-record', '--error-log', str(self.log), '--source-id', 'S1'],
                               capture_output=True, text=True)
-        self.assertEqual((done.returncode, json.loads(done.stdout)['loaded']), (1, dict(entities=1)), done.stderr)
-        self.assertEqual([(x['source_id'], x['record_id']) for x in self.lines()], [('S1', 'ex:B')])
+        reply = json.loads(done.stdout)
+        self.assertEqual((done.returncode, reply['loaded'], reply['refused'], reply['incomplete']), (1, dict(entities=2), 1, 1), done.stderr)
+        self.assertEqual([(x['source_id'], x['record_id'], x['status']) for x in self.lines()],
+                         [('S1', None, 'refused'), ('S1', 'ex:B', 'incomplete')])
 
 
 if __name__ == '__main__':

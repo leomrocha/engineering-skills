@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- [`kb/ontology.py load`](kb/ONTOLOGY.md#load-a-record-with-an-error), `load --per-record`, `kb/ingest_loop.py` and `kb/build.py import-batch` write a record with an absent or a wrong value, with its reason in the column `check_errors`. Before, they refused this record. The reply key `incomplete` names it, and the log line has the status `incomplete`. An item, a link or a media reference of the loop gets the same line. The same record with the correct value completes the row. A file without this column refuses the record as before.
+
+- `kb/build.py mark-batch-ready` names a record with an error in `incomplete_records` of `batch.json`, and no longer in `refused_records`.
+
+- `update-kbs` updates a file whose table `src_fact_passage` has the column `check_errors` from a package without this table. Before, this update stopped with `tuple index out of range`.
+
 - A result that uses a record with an error in `check_errors` [has `information: INCOMPLETE`](kb/RESOURCES.md#read-a-result-that-uses-a-record-with-an-error), and `incomplete` names the record, the column and the reason. The tools `facts`, `fact_record`, `answer_goal`, `consult_case`, `impact` and `search_kbs` and the command `explain` give it. The error can stand in a fact of the proof, in a rule, or in the passage that one of them names.
 
 - `find_rules` and the record kind `rule` show a rule with an error, also a rule without `kind`. `reason`, `answer_goal` and `consult_case` do not evaluate this rule. `reason` names it in `excluded_rules`.

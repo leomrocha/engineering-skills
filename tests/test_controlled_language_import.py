@@ -327,6 +327,7 @@ class Project:
             "resource_model.py",
             "units.py",
             "row_write.py",
+            "table_rules.py",
             "schema.sql",
             "seed.json",
             "settings.py",

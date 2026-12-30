@@ -336,25 +336,20 @@ def _page_stages(out, manifest, records, media_rows, recovery_rejected):
 
 def _record_defects(records, source_id, passage_ids=None):
     """The records that no import of this batch can load: a list as _check_record_keys gives it. A record is no JSON object,
-    a fact has another object_kind than entity and literal, or a record cites a passage of another source.
-    passage_ids: the passages of the source that the batch and the destination hold, or None. With them, a record that
-    cites another passage of the source is in the list too. An occurrence and a fact need a passage."""
+    or it cites a passage of another source. passage_ids: the passages of the source that the batch and the destination
+    hold, or None. With them, a record that cites another passage of the source is in the list too."""
     refused = []
     for field in ontology.RECORD_LISTS:
         for index, record in enumerate(records.get(field, []) if field != 'namespaces' else ()):
             name = text = None
             if not isinstance(record, dict):
                 text = 'the record is no JSON object'
-            elif field == 'facts' and record.get('object_kind', 'entity') not in ('entity', 'literal'):
-                name, text = 'object_kind', "object_kind must be 'entity' or 'literal'"
             elif field in ('passages', 'meanings', 'forms', 'occurrences', 'facts'):
                 passage = record.get('passage_id')
                 if passage is not None and not str(passage).startswith(f'psg:{source_id}:'):
                     text = f'the record cites a passage outside the source of the batch: {passage}'
-                elif passage_ids is not None and passage not in passage_ids and (
-                        passage is not None or field in ('occurrences', 'facts')):
-                    text = ('the record names no passage of the source' if passage is None else
-                            f'passage_id {passage} is not stored')
+                elif passage_ids is not None and passage is not None and passage not in passage_ids:
+                    text = f'passage_id {passage} is not stored'
                 name = 'passage_id' if text else None
             if text:
                 refused.append(dict(list=field, index=index, record_id=ontology.RecordLoader._ident(field, record),
@@ -370,12 +365,12 @@ def _without(records, refused):
 
 
 def _check_record_keys(records, refused=()):
-    """The records that lack a key which ontology.load reads or break a constraint of one row: a list of
-    {list, index, record_id, field, error, waiting}. Each record runs through the loader on a new empty database.
-    Other errors depend on rows of the destination, and the import reports them. refused: records that are in such a list
-    already."""
+    """(refused, incomplete): the records that lack a key which ontology.load needs, and the records that go in with a reason
+    in the column check_errors, because they break a rule of one row. Both are lists of {list, index, record_id, field,
+    error, waiting}. Each record runs through the loader on a new empty database. Other errors depend on rows of the
+    destination, and the import reports them. refused: records that are in such a list already."""
     skip = {(row['list'], row['index']) for row in refused}
-    refused = []
+    refused, incomplete = [], []
     with tempfile.TemporaryDirectory() as folder:
         db = ontology.open_db(Path(folder) / 'check.sqlite3', 'init')
         try:
@@ -386,13 +381,15 @@ def _check_record_keys(records, refused=()):
                 for index, record in enumerate(records.get(field, [])):
                     if (field, index) in skip:
                         continue
-                    name = None
+                    name, db.row_errors = None, {}
                     try:
                         with db:
                             db.execute('BEGIN IMMEDIATE')
                             db.execute('PRAGMA defer_foreign_keys=ON')
                             ontology._load_record(db, field, dict(record), {})
                             db.rollback()
+                        incomplete.extend(dict(list=field, index=index, waiting=False, **{key: line[key] for key in ('record_id', 'field', 'error')})
+                                          for line in ontology.incomplete_lines(db, ontology.RecordLoader._ident(field, record), record))
                         continue
                     except KeyError as error:
                         name, text = error.args[0], f'the record lacks the key {error}'
@@ -406,7 +403,7 @@ def _check_record_keys(records, refused=()):
                                         field=name, error=text, waiting=False))
         finally:
             db.close()
-    return refused
+    return refused, incomplete
 
 
 def _refusal_text(refused):
@@ -887,6 +884,8 @@ def inspect_batch(batch, *, corrected=False):
     defects = _record_defects(records, manifest['source_id'])
     if defects and manifest['status'] in ('awaiting-pdf', 'prepared'):
         result['records_error'], result['refused_records'] = _refusal_text(defects), defects
+    if manifest.get('incomplete_records'):
+        result['incomplete_records'] = manifest['incomplete_records']
     records = _without(records, defects)
     result['record_counts'] = _record_counts(records)
     result['unresolved_subjects'] = _unresolved_subjects(records)
@@ -1281,7 +1280,7 @@ def _check_source_wording(out, source, records, review, spans, projected=(), man
                 continue
             pid = row.get('passage_id')
             values = _wording_values(field, row)
-            if not values:
+            if not values or field == 'facts' and pid is None:      # the row gets the reason that it cites no passage
                 continue
             drawing = False
             if isinstance(pid, str) and pid in originals:
@@ -1471,7 +1470,8 @@ def _mark_batch_ready(root, media_root):
         _check_correction(manifest, records)
     refused_records = _record_defects(records, manifest['source_id'])
     usable = _without(records, refused_records)
-    refused_records += _check_record_keys(records, refused_records)
+    lacking, incomplete_records = _check_record_keys(records, refused_records)
+    refused_records += lacking
     if refused_records and len(refused_records) == sum(len(records.get(field, ())) for field in ontology.RECORD_LISTS):
         raise ValueError(f'records.json holds no record that the import can load. {_refusal_text(refused_records)}')
     inspect_batch(root, corrected=corrected)
@@ -1529,6 +1529,7 @@ def _mark_batch_ready(root, media_root):
         manifest.setdefault('record_corrections', []).append({'refused_sha256': refused, 'records_sha256': accepted})
     manifest['output_sha256'] = _batch_output_hashes(out, selected[0])
     manifest['refused_records'] = refused_records
+    manifest['incomplete_records'] = incomplete_records
     if corrected:
         manifest.update(status='importing', phase='source-loaded')
     else:
@@ -1656,12 +1657,12 @@ def _contributions(db, phase, source, spans, section, data, media, media_root):
     for prefix in data.get('namespaces', {}):
         yield 'kb_namespace', (prefix,)
     for row in data.get('forms', []):
-        fid = ontology.form_id(row['written_form'], row['language'])
+        fid = ontology.form_id(row['written_form'], row.get('language'))
         yield 'kb_lexical_form', (fid,)
         yield 'kb_meaning_form', (row['meaning_id'], fid, row['form_type'])
     for row in data.get('occurrences', []):
-        fid = ontology.form_id(row['written_form'], row['language'])
-        oid = row.get('occurrence_id') or ontology.identity('occ', row['passage_id'], fid, row.get('start_offset'))
+        fid = ontology.form_id(row['written_form'], row.get('language'))
+        oid = row.get('occurrence_id') or ontology.identity('occ', row.get('passage_id'), fid, row.get('start_offset'))
         yield 'kb_lexical_form', (fid,)
         yield 'src_entity_occurrence', (oid,)
         if row.get('candidate_meaning_ids') is not None:
@@ -1669,14 +1670,13 @@ def _contributions(db, phase, source, spans, section, data, media, media_root):
     corrections = (ontology._literal_correction_index(db) if data.get('facts') and
                    ontology._columns(db, 'hist_record_withdrawal') else {})
     for row in data.get('facts', []):
-        terms = (*row['triple'], row.get('object_kind', 'entity'), row.get('datatype'), row.get('language'))
+        terms = ontology.fact_terms(row)
         # A reviewed literal correction retains the original identifier.
         ids = corrections.get(terms, set())
         if len(ids) > 1:
             raise ValueError('target_invalid: a fact matches multiple correction histories')
         yield 'kb_fact', (next(iter(ids)) if ids else ontology.reasoning.fact_id(*terms),)
-    for rule in data.get('rules', []):
-        row = ontology.reasoning.rule_record(rule)
+    for row in data.get('rules', []):
         key = row['rule_id'], row['version']
         yield 'kb_inference_rule', key
         for index, _ in enumerate(row.get('exceptions', [])):
@@ -1699,7 +1699,10 @@ def _contributions(db, phase, source, spans, section, data, media, media_root):
 
 def _stated_fact(db, columns, row, passages):
     """The kb_fact row as the batch stated it: with the passage, the dates and the annotations of each support of the
-    batch. A row with one passage keeps the form of a receipt without supports. None: a passage is no support."""
+    batch. A row with one passage keeps the form of a receipt without supports. None: a passage is no support. Without a
+    passage in the batch, the row itself."""
+    if not passages:
+        return row
     supports = {s['passage_id']: s for s in ontology.reasoning.fact_supports(db, row[columns.index('fact_id')])}
     if not all(passage in supports for passage in passages):
         return None
@@ -1711,14 +1714,15 @@ def _stated_fact(db, columns, row, passages):
 def _verify_contributions(db, phase, inputs, saved=None, restore_missing=False):
     """Check all saved contributions before any replay. A conflict always prevents restoration.
 
-    Another source can state a fact of the batch too: the check reads the support of the batch only."""
+    Another source can state a fact of the batch too: the check reads the support of the batch only. A row with a reason in
+    check_errors gets no digest, because a later record can complete it."""
     if phase not in ('source-loaded', 'records-loaded', 'complete'):
         raise ValueError('target_invalid: unknown saved import phase')
     queries, hashes, missing, passages = {}, {}, [], {}
     contributions = list(_contributions(db, phase, *inputs))
     # _contributions gives one key for each fact record, in the order of the records.
     for (_, key), record in zip((c for c in contributions if c[0] == 'kb_fact'), inputs[3].get('facts', [])):
-        if record['passage_id'] not in passages.setdefault(key, []):
+        if record.get('passage_id') not in (*passages.setdefault(key, []), None):
             passages[key].append(record['passage_id'])
     for table, key in contributions:
         source_span = table == 'src_source_passage' and key[0] in inputs[1]
@@ -1738,6 +1742,8 @@ def _verify_contributions(db, phase, inputs, saved=None, restore_missing=False):
         row = db.execute(query, key).fetchone() if query else None
         if row is not None and columns[-1] == ERROR_COLUMN and row[-1] is None:     # a file keeps its digests when it gets this column
             row = row[:-1]
+        elif row is not None and columns[-1] == ERROR_COLUMN:
+            continue
         ident = hashlib.sha256(_canonical_json([table, key]).encode()).hexdigest()
         if row is not None and table == 'kb_fact':
             row = _stated_fact(db, columns, row, passages[key])
@@ -1745,7 +1751,7 @@ def _verify_contributions(db, phase, inputs, saved=None, restore_missing=False):
             missing.append(table)
             continue
         hashes[ident] = hashlib.sha256(_canonical_json(list(row)).encode()).hexdigest()
-        if saved is not None and saved.get(ident) != hashes[ident]:
+        if saved is not None and saved.get(ident, hashes[ident]) != hashes[ident]:
             raise ValueError(f'target_invalid: {phase} contribution in {table} conflicts with stored metadata')
     if missing and not restore_missing:
         names = ', '.join(sorted(set(missing)))

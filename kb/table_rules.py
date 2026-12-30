@@ -22,7 +22,7 @@ import re
 import sqlite3
 import sys
 
-from database import UNSTORED, open_database
+from database import UNSTORED, fitted, open_database, table_columns
 from one_database import broken_references, finish, open_whole, plain
 from row_write import ERROR_COLUMN, HISTORY_TABLE, TIME_COLUMN_EXCLUDED_TABLES, all_columns, time_tables
 
@@ -178,6 +178,104 @@ def give_reasons(sql, columns, lines):
                 counts[f'{column} has no value'] += 1
         line[place] = error_text(entries)
     return counts
+
+
+def open_columns(errors, row):
+    """The columns of a stored row that a later record can complete: each column that an entry of errors names. An entry for
+    a rule of the complete table names its columns without a value. row: column -> stored value."""
+    found = set()
+    for entry in entries_of(errors):
+        if entry.get('column'):
+            found.add(entry['column'])
+        elif isinstance(entry.get('value'), dict):
+            found.update(name for name in entry['value'] if name in row and row[name] is None)
+    return found
+
+
+def _table(db, table):
+    """(columns, CREATE TABLE text) of a table of the main database."""
+    name = table.removeprefix('main.')
+    sql, = db.execute("SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?", (name,)).fetchone()
+    return table_columns(db, name), sql
+
+
+def _is_rule(error):
+    """True for the error of a rule of the table. An absent reference and a repeated key are no such error."""
+    return str(error).startswith(('CHECK constraint', 'NOT NULL constraint'))
+
+
+def tell(db, table, row):
+    """Keep the entries of a written row in row_errors of the connection, for the reply of a load: (table, key of the row) ->
+    entries. A later write of the same row takes the place of its entries. row: column -> value."""
+    if getattr(db, 'row_errors', None) is not None:
+        key = table, *(row.get(column[1]) for column in table_columns(db, table.removeprefix('main.')) if column[5])
+        db.row_errors.pop(key, None)
+        if row.get(ERROR_COLUMN) is not None:
+            db.row_errors[key] = entries_of(row[ERROR_COLUMN])
+
+
+def _name(text):
+    """The name of a column that a statement holds with or without quotes."""
+    return text[1:-1].replace('""', '"') if text.startswith('"') else text
+
+
+def insert_with_reason(db, table, verb, row, error):
+    """Insert the row again, with the reason of each rule that it breaks, after SQLite refused it with error. An error without a
+    broken rule stays an error. verb: the words of the INSERT before the columns. row: column -> value. Return the cursor.
+
+    A list or an object in a column goes in as JSON text, with a reason too."""
+    row = {_name(name): value for name, value in row.items()}
+    other = [name for name, value in row.items() if isinstance(value, (dict, list, tuple))]
+    if not other and not _is_rule(error):
+        raise error
+    if other:
+        row[ERROR_COLUMN] = error_text(entries_of(row.get(ERROR_COLUMN)) + [dict(
+            column=name, rule='one text or one number', value=row[name], reason='the value is a list or an object') for name in other])
+    columns, sql = _table(db, table)
+    lines, _ = fitted([row], columns)
+    give_reasons(sql, columns, lines)
+    names = [column[1] for column in columns]
+    cursor = db.execute(f'{verb}({",".join(map(quoted, names))}) VALUES ({",".join("?" * len(names))})', lines[0])
+    tell(db, table, dict(zip(names, lines[0])))
+    return cursor
+
+
+def change_rows(db, table, changes, where, params):
+    """Update rows of a table with ERROR_COLUMN. changes: column -> value. Return the cursor.
+
+    The reasons of a changed row belong to its new values: the entry of a changed column and the entry of the complete row go
+    out, and each rule that the row breaks gets its entry. A value of ERROR_COLUMN in changes takes the place of the entries."""
+    condition = f' WHERE {where}' if where else ''
+    if ERROR_COLUMN not in changes and not db.execute(
+            f'SELECT 1 FROM {table} WHERE ({where or 1}) AND {ERROR_COLUMN} IS NOT NULL LIMIT 1', tuple(params)).fetchone():
+        try:
+            return db.execute(f'UPDATE {table} SET ' + ','.join(f'{name}=?' for name in changes) + condition,
+                              [*changes.values(), *params])
+        except sqlite3.IntegrityError as error:
+            if not _is_rule(error):
+                raise
+    changes = {_name(name): value for name, value in changes.items()}
+    columns, sql = _table(db, table)
+    names, keys = [column[1] for column in columns], [column[1] for column in columns if column[5]]
+    stored = [dict(zip(names, row)) for row in db.execute(
+        f'SELECT {",".join(map(quoted, names))} FROM {table}{condition}', tuple(params)).fetchall()]
+    lines = []
+    for row in stored:
+        if ERROR_COLUMN in changes:
+            kept = entries_of(changes[ERROR_COLUMN])
+        else:       # an entry stays when the change gives no value for its empty column
+            kept = [entry for entry in entries_of(row[ERROR_COLUMN]) if (name := entry.get('column')) and (
+                name not in changes or changes[name] is None and row[name] is None)]
+        row = {**row, **changes, ERROR_COLUMN: error_text(kept) if kept else None}
+        lines.append([row[name] for name in names])
+    give_reasons(sql, columns, lines)
+    written = list(dict.fromkeys([*changes, ERROR_COLUMN]))
+    cursor = db.executemany(
+        f'UPDATE {table} SET ' + ','.join(f'{quoted(name)}=?' for name in written) + ' WHERE ' + ' AND '.join(f'{quoted(key)} IS ?' for key in keys),
+        [[line[names.index(name)] for name in written] + [row[key] for key in keys] for line, row in zip(lines, stored)])
+    for line in lines:
+        tell(db, table, dict(zip(names, line)))
+    return cursor
 
 
 def change_texts(db, texts):

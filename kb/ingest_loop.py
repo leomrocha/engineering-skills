@@ -60,8 +60,9 @@ Each rule loads as kind case: its condition and its action, without a pattern (c
 One wrong record stops no other record. A record that names an entity of another records file waits until that file
 loads. The error log --error-log gets one JSON line per record that did not load, with the keys of `kb/ontology.py load
 --per-record`: time, source_id, file, table, record_id, field, error, record, waiting, status. status: refused, waiting,
-field_removed, source_failed, note (a stored passage has another text than the pages file, and the stored text stays; a stored
-record that a corrected file lacks stays), replaced (a corrected record took the place of the record), or loaded (a record
+field_removed, source_failed, incomplete (the record is in the database, and field and error name the rule that it breaks),
+note (a stored passage has another text than the pages file, and the stored text stays; a stored record that a corrected file
+lacks stays), replaced (a corrected record took the place of the record), or loaded (a record
 that waited before and is now in the database). An error of a whole
 source gives one line, and the next source continues.
 
@@ -141,18 +142,13 @@ def is_busy(error):
     return isinstance(error, sqlite3.OperationalError) and name.startswith(('SQLITE_BUSY', 'SQLITE_LOCKED'))
 
 
-def fact_terms(fact):
-    """The columns that identify a fact: subject, predicate, object, object_kind, datatype and language."""
-    return (*fact['triple'], fact.get('object_kind') or 'entity', fact.get('datatype'), fact.get('language'))
-
-
 def rule_text(rule):
     return rule['condition'], rule['action'], rule['passage_id']
 
 
 def record_key(name, record):
     """The key of a record. Each passage that states a fact gives one record."""
-    return (*fact_terms(record), record['passage_id']) if name == 'facts' else check_records.record_id(name, record)
+    return (*ontology.fact_terms(record), record['passage_id']) if name == 'facts' else check_records.record_id(name, record)
 
 
 def is_reordered(line):
@@ -823,6 +819,8 @@ class Loop:
                 name: [*begun.get(name, ()), *accepted.get(name, ())] for name in ('meanings', 'forms', 'facts', 'rules')})
         self.move_meanings(moved)
         result = self.loader.load(accepted, None, source_id, file)
+        if result['incomplete']:
+            ontology.append_lines(self.error_log, result['incomplete'])
         lines = result['refused'] + result['waiting']
         for line in lines:
             ident = line['error'].removesuffix(' is not stored').rsplit(' ', 1)[-1]
@@ -954,7 +952,7 @@ class Loop:
 
     def stored_support(self, fact):
         """(fact ID, support) of the assertion with the terms and the passage of a fact, or (None, None)."""
-        ident = ontology.reasoning.stored_fact_id(self.db, fact_terms(fact))
+        ident = ontology.reasoning.stored_fact_id(self.db, ontology.fact_terms(fact))
         return next(((ident, s) for s in ontology.reasoning.fact_supports(self.db, ident)
                      if s['passage_id'] == fact['passage_id']), (None, None)) if ident else (None, None)
 
@@ -988,14 +986,14 @@ class Loop:
                              for r in rows] + [(e['list'], e['record']) for e in open_entries]:
             try:
                 listed.setdefault(name, {})[record_key(name, record)] = record
-            except (KeyError, TypeError, AttributeError):    # a refused record without the fields of its key
+            except (KeyError, TypeError, AttributeError, ValueError):    # a refused record without the fields of its key
                 continue
         for entry in open_entries:
             # A fact that did not load with its new passage still stands in the file: its earlier passage stays.
             if entry['list'] == 'facts' and entry['status'] in OPEN:
                 try:
-                    listed.setdefault('facts', {})[fact_terms(entry['record'])] = entry['record']
-                except (KeyError, TypeError, AttributeError):
+                    listed.setdefault('facts', {})[ontology.fact_terms(entry['record'])] = entry['record']
+                except (KeyError, TypeError, AttributeError, ValueError):
                     continue
         steps = [*self.rule_steps(accepted, known, listed), *self.fact_steps(source_id, accepted, known, listed),
                  *self.meaning_steps(accepted, known), *self.form_steps(accepted, known, listed)]
@@ -1079,15 +1077,15 @@ class Loop:
         for f in accepted.get('facts', ()):
             if record_key('facts', f) not in before and self.is_stored('facts', f):
                 new[(*f['triple'][:2], f['passage_id'])] = f
-                moved[fact_terms(f)] = f
+                moved[ontology.fact_terms(f)] = f
         for key, f in before.items():
-            corrected = moved.get(fact_terms(f)) or new.get((*f['triple'][:2], f['passage_id']))
-            if corrected and key not in now_listed and fact_terms(f) not in now_listed and self.is_stored('facts', f):
+            corrected = moved.get(ontology.fact_terms(f)) or new.get((*f['triple'][:2], f['passage_id']))
+            if corrected and key not in now_listed and ontology.fact_terms(f) not in now_listed and self.is_stored('facts', f):
                 ended.append((f, corrected))
         others = self.other_holders(source_id, [f for f, _ in ended]) if ended else {}
         for f, corrected in ended:
             yield 'kb_fact', check_records.record_id('facts', f), (
-                lambda f=f, corrected=corrected: self.end_fact(f, corrected, others.get(fact_terms(f), ())))
+                lambda f=f, corrected=corrected: self.end_fact(f, corrected, others.get(ontology.fact_terms(f), ())))
 
     def end_fact(self, fact, corrected, others):
         """End the support of the passage of an earlier fact. The fact ends when no other support is current."""
@@ -1107,7 +1105,7 @@ class Loop:
         for place, row in rows().items():
             if earlier.get(place) and earlier[place] != row:
                 self.keep_history(place[0], earlier[place], day)
-        if keeper and fact_terms(corrected) == fact_terms(fact):
+        if keeper and ontology.fact_terms(corrected) == ontology.fact_terms(fact):
             yield 'replaced', 'the corrected passage takes the place of the earlier one'
         elif keeper:
             source = next((f'the records file of {name} holds this fact' for name, other in others
@@ -1125,14 +1123,14 @@ class Loop:
 
     def other_holders(self, source_id, facts):
         """Terms of a fact -> [(source ID, fact)] of the other loaded records files that hold it."""
-        found, aliases, wanted = {}, self.aliases(), {fact_terms(f) for f in facts}
+        found, aliases, wanted = {}, self.aliases(), {ontology.fact_terms(f) for f in facts}
         for other in sorted(name for name, state in self.state.items() if state.get('records') and name != source_id):
             path = self.work / 'checked' / f'{other}.accepted.json'
             for fact in json.loads(path.read_text(encoding='utf-8')).get('facts', ()) if path.is_file() else ():
                 fact = merge_labels.rewrite('facts', fact, aliases)
-                if fact_terms(fact) in wanted and fact.get('status') != 'withdrawn' and self.db.execute(
+                if ontology.fact_terms(fact) in wanted and fact.get('status') != 'withdrawn' and self.db.execute(
                         'SELECT 1 FROM src_source_passage WHERE passage_id=?', (fact['passage_id'],)).fetchone():
-                    found.setdefault(fact_terms(fact), []).append((other, fact))
+                    found.setdefault(ontology.fact_terms(fact), []).append((other, fact))
         return found
 
     def reopen_facts(self, source_id, path, accepted):
@@ -1336,7 +1334,7 @@ class Loop:
         with open(path, encoding='utf-8') as file:
             lines = [(number, text) for number, text in enumerate(file, 1) if text.strip()]
         for first in range(0, len(lines), MEDIA_BATCH):
-            errors = []
+            errors, incomplete, db.row_errors = [], [], {}
             with db:
                 db.execute('BEGIN IMMEDIATE')
                 for number, text in lines[first:first + MEDIA_BATCH]:
@@ -1347,10 +1345,14 @@ class Loop:
                         done = media_reference.add_reference(db, record, self.media_root)
                         counts['stored' if done['idempotent'] else 'loaded'] += 1
                         counts['segments'] += done['segments']
+                        incomplete += ontology.incomplete_lines(db, record.get('record_id'), record, source_id, path)
                     except ontology.RECORD_ERRORS as error:
                         db.execute('ROLLBACK TO one_reference')
                         errors.append((number, record, error))
+                        db.row_errors = {}
                     db.execute('RELEASE one_reference')
+            if incomplete:
+                ontology.append_lines(self.error_log, incomplete)
             for number, record, error in errors:
                 counts['refused'] += 1
                 self.log_error(source_id, path, f'line {number}: {error}', 'media_reference',
@@ -1405,7 +1407,7 @@ class Loop:
         head, rows = self.read_rows(source_id, path, table)
         names = {str(row.get(key)) for _, row in rows}
         for first in range(0, len(rows), LINK_BATCH):
-            errors = []
+            errors, incomplete, db.row_errors = [], [], {}
             with db:
                 db.execute('BEGIN IMMEDIATE')
                 for number, record in rows[first:first + LINK_BATCH]:
@@ -1419,10 +1421,14 @@ class Loop:
                         if record.get('edition_id', edition) != edition:
                             raise ValueError(f'the passage belongs to the edition {edition}')
                         counts[self.load_row(table, columns, change(record) if change else record)] += 1
+                        incomplete += ontology.incomplete_lines(db, record.get(key), record, source_id, path)
                     except ontology.RECORD_ERRORS as error:
                         db.execute('ROLLBACK TO one_row')
                         errors.append((number, record, error))
+                        db.row_errors = {}
                     db.execute('RELEASE one_row')
+            if incomplete:
+                ontology.append_lines(self.error_log, incomplete)
             for number, record, error in errors:
                 counts['refused'] += 1
                 self.log_error(source_id, path, f'line {number}: {error}', table, record.get(key), record=record)

@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from uuid import uuid4
 
-from row_write import TIME_COLUMNS, add_time_columns, content_columns, value_columns, write
+from row_write import ERROR_COLUMN, TIME_COLUMNS, add_time_columns, content_columns, value_columns, write
 from database import open_database
 from table_rules import change_texts, cover_new_tables, needs_value
 
@@ -26,10 +26,12 @@ def insert(db, table, values):
     """Reject revisions to an existing row, even if the primary key still matches.
 
     values: one value for each column of the table without the row time columns (row_write.TIME_COLUMNS). The value of
-    row_write.ERROR_COLUMN can be absent."""
+    row_write.ERROR_COLUMN can be absent. The comparison leaves it out: the stored row can hold further reasons."""
     columns=value_columns(db,table,values)
+    compared={col:json.dumps(value,ensure_ascii=False) if isinstance(value,(dict,list)) else value
+              for col,value in zip(columns,values) if col!=ERROR_COLUMN}
     if db.execute(f'SELECT 1 FROM {table} WHERE '+ ' AND '.join(
-            col+' IS ?' for col in columns),values).fetchone():
+            col+' IS ?' for col in compared),tuple(compared.values())).fetchone():
         return
     write(db,table,values,columns=columns)
 

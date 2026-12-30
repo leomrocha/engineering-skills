@@ -196,13 +196,14 @@ def _merge_supports(db, installed, package_time, next_time, now, result, created
     columns = content_columns(db, SUPPORTS)
     explicit = db.execute(f"SELECT 1 FROM {PACKAGE}.sqlite_schema WHERE name='{SUPPORTS}'").fetchone()
     given = content_columns(db, f'{PACKAGE}.{SUPPORTS}') if explicit else columns
-    names = ','.join(c if c in given else "''" for c in columns)
+    names = ','.join(c if c in given else 'NULL' if c == ERROR_COLUMN else "''" for c in columns)
+    no_error = ',NULL' if ERROR_COLUMN in columns else ''
     rows = db.execute(f"SELECT {names},{','.join(TIME_COLUMNS)} FROM {PACKAGE}.{SUPPORTS}").fetchall() if explicit else []
     annotations = 'p.annotations' if 'annotations' in content_columns(db, f'{PACKAGE}.kb_fact') else 'NULL'
     times = ','.join('p.' + c for c in TIME_COLUMNS) if has_times(db, f'{PACKAGE}.kb_fact') else 'NULL,NULL'
     held = f' AND NOT EXISTS(SELECT 1 FROM {PACKAGE}.{SUPPORTS} s WHERE s.fact_id=p.fact_id AND s.passage_id=p.passage_id)'
     implicit = db.execute(
-        f"SELECT p.fact_id,p.passage_id,'active',p.valid_from,p.valid_until,{annotations},'',{times} FROM {PACKAGE}.kb_fact p "
+        f"SELECT p.fact_id,p.passage_id,'active',p.valid_from,p.valid_until,{annotations},''{no_error},{times} FROM {PACKAGE}.kb_fact p "
         f"WHERE p.origin='asserted' AND p.fact_id IN (SELECT fact_id FROM main.{SUPPORTS})"
         + (held if explicit else '')).fetchall()
     first = {row[:2] for row in implicit}
