@@ -16,6 +16,7 @@ SSL_REQUEST = struct.pack('!ii', 8, 80877103)
 UNSENDABLE = re.compile('[\0\ud800-\udfff]')
 ENVIRONMENT = threading.Lock()
 # The system asks an idle line for a sign of life. A lost computer then ends a statement without a time limit too.
+SILENT = {}         # {(host, port): the time until which connect tests this address with test_first_seconds}
 KEEPALIVE = dict(keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3)
 
 
@@ -95,15 +96,24 @@ def connection_fault(name, error):
 
 def connect(profile):
     """Open a connection. The profiles are read again for each call: after an outage, the other collections of the same
-    profile get its cause in this call without a second wait."""
+    profile get its cause in this call without a second wait. For test_most_seconds after an outage, each call of this process
+    first tests the address for test_first_seconds only. An address that answers then gets the complete connect_seconds."""
     if 'outage' in profile:
         raise StoreFault('outage', profile['outage'])
+    place, started = (profile['host'], profile['port']), time.monotonic()
+    known = started < SILENT.get(place, 0)
     try:
-        return login(profile)
+        if known:
+            probe(profile, min(profile['test_first_seconds'], profile['connect_seconds'] or math.inf))
+        line = login(profile)
     except StoreFault as fault:
         if fault.cause == 'outage':
             profile['outage'] = str(fault)
+            if not known:
+                SILENT[place] = time.monotonic() + profile['test_most_seconds']
         raise
+    SILENT.pop(place, None)
+    return line
 
 
 def login(profile):

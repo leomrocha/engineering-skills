@@ -190,6 +190,36 @@ class Silence(unittest.TestCase):
                 server.export('plant', out)
             self.assertFalse(out.exists())
 
+    def test_a_silent_server_costs_the_complete_wait_one_time(self):
+        from types import SimpleNamespace
+        import collection_store
+        import postgres_store
+        silent, limits = postgres_store.StoreFault('outage', 'no answer'), []
+
+        def call(fault):
+            """The limits of the address tests of one call, in seconds. Each call reads the profile again."""
+            limits.clear()
+            profile = dict(collection_store.PROFILE_DEFAULTS, name='desk', host='127.0.0.1', port=5432, user='reader', database='plant')
+
+            def probe(_, seconds=None):
+                limits.append(round(seconds))
+                if fault:
+                    raise fault
+
+            with patch.object(postgres_store, 'probe', probe), patch.object(postgres_store.time, 'sleep'):
+                try:
+                    return postgres_store.connect(profile), list(limits)
+                except postgres_store.StoreFault:
+                    return None, list(limits)
+
+        driver = SimpleNamespace(connect=lambda *_, **more: more['connect_timeout'], rows=SimpleNamespace(dict_row=None), Error=OSError)
+        with patch.object(postgres_store, 'SILENT', {}, create=True), patch.object(postgres_store, 'driver', return_value=driver):
+            line, first = call(silent)
+            self.assertEqual((line, set(first)), (None, {10}))
+            self.assertEqual([call(silent) for _ in range(2)], [(None, [1])] * 2)
+            self.assertEqual(call(None), (10, [1, 10]))         # the server answers again
+            self.assertEqual(call(None), (10, [10]))
+
 
 @unittest.skipIf(server_reason(), server_reason())
 class Server(Case):
