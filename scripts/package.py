@@ -516,18 +516,37 @@ def verify_route_sections(m, root=ROOT):
     return encoded
 
 
-def verified_route_bytes(m, root, row):
+def scan_route_source(m, root, row, *, bounds=None):
+    """Verify all source bytes and retain only the requested byte range."""
     try:
         path = route_path(root, row['path'], m['files'])
-        with path.open('rb') as stream:
-            raw = stream.read(row['bytes'] + 1)
-        if len(raw) != row['bytes'] or hashlib.sha256(raw).hexdigest() != row['sha256']:
+        digest = hashlib.sha256()
+        body = bytearray()
+        buffer = memoryview(bytearray(64 * 1024))
+        offset = 0
+        with path.open('rb', buffering=0) as stream:
+            while count := stream.readinto(buffer[:row['bytes'] - offset + 1]):
+                next_offset = offset + count
+                if next_offset > row['bytes']:
+                    raise RouteSourceError(f"route source changed: {row['path']}")
+                digest.update(buffer[:count])
+                if bounds is not None:
+                    start = max(bounds[0], offset)
+                    end = min(bounds[1], next_offset)
+                    if start < end:
+                        body.extend(buffer[start - offset:end - offset])
+                offset = next_offset
+        if offset != row['bytes'] or digest.hexdigest() != row['sha256']:
             raise RouteSourceError(f"route source changed: {row['path']}")
-        return raw
+        return bytes(body)
     except RouteSourceError:
         raise
     except (OSError, ValueError) as error:
         raise RouteSourceError(f"route source unavailable: {row['path']}") from error
+
+
+def verified_route_bytes(m, root, row):
+    return scan_route_source(m, root, row, bounds=(0, row['bytes']))
 
 
 def section_reference(index, skill, section):
@@ -545,8 +564,8 @@ def resolve_section(m, skill, section, expected_sha, root=ROOT):
     reference = section_reference(index, skill, section)
     if not SHA256.fullmatch(expected_sha) or reference['sha256'] != expected_sha:
         raise RouteSectionError(f'route section digest differs: {skill}/{section}')
-    raw = verified_route_bytes(m, root, index['components'][skill])
-    body = raw[reference['start_byte']:reference['end_byte']]
+    body = scan_route_source(m, root, index['components'][skill],
+                             bounds=(reference['start_byte'], reference['end_byte']))
     if hashlib.sha256(body).hexdigest() != expected_sha:
         raise RouteSectionError(f'route section changed while reading: {skill}/{section}')
     return dict(**reference, content=body.decode('utf-8'))
@@ -603,13 +622,13 @@ def compact_references(m, role, mode, skills, root=ROOT, *, operation=None, subj
     else:
         # Keep wait role-only, and still verify the required router source.
         router = index['components']['engineering-router']
-        verified_route_bytes(m, root, router)
+        scan_route_source(m, root, router)
     seen_files = set()
     references = []
     for skill, section in wanted:
         reference = section_reference(index, skill, section)
         if reference['path'] not in seen_files:
-            verified_route_bytes(m, root, index['components'][skill])
+            scan_route_source(m, root, index['components'][skill])
             seen_files.add(reference['path'])
         references.append(reference)
     return references

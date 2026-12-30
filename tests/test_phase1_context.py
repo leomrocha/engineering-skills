@@ -428,6 +428,13 @@ class Phase1Context(unittest.TestCase):
     def test_hook_opens_metadata_and_hashes_only_referenced_files(self):
         opened = []
         original_open = Path.open
+        scans = []
+        original_scan = PACKAGE.scan_route_source
+
+        def observe_scan(manifest, root, row, *, bounds=None):
+            body = original_scan(manifest, root, row, bounds=bounds)
+            scans.append((row["path"], row["bytes"], bounds, len(body)))
+            return body
 
         def observe_open(path, *args, **kwargs):
             if path.is_relative_to(ROOT):
@@ -435,6 +442,7 @@ class Phase1Context(unittest.TestCase):
             return original_open(path, *args, **kwargs)
 
         with (patch.object(Path, "open", observe_open),
+              patch.object(PACKAGE, "scan_route_source", observe_scan),
               patch.object(PACKAGE, "resolve", side_effect=AssertionError("full procedure read")),
               patch.object(operations, "evidence", side_effect=AssertionError("unexpected KB call"))):
             route = self.read_route(self.hook("Review software architecture"))
@@ -444,12 +452,51 @@ class Phase1Context(unittest.TestCase):
         self.assertLess(opened.index(index_path), min(opened.index(name) for name in referenced))
         source_paths = {row["path"] for row in self.index["components"].values()}
         self.assertEqual(set(opened) & source_paths, referenced)
+        self.assertEqual({row[0] for row in scans}, referenced)
+        self.assertTrue(all(bounds is None and retained == 0 for _, _, bounds, retained in scans))
         opened.clear()
+        scans.clear()
         skill, section, pin, body = self.indexed_utf8_section()
-        with patch.object(Path, "open", observe_open):
+        with (patch.object(Path, "open", observe_open),
+              patch.object(PACKAGE, "scan_route_source", observe_scan)):
             actual = operations.route_section(self.store, self.manifest, skill, section, pin)
         self.assertEqual(actual["content"].encode(), body)
         self.assertEqual(set(opened) & source_paths, {actual["path"]})
+        self.assertEqual(len(scans), 1)
+        self.assertEqual(scans[0][3], len(body))
+
+    def test_sender_handoff_requires_fresh_recipient_section_loads(self):
+        for mode, prompt in (
+            ("discussion", "Review software architecture using only this supplied description: an adapter reads a journal."),
+            ("retrieval", "Review software architecture"),
+        ):
+            wire = self.cli("eng_sk", "hook", data=prompt_event(prompt)).stdout
+            sender = self.read_route(json.loads(wire))
+            refs = sender["skill_references"]
+            obligations = tuple(sender["obligation_ids"])
+            self.assertIn("apply-project-instructions", obligations)
+            self.assertIn("preserve-trusted-authorization", obligations)
+            self.assertLessEqual(len(wire), WIRE_CAP)
+            self.assertLessEqual(len(refs), REFERENCE_CAP)
+            bodies = [(ROOT / ref["path"]).read_bytes()[ref["start_byte"]:ref["end_byte"]] for ref in refs]
+            for boundary in ("compaction", "version-change"):
+                with self.subTest(mode=mode, boundary=boundary):
+                    recipient = self.root / f"{mode}-{boundary}"
+                    recipient.mkdir()
+                    store = Store(recipient)
+                    version = refs[0]["revision"] if boundary == "compaction" else "0.999.999"
+                    identities = [(version, ref["skill_id"], ref["section"], ref["sha256"]) for ref in refs]
+                    host_context = "\n".join(obligations)
+                    with patch.object(operations, "route_section", wraps=operations.route_section) as load:
+                        rendered = session_start.render_required(
+                            identities,
+                            lambda identity: load(store, self.manifest, *identity[1:])["content"].encode(),
+                            host_context=host_context,
+                        )
+                    self.assertEqual(load.call_count, len(identities))
+                    self.assertEqual(rendered, "\n".join([host_context, *(body.decode() for body in bodies)]))
+            print(f"I3 {mode}: hook_bytes={len(wire)} references={len(refs)} "
+                  f"recipient_loads={len(refs)} section_bytes={sum(map(len, bodies))}", flush=True)
 
     @contextmanager
     def map_copy(self):
@@ -582,6 +629,7 @@ class Phase1Context(unittest.TestCase):
             reply = self.hook(prompt, host_capabilities={})
             self.assertGreater(operations.hook_size(reply), WIRE_CAP)
             self.assertIn(phrase, self.read_route(reply)["subject"])
+            print(f"I3 no host limit: hook_bytes={operations.hook_size(reply)}", flush=True)
 
     def test_ordinary_oversized_context_retains_the_exact_subject_and_required_obligations(self):
         subject = "棚" * 2000
