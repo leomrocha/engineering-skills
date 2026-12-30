@@ -31,6 +31,7 @@ import rule_search
 from search_index import LANGUAGE_TAG, _normalize, form_meanings, language_condition, register_normalized
 from project_catalog import authorized_private, discovery, locator, project_binding, read_project_data, source_name
 from one_database import project_graph_path
+from row_write import ERROR_COLUMN, all_columns
 
 PACKAGE = Path(__file__).resolve().parents[1]
 CANONICAL_FILE = PACKAGE / 'kb/mcp-catalog.json'
@@ -367,7 +368,7 @@ TOOL_ARGUMENTS.update({
 # ('passed', file path) -> stamp of the last file version that passed check_file.
 CHECKED_FILES = {}
 FILE_CHECK_VERSION = 1      # a change of check_file gets a new number
-SEAL_CHECK_VERSION = 1      # a change of verify_common, distribution_digest or their tables gets a new number
+SEAL_CHECK_VERSION = 2      # a change of verify_common, distribution_digest or their tables gets a new number
 
 
 def _table_names(db):
@@ -755,6 +756,26 @@ def meanings(db, args, *, probe=False, count=False, clock=None):
     return clock.detailed(rows, detailed)
 
 
+def with_errors(db, sql, search):
+    """The query of a list with ERROR_COLUMN of its table, when the file has this column."""
+    table, _, short = LIST_TABLES[search].removeprefix(' FROM ').partition(' ')
+    if ERROR_COLUMN not in all_columns(db, table):
+        return sql
+    return sql.replace(f'FROM {table}', f', {short or table}.{ERROR_COLUMN} FROM {table}', 1)
+
+
+def shown_row(row):
+    """A row of a list. ERROR_COLUMN stands in it only with a value: the rules that the row breaks."""
+    row = dict(row)
+    errors = row.pop(ERROR_COLUMN, None)
+    if errors is not None:
+        try:
+            row[ERROR_COLUMN] = json.loads(errors)
+        except ValueError:
+            row[ERROR_COLUMN] = errors
+    return row
+
+
 def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=None, count=False, clock=None):
     """The records of a list tool, or one record of a source tool. count=True gives the number of records of the list.
 
@@ -767,6 +788,7 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
         fact_annotations_available = 'annotations' in fact_columns
         if fact_annotations_available:
             sql = FACTS_WITH_ANNOTATIONS
+    sql = with_errors(db, sql, search)
     if name in SOURCES:
         row = db.execute(sql + ' WHERE ' + key + '=?', (args['id'],)).fetchone()
         earlier = row is None and search == 'passages' and 'source_passage' in table_names(db)
@@ -775,7 +797,7 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
             row = db.execute(sql.replace('src_source_passage', 'source_passage') + ' WHERE ' + key + '=?', (args['id'],)).fetchone()
         if row is None:
             raise ValueError('unknown source ID')
-        result = dict(row, stored_in='source_passage') if earlier else dict(row)
+        result = dict(shown_row(row), stored_in='source_passage') if earlier else shown_row(row)
         if search == 'passages':
             return rule_search.name_replaced(db, [passage_with_evidence(db, result)])[0]
         return rule_search.name_replaced(db, statements_with_meanings(db, [result]))[0]
@@ -840,7 +862,7 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
         rows = page(where, params, *limits)
     if named and clock.ended and not rows and not limits[1]:
         clock.by_key, rows = True, db.execute(plain + f' WHERE {key}=?', (term,)).fetchall()
-    result = [dict(row) for row in rows]
+    result = [shown_row(row) for row in rows]
     if search == 'passages':
         return rule_search.name_replaced(db, [passage_with_evidence(db, row) for row in result])
     if search == 'statements':

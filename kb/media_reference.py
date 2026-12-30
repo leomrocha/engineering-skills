@@ -236,7 +236,7 @@ def _migrate_passage_provenance(db,create_sql):
     normalized=' '.join(definition.casefold().split())
     if (columns.get('source_statement_id') is not None
             and columns['source_statement_id'][3]==0
-            and 'check(source_statement_id is not null or passage_id is not null)' in normalized):
+            and 'source_statement_id is not null or passage_id is not null' in normalized):
         return False
     if db.in_transaction:
         raise ValueError('media schema migration needs a connection without an active transaction')

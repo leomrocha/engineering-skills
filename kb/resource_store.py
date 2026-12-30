@@ -11,7 +11,7 @@ import sys
 from file_cache import list_total
 from resource_model import KINDS, OUTCOMES, valid
 from settings import count_limit
-from row_write import HISTORY_TABLE, add_time_columns, content_columns, write
+from row_write import HISTORY_TABLE, add_time_columns, digest_columns, write
 from database import open_database
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
@@ -165,9 +165,9 @@ def distribution_digest(db):
         if table=='source_representation' and not has_representations(db):continue
         cols=sorted((r for r in db.execute('PRAGMA table_info('+table+')') if r[5]),key=lambda r:r[5])
         order=','.join(r[1] for r in cols)
-        # The digest covers the content columns: the row time columns stay out.
+        # The digest covers the content columns: the row time columns and an empty ERROR_COLUMN stay out.
         state.update(canonical(table)+b'\n')
-        for row in db.execute('SELECT '+','.join(content_columns(db,table))+' FROM '+table+' ORDER BY '+order):
+        for row in db.execute('SELECT '+','.join(digest_columns(db,table))+' FROM '+table+' ORDER BY '+order):
             state.update(canonical(list(row))+b'\n')
     return state.hexdigest()
 

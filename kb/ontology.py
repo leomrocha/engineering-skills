@@ -142,7 +142,7 @@ from passages import NO_DATE, check_options, spans as cut_spans, valid_as_of
 from relational import allow_empty_kinds, identity, insert as insert_legacy
 import reasoning
 from resource_store import ONTOLOGY_TABLES, canonical, public_only
-from row_write import add_time_columns, all_columns, content_columns, has_times, utc_now, write
+from row_write import ERROR_COLUMN, add_time_columns, all_columns, content_columns, has_times, utc_now, value_columns, write
 import marks
 import triage
 from database import open_database, warn_sqlite_write
@@ -284,7 +284,7 @@ def insert(db, table, values, defaults=()):
     key = _primary_key(db, table) if mode in ('load', 'update') else None
     if not key:
         return insert_legacy(db, table, values)
-    columns = _columns(db, table)
+    columns = value_columns(db, table, values)
     where = ' AND '.join(f'{k}=?' for k in key)
     key_values = [values[columns.index(k)] for k in key]
     if db.execute(f'SELECT 1 FROM {table} WHERE {where}', key_values).fetchone() is None:
@@ -1181,6 +1181,8 @@ OLD_ENTITY_KIND_CHECK = (
     "CHECK(kind IN ('class','individual','object_property','datatype_property','annotation_property','datatype','concept'))"
 )
 NEW_ENTITY_KIND_CHECK = OLD_ENTITY_KIND_CHECK.replace("'concept'", "'concept','rdf_property'")
+# The rule without its CHECK( ): a rule that also accepts a row with a value in ERROR_COLUMN holds the same words.
+NEW_ENTITY_KINDS = NEW_ENTITY_KIND_CHECK[len('CHECK('):-1]
 
 
 def _entity_ddl(db):
@@ -1228,7 +1230,7 @@ def rdf_property_transaction(db, *, rollback=False):
 def migrate_rdf_property_kind(db):
     """Expand the kind CHECK in the existing database and preserve the other schema objects."""
     ddl = _entity_ddl(db)
-    if ddl is None or NEW_ENTITY_KIND_CHECK in ddl:
+    if ddl is None or NEW_ENTITY_KINDS in ddl:
         return False
     if not db.in_transaction or db.execute('PRAGMA foreign_keys').fetchone()[0]:
         raise ValueError('run the RDF property migration inside rdf_property_transaction')
@@ -1279,7 +1281,7 @@ def create(db, sources=None):
         import index_structures
         with db:
             index_structures.add(db)
-    if NEW_ENTITY_KIND_CHECK not in _entity_ddl(db):
+    if NEW_ENTITY_KINDS not in _entity_ddl(db):
         with rdf_property_transaction(db):
             migrate_rdf_property_kind(db)
     # A table of a database of before the row time columns gets them (row_write.add_time_columns).
@@ -1494,7 +1496,7 @@ def insert_or_fill(db, table, values, defaults=(), counted=None):
     update writes the values (insert). defaults: see insert. counted: the table name for db.skipped, default table.
     """
     keys, fillable = FILLABLE[table]
-    columns = _columns(db, table)
+    columns = value_columns(db, table, values)
     key_values = [values[columns.index(k)] for k in keys]
     where = ' AND '.join(f'{k}=?' for k in keys)
     stored = db.execute(f'SELECT {",".join(columns)} FROM {table} WHERE {where}', key_values).fetchone()
@@ -1908,12 +1910,10 @@ def _load_record(db, field, record, correction_index):
     """Write one record of the list field (RECORD_LISTS). The caller holds the transaction."""
     if field in ('edition_evidence', 'review_gaps'):
         table = RECORD_LISTS[field]
-        values = tuple(record.get(key) for key in _columns(db, table))
-        if table == 'src_review_gap':
+        if table == 'src_review_gap' and record.get('resolution') is None:
             stored = db.execute('SELECT resolution FROM src_review_gap WHERE gap_key=?', (record['gap_key'],)).fetchone()
-            if stored and values[-1] is None:
-                values = values[:-1] + (stored[0],)
-        insert_legacy(db, table, values)
+            record = dict(record, resolution=stored and stored[0])
+        insert_legacy(db, table, tuple(record.get(key) for key in _columns(db, table) if key != ERROR_COLUMN or key in record))
     elif field == 'gap_resolutions':
         key, evidence = record['gap_key'], record['resolution']
         if not isinstance(evidence, str) or not evidence.strip():

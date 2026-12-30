@@ -24,6 +24,8 @@ import sys
 from checks import record_stop
 
 TIME_COLUMNS = ('_created_at', '_last_updated_at')
+# The JSON list of the rules that a row breaks, each with its column, value and reason. Null: the row breaks no rule.
+ERROR_COLUMN = 'check_errors'
 TIME_COLUMN_EXCLUDED_TABLES = frozenset({'discovery_source', 'discovery_record'})
 # The rows that an overwrite replaced (kb/one_database.py). They are no present content: no merge and no comparison reads them.
 HISTORY_TABLE = 'hist_replaced_row'
@@ -57,8 +59,23 @@ def all_columns(db, table):
 
 
 def content_columns(db, table):
-    """The names of the columns of a table without the row time columns, in table order."""
+    """The names of the columns of a table without the row time columns, in table order. ERROR_COLUMN is content: a
+    copy of a row keeps it."""
     return [c for c in all_columns(db, table) if c not in TIME_COLUMNS]
+
+
+def value_columns(db, table, values):
+    """The columns of the values of one row that a call gives by position: content_columns, and without ERROR_COLUMN when the
+    call gives one value less. A row that breaks no rule needs no value for this column."""
+    columns = content_columns(db, table)
+    return columns if len(values) == len(columns) else [c for c in columns if c != ERROR_COLUMN]
+
+
+def digest_columns(db, table):
+    """The columns of a table that a digest of its rows covers: content_columns, with ERROR_COLUMN only when a row holds a
+    value there. A file keeps its digest when it gets the empty column."""
+    return [c for c in content_columns(db, table) if c != ERROR_COLUMN
+            or db.execute(f'SELECT 1 FROM {table} WHERE {c} IS NOT NULL LIMIT 1').fetchone()]
 
 
 def has_times(db, table):
@@ -77,9 +94,10 @@ def write(db, table, values=None, *, columns=None, rows=None, select=None, param
     """Write rows into a table and set the row time columns. Return the cursor.
 
     Insert of one row: values (a sequence). columns: the column names of values; default: the columns of the table
-    without the row time columns, in table order.
+    without the row time columns and ERROR_COLUMN, in table order.
     Insert of many rows: rows (a sequence of sequences), with columns as for values.
-    Insert of the result of a query: select (an SQL SELECT statement) and params; columns as for values.
+    Insert of the result of a query: select (an SQL SELECT statement) and params; columns as for values, but the default
+    holds ERROR_COLUMN: the query copies it.
     conflict: None, 'IGNORE' or 'REPLACE' (the conflict clause of the insert).
     Update: changes (a dictionary column -> value), where (SQL condition) and params (values of the condition).
     Delete: delete=True, where and params.
@@ -101,7 +119,7 @@ def write(db, table, values=None, *, columns=None, rows=None, select=None, param
             sql += f' WHERE {where}'
         return db.execute(sql, values + list(params))
     if columns is None:
-        columns = content_columns(db, table)
+        columns = [c for c in content_columns(db, table) if c != ERROR_COLUMN or select is not None]
     columns = list(columns)
     added = [c for c in TIME_COLUMNS if timed and c not in columns]
     stamp = {'_created_at': created, '_last_updated_at': updated}

@@ -468,6 +468,35 @@ class Catalog(unittest.TestCase):
             self.assertEqual((hit['fact_id'],hit['object']),('fact-legacy','legacy'))
             self.assertNotIn('annotations',hit)
 
+    def test_a_row_shows_the_rules_that_it_breaks_and_the_other_rows_stay_equal(self):
+        errors=[{'column':'summary','rule':'row absent','value':None,'reason':'fact f1 names this passage'}]
+        lists=(('statements','statement_source','source_statement','statement_id','S1'),
+               ('passages','passage_source','src_source_passage','passage_id','P1'),
+               ('facts',None,'kb_fact','fact_id','f1'))
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.row_factory=sqlite3.Row
+            db.executescript((KB/'schema.sql').read_text())
+            db.executescript((KB/'ontology.sql').read_text())
+            db.create_function('as_of_date',0,lambda:'2026-12-16',deterministic=True)
+            db.executescript("""
+                INSERT INTO source_statement(statement_id,section_id,statement_text,scope,limits,status,acquisition)
+                VALUES('S1','SEC','one','','','active','fixture'),('S2','SEC','two','','','active','fixture');
+                INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator) VALUES('P1','SEC',1,'p. 1'),('P2','SEC',2,'p. 2');
+                INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id)
+                VALUES('f1','a:x','a:is','one','literal','asserted','P1'),('f2','a:y','a:is','two','literal','asserted','P2');""")
+            before={name:records(db,name,{}) for name,*_ in lists}
+            for name,source,table,key,ident in lists:
+                db.execute(f'ALTER TABLE {table} ADD COLUMN check_errors TEXT')
+                self.assertEqual(records(db,name,{}),before[name])
+                db.execute(f'UPDATE {table} SET check_errors=? WHERE {key}=?',(json.dumps(errors),ident))
+                first,second=records(db,name,{})
+                self.assertEqual((first.pop('check_errors'),[first,second]),(errors,before[name]))
+                self.assertEqual(records(db,name,{'term':ident})[0]['check_errors'],errors)
+                if source:
+                    self.assertEqual(records(db,source,{'id':ident})['check_errors'],errors)
+            db.execute("UPDATE kb_fact SET check_errors='no list' WHERE fact_id='f1'")
+            self.assertEqual(records(db,'facts',{})[0]['check_errors'],'no list')
+
     def test_statement_search_accepts_exact_alias_without_a_type_axiom(self):
         with closing(sqlite3.connect(':memory:')) as db:
             db.row_factory = sqlite3.Row

@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from uuid import uuid4
 
-from row_write import TIME_COLUMNS, add_time_columns, content_columns, write
+from row_write import TIME_COLUMNS, add_time_columns, content_columns, value_columns, write
 from database import open_database
 
 ROOT = Path(__file__).resolve().parent
@@ -24,8 +24,9 @@ def identity(prefix,*parts):
 def insert(db, table, values):
     """Reject revisions to an existing row, even if the primary key still matches.
 
-    values: one value for each column of the table without the row time columns (row_write.TIME_COLUMNS)."""
-    columns=content_columns(db,table)
+    values: one value for each column of the table without the row time columns (row_write.TIME_COLUMNS). The value of
+    row_write.ERROR_COLUMN can be absent."""
+    columns=value_columns(db,table,values)
     if db.execute(f'SELECT 1 FROM {table} WHERE '+ ' AND '.join(
             col+' IS ?' for col in columns),values).fetchone():
         return
