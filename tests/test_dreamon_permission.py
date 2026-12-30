@@ -92,15 +92,14 @@ class RunPermission(effects.Grants):
 
     OLD = "\n    def test_old(self):\n        self.fail('the old fault ' + str(torque.limit(60)))\n"
 
-    def test_an_older_failure_gives_a_warning_and_the_patch_goes_on(self):
+    def test_a_trial_runs_the_test_of_the_bug_only_and_the_commit_says_so(self):
         self.update_baseline("tests/test_torque.py", engine_fixture.TESTS + engine_fixture.NEW_TEST + effects.METHODS + self.OLD)
         _, packet = self.start()
         self.patch_answer(packet)
         fix, = self.run_again()["fixes"]
         self.assertEqual(self.git("show", "HEAD:harness/torque.py"), engine_fixture.FIXED.rstrip())
-        warning, = fix["warnings"]
-        self.assertEqual((warning["test"], warning["without_patch"], warning["with_patch"]), (
-            "test_torque.TorqueTest.test_old", "AssertionError: the old fault False", "AssertionError: the old fault True"))
+        self.assertNotIn("warnings", fix)
+        self.assertEqual(self.git("show", "-s", "--format=%B", fix["commit"]).splitlines()[-1], self.improve.DID_NOT_RUN)
 
     def test_a_test_that_stops_in_the_program_proves_a_correction(self):
         code = engine_fixture.CODE + "\n\ndef read(text):\n    return float(text)\n"
@@ -396,14 +395,14 @@ class RunPermission(effects.Grants):
         self.assertEqual((len(reply["fixes"]), reply["stops"]), (1, {"complete": 1}))
         self.assertFalse([run for run in reply["iterations"] if run.get("pending_assignments")])
 
-    def test_a_refusal_names_the_other_tests_that_fail_after_the_patch(self):
+    def test_a_failed_test_of_the_bug_refuses_the_patch_with_its_error(self):
         _, packet = self.start()
-        wrong = engine_fixture.CODE.replace(engine_fixture.CODE.splitlines()[-1], "    return True")
+        wrong = engine_fixture.CODE + "\n\nLIMIT = 60\n"
         self.patch_answer(packet, text=engine_fixture.diff("harness/torque.py", engine_fixture.CODE, wrong))
         reply = self.run_again()
         self.assertEqual(reply["fixes"], [])
         again, = [new for run in reply["iterations"] for new in run.get("pending_assignments", ())]
-        self.assertIn(effects.CHECKS["unaffected"].rpartition(".")[2], again["question"])
+        self.assertRegex(again["question"], "a named test does not pass after the change .*: failure, AssertionError")
         self.assertFalse(list(self.root.rglob("*.scoped-trial")))
         self.unchanged()
 

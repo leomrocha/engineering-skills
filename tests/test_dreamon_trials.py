@@ -1,4 +1,4 @@
-"""The text of a DreamOn commit, a repeated trial and the proof of an earlier correction. No test starts a test sandbox."""
+"""The text of a DreamOn commit and the proof of an earlier correction. No test starts a test sandbox."""
 import unittest
 from unittest import mock
 
@@ -10,8 +10,8 @@ import test_engine_loop as engine_fixture
 TEST = effects.CHECKS["failure"]
 
 
-def proof(*warnings):
-    return dict(before={TEST: "failure"}, after={TEST: "passed"}, cause=None, warnings=list(warnings),
+def proof():
+    return dict(before={TEST: "failure"}, after={TEST: "passed"}, cause=None, warnings=[],
                 test_result=dict(isolation="sandbox-exec", outcomes={TEST: "passed"}, passed=True))
 
 
@@ -26,7 +26,7 @@ class Trials(permission.RunPermission):
         self.assertEqual((subject, body[:4]), ("fix(harness): repair torque", [said["counterexample"], "", said["text"], ""]))
         self.assertIn("- harness/torque.py", body)
         # A text with a private value or an object ID stays out of the commit.
-        plain = self.improve.public_change_message(files=["harness/torque.py"])
+        plain = self.improve.public_change_message(files=["harness/torque.py"]) + "\n\n" + self.improve.DID_NOT_RUN
         for text in ("The file /Users/somebody/notes.txt holds the limit.", "Commit " + self.head + " holds the limit."):
             self.assertEqual(dreamon_effect.correction_message(self.store, self.improve, ["harness/torque.py"], dict(
                 dreamon_answer=dict(said, text=text))), plain)
@@ -56,21 +56,6 @@ class Trials(permission.RunPermission):
                     packet, = [new for run in reply["iterations"] for new in run.get("pending_assignments", ())]
                     self.assertIn(reason, packet["question"])
         self.assertEqual(reply["stops"], {"already_corrected": 1})
-
-    def test_a_repeated_trial_after_another_commit_runs_the_named_test_only(self):
-        _, packet = self.start()
-        self.patch_answer(packet)
-        seen, older = [], dict(test="test_torque.TorqueTest.test_old", reason="an older failure")
-
-        def replay(*args, **options):
-            seen.append(options.get("named_only", False))
-            if len(seen) == 1:
-                self.update_baseline("docs/other.md", "another commit")
-            return proof(*(() if seen[-1] else (older,)))
-
-        with mock.patch.object(self.improve, "replay", side_effect=replay):
-            fix, = self.run_again()["fixes"]
-        self.assertEqual((seen, fix["warnings"]), ([False, True], [older]))
 
 
 for _name in dir(permission.RunPermission):

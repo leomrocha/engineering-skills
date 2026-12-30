@@ -328,10 +328,6 @@ def end_correction(store, run, ident, *, applied, files):
             found.unlink(missing_ok=True)
 
 
-# The patches that passed the complete trial in this process: project, patch and checks to the Git HEAD and the warnings.
-_PASSED = {}
-
-
 def _same_files(store, checkpoint, head, files):
     """True when the later commits leave the files of a correction as they stood at its checkpoint."""
     return (dreamon.git(store, "merge-base", "--is-ancestor", checkpoint, head).returncode == 0
@@ -662,8 +658,8 @@ def read_receipt(store, row):
 
 def correction_message(store, improve, files, proposal):
     """The commit message of a correction. The answer of the helper gives the wrong behavior and the change. An answer with a
-    private text or with another defect of a commit message stays out."""
-    plain, answer = improve.public_change_message(files=files), proposal.get("dreamon_answer")
+    private text or with another defect of a commit message stays out. The last line names the tests that did not run."""
+    plain, answer = improve.public_change_message(files=files) + "\n\n" + improve.DID_NOT_RUN, proposal.get("dreamon_answer")
     if not answer:
         return plain
     subject, _, body = plain.partition("\n\n")
@@ -900,20 +896,9 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
         with improve.child_context(sandbox=True, trial_deadline=deadline), commit_service.as_agent():
             if scoped:
                 require(improve.dirty_error(store.project, files) is None, "affected files changed after authorization")
-                # A commit of another agent can move Git HEAD during the trial. It leaves the files of the patch as they
-                # stand, so the repeated trial runs the named tests only.
-                tried = store.key, grant["patch_sha256"], tuple(sorted(grant["checks"].items()))
-                seen, older = _PASSED.get(tried, (None, []))
-                named_only = seen is not None and _same_files(store, seen, baseline, files)
                 proof = improve.replay(store.project, patch, files, list(grant["checks"].values()),
-                                       path.with_suffix(".scoped-trial"), named_only=named_only)
-                if proof["cause"]:
-                    # DreamOn deletes the trial folder, so the reason itself names the tests.
-                    outcomes = (proof["test_result"] or {}).get("outcomes") or {}
-                    failed = sorted(name for name, outcome in outcomes.items() if outcome in ("error", "failure")
-                                    and name not in proof["cause"] and name not in [older["test"] for older in proof["warnings"]])
-                    cause = proof["cause"].partition(" (exit code")[0] if failed else proof["cause"]
-                    raise ValueError(cause + (f". {len(failed)} tests: " + ", ".join(failed) if failed else ""))
+                                       path.with_suffix(".scoped-trial"), named_only=True)
+                require(not proof["cause"], proof["cause"])
                 subject = correction_message(store, improve, files, proposal)
                 verification = dict(replay={key: proof[key] for key in ("before", "after")},
                                     test_result=proof["test_result"])
@@ -921,8 +906,7 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
                 if proof["before"].get(failure) == "error":
                     if error := program_error(improve, (first / "tests.txt").read_text(encoding="utf-8"), first / "tree", failure):
                         verification["replay"]["before_error"] = error[:300]
-                warnings = [*(older if named_only else ()), *proof["warnings"]]
-                _PASSED[tried] = baseline, warnings
+                warnings = []
                 commit = improve.apply_to_repo(store.project, patch, files, subject, warn=warnings.extend,
                                                before_effect=lambda: verify_before_effect(verification))
                 result = dict(status="applied", commit=commit, **({"warnings": warnings} if warnings else {}))

@@ -3504,14 +3504,17 @@ def change_failures(root, patch, files, tests, result, folder):
     return older_failures(root, patch, files, result, folder)
 
 
+DID_NOT_RUN = 'Other tests of the changed files: did not run.'      # the last line of a DreamOn commit
+
+
 def replay(root, patch, files, tests, folder, *, named_only=False):
     """Run the tests of a change two times on a copy of HEAD (trial): with the test files of the patch only, then with
     the complete patch. When another test than the named ones fails with the patch, run this test again without the patch
     (older_failures). In the second run the named tests run alone first, so a patch that does not correct them ends there.
     Result: before and after (test to outcome), patch_sha256, test_result (the second run), warnings (the
     tests that fail with and without the patch) and cause: None when a named test fails before the change, each named test
-    passes after it and the patch breaks no other test, else the absent proof. named_only: the second run leaves out the
-    other tests of the changed test files, because an earlier replay of this patch ran them."""
+    passes after it and the patch breaks no other test, else the absent proof. named_only: a trial of DreamOn, which makes
+    short iterations. Its second run holds the named tests only."""
     part = [name for name in files if any(covers(place, name) for place in TEST_FOLDERS)]
     runs, cause, warnings = [], None, []
     for number, options in enumerate((dict(part=part), dict(part=files) if named_only else dict(precheck=False, named_first=True))):
@@ -4161,7 +4164,7 @@ def apply_proposal(root, path, findings=(), *, before_effect=None):
                       'change; kb/engine_loop.py propose writes it')
     else:
         if logged or before_effect is not None:
-            again = replay(root, patch, files, proposal['tests'], folder)
+            again = replay(root, patch, files, proposal['tests'], folder, named_only=before_effect is not None)
             result.update(test_result=again['test_result'], replay={key: again[key] for key in ('before', 'after')},
                           **({'warnings': again['warnings']} if again['warnings'] else {}))
             cause = again['cause']
@@ -4176,6 +4179,7 @@ def apply_proposal(root, path, findings=(), *, before_effect=None):
         if cause:
             result.update(status='refused', cause=cause)
         else:
+            message += '' if before_effect is None else '\n\n' + DID_NOT_RUN
             result['message'] = message
             write_json(result_file, dict(result, status='applying'))
             try:
