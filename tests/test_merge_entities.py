@@ -70,6 +70,24 @@ class MergeEntities(unittest.TestCase):
         self.assertEqual(sorted(r['object'] for r, _ in history), ['ex:Device', 'ex:Pump', 'ex:PumpUnit'])
         self.assertEqual({t for _, t in history}, {'merge of ex:PumpUnit into ex:Pump: same machine'})
 
+    def test_a_fact_that_takes_other_values_gets_a_new_row_time(self):
+        self.path.unlink()
+        build(self.path, 'P1', dict(
+            entities=[dict(entity_id=e, kind='class') for e in ('ex:Pump', 'ex:PumpUnit')],
+            meanings=[meaning('m1', 'ex:Pump', 'P1', [PUMP_EN])], forms=[form('m1', 'pump', 'P1')],
+            facts=[fact('ex:Pump', 'ex:mass', '12', object_kind='literal', valid_from='2010-01-01', valid_until='2015-01-01',
+                        annotations={'source_scope': 'old'}),
+                   fact('ex:PumpUnit', 'ex:mass', '12', object_kind='literal', valid_from='2016-01-01', annotations={'source_scope': 'new'})]))
+        time = '2026-01-01T00:00:00.123456Z'
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute('UPDATE kb_fact SET _created_at=?,_last_updated_at=?', (time, time))
+        self.run_command([self.ITEM])
+        ((annotations, changed),) = self.rows("SELECT annotations,_last_updated_at FROM kb_fact WHERE subject='ex:Pump' AND predicate='ex:mass'")
+        self.assertIn('new', annotations)
+        self.assertGreater(changed, time)
+        self.assertEqual(self.rows('SELECT DISTINCT p._last_updated_at FROM src_fact_passage p JOIN kb_fact f USING(fact_id) '
+                                   "WHERE f.subject='ex:Pump'"), [(time,)])
+
     def test_dry_run_stores_no_change(self):
         before = self.rows('SELECT * FROM kb_fact') + self.rows('SELECT * FROM kb_entity')
         self.assertEqual(self.run_command([self.ITEM], '--dry')['merged'], 1)

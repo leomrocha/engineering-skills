@@ -33,6 +33,9 @@ import sqlite3
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'kb'))
+from collection_store import lock_wait  # noqa: E402
+
 DOCUMENT = 'doc:OC-S035'
 PAGE = 'OC-S035.html'
 DOMAIN = 'ontology-engineering'
@@ -202,7 +205,7 @@ def main(argv=None):
     a = parser.parse_args(argv)
     catalogue = json.loads(a.catalogue.read_text(encoding='utf-8'))
     extraction = json.loads(a.extraction.read_text(encoding='utf-8'))
-    db = sqlite3.connect(f'file:{a.db}?mode=ro', uri=True)
+    db = sqlite3.connect(f'file:{a.db}?mode=ro', uri=True, timeout=lock_wait())
     try:
         passage_of = page_passages(db)
     finally:

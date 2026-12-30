@@ -35,10 +35,13 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
 
+from checks import record_stop
+from collection_store import lock_wait
 import embedding
 import search_index
 from annotation_schema import public_annotations
 from harness import local_models, vector_models
+from database import open_database
 
 VERSION = '1'
 KINDS = ('discovery', 'fact', 'media', 'passage', 'resource', 'statement')
@@ -170,10 +173,13 @@ def picture_files(source, folder):
             yield ident, path
 
 
-def open_index(path):
+READ_LOCK_SECONDS = 60      # a search reads a vector file, so it waits less than a build for the lock of another program
+
+
+def open_index(path, lock_seconds=None):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(path, timeout=30)
+    db = open_database(path, wait=lock_wait(lock_seconds))
     db.executescript(SCHEMA)
     version = db.execute("SELECT value FROM vector_state WHERE key='version'").fetchone()
     if version is None:
@@ -210,7 +216,7 @@ def build(source_path, model, sizes, *, kinds=KINDS, target=None, device=None, s
     encoded = reused = 0
     failed = []
     with closing(open_index(target)) as db, \
-            closing(sqlite3.connect(source_path.as_uri() + '?mode=ro', uri=True, timeout=30)) as source:
+            closing(open_database(source_path, 'ro', wait=lock_wait())) as source:
         source.execute('PRAGMA query_only=ON')
         token = search_index._source_token(source)
         row = db.execute("SELECT value FROM vector_state WHERE key='facts'").fetchone()
@@ -338,9 +344,9 @@ def finish(db, key, sizes, kinds, token):
     return result
 
 
-def read_state(path):
-    """The rows of vector_state of a vector file."""
-    with closing(sqlite3.connect(Path(path).as_uri() + '?mode=ro', uri=True, timeout=5)) as db:
+def read_state(path, lock_seconds=READ_LOCK_SECONDS):
+    """The rows of vector_state of a vector file. lock_seconds: see lock_wait of kb/collection_store.py."""
+    with closing(open_database(Path(path), 'ro', wait=lock_wait(lock_seconds))) as db:
         return dict(db.execute('SELECT key,value FROM vector_state'))
 
 
@@ -361,10 +367,10 @@ def not_ready(state, record, sizes):
 class Matrix:
     """The vectors of one model and one size in the order kind, ID, revision, part."""
 
-    def __init__(self, path, key, size):
+    def __init__(self, path, key, size, lock_seconds=READ_LOCK_SECONDS):
         import numpy as np
 
-        with closing(sqlite3.connect(Path(path).as_uri() + '?mode=ro', uri=True, timeout=5)) as db:
+        with closing(open_database(Path(path), 'ro', wait=lock_wait(lock_seconds))) as db:
             ready = db.execute('SELECT value FROM vector_state WHERE key=?', (f'ready:{key}:{size}',)).fetchone()
             if ready is None:
                 raise ValueError(f'the vector index holds no complete set of size {size} for {key}')
@@ -517,7 +523,7 @@ def equal_file(row, target):
     return None
 
 
-def get_model(name, opener=urllib.request.urlopen, report=None):
+def get_model(name, opener=urllib.request.urlopen, report=None, seconds=600):
     """Put the files of one model into its folder, and compare each file with its SHA-256 before use.
 
     A present file stays. A file that another model folder holds becomes a link to it, and a file with the field local
@@ -565,7 +571,7 @@ def get_model(name, opener=urllib.request.urlopen, report=None):
                     except OSError:
                         shutil.copyfile(same, part)
                 else:
-                    fetch(record, row, part, opener)
+                    fetch(record, row, part, opener, seconds)
                 os.replace(part, target)
             finally:
                 part.unlink(missing_ok=True)
@@ -576,8 +582,10 @@ def get_model(name, opener=urllib.request.urlopen, report=None):
     return str(folder)
 
 
-def fetch(record, row, part, opener):
-    """Copy or download one file of a definition into part. ValueError names a wrong size or digest."""
+def fetch(record, row, part, opener, seconds=600):
+    """Copy or download one file of a definition into part. ValueError names a wrong size or digest.
+
+    seconds: the time limit for each answer of the publisher, and 0 sets no limit."""
     spec, size, digest = record['definition'], 0, hashlib.sha256()
     if row.get('local'):
         path = Path(record['base'] or '', row['path'])
@@ -587,7 +595,7 @@ def fetch(record, row, part, opener):
     else:
         url = (f"https://huggingface.co/{row.get('repository', spec['repository'])}/resolve/"
                f"{row.get('commit', spec['commit'])}/{row['path']}")
-        answer = opener(urllib.request.Request(url, headers={'User-Agent': 'python'}), timeout=60)
+        answer = opener(urllib.request.Request(url, headers={'User-Agent': 'python'}), timeout=seconds or None)
     with answer, open(part, 'wb') as out:
         while block := answer.read(1 << 20):
             size += len(block)
@@ -604,16 +612,16 @@ def fetch(record, row, part, opener):
 VECTOR_FILE = re.compile(r'[0-9a-f]{24}((?:-[0-9a-f]{32})?(?:-rules)?\.sqlite3)')
 
 
-def describe_file(path):
+def describe_file(path, lock_seconds=READ_LOCK_SECONDS):
     """Path, bytes, models, rows and open passes of one vector file."""
     result = dict(file=str(path), bytes=path.stat().st_size)
     try:
-        state = read_state(path)
+        state = read_state(path, lock_seconds)
         rows = lambda head: {key.removeprefix(head): value for key, value in sorted(state.items()) if key.startswith(head)}
         result.update(source_path=state.get('source_path'), models=[
             json.loads(value)['name'] for value in rows('definition_text:').values()], ready=list(rows('ready:')),
             incomplete=rows('incomplete:'), open_passes=list(rows('pass:')))
-        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=5)) as db:
+        with closing(open_database(path, 'ro', wait=lock_wait(lock_seconds))) as db:
             result['vectors'] = {f'{model}:{size}': count for model, size, count in db.execute(
                 'SELECT model,size,count(*) FROM embedding GROUP BY model,size ORDER BY model,size')}
             if not path.stem.endswith('-rules'):        # the file of the rules holds no record
@@ -698,11 +706,11 @@ def rename(name, source):
     # Another spelling of one path can name the same file.
     if earlier and Path(earlier).exists() and not Path(earlier).samefile(source):
         raise ValueError(f'{path.name} belongs to {earlier}, and this knowledge base exists. The program changed no file')
-    with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True, timeout=30)) as db:
+    with closing(open_database(source, 'ro', wait=lock_wait())) as db:
         token = search_index._source_token(db)
     with closing(open_index(path)) as db, db:
         state = dict(db.execute('SELECT key,value FROM vector_state'))
-        marks = [key for key, value in state.items() if key.startswith('ready:') and value != token]
+        marks = [key for key, value in state.items() if key.startswith('ready:') and not search_index.same_source(value, token)]
         db.executemany('DELETE FROM vector_state WHERE key=?', [(key,) for key in marks])
         db.execute("INSERT OR REPLACE INTO vector_state VALUES('source_path',?)", (str(source),))
     os.rename(path, target)
@@ -755,6 +763,7 @@ def main(argv=None):
     try:
         result = run(args)
     except ValueError as error:
+        record_stop(error)
         parser.exit(1, f'{error}\n')
     print(json.dumps(result, ensure_ascii=False, indent=1))
 

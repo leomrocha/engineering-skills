@@ -2,10 +2,12 @@
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import json
+import os
+import shutil
 import unittest
 from unittest.mock import patch
 
-from harness import dreamon, dreamon_effect, dreamon_run
+from harness import commit_service, dreamon, dreamon_effect, dreamon_run
 from harness.state import Store, digest, encode, save
 import test_engine_loop as engine_fixture
 
@@ -134,7 +136,7 @@ class Grants(engine_fixture.EngineCase):
                                           checks=dict(failure=CHECKS["failure"], counterexample=CHECKS["unaffected"])))
             return dict(status="executed", worker="engineer", answer=answer)
 
-        started = dreamon_run.command(self.store, ["run", self.area], host=SimpleNamespace(launch=launch))
+        started = dreamon_run.command(self.store, ["run", "--fixes", "0", self.area], host=SimpleNamespace(launch=launch))
         self.assertEqual(started["host_progress"][0]["status"], "returned")
         return started["iterations"][0]
 
@@ -142,7 +144,7 @@ class Grants(engine_fixture.EngineCase):
         started = self.worker_patch()
         ident = started["pending_assignments"][0]["assignment"]
         (self.root / "tmp" / (ident + ".patch")).write_text(engine_fixture.TEST_PATCH)
-        resumed, = dreamon_run.command(self.store, ["run", self.area])["iterations"]
+        resumed, = dreamon_run.command(self.store, ["run", "--fixes", "0", self.area])["iterations"]
         self.assertEqual(resumed["correction"]["status"], "REFUSED")
         self.assertIn("patch changed", resumed["correction"]["reason"])
         folder = self.root / dreamon.loop_folder(self.store, self.area)
@@ -151,7 +153,7 @@ class Grants(engine_fixture.EngineCase):
 
     def test_worker_patch_reaches_manual_draft_without_a_grant(self):
         started = self.worker_patch()
-        resumed, = dreamon_run.command(self.store, ["run", self.area])["iterations"]
+        resumed, = dreamon_run.command(self.store, ["run", "--fixes", "0", self.area])["iterations"]
         self.assertEqual(resumed["id"], started["id"])
         draft = resumed["correction"]
         self.assertEqual(draft["status"], "DRAFT")
@@ -367,9 +369,61 @@ class Grants(engine_fixture.EngineCase):
         self.assertIn("interrupted effect message was not issued", refused["cause"])
         self.assertEqual(result["commit"], self.git("rev-parse", "HEAD"))
 
+    def marked_proposal(self, code, notes=None):
+        """A correction of the code and, with notes, of the text of a person in a second file."""
+        block = "# <!-- BEGIN HUMAN-ONLY -->\n# Text of a person\n# <!-- END HUMAN-ONLY -->\n"
+        texts = {"harness/torque.py": code + block, "notes.md": "Notes\n" + block}
+        for name, text in texts.items():
+            self.update_baseline(name, text)
+        change = [("harness/torque.py", texts["harness/torque.py"].replace("torque > 60", "torque >= 60"))]
+        change += [("notes.md", texts["notes.md"].replace("person", "machine"))] if notes else []
+        patch_text = "".join(engine_fixture.diff(name, texts[name], text) for name, text in change)
+        keys = [{field: self.row[field] for field in ("item", "check", "kb")} | {"cause": "builder"}]
+        shutil.rmtree(self.out / "iteration-1/proposals")
+        self.proposal = self.improve.write_proposal(
+            self.out / "iteration-1/proposals", 1, 1, dict(finding=keys, tests=list(CHECKS.values()), reason="Include the boundary",
+                                                           cause="The comparison excludes the stated boundary.", evidence=["harness/torque.py"]),
+            [name for name, _ in change], patch_text, {}, self.root, None, keys, replay=dict(patch_sha256=digest(patch_text.encode())))
+
+    def test_the_line_about_the_parts_of_a_file_leaves_a_correction_applied(self):
+        self.marked_proposal(engine_fixture.CODE)
+        self.give()
+        with patch.dict("os.environ"):      # DreamOn from a terminal of a person.
+            for name in commit_service.AGENT_SIGNS:
+                os.environ.pop(name, None)
+            result = self.effect()
+            self.assertFalse(commit_service.by_agent())
+        self.verify_sandbox(result)
+        self.assertEqual(result["status"], "applied", result)
+        message = self.git("show", "-s", "--format=%B", result["commit"])
+        self.assertTrue(message.endswith("\n\nharness/torque.py MODIFIED: SHARED, by an agent"), message)
+        self.assertEqual(self.effect(), result)
+        path = dreamon_effect._receipt_path(self.store, self.area, self.row)
+        saved = json.loads(path.read_bytes())
+        self.assertNotIn("MODIFIED", saved["message"])
+        # An interrupted correction finds its commit again and ends no finished effect.
+        save(path, encode({key: value for key, value in saved.items() if key not in ("result", "applied_at")} | {"status": "applying"}))
+        self.assertIsNone(dreamon_effect._end_without_effect(self.store, path))
+        self.assertTrue(path.is_file())
+        self.assertEqual(self.effect()["commit"], result["commit"])
+        save(path, encode(saved | {"message": saved["message"] + "\nAnother text"}))
+        self.assertIn("message was not issued", self.effect()["cause"])
+
+    def test_a_correction_keeps_its_commit_without_the_file_of_a_person(self):
+        self.marked_proposal(engine_fixture.CODE, notes=True)
+        self.give()
+        result = self.effect()
+        self.verify_sandbox(result)
+        self.assertEqual(result["status"], "applied", result)
+        self.assertIn("left out of the commit", next(row["reason"] for row in result["warnings"] if row["file"] == "notes.md"))
+        self.assertEqual(self.git("show", "--format=", "--name-only", result["commit"]), "harness/torque.py")
+        self.assertIn("notes.md LEFT OUT: HUMAN, by an agent", self.git("show", "-s", "--format=%B", result["commit"]))
+        self.assertIn("machine", (self.root / "notes.md").read_text())
+        self.assertEqual(self.effect(), result)
+
     def test_exhausted_budget_refuses_before_sandbox_replay(self):
         self.give()
-        with patch.object(self.improve, "replay") as replay:
+        with patch.object(self.improve, "trial_in_place") as trial:
             for options, resource in [
                 ({"remaining_seconds": 0.0}, "seconds"),
                 ({"resource_check": lambda: "peak_kib"}, "peak_kib"),
@@ -378,21 +432,21 @@ class Grants(engine_fixture.EngineCase):
                 with self.subTest(resource=resource):
                     result = self.effect(**options)
                     self.assertEqual(("refused", resource), (result["status"], result["resource"]))
-            replay.assert_not_called()
+            trial.assert_not_called()
         self.unchanged()
 
     def test_resource_exhausted_during_replay_blocks_commit(self):
         self.give()
         resource = None
-        replay = self.improve.replay
+        trial = self.improve.trial_in_place
 
-        def measure_after_replay(*args):
+        def measure_after_replay(*args, **options):
             nonlocal resource
-            proof = replay(*args)
+            proof = trial(*args, **options)
             resource = "cpu_seconds"
             return proof
 
-        with patch.object(self.improve, "replay", side_effect=measure_after_replay):
+        with patch.object(self.improve, "trial_in_place", side_effect=measure_after_replay):
             result = self.effect(resource_check=lambda: resource)
         self.verify_sandbox(result)
         self.assertEqual(("refused", "cpu_seconds"), (result["status"], result["resource"]))
@@ -419,14 +473,14 @@ class Grants(engine_fixture.EngineCase):
 
     def test_grant_revocation_after_sandbox_replay_prevents_effect(self):
         self.give()
-        replay = self.improve.replay
+        trial = self.improve.trial_in_place
 
-        def revoke_after_replay(*args):
-            result = replay(*args)
+        def revoke_after_replay(*args, **options):
+            result = trial(*args, **options)
             self.authority.unlink()
             return result
 
-        with patch.object(self.improve, "replay", side_effect=revoke_after_replay):
+        with patch.object(self.improve, "trial_in_place", side_effect=revoke_after_replay):
             result = self.effect()
         self.verify_sandbox(result)
         self.assertIn("is absent", result["cause"])
@@ -434,17 +488,17 @@ class Grants(engine_fixture.EngineCase):
 
     def test_changed_finding_during_replay_prevents_effect(self):
         self.give()
-        replay = self.improve.replay
+        trial = self.improve.trial_in_place
         findings = self.out / "findings.jsonl"
 
-        def change_during_replay(*args):
-            result = replay(*args)
+        def change_during_replay(*args, **options):
+            result = trial(*args, **options)
             changed = self.lines()
             changed[self.row["item"]]["occurrences"] += 1
             findings.write_text("".join(json.dumps(value) + "\n" for value in changed.values()))
             return result
 
-        with patch.object(self.improve, "replay", side_effect=change_during_replay):
+        with patch.object(self.improve, "trial_in_place", side_effect=change_during_replay):
             result = self.effect()
         self.verify_sandbox(result)
         self.assertIn("finding revision differs", result["cause"])

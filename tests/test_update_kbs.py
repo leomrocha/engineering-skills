@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'kb'))
@@ -54,7 +55,8 @@ class RowWriteTests(unittest.TestCase):
         self.assertIn('kb_meaning', tables)
         for table in tables:
             with self.subTest(table=table):
-                self.assertEqual(row_write.all_columns(self.db, table)[-2:], list(row_write.TIME_COLUMNS))
+                names = [name for name in row_write.all_columns(self.db, table) if name != row_write.ERROR_COLUMN]
+                self.assertEqual(names[-2:], list(row_write.TIME_COLUMNS))
 
     def test_insert_sets_both_columns_and_update_sets_the_last_update(self):
         with self.db:
@@ -70,10 +72,10 @@ class RowWriteTests(unittest.TestCase):
 
     def test_insert_of_a_query_result_and_delete(self):
         with self.db:
-            row_write.write(self.db, 'source_document', select="SELECT 'D',?,'title'", params=('issuer',),
+            row_write.write(self.db, 'source_document', select="SELECT 'D',?,'title',NULL", params=('issuer',),
                             times=(BEFORE, BEFORE))
         self.assertEqual(self.db.execute('SELECT * FROM source_document').fetchall(),
-                         [('D', 'issuer', 'title', BEFORE, BEFORE)])
+                         [('D', 'issuer', 'title', BEFORE, BEFORE, None)])
         with self.db:
             row_write.write(self.db, 'source_document', delete=True, where='document_id=?', params=('D',))
         self.assertIsNone(self.db.execute('SELECT 1 FROM source_document').fetchone())
@@ -109,6 +111,44 @@ class RowWriteTests(unittest.TestCase):
             self.db.execute('UPDATE source_document SET _last_updated_at=?', (NOW,))
             self.db.execute("UPDATE kb_namespace SET _created_at=?", (NOW,))
         self.assertEqual((ontology.rows_digest(self.db), resource_store.distribution_digest(self.db)), first)
+
+    def test_the_column_of_the_broken_rules_changes_no_load_and_no_digest_while_it_is_empty(self):
+        with mock.patch.object(ontology, 'cover_new_tables'):       # the file of a program of before this column
+            self.db = ontology.open_db(self.dir / 'earlier.sqlite3', 'init')
+        self.addCleanup(self.db.close)
+        self.db.executescript((ROOT / 'kb' / 'resources.sql').read_text())
+        self.db.execute((ROOT / 'kb' / 'source_representation.sql').read_text())
+        with self.db:
+            document(self.db, 'D', 'title', None)
+            row_write.write(self.db, 'document_edition', ('E', 'D', '1', 'fixture', 'https://example.org/doc'))
+        first = resource_store.distribution_digest(self.db)
+        for table in ('source_document', 'document_edition', 'kb_entity', 'src_review_gap'):
+            self.db.execute(f'ALTER TABLE {table} ADD COLUMN {row_write.ERROR_COLUMN} TEXT')
+        rule = ontology.NEW_ENTITY_KIND_CHECK
+        self.db.execute('PRAGMA writable_schema=ON')
+        changed = self.db.execute("UPDATE sqlite_schema SET sql=replace(sql,?,?) WHERE name='kb_entity' AND instr(sql,?)",
+                                  (rule, f'CHECK({row_write.ERROR_COLUMN} IS NOT NULL OR ({rule[6:-1]}))', rule)).rowcount
+        self.db.commit()
+        self.db.execute('PRAGMA writable_schema=RESET')
+        self.assertEqual(changed, 1)
+        self.assertEqual(resource_store.distribution_digest(self.db), first)
+        gap = dict(gap_key='g', edition_id='E', source_id='S', source_sha256='a' * 64, review_sha256='b' * 64, ordinal=0, finding_json='{}')
+        records = dict(entities=[dict(entity_id='ex:A', kind='rdf_property')], review_gaps=[gap])
+        self.assertEqual(ontology.load(self.db, records)['inserted'], {'kb_entity': 1, 'src_review_gap': 1})
+        with self.db:
+            row_write.write(self.db, 'src_review_gap', changes=dict(resolution='page 4'), where="gap_key='g'")
+        ontology.load(self.db, records)
+        self.assertEqual(self.db.execute('SELECT resolution,check_errors FROM src_review_gap').fetchall(), [('page 4', None)])
+        for values in (('D', 'issuer', 'title'), ('D2', 'issuer', 'title'), ('D3', 'issuer', 'title', '[{"column":"title"}]')):
+            ontology.insert_legacy(self.db, 'source_document', values)
+        self.assertEqual(self.db.execute('SELECT document_id,check_errors FROM source_document ORDER BY 1').fetchall(),
+                         [('D', None), ('D2', None), ('D3', '[{"column":"title"}]')])
+        with self.db:
+            self.db.execute("DELETE FROM source_document WHERE document_id<>'D'")
+        self.assertEqual(resource_store.distribution_digest(self.db), first)
+        with self.db:
+            self.db.execute("UPDATE source_document SET check_errors='[]'")
+        self.assertNotEqual(resource_store.distribution_digest(self.db), first)
 
 
 class PackageTimeTests(unittest.TestCase):

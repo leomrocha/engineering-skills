@@ -419,8 +419,7 @@ class RoundCheckTest(unittest.TestCase):
         self.assertEqual((self.root / 'lib' / 'quality.txt').read_text(encoding='utf-8'), '1\n')
         self.assertTrue((self.root / 'lib' / 'helper.txt').is_file())
         self.assertTrue((self.root / 'kb' / 'notes.md').is_file())
-        self.assertEqual(self.git('log', '-1', '--format=%s'),
-                         'revert(lib): round 1, the generalization check failed, feat(lib): lower the quality')
+        self.assertEqual(self.git('log', '-1', '--format=%s'), 'revert(lib): restore prior quality')
         self.assertEqual(sorted(self.builds), [('after', '1'), ('after', '2'), ('before', '1')])
         self.assertEqual(self.git('status', '--porcelain', '--', 'lib', 'kb/notes.md'), '')
 
@@ -533,14 +532,23 @@ class RoundCheckTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def check_until_stop(self):
+        """The command ends with Stop. Else the failure names each check with its cause: a program of kb/ that a compare
+        process cannot read gives the status unavailable."""
+        try:
+            value = self.check()[1]
+        except Stop:
+            return
+        self.fail('Stop not raised: ' + json.dumps([dict(status=check['status'], probes={
+            name: result['error'] for name, result in (check['probe_results'] or {}).items()}) for check in value['checks']]))
+
     def test_new_call_after_a_stop_in_the_reverts_of_check_3_runs_no_check_4(self):
         self.round()
         commits = [self.commit(f'lib/{name}.txt', f'{name}\n', f'feat(lib): {name}') for name in 'acd']
         self.close_positions()
         self.failures = 1
         self.stop_reverts_of_check(3)
-        with self.assertRaises(Stop):
-            self.check()
+        self.check_until_stop()
         stored = self.generalization()
         self.assertEqual([check['status'] for check in stored['checks']], ['failed', 'failed', 'failed'])
         self.assertIsNone(stored['end'])
@@ -558,8 +566,7 @@ class RoundCheckTest(unittest.TestCase):
         newest = self.commit('lib/quality.txt', '2\n', 'feat(lib): lower the quality')
         self.close_positions()
         self.stop_reverts_of_check(1)
-        with self.assertRaises(Stop):
-            self.check()
+        self.check_until_stop()
         self.assertEqual(self.git('rev-parse', 'HEAD'), newest)
         code, value, _ = self.check()
         self.assertEqual((code, value['status'], [check['status'] for check in value['checks']]),
@@ -588,10 +595,22 @@ class RoundCheckTest(unittest.TestCase):
         self.close_positions()
         code, value, _ = self.check()
         self.assertEqual((code, value['status']), (0, 'passed'))
-        self.assertEqual(self.git('log', '-1', '--format=%s'),
-                         'revert(lib): round 1, the generalization check failed, feat(lib): lower the quality')
+        self.assertEqual(self.git('log', '-1', '--format=%s'), 'revert(lib): restore prior quality')
         changes = improve.generic_changes(self.root, self.generalization()['start'], 1)
         self.assertEqual([change['commit'] for change in changes], [helper])
+
+    def test_generic_changes_find_a_revert_by_its_content_and_keep_a_change_after_it(self):
+        self.round()
+        start = self.git('rev-parse', 'HEAD')
+        revert = 'revert(lib): restore prior quality'
+        (self.root / 'lib/quality.txt').write_bytes(b'caf\xe9\n')        # The text of a change can have another encoding.
+        self.git('commit', '-q', '-m', 'feat(lib): lower the quality', '--', 'lib/quality.txt')
+        self.commit('lib/quality.txt', '1\n', revert)
+        again = self.commit('lib/quality.txt', '3\n', 'feat(lib): lower the quality')
+        other = self.commit('lib/quality.txt', '4\n', revert)
+        named = self.commit('lib/two\nlines.txt', '1\n', 'feat(lib): file name with a line break', own=False)
+        changes = improve.generic_changes(self.root, start, 1)
+        self.assertEqual([change['commit'] for change in changes], [again, other, named])
 
 
 class Stop(Exception):

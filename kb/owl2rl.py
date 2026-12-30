@@ -146,6 +146,9 @@ def S(name, table, condition, action, sql, head_predicate):
     return dict(name=name, table=table, condition=condition, action=action, body_sql=sql, head_predicate=head_predicate)
 
 
+# kb/rdfimport.py stores each member of a list as the object of the list predicate. A member is no rdf:List.
+NO_LIST = [['?c', '<>', 'rdf:List']]
+
 RULES = [
     P('eq-sym', 4, 'x is the same individual as y.', 'y is the same individual as x.',
       [['?x', 'owl:sameAs', '?y']], ['?y', 'owl:sameAs', '?x']),
@@ -166,7 +169,7 @@ RULES = [
     P('prp-dom', 5, 'Property p has domain c, and x has a value for p.', 'x is an instance of c.',
       [['?p', 'rdfs:domain', '?c'], ['?x', '?p', '?y']], ['?x', T, '?c']),
     P('prp-rng', 5, 'Property p has range c, and an entity y is a value of p.', 'y is an instance of c.',
-      [['?p', 'rdfs:range', '?c'], ['?x', '?p', '?y']], ['?y', T, '?c']),
+      [['?p', 'rdfs:range', '?c'], ['?x', '?p', '?y']], ['?y', T, '?c'], NO_LIST),
     P('prp-fp', 5, 'p is functional, and x has two different values y1 and y2 for p.', 'y1 is the same as y2.',
       [['?p', T, 'owl:FunctionalProperty'], ['?x', '?p', '?y1'], ['?x', '?p', '?y2']], ['?y1', 'owl:sameAs', '?y2'],
       [['?y1', '<>', '?y2']]),

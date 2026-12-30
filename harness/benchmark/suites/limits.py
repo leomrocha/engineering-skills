@@ -54,7 +54,7 @@ def decisive_fact(fact_id, count, position):
 
 def declared_limits():
     """Limits in the code of the product: constants, SQL limits, defaults, bounds of a check and cuts of a list."""
-    name = re.compile(r'LIMIT|MAX|CAP$|_ROWS|_PAGE|_SECONDS|_NODES|_EDGES|FEWEST|TIMEOUT|BUDGET')
+    name = re.compile(r'LIMIT|MAX|CAP$|_ROWS|_PAGE|_SECONDS|_NODES|_EDGES|FEWEST|TIMEOUT|BUDGET|_DEFAULT$')
     argument = re.compile(r'limit|max_|cap$|page_size|timeout|top_k|depth')
     rows = []
     for folder in ('kb', 'harness', 'scripts', 'tools'):
@@ -104,7 +104,7 @@ def declared_limits():
 
 class Limits(Suite):
     id = 'limits'
-    version = 2
+    version = 3
     title = 'Limits and completeness'
     question = 'Does a client that reads a tool to its end get the decisive record at every position?'
     variants = (

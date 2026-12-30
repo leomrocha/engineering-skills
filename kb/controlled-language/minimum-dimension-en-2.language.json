@@ -1,0 +1,94 @@
+{
+  "format_version": 1,
+  "id": "minimum-dimension-en",
+  "revision": 2,
+  "layer": "user",
+  "tag": "en",
+  "title": "Minimum dimension with a stated unit",
+  "components": [
+    {
+      "path": "minimum-dimension-en-2.gbnf"
+    },
+    {
+      "path": "quantity.gbnf"
+    }
+  ],
+  "files": {
+    "minimum-dimension-en-2.gbnf": "d3fe8eb5873224eb51a4d3dac855b3e6a308ef16c94e582ac9be28fda87c54c6",
+    "quantity.gbnf": "764ea6d40eb46ff2955a5a9e47b1c1f891fbaf7099528d822c9a874ebfe841fa"
+  },
+  "fields": {
+    "dimension": {
+      "rule": "dimension",
+      "type": "text",
+      "values": {
+        "bar diameter": "bar_diameter",
+        "clear distance between bars": "clear_distance_between_bars",
+        "guard clearance": "guard_clearance"
+      }
+    },
+    "value": {
+      "rule": "decimal",
+      "type": "number"
+    },
+    "unit": {
+      "rule": "unit",
+      "type": "unit"
+    }
+  },
+  "records": [
+    {
+      "rule": "root",
+      "record": {
+        "field": "$dimension",
+        "op": "ge",
+        "type": "number",
+        "value": "$value",
+        "unit": "$unit"
+      }
+    }
+  ],
+  "statement": "claim",
+  "cases": [
+    {
+      "text": "The minimum bar diameter is 8 mm.",
+      "accepted": true,
+      "records": [
+        {
+          "field": "bar_diameter",
+          "op": "ge",
+          "type": "number",
+          "value": 8,
+          "unit": "mm"
+        }
+      ]
+    },
+    {
+      "text": "The minimum clear distance between bars is 2.5 cm.",
+      "accepted": true,
+      "records": [
+        {
+          "field": "clear_distance_between_bars",
+          "op": "ge",
+          "type": "number",
+          "value": 2.5,
+          "unit": "cm"
+        }
+      ]
+    },
+    {
+      "text": "The minimum guard clearance is 25.",
+      "accepted": false
+    },
+    {
+      "text": "The minimum guard clearance is -1 mm.",
+      "accepted": false
+    }
+  ],
+  "references": [
+    {
+      "id": "docs/controlled-language.md",
+      "locator": "English minimum dimensions in millimetres"
+    }
+  ]
+}

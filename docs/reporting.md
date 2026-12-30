@@ -489,7 +489,7 @@ During analysis, the normal caller collects linked ordinary-work observations fr
 
 ### Account for goals in ordinary work
 
-The `workflow-usage` report and DreamOn read the same operation and dispatch evidence. Inspect `goal_accounting.goals` for current project, actor and session goals. Each entry identifies the goal revision, check counts, operation attempts, retries, evidence references and linked dispatch attempts. The reader counts a retry transition and its matching dispatch retry once. Provider wait measures the synchronous call in seconds. It overlaps operation time. Do not add these times together.
+The `workflow-usage` report and DreamOn read the same operation and dispatch evidence. Inspect `goal_accounting.goals` for current project, actor and session goals. A name of a rate or a model stays complete, and `goal_accounting.warnings` names each field that can hold a private value. Each entry identifies the goal revision, check counts, operation attempts, retries, evidence references and linked dispatch attempts. The reader counts a retry transition and its matching dispatch retry once. Provider wait measures the synchronous call in seconds. It overlaps operation time. Do not add these times together.
 
 The reader counts a verified success only when the saved goal and completion incident agree on the checks and targets for the same revision, every check passes and each completion check tests a value. A presence check alone cannot establish correctness. Earlier records without this evidence leave the outcome unknown. A failed result can have a complete trace. A successful result can lack the request, attempt or output evidence needed to retrace it.
 

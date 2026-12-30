@@ -470,7 +470,7 @@ class RefusalTests(Host):
         apply.assert_not_called()
 
     def test_an_operation_outside_the_library_gives_its_reason(self):
-        for name in ("menu", "hook", "mcp", "benchmark", "kb-stats", "resources.storage", "pi.view"):
+        for name in ("menu", "hook", "mcp", "benchmark", "kb-stats", "pi.view"):
             self.assertIn(interface.known()[name]["interfaces"]["library"]["absent"], self.refused(name))
         self.assertIn("eng_sk contract", self.refused("nonsense"))
 
@@ -668,7 +668,7 @@ class ContractTests(Host):
     def test_the_tools_keep_their_form(self):
         tools = self.service(("", {}), method="tools/list")[0]["result"]["tools"]
         self.assertEqual([tool["name"] for tool in tools], ["eng_sk_" + name for name in (
-            "inspect", "execute", "status", "recall", "cancel", "resume", "summary", "procedure_find")])
+            "inspect", "execute", "status", "recall", "workspace", "cancel", "resume", "summary", "procedure_find")])
         ident, mode = {"type": "string"}, {"type": "string", "enum": ["compact", "full"]}
         schema = lambda *required, **properties: dict(type="object", properties=properties, required=list(required), additionalProperties=False)
         forms = {tool["name"].removeprefix("eng_sk_"): tool for tool in tools}
@@ -678,7 +678,7 @@ class ContractTests(Host):
         for name in ("cancel", "summary"):
             self.assertEqual(forms[name]["inputSchema"], schema("request_id", request_id=ident))
         self.assertEqual(list(forms["status"]["inputSchema"]["properties"]), ["request_id", "detail", "since", "reference"])
-        self.assertEqual([name for name, tool in forms.items() if tool["annotations"]["readOnlyHint"]], ["inspect", "status", "recall", "summary", "procedure_find"])
+        self.assertEqual([name for name, tool in forms.items() if tool["annotations"]["readOnlyHint"]], ["inspect", "status", "recall", "workspace", "summary", "procedure_find"])
 
     def test_each_row_can_give_a_tool(self):
         for name in interface.known():
@@ -695,8 +695,6 @@ class ContractTests(Host):
         self.assertTrue(interface.tool_schema("recall")["properties"]["limit"]["anyOf"])
 
     def test_the_rows_agree_with_the_other_parsers(self):
-        from resources import command_parser
-
         sys.path.insert(0, str(ROOT / "scripts"))
         self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
         sys.path.insert(0, str(ROOT / "installers/multiclient/adapter"))
@@ -714,7 +712,6 @@ class ContractTests(Host):
             return next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction)).choices
 
         parsers = {"procedure." + name: parser for name, parser in commands_of(caught.exception.value).items()}
-        parsers["resources.storage"] = commands_of(command_parser(["storage"]))["storage"]
         parsers["pi.view"] = pi_view.command_parser()
         rows = interface.known()
         self.assertEqual({name for name in rows if "." in name}, parsers.keys())
@@ -759,7 +756,7 @@ class ContractTests(Host):
         }
         reading = {key for key, row in interface.known().items()
                    if row["effect"] == "read" and not row.get("requires_project_graph")}
-        self.assertEqual(reading - given.keys(), {"plan", "evaluate", "pi.view"})
+        self.assertEqual(reading - given.keys(), {"plan", "evaluate", "pi.view", "workspace"})
         for key, value in given.items():
             with self.subTest(key):
                 before = self.journal.read_bytes()

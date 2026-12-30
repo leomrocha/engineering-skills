@@ -25,8 +25,9 @@ PACKAGE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(PACKAGE), str(PACKAGE / 'kb')) if entry not in sys.path]
 
 import settings
+from checks import record_stop
 from kb.dreamon_report import REPORTS
-from harness import wave_events
+from database import open_database
 
 DREAMON = REPORTS / "cumulative.json"
 FILE = Path('_local/improvement-statistics.sqlite3')
@@ -355,13 +356,13 @@ def store(path, iteration_id, tables):
     """Replace the rows of one iteration in the given tables in one transaction, and read them again. Result: the counts."""
     path = Path(path)
     with writer(path):
-        with closing(sqlite3.connect(path)) as db:
+        with closing(open_database(path)) as db:
             db.executescript(SCHEMA)
             with db:
                 for table, rows in tables.items():
                     db.execute(f'DELETE FROM {table} WHERE iteration_id = ?', (iteration_id,))
                     insert(db, table, rows)
-        with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        with closing(open_database(path.resolve(), 'ro')) as db:
             for table, rows in tables.items():
                 if stored_rows(db, table, iteration_id) != rows:
                     raise ValueError(f'the stored rows of the table {table} differ from the report')
@@ -386,6 +387,8 @@ def stored_wave_events(db):
 
 
 def wave_report(root, path, *, cutoff=None, since=None, scopes=None, operation=None, thread=None):
+    from harness import wave_events     # The report of an iteration (derived) works in a folder without this program.
+
     with closing(opened(root, path)) as db:
         records = stored_wave_events(db)
         has_projection = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'wave_replay'").fetchone()
@@ -397,6 +400,8 @@ def wave_report(root, path, *, cutoff=None, since=None, scopes=None, operation=N
 
 def build(root, folders, path):
     """Write the SQLite file again from the reports. The rows of an iteration without a readable report stay."""
+    from harness import wave_events
+
     unreadable, tables, counts, kept = [], [], dict.fromkeys(COLUMNS, 0), []
 
     def fault(file, error):
@@ -430,7 +435,7 @@ def build(root, folders, path):
         damaged = False
         if path.is_file():
             try:
-                with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+                with closing(open_database(path.resolve(), 'ro')) as db:
                     for (name,) in db.execute('SELECT iteration_id FROM iteration ORDER BY loop, number').fetchall():
                         old = {table: stored_rows(db, table, name) for table in COLUMNS}
                         if name not in known:
@@ -452,7 +457,7 @@ def build(root, folders, path):
         part.unlink(missing_ok=True)
         fd = os.open(part, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         os.close(fd)
-        with closing(sqlite3.connect(part)) as db:
+        with closing(open_database(part)) as db:
             db.executescript(SCHEMA)
             with db:
                 for rows in tables:
@@ -536,7 +541,7 @@ def opened(root, path):
     path = Path(path)
     if not path.is_file():
         raise Incomplete(f'no statistics file {relative(root, path)}. The command build writes it')
-    return sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
+    return open_database(path.resolve(), 'ro')
 
 
 def show(root, path, area=None, target=None, measure=None, limit=LIMIT):
@@ -675,6 +680,8 @@ def main(argv=None):
         root = a.root.resolve()
         file = within(root, getattr(a, 'file', FILE))
         if a.command == 'native-usage':
+            from harness import wave_events
+
             reply = wave_events.native_usage(root, a.transcript, a.session, a.turn, a.cutoff)
         elif a.command == 'recover-wave':
             from harness.dreamon_run import recover_wave
@@ -703,8 +710,10 @@ def main(argv=None):
         else:
             reply = write_page(root, file, within(root, a.to))
     except Refused as error:
+        record_stop(error)
         code, reply = 2, dict(status='refused', cause=str(error))
     except (Incomplete, OSError, ValueError, sqlite3.Error) as error:
+        record_stop(error)
         code, reply = 1, dict(status='stopped', cause=str(error))
     print(json.dumps(reply, ensure_ascii=False))
     return code

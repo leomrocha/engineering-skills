@@ -79,8 +79,8 @@
   },
   {
    "id": "source.structure.class_outside_upper",
-   "section": "source",
-   "kind": "gate",
+   "section": "open_work",
+   "kind": "open_work",
    "function": "structure",
    "set": "class_outside_upper"
   },
@@ -236,6 +236,7 @@
    "section": "oops",
    "kind": "oops",
    "pitfall": "P04",
+   "information": true,
    "title": "Creating unconnected ontology elements",
    "tables": [
     "current_entity",
@@ -256,7 +257,7 @@
     "current_fact",
     "entity_label"
    ],
-   "sql": "WITH RECURSIVE up(start,cur) AS (SELECT subject,object FROM current_fact WHERE predicate='rdfs:subClassOf' AND origin='asserted' AND object_kind='entity' UNION SELECT up.start,f.object FROM up JOIN current_fact f ON f.subject=up.cur AND f.predicate='rdfs:subClassOf' AND f.origin='asserted' AND f.object_kind='entity') SELECT DISTINCT start AS entity_id FROM up WHERE cur=start",
+   "sql": "WITH RECURSIVE up(start,cur) AS (SELECT subject,object FROM current_fact WHERE predicate='rdfs:subClassOf' AND origin='asserted' AND object_kind='entity' UNION SELECT up.start,f.object FROM up CROSS JOIN current_fact f ON f.subject=up.cur AND f.predicate='rdfs:subClassOf' AND f.origin='asserted' AND f.object_kind='entity') SELECT DISTINCT start AS entity_id FROM up WHERE cur=start",
    "pass_when": "the query returns no row (P22: no row per kind)"
   },
   {
@@ -278,6 +279,7 @@
    "section": "oops",
    "kind": "oops",
    "pitfall": "P11",
+   "information": true,
    "title": "Missing domain or range in properties",
    "tables": [
     "current_entity",
@@ -292,6 +294,7 @@
    "section": "oops",
    "kind": "oops",
    "pitfall": "P13",
+   "information": true,
    "title": "Inverse relationships not explicitly declared",
    "tables": [
     "current_entity",
@@ -424,7 +427,7 @@
     "current_fact",
     "entity_label"
    ],
-   "sql": "SELECT DISTINCT c.cls AS entity_id FROM (SELECT object AS cls FROM current_fact WHERE predicate IN ('rdf:type','rdfs:subClassOf') AND object_kind='entity' AND origin='asserted' AND NOT (predicate='rdf:type' AND object IN ('owl:Class','rdfs:Class','owl:ObjectProperty','owl:DatatypeProperty','owl:AnnotationProperty','rdf:Property','owl:NamedIndividual','owl:Thing','owl:SymmetricProperty','owl:TransitiveProperty','owl:FunctionalProperty','owl:InverseFunctionalProperty','owl:ReflexiveProperty','owl:IrreflexiveProperty','owl:AsymmetricProperty','rdfs:Datatype','skos:Concept')) UNION SELECT subject FROM current_fact WHERE predicate='rdfs:subClassOf' AND origin='asserted') c WHERE c.cls NOT LIKE 'owl:%' AND c.cls NOT LIKE 'rdfs:%' AND NOT EXISTS(SELECT 1 FROM current_entity e WHERE e.entity_id=c.cls AND e.kind='class')",
+   "sql": "SELECT DISTINCT c.cls AS entity_id FROM (SELECT object AS cls FROM current_fact WHERE predicate IN ('rdf:type','rdfs:subClassOf') AND object_kind='entity' AND origin='asserted' AND NOT (predicate='rdf:type' AND object IN ('owl:Class','rdfs:Class','owl:ObjectProperty','owl:DatatypeProperty','owl:AnnotationProperty','rdf:Property','owl:NamedIndividual','owl:Thing','owl:SymmetricProperty','owl:TransitiveProperty','owl:FunctionalProperty','owl:InverseFunctionalProperty','owl:ReflexiveProperty','owl:IrreflexiveProperty','owl:AsymmetricProperty','rdfs:Datatype','skos:Concept')) UNION SELECT subject FROM current_fact WHERE predicate='rdfs:subClassOf' AND origin='asserted') c WHERE c.cls NOT LIKE 'owl:%' AND c.cls NOT LIKE 'rdfs:%' AND c.cls NOT LIKE 'rdf:%' AND NOT EXISTS(SELECT 1 FROM current_entity e WHERE e.entity_id=c.cls AND e.kind='class')",
    "pass_when": "the query returns no row (P22: no row per kind)"
   },
   {

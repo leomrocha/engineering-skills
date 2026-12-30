@@ -29,6 +29,7 @@ Select the discipline, run the procedure and inspect the evidence behind the res
 - [Inspect the project inventory and roadmap](docs/project-graph.md)
 - [Reuse an engineering procedure](docs/procedure.md)
 - [Share a subject library](docs/libraries.md)
+- [Keep the work state of a project on a PostgreSQL server](docs/workspace.md)
 - [Read a report or compare two reports](docs/reporting.md)
 - [Draft and check engineering language](docs/controlled-language.md)
 - [Review a reusable improvement](skills/verified-improvement/SKILL.md)

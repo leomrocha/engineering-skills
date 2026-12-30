@@ -1,0 +1,245 @@
+{
+  "format_version": 1,
+  "id": "resource-check",
+  "revision": 1,
+  "layer": "expression",
+  "title": "Checks of a stored record",
+  "components": [
+    {
+      "path": "resource-check.gbnf"
+    },
+    {
+      "path": "quantity.gbnf"
+    }
+  ],
+  "files": {
+    "resource-check.gbnf": "db0baa25e27df83faed0addef6ad8a6d26eed5089e2025ac232353ed7929119e",
+    "quantity.gbnf": "764ea6d40eb46ff2955a5a9e47b1c1f891fbaf7099528d822c9a874ebfe841fa"
+  },
+  "fields": {
+    "field": {
+      "rule": "field",
+      "type": "text"
+    },
+    "other": {
+      "rule": "other",
+      "type": "text"
+    },
+    "limit": {
+      "rule": "limit",
+      "type": "text"
+    },
+    "number": {
+      "rule": "number",
+      "type": "number"
+    },
+    "text": {
+      "rule": "text",
+      "type": "string"
+    },
+    "boolean": {
+      "rule": "boolean",
+      "type": "boolean"
+    },
+    "unit": {
+      "rule": "unit",
+      "type": "unit",
+      "optional": true
+    }
+  },
+  "records": [
+    {
+      "rule": "equal-number",
+      "record": {
+        "field": "$field",
+        "op": "eq",
+        "type": "number",
+        "value": "$number",
+        "unit": "$unit"
+      }
+    },
+    {
+      "rule": "equal-text",
+      "record": {
+        "field": "$field",
+        "op": "eq",
+        "type": "text",
+        "value": "$text"
+      }
+    },
+    {
+      "rule": "equal-boolean",
+      "record": {
+        "field": "$field",
+        "op": "eq",
+        "type": "boolean",
+        "value": "$boolean"
+      }
+    },
+    {
+      "rule": "at-least",
+      "record": {
+        "field": "$field",
+        "op": "ge",
+        "type": "number",
+        "value": "$number",
+        "unit": "$unit"
+      }
+    },
+    {
+      "rule": "at-most",
+      "record": {
+        "field": "$field",
+        "op": "le",
+        "type": "number",
+        "value": "$number",
+        "unit": "$unit"
+      }
+    },
+    {
+      "rule": "same-number",
+      "record": {
+        "field": "$field",
+        "op": "eq_field",
+        "type": "number",
+        "value": "$other",
+        "unit": "$unit"
+      }
+    },
+    {
+      "rule": "same-text",
+      "record": {
+        "field": "$field",
+        "op": "eq_field",
+        "type": "text",
+        "value": "$other"
+      }
+    },
+    {
+      "rule": "same-boolean",
+      "record": {
+        "field": "$field",
+        "op": "eq_field",
+        "type": "boolean",
+        "value": "$other"
+      }
+    },
+    {
+      "rule": "present-number",
+      "record": {
+        "field": "$field",
+        "op": "present",
+        "type": "number",
+        "unit": "$unit"
+      }
+    },
+    {
+      "rule": "present-text",
+      "record": {
+        "field": "$field",
+        "op": "present",
+        "type": "text"
+      }
+    },
+    {
+      "rule": "present-boolean",
+      "record": {
+        "field": "$field",
+        "op": "present",
+        "type": "boolean"
+      }
+    },
+    {
+      "rule": "calendar-date",
+      "record": {
+        "field": "$field",
+        "op": "yyyymmdd",
+        "type": "text"
+      }
+    },
+    {
+      "rule": "deviation",
+      "record": {
+        "field": "$field",
+        "op": "abs_diff_le",
+        "type": "number",
+        "value": "$other",
+        "limit_field": "$limit",
+        "unit": "$unit"
+      }
+    }
+  ],
+  "cases": [
+    {
+      "text": "budget_less_estimate >= 0 USD",
+      "accepted": true,
+      "records": [
+        {
+          "field": "budget_less_estimate",
+          "op": "ge",
+          "type": "number",
+          "value": 0,
+          "unit": "USD"
+        }
+      ]
+    },
+    {
+      "text": "specification_id = field matrix_id as text",
+      "accepted": true,
+      "records": [
+        {
+          "field": "specification_id",
+          "op": "eq_field",
+          "type": "text",
+          "value": "matrix_id"
+        }
+      ]
+    },
+    {
+      "text": "annual_gas_savings <= 24.16 \"million Btu/y\" and owner is present as text",
+      "accepted": true,
+      "records": [
+        {
+          "field": "annual_gas_savings",
+          "op": "le",
+          "type": "number",
+          "value": 24.16,
+          "unit": "million Btu/y"
+        },
+        {
+          "field": "owner",
+          "op": "present",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "text": "implied_free differs from free_bytes by at most allowance in B",
+      "accepted": true,
+      "records": [
+        {
+          "field": "implied_free",
+          "op": "abs_diff_le",
+          "type": "number",
+          "value": "free_bytes",
+          "limit_field": "allowance",
+          "unit": "B"
+        }
+      ]
+    },
+    {
+      "text": "budget_less_estimate >= \"many\"",
+      "accepted": false
+    },
+    {
+      "text": "budget_less_estimate >= 0 USD and",
+      "accepted": false
+    }
+  ],
+  "references": [
+    {
+      "id": "kb/resource_model.py",
+      "locator": "compare, evaluate"
+    }
+  ]
+}

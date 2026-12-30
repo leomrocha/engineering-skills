@@ -12,7 +12,7 @@ import unittest
 from tests.test_mcp_catalog import KB, client, statement_source
 from harness import vocabulary
 from harness.flags import flags
-from vocabulary_projection import meaning_id, project, publication
+from vocabulary_projection import lookup, meaning_id, project, publication
 
 
 def result(reply):
@@ -153,6 +153,24 @@ class VocabularyPublication(unittest.TestCase):
                 self.assertEqual(publication(dict(contract, vocabulary_revision=999), concept, read), "mismatch")
                 alternate = dict(concept, revision=999)
                 self.assertEqual(publication(contract, alternate, read), "unpublished")
+
+    def test_a_lookup_without_a_language_reads_each_vocabulary_language(self):
+        def absent(_):
+            raise ValueError("catalogue unavailable")
+
+        def ids(term, **extra):
+            return [row["id"] for row in lookup(dict(term=term, **extra), absent)["result"]]
+
+        self.assertEqual(ids("architecture logicielle", language="en"), [])
+        french = ids("architecture logicielle", language="fr")
+        self.assertTrue(french)
+        self.assertEqual(ids("architecture logicielle"), french)
+        # A form of both languages gives each concept one time.
+        both = ids("plan")
+        self.assertEqual(both, sorted(set(ids("plan", language="en")) | set(ids("plan", language="fr"))))
+        for wrong in ("de", None):
+            with self.assertRaises(ValueError):
+                ids("plan", language=wrong)
 
     def test_offline_meanings_without_catalogue_keeps_revision_and_publication_gap(self):
         with tempfile.TemporaryDirectory() as folder:

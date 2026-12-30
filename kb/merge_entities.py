@@ -33,6 +33,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from collection_store import lock_option  # noqa: E402
 import ontology  # noqa: E402
 import reasoning  # noqa: E402
 from row_write import has_times, write  # noqa: E402
@@ -54,10 +55,10 @@ def check_different(db, old, new, despite):
             for passage in _stated(db, fact)[:1]:
                 raise ValueError(f'{old}: the passage {passage} states {subject} {predicate} {obj} (fact {fact}). The merge '
                                  'needs the withdrawal of this statement or the key despite with a reason')
-    above = """WITH RECURSIVE up(node) AS (SELECT ? UNION SELECT f.subject FROM up JOIN kb_fact f ON f.object=up.node
+    above = """WITH RECURSIVE up(node) AS (SELECT ? UNION SELECT f.subject FROM up CROSS JOIN kb_fact f ON f.object=up.node
         AND f.object_kind='entity' AND (f.predicate IN ('rdf:first','rdf:rest','owl:members','owl:distinctMembers')
           OR f.predicate GLOB 'rdf:_[0-9]*'))
-        SELECT t.fact_id,t.subject FROM up JOIN kb_fact t ON t.subject=up.node AND t.predicate='rdf:type'
+        SELECT t.fact_id,t.subject FROM up CROSS JOIN kb_fact t ON t.subject=up.node AND t.predicate='rdf:type'
         AND t.object='owl:AllDifferent' AND t.origin='asserted'"""
     both = set(db.execute(above, (old,))) & set(db.execute(above, (new,)))
     for fact, node in sorted(both):
@@ -225,12 +226,12 @@ def main(argv=None):
     parser.add_argument('merges', type=Path)
     parser.add_argument('--dry', action='store_true')
     parser.add_argument('--log', type=Path)
+    lock_option(parser)
     args = parser.parse_args(argv)
     items = json.loads(args.merges.read_text(encoding='utf-8'))
     with Path(str(args.db.resolve(strict=True)) + '.source-batch.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        with closing(ontology.open_db(args.db, 'load')) as db:
-            db.execute('PRAGMA busy_timeout=120000')
+        with closing(ontology.open_db(args.db, 'load', lock_seconds=args.lock_seconds)) as db:
             total, skipped = merge_entities(db, items, dry=args.dry)
             note = {} if args.dry else reasoning.run_note(db)
     if args.log and skipped:

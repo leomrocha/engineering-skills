@@ -14,6 +14,8 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'kb'), str(ROOT / 'tests')]
+import catalog_search
+import mcp_catalog
 import ontology
 import rule_search
 from file_cache import stored_path
@@ -199,6 +201,33 @@ class RuleSearch(unittest.TestCase):
                 dict(condition='Paint peels from a wall.', answer='unknown', question='Does the housing have paint?')])
             self.assertEqual({row['state'] for row in judged['entries']}, {'applies', 'open'})
             self.assertEqual(judged['questions'][0]['question'], 'Does the housing have paint?')
+
+    def test_one_read_of_the_rules_serves_each_date_until_the_file_changes(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict('os.environ', XDG_CONFIG_HOME=folder):
+            path = self.rule_file(folder)
+            with closing(sqlite3.connect(path)) as db:
+                db.executemany('UPDATE kb_inference_rule SET valid_from=?,valid_until=? WHERE rule_id=?',
+                               [('2020-01-01', '2021-01-01', 'heat'), ('', None, 'bolt'), (None, '2020-06-01', 'paint')])
+                db.commit()
+            db = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+            self.addCleanup(db.close)
+            read = []
+            db.set_trace_callback(lambda sql: read.append(sql) if 'FROM kb_inference_rule' in sql else None)
+            every = sorted(row['rule_id'] for row in RULES)
+            self.assertEqual(sorted(names(self.tool(db))), every)
+            count = len(read)
+            for day, absent in (('2019-12-31', {'heat'}), ('2020-01-01', set()), ('2020-06-01', {'paint'}), ('2021-01-01', {'heat', 'paint'})):
+                reply = self.tool(db, as_of=day)
+                self.assertEqual((day, set(every) - set(names(reply)), reply.get('rules_outside_date', 0)), (day, absent, len(absent)))
+            self.assertEqual(sorted(names(self.tool(db))), every)
+            ordered, _ = catalog_search.ordered_rules(db, 'bolts', 'revision')
+            self.assertEqual(sorted(row['rule_id'] for row in ordered), every)
+            self.assertLessEqual({sql for sql in read[count:]}, {
+                "SELECT count(*) FROM kb_inference_rule r WHERE r.kind='case' AND r.status='active'"})
+            with closing(sqlite3.connect(path)) as other:
+                other.execute("DELETE FROM kb_inference_rule WHERE rule_id='paint'")
+                other.commit()
+            self.assertNotIn('paint', [row['rule_id'] for row in rule_search.read_rules(db)])
 
     def test_the_tool_uses_the_loaded_model_and_names_its_absence(self):
         from harness import local_models
@@ -498,6 +527,15 @@ class RelatedRules(unittest.TestCase):
             self.assertEqual(rule_search.stored_general_rules(db), computed)
             self.assertEqual(made.call_count, 0)
             self.assertTrue(computed['links'] and computed['terms'] is not None and computed['pairs'])
+            # After a restart, the unchanged file has another device number. Another change time can hide another content.
+            path, rows = rule_search.file_stamp(db)
+            for device, change, count in ((1, 0, 0), (0, 1, 1), (1, 1, 1)):
+                other = path, tuple(row and (row[0] + device, *row[1:-1], row[-1] + change) for row in rows)
+                with self.subTest(device=device, change=change), mock.patch.object(rule_search, 'file_stamp', return_value=other):
+                    made.reset_mock()
+                    self.assertEqual(rule_search.stored_general_rules(db), computed)
+                    self.assertEqual(made.call_count, count)
+            made.reset_mock()
             with mock.patch.object(rule_search, 'GENERAL_RULES_VERSION', 0):
                 rule_search.stored_general_rules(db)
             good = file.read_bytes()
@@ -511,6 +549,35 @@ class RelatedRules(unittest.TestCase):
             changed = rule_search.stored_general_rules(db)
         self.assertNotEqual(changed, computed)
         self.assertIn('A pump stops.', [row.get('text') for row in changed['rows']])
+
+    def test_a_changed_rule_with_an_earlier_modification_time_gives_the_present_rule(self):
+        self.assertTrue(mcp_catalog.store_file_check(self.path))
+        before = self.path.stat()
+        self.write("UPDATE source_statement SET statement_text=replace(statement_text,'90 %','80 %') WHERE statement_id='valve'")
+        os.utime(self.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        after = self.path.stat()
+        self.assertEqual((after.st_ino, after.st_size, after.st_mtime_ns), (before.st_ino, before.st_size, before.st_mtime_ns))
+        with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
+            texts = {row['id']: row.get('text') for row in rule_search.stored_general_rules(db)['rows']}
+        self.assertEqual(texts['valve'], 'Each outlet valve closes at 80 % of its nominal pressure.')
+
+    def test_a_damaged_file_with_stored_rules_computes_them_and_gets_its_check(self):
+        self.assertTrue(mcp_catalog.store_file_check(self.path))
+        self.assertTrue(stored_path(self.path, '.rules').exists())
+        before, raw = self.path.stat(), bytearray(self.path.read_bytes())
+        raw[4096:4196] = b'\xff' * 100
+        with open(self.path, 'r+b') as file:
+            file.write(raw)
+        os.utime(self.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db, \
+                mock.patch.object(mcp_catalog, 'CHECKED_FILES', {}), mock.patch.object(mcp_catalog, 'FILE_CHECKS', mcp_catalog.FileChecks()), \
+                mock.patch.object(mcp_catalog, 'capabilities', return_value=(['ontology'], ['find_rules'])), \
+                mock.patch.object(rule_search, 'general_rules', return_value='computed') as made:
+            mcp_catalog.checked_capabilities(db, self.path, beside=True)
+            self.assertEqual((rule_search.stored_general_rules(db), made.call_count), ('computed', 1))
+            mcp_catalog.FILE_CHECKS.wait([self.path])
+            with self.assertRaisesRegex(ValueError, 'integrity|malformed'):
+                mcp_catalog.checked_capabilities(db, self.path, beside=True)
 
     def test_a_small_reply_keeps_the_references_and_states_the_total(self):
         self.write(*(f"INSERT INTO kb_inference_rule(rule_id,version,kind,condition,action,passage_id) VALUES('n{n}',1,'case',"

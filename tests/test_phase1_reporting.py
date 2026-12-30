@@ -1022,7 +1022,13 @@ class ReportProjectionTests(unittest.TestCase):
 
     def test_invalid_source_sections_do_not_hide_independent_result(self):
         valid = measurement(object="Independent support")
-        for key in ("kind", "id", "revision", "locator"):
+        # A source without a revision and without a digest stays in the report, and a warning names it.
+        incomplete = pointer("incomplete")
+        del incomplete["revision"]
+        shown = self.report(request(measurement(source=incomplete), valid, view="result"))
+        self.assertIn("Four roof support contacts", shown.stdout)
+        self.assertIn("source requires a revision or SHA-256 digest", shown.stderr)
+        for key in ("kind", "id", "locator"):
             with self.subTest(missing_pointer_field=key):
                 incomplete = pointer("incomplete")
                 del incomplete[key]

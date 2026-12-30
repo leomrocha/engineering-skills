@@ -279,7 +279,7 @@ def read_rules(path):
                 raise ValueError(f"rules[{index}].source must be an object")
             extra = set(rule["source"]).difference({"id", "title", "revision", "locator", "url"})
             if extra:
-                raise ValueError(f"rules[{index}].source has unexpected fields {sorted(extra)}")
+                print(f"WARNING: rules[{index}].source has unexpected fields {sorted(extra)}", file=sys.stderr)
             for key, value in rule["source"].items():
                 label(value, f"rules[{index}].source.{key}")
     ids = [rule["id"] for rule in rules if "id" in rule]

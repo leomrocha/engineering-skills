@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from harness import cli, operations
+from harness import cli, disclosure, operations
 from harness.state import Store, digest
 
 
@@ -23,7 +23,8 @@ class ReconstructionRouteTests(unittest.TestCase):
         self.store = Store(root)
 
     def route(self, prompt):
-        reply = cli.prompt_hook(self.store, dict(hook_event_name="UserPromptSubmit", prompt=prompt))
+        with disclosure.prompt_delivery(live=True, capabilities={"context_bytes": operations.MAX_HOOK_BYTES}):
+            reply = cli.prompt_hook(self.store, dict(hook_event_name="UserPromptSubmit", prompt=prompt))
         self.assertLessEqual(operations.hook_size(reply), operations.MAX_HOOK_BYTES)
         return json.loads(reply["hookSpecificOutput"]["additionalContext"].split(": ", 1)[1])
 
@@ -76,7 +77,10 @@ class ReconstructionRouteTests(unittest.TestCase):
         self.assertEqual(cli.prompt_hook(self.store, event), {})
         cli.control(self.store, "/eng_sk_hook on")
         cli.control(self.store, "/eng_sk_skills disable knowledge-search")
-        self.assertEqual(cli.prompt_hook(self.store, event)["decision"], "block")
+        reply = cli.prompt_hook(self.store, event)
+        self.assertNotIn("decision", reply)
+        text = reply["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(json.loads(text.rsplit("Routing decision: ", 1)[1])["mode"], "blocked")
 
     def test_short_audit_recovers_only_scoped_leads(self):
         for name, query in (("Rack 04", "rack 04"), ("Étage 7", "E\u0301tage 7"), ("Straße 3", "STRASSE 3")):
@@ -91,6 +95,11 @@ class ReconstructionRouteTests(unittest.TestCase):
                 route = self.route("Audit " + query + " again and propose fixes. Leave the model unchanged.")
                 self.assertEqual(route["intent"], "audit")
                 self.assertIn("Leave the model unchanged", route["constraints"])
+                # A request with a second goal (the fixes) gives the earlier work of each goal in goal_evidence.
+                self.assertEqual({r["reference"]["id"] for r in route["goal_evidence"]}, {"original", "purpose"})
+                self.assertNotIn("ELIGIBLE", {goal["eligibility"] for r in route["goal_evidence"] for goal in r["goals"].values()})
+                route = self.route("Audit " + query + " again.")
+                self.assertEqual(route["intent"], "audit")
                 # Earlier work of another operation on the same object is found. Other owners stay hidden.
                 # A task that does not fit in the size limit of the hook stands behind the named command.
                 found = {r["reference"]["id"] for r in route["recall"]}
@@ -104,6 +113,7 @@ class ReconstructionRouteTests(unittest.TestCase):
                 self.assertNotIn("ELIGIBLE", {r["eligibility"] for r in route["recall"]})
                 self.assertEqual(route.pop("digest"), digest(route))
                 self.assertNotIn("recall", self.route("Audit " + query + "1."))
+                self.assertNotIn("goal_evidence", self.route("Audit " + query + "1 and propose fixes."))
 
     def test_context_limit_reports_hidden_references(self):
         for size in (21, 201, 410):

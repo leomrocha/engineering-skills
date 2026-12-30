@@ -1,13 +1,14 @@
 """Launch the same commands as the operator in disposable projects."""
 from contextlib import closing
+import gzip
 import json
 import os
 from unittest import mock
 
 try:
-    from .test_dreamon import Project
+    from .test_dreamon import LOGBOOK, Project
 except ImportError:
-    from test_dreamon import Project
+    from test_dreamon import LOGBOOK, Project
 
 from harness import capture, dreamon, dreamon_run as runner
 from harness.state import Store
@@ -136,9 +137,11 @@ class StageTest(Project):
         for phase in ("dispatching", "dispatched", "executed"):
             if phase == "dispatched":
                 with self.assertRaisesRegex(ValueError, "invalid DreamOn host observation"):
-                    operations.record_work(self.store, {"dreamon_advice": dict(identity, event=phase, worker=str(self.root / "task"))})
-            event = dict(identity, event=phase, worker="observed host worker" if phase != "dispatching" else None)
-            self.assertEqual(operations.record_work(self.store, {"dreamon_advice": event})["event"], phase)
+                    operations.record_work(self.store, {"dreamon_advice": dict(identity, event=phase, worker="task", private=True)})
+            event = dict(identity, event=phase, worker="observed host worker, pass" + "word=test123" if phase != "dispatching" else None)
+            reply = operations.record_work(self.store, {"dreamon_advice": event})
+            self.assertEqual((reply["event"], [row["field"] for row in reply.get("warnings", ())]),
+                             (phase, [] if phase == "dispatching" else ["worker"]))
         with closing(runner.database(self.store, False)) as database:
             stored, = runner._runs(database, ident=run["id"])
         self.assertEqual(set(stored["pending_assignments"][0]["host_events"]),
@@ -329,7 +332,7 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
         from types import SimpleNamespace
         self.supply("first", "second")
         host = SimpleNamespace(launch=mock.Mock(side_effect=OSError("response lost")))
-        runs = [self.call("run", host=host)["iterations"][0] for _ in range(2)]
+        runs = self.call("run", host=host)["iterations"]
         first, second = [run["pending_assignments"][0]["assignment"] for run in runs]
         def lookup(ident):
             if ident == first:
@@ -340,13 +343,13 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
 
         host.lookup = mock.Mock(side_effect=lookup)
         waiting = self.call("run", host=host)
-        self.assertEqual(waiting["host_progress"][0]["status"], "reconnect_required")
-        ready = self.call("run", host=host)
         self.assertEqual(host.lookup.call_args_list, [mock.call(first), mock.call(second)])
-        self.assertEqual(ready["host_progress"][0]["status"], "returned")
-        resumed, = self.call("run", host=host)["iterations"]
+        self.assertEqual([row["status"] for row in waiting["host_progress"]], ["reconnect_required", "returned"])
+        self.assertEqual(waiting["helpers_started"], 0)
+        after = self.call("run", host=host)
+        resumed, = after["iterations"]
         self.assertEqual(resumed["id"], runs[1]["id"])
-        self.assertEqual(self.call("run", host=host)["iteration"], runs[0]["id"])
+        self.assertEqual([packet["assignment"] for packet in after["pending_assignments"]], [first])
         self.assertEqual(host.launch.call_count, 2)
 
     def test_callable_host_reconnects_uncertain_launch_without_relaunch(self):
@@ -635,9 +638,11 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
             self.supply(risk, risk=risk)
         self.supply("frequent", occurrences=900, interrupted_effect=True, effect_state="UNCERTAIN",
                     ranking={"serious": True}, follow_up={"decision": "KEEP_OBSERVING"})
-        for _ in range(3):
-            run, = self.call("run")["iterations"]
+        for left in (3, 2, 1):
+            result = self.call("run", "--iterations", "1", manual=True)
+            run, = result["iterations"]
             self.assertTrue(run["readiness_stop"])
+            self.assertEqual((result["examined"], result["total"], result["ended_by"]), (1, left + 1, "iteration_limit"))
             row = self.call("review")["pending"]
             self.assertEqual(sum(r["item"] == "frequent" and r["position"] == 1 for r in row), 1)
         self.assertNotIn("follow_up", next(r for r in row if r["item"] == "frequent"))
@@ -726,15 +731,15 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
         self.assertEqual(len(result["missing"]), 4)
         self.assertEqual(self.call("analyse")["remaining"], 1)
 
-    def test_bare_explicit_and_area_each_run_one(self):
-        self.supply("joint", "hinge", "sensor", "pin")
-        for args in ([], ["run"], ["run", "--area", "project"]):
+    def test_bare_explicit_and_area_runs_examine_each_new_finding(self):
+        for args, names in (([], ("joint", "hinge")), (["run"], ("sensor",)), (["run", "--area", "project"], ("pin", "seal"))):
+            self.supply(*names)
             result = self.cli(*args)
-            self.assertEqual(len(result["iterations"]), 1, result)
+            self.assertEqual((len(result["iterations"]), result["examined"]), (len(names), len(names)))
             self.assertEqual(result["iterations"][0]["stages"], list(runner.STAGES[1:4]))
             self.assertTrue(result["iterations"][0]["readiness_stop"])
             self.assertTrue(result["remaining"])
-        self.assertEqual(len(self.cli("report", "analyse")["stats"]["iterations"]), 3)
+        self.assertEqual(len(self.cli("report", "analyse")["stats"]["iterations"]), 5)
 
     def test_real_log_and_compaction(self):
         for i in range(3):
@@ -750,7 +755,8 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
         self.cli("on")
         self.supply("one", "two", "three")
         first = self.eng("capture", "collect", "--compact")["dreamon"]
-        self.assertEqual(first["iterations"][0]["stages"], ["capture", "consolidate", "analyse"])
+        self.assertEqual(first["iterations"][0]["stages"], ["capture", "consolidate", "analyse", "propose"])
+        self.assertEqual((first["examined"], first["total"], first["helpers_started"]), (3, 3, 0))
         self.assertFalse(self.eng("capture", "collect", "--compact")["dreamon"]["iterations"])
         self.supply("self", origin="dreamon")
         self.assertFalse(self.call("run", automatic=True)["iterations"])
@@ -826,8 +832,9 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
             prior = runner.history(db)[-1]
         self.assertEqual(prior["stop"], "interrupted")
         result = self.cli("run")
-        self.assertEqual([r["id"] for r in result["iterations"]], [prior["id"]])
-        self.assertEqual(result["iterations"][0]["stages"].count("analyse"), 1)
+        self.assertEqual(result["iterations"][0]["id"], prior["id"])
+        self.assertEqual([r["stages"].count("analyse") for r in result["iterations"]], [1, 1])
+        self.assertEqual(self.cli("run")["iterations"], [])
 
     def test_manual_loop_counts_resumed_iteration_in_limit(self):
         self.supply("first", "second", "third")
@@ -908,7 +915,7 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
                          ["consolidate", "analyse", "propose"])
         self.call("on", "implement")
         self.supply("c")
-        self.assertEqual(self.call("run", automatic=True)["stop"], "evidence_required")
+        self.assertEqual(self.call("run", automatic=True)["stop"], "helper_waiting")
         self.call("off")
         self.assertEqual(self.call("run", automatic=True)["stop"], "off")
 
@@ -1198,11 +1205,11 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
 
     def test_selected_receipts_avoid_unrelated_decoding(self):
         self.supply("first", "second", "third")
-        ids = [self.call("run")["iterations"][0]["id"] for _ in range(3)]
+        ids = [row["id"] for row in self.call("run")["iterations"]]
         with closing(runner.database(self.store, False)) as db:
             bodies = {v for table in ("work", "runs") for v, in db.execute("SELECT body FROM " + table)}
         decode = json.loads
-        for args, count in [(("status",), 4), (("stats",), 3), (("review",), 6),
+        for args, count in [(("status",), 1), (("stats",), 3), (("review",), 6),
                             *[(("report", ident), 1) for ident in ids]]:
             with self.subTest(args=args), mock.patch.object(json, "loads", wraps=decode) as read:
                 result = self.call(*args)
@@ -1220,10 +1227,11 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
     def test_open_proposals_never_start_an_effect(self):
         self.supply("fit", "timing", "current")
         with mock.patch("harness.dreamon_effect.implement", side_effect=AssertionError):
-            for args in ([], ["run"], ["run", "project"]):
-                result = self.call(*args)
-                self.assertTrue(result["iterations"][0]["readiness_stop"])
-                self.assertNotIn("implement", result["iterations"][0]["stages"])
+            result = self.call("run")
+            self.assertEqual(len(result["iterations"]), 3)
+            for run in result["iterations"]:
+                self.assertTrue(run["readiness_stop"])
+                self.assertNotIn("implement", run["stages"])
             self.assertEqual(self.call("run")["status"], "IDLE")
             self.assertEqual(self.call("review")["decisions"], [])
 
@@ -1303,3 +1311,115 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
             public = json.dumps(self.call("report"))
             for private in ("private fault", "private cause", "private remedy", "drawing#1"):
                 self.assertNotIn(private, public)
+
+
+class ArchiveTest(Project):
+    """The end of a manual DreamOn run archives the project log."""
+    call = StageTest.call
+
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ, self.env)
+        env.start()
+        self.addCleanup(env.stop)
+        self.store = Store(self.root)
+        capture.turn_on(self.store)
+        self.book, self.log = capture.logbook(), self.root / capture.LOG
+        self.refs = []
+
+    def segment(self, count=3, close=True):
+        with self.book.directory(self.log) as fd:
+            log = self.book.load(fd)
+            for _ in range(count):
+                entry = dict(kind="finding", author="tester", component="pump/limit.py", outcome="not fixed",
+                             text=f"Measured value {len(self.refs)} of the pump. " + "Detail. " * 40)
+                self.refs.append(log.append(entry, self.book.tokenizer(log.state["reader"]))["ref"])
+            if close:
+                log.new_segment()
+
+    def bytes_of(self, ref):
+        number, line = map(int, ref.split(":"))
+        with self.book.directory(self.log) as fd:
+            return self.book.load(fd).segment(number).splitlines(keepends=True)[line - 1]
+
+    def names(self):
+        return {path.name for path in self.log.iterdir()}
+
+    def filled(self):
+        """Four closed segments that compact has passed in five results, one closed segment after them and an active one."""
+        for _ in range(4):
+            self.segment()
+            self.book.compact(self.log)
+        self.segment()
+        self.segment(1, close=False)
+        return {ref: self.bytes_of(ref) for ref in self.refs}
+
+    def test_the_archive_keeps_each_reference_and_the_segment_that_compact_has_not_passed(self):
+        before, files = self.filled(), self.names()
+        size = sum(path.stat().st_size for path in self.log.iterdir())
+        groups = json.loads(self.run_program(LOGBOOK, "_local/project-log", "groups", "--limit", "all").stdout)["groups"]
+        found = runner.archive(self.store)
+        self.assertEqual((found["errors"], found["compressed"]), ([], 4))
+        self.assertEqual({ref: self.bytes_of(ref) for ref in self.refs}, before)
+        after = self.names()
+        self.assertEqual({name for name in after if name.startswith("segment-") and name.endswith(".jsonl")},
+                         {self.book.seg(5), self.book.seg(6)})
+        joined = {name for name in files if name.startswith("compaction-L")} - after
+        self.assertEqual((len(joined), found["removed"]), (4, 8))
+        self.assertLess(sum(path.stat().st_size for path in self.log.iterdir()), size)
+        self.assertEqual(json.loads(self.run_program(LOGBOOK, "_local/project-log", "groups", "--limit", "all").stdout)["groups"], groups)
+        again = runner.archive(self.store)
+        self.assertEqual((again["errors"], again["compressed"], again["removed"]), ([], 0, 0))
+
+    def test_a_manual_run_archives_the_log_and_records_the_result(self):
+        before = self.filled()
+        found = self.call("run")["archive"]
+        self.assertEqual((found["errors"], found["compressed"]), ([], 5))       # The run compacts segment 5 first.
+        self.assertEqual({ref: self.bytes_of(ref) for ref in self.refs}, before)
+        with closing(runner.database(self.store, False)) as db:
+            self.assertEqual(runner.last_pass(db, "run")["archive"], found)
+
+    def test_the_archive_packs_the_wave_events_also_without_a_project_log(self):
+        from harness import wave_events
+        place = wave_events.capture(self.root, "provider", event_id="old", producer="pump")["path"]
+        os.utime(self.root / place, (0, 0))
+        before = wave_events.replay(self.root)
+        with mock.patch.object(dreamon, "open_log", side_effect=ValueError("no log")):
+            found = runner.archive(self.store)
+        self.assertEqual((found["wave_events"]["files"], len(found["errors"])), (1, 2))
+        self.assertFalse((self.root / place).exists())
+        self.assertEqual(wave_events.replay(self.root), before)
+
+    def test_no_other_command_archives(self):
+        self.filled()
+        files = self.names()
+        with mock.patch.object(runner, "archive", side_effect=AssertionError("only a manual run archives")):
+            for words in (["capture"], ["consolidate"], ["analyse"], ["status"], ["review"]):
+                self.call(*words)
+        self.assertLessEqual(files, self.names())
+
+    def test_a_changed_archive_keeps_its_original_and_an_error_stops_no_run(self):
+        before = self.filled()
+        with self.book.directory(self.log) as fd:
+            self.book.compress_closed(self.book.load(fd))
+        packed = self.log / (self.book.seg(2) + ".gz")
+        packed.write_bytes(gzip.compress(b"other"))
+        found = self.call("run")["archive"]
+        self.assertTrue((self.log / self.book.seg(2)).is_file())
+        self.assertFalse((self.log / self.book.seg(1)).exists())
+        self.assertEqual(found["kept"].get("archive changed"), 1)
+        with self.book.directory(self.log) as fd:
+            self.assertEqual(self.book.load(fd).committed(2)[0], before["2:1"])
+        (self.log / "foreign.txt").write_text("x")
+        reply = self.call("run")
+        self.assertIn(reply["status"], ("COMPLETE", "IDLE", "PARTIAL"))
+        self.assertTrue(any("foreign.txt" in text for text in reply["archive"]["errors"]), reply["archive"])
+
+    def test_the_cleanup_works_with_a_low_limit_of_open_files(self):
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, (soft, hard))
+        resource.setrlimit(resource.RLIMIT_NOFILE, (64, hard))
+        with runner.open_file_limit(300):
+            self.assertEqual(resource.getrlimit(resource.RLIMIT_NOFILE)[0], 300)
+        self.assertEqual(resource.getrlimit(resource.RLIMIT_NOFILE)[0], 64)

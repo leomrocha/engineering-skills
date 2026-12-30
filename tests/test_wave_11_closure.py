@@ -187,10 +187,10 @@ class ControlledClosure(Project):
         with patch.object(runner, "_worker_runtime_pin", return_value="previous"):
             ticket = runner.worker_ticket(self.store, state, current)
         with patch.object(runner, "_worker_runtime_pin", return_value="current"):
-            self.assertEqual(runner.worker_access(self.store, "background", ticket, ["project"], state, current),
+            self.assertEqual(runner.worker_access(self.store, "after_event", ticket, ["project"], state, current),
                              ("worker_superseded", []))
         with patch.object(runner, "_worker_runtime_pin", return_value=None):
-            self.assertEqual(runner.worker_access(self.store, "background", ticket, ["project"], state, current),
+            self.assertEqual(runner.worker_access(self.store, "after_event", ticket, ["project"], state, current),
                              ("worker_runtime_unavailable", []))
 
     def test_stale_writer_cannot_finish_after_interrupted_dispatch(self):

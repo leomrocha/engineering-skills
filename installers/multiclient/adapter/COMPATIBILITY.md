@@ -101,6 +101,7 @@ Pi `0.75.5`, Node `26.4.0`, macOS. The host had its own home, configuration and 
 | Trust of `.pi/extensions` and `.agents/skills` | None | None | Pi `0.75.5` loads both without a question. `--no-extensions --no-skills` stops both. |
 | States, calls and cost in the view | None | Invented session files | Complete, cut, refused, stopped, waiting and equal prompts, and one compaction |
 | Model selection | None | None | 2 synthetic models. The view names the model of each request. |
+| Receipts of `agent_settled` and `tool_completed` | None | Invented session files | Pi `0.75.5` has no event `agent_settled` and gives no `durationMs` and no `parentToolCallId`. The view gives `settled: null`, and the receipt of a tool holds `null` for both values. |
 | Real model, another Pi version, Linux, the terminal screen of Pi | None | None | Not run |
 
 The earlier static check of Pi `0.84.4` used another computer. On Linux with Node `24.11.1`, the installed Pi `0.84.4` and the extension ran the three calculations against the local synthetic server. Pi included the project skill with `--approve` and excluded it with `--no-approve` or `--no-skills`. The test used a disposable project. A stopped tool call left an interrupted result. Pi recorded the abort as `error` with the message `This operation was aborted`. The view preserved the host's stop reason and later read the verified result from the journal.

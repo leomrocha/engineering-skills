@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from harness import reporting as r
+from harness import checks, reporting as r
 from harness.state import digest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -336,7 +336,9 @@ class Reports(unittest.TestCase):
             "Range | 25 to 35 mm | unavailable",
         ):
             self.assertIn(word, md)
-        self.assertRaises(ValueError, r.cache, dict(data, path=data["source"]))
+        with checks.collected_warnings() as warnings:
+            self.assertIn(data["source"], r.cache(dict(data, path=data["source"])))
+        self.assertIn("cache path equals source", warnings[0])
 
     def test_pipeline_scopes(self):
         a = dict(
@@ -453,9 +455,11 @@ class Reports(unittest.TestCase):
             dict(authorized=False),
             dict(permitted=[]),
             dict(events=["effect", "plan", "approval"]),
-            dict(events=["plan", "approval", "effect", "draft", "route", "skills"]),
         ):
             self.assertRaises(ValueError, r.action, dict(d, **change))
+        with checks.collected_warnings() as warnings:
+            self.assertIn("checkpoint", r.action(dict(d, events=["plan", "approval", "effect", "draft", "route", "skills"])))
+        self.assertIn("late skill selection", warnings[0])
         for mode in ("question", "correction"):
             self.assertRaises(
                 ValueError,
@@ -558,10 +562,12 @@ class Reports(unittest.TestCase):
         self.assertIn(
             "Export | adapter | face | Save | STEP | procedure", r.capabilities(data)
         )
-        self.assertRaises(
-            ValueError, r.capabilities, dict(data, required=["Export", "Inspect"])
-        )
-        self.assertRaises(ValueError, r.capabilities, dict(data, items=[item] * 14))
+        with checks.collected_warnings() as warnings:
+            self.assertIn("Export | adapter", r.capabilities(dict(data, required=["Export", "Inspect"])))
+        self.assertIn("inventory does not match required capabilities", warnings[0])
+        with checks.collected_warnings() as warnings:
+            r.capabilities(dict(data, items=[item] * 14))
+        self.assertIn("inventory does not match required capabilities", warnings[0])
         self.assertRaises(
             ValueError,
             r.capabilities,

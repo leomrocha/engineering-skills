@@ -4,6 +4,8 @@ The policy: a test process reads the disposable tree, the Python runtime, the pr
 libraries. It writes the disposable tree and its own temporary folder. It has no network. It reads no private file of the
 disposable tree. A child process stays in the same sandbox. Linux translates the policy to Bubblewrap mounts and
 namespaces. macOS translates it to a Seatbelt profile of sandbox-exec. Each other host raises SandboxUnavailable.
+With in_place, the tree is the project itself (a trial of DreamOn): the test process then writes its temporary folder only.
+On macOS it sees each path that Git ignores as absent, as in a new clone.
 """
 from contextlib import contextmanager, suppress
 import ctypes
@@ -29,7 +31,8 @@ from loop_custody import local_path, validate_test_id
 BWRAP = Path('/usr/bin/bwrap')
 SEATBELT = Path('/usr/bin/sandbox-exec')
 # macOS: the system programs of a child process. The developer tools hold git; /usr/bin/git only forwards to them.
-DARWIN_PROGRAMS = ('/Library/Developer/CommandLineTools', '/usr/bin', '/bin', '/usr/share')
+DARWIN_PROGRAMS = ('/Library/Developer/CommandLineTools', '/usr/bin', '/bin', '/usr/share',
+                   '/sbin/sha256sum')  # The only program of /sbin: test_package checks an archive with it.
 CLEAN_ENV = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'}
 ROOT = Path(__file__).resolve().parent.parent
 TIMEOUT = 600
@@ -138,11 +141,11 @@ def run_mark(scratch):
     return 'loop-test-run.' + hashlib.sha256(os.fsencode(scratch)).hexdigest()
 
 
-def seatbelt_args(directories=(), writable=(), masks=(), tree=None, mark=None):
+def seatbelt_args(directories=(), writable=(), masks=(), tree=None, mark=None, absent=()):
     """Translate the policy for sandbox-exec. Each path is a profile parameter, so a path needs no quoting.
 
     Seatbelt matches resolved paths, and a later rule replaces an earlier one. A process has no network, Mach service or
-    signal to a process outside the sandbox under (deny default). Path metadata stays readable."""
+    signal to a process outside the sandbox under (deny default). Path metadata stays readable, but not for the paths absent."""
     if not SEATBELT.is_file() or not os.access(SEATBELT, os.X_OK):
         raise SandboxUnavailable(f'missing executable {SEATBELT}')
     worker = worker_policy()
@@ -167,6 +170,8 @@ def seatbelt_args(directories=(), writable=(), masks=(), tree=None, mark=None):
                f"(allow sysctl-read {' '.join(worker.SYSCTL_NAMES)})",
                '(deny process-info*)',
                '(allow process-info* (target same-sandbox))',
+               # The list of the process numbers has no target. A program of a test finds its own child processes with it.
+               '(allow process-info-listpids)',
                # A clone of a folder would copy a private file to a path that no rule names.
                '(deny file-clone)']
     if mark:
@@ -176,6 +181,8 @@ def seatbelt_args(directories=(), writable=(), masks=(), tree=None, mark=None):
         # A rename of a parent folder would give a private file a path that no rule names.
         parents = sorted({parent for mask in masks for parent in mask.parents if parent.is_relative_to(tree)})
         profile.append(f"(deny file-write-unlink {rules('literal', parents)})")
+    if absent:
+        profile.append(f"(deny file-read* file-read-metadata {rules('subpath', absent)} (with errno ENOENT))")
     return [str(SEATBELT), *parameters, '-p', '\n'.join(profile)]
 
 
@@ -362,15 +369,15 @@ def project_uv_runtime(base, project=None):
         return False
 
 
-def command(args, tree, ids, verbose, *, scratch=None, masks=(), token='outcomes'):
+def command(args, tree, ids, verbose, *, scratch=None, masks=(), token='outcomes', in_place=False):
     """Return the test command under the sandbox of args, the result of available(). On macOS, scratch is the temporary
     folder of the test process and masks are the private paths of tree. On Linux, run() adds the masks as mounts. token
-    starts the outcome line (OUTCOME_RUNNER)."""
+    starts the outcome line (OUTCOME_RUNNER). in_place: tree is the project, and the test process cannot write it."""
     seatbelt = args[0] == str(SEATBELT)
     tree = Path(tree)
     project = environment_root()
-    if (tree != tree.resolve() or not tree.is_dir() or tree in (ROOT, project)
-            or ROOT.is_relative_to(tree) or project.is_relative_to(tree)):
+    if tree != tree.resolve() or not tree.is_dir() or not in_place and (
+            tree in (ROOT, project) or ROOT.is_relative_to(tree) or project.is_relative_to(tree)):
         raise SandboxUnavailable('expected a disposable test tree')
     for name in ids:
         validate_test_id(tree, name)
@@ -414,16 +421,25 @@ def command(args, tree, ids, verbose, *, scratch=None, masks=(), token='outcomes
         # As on Linux, HOME lies below TMPDIR: kb/paths.py writes a path below HOME with "~".
         home = scratch / 'home'
         home.mkdir(exist_ok=True)
-        profile = seatbelt_args([base/'bin', base/'lib', packages], [tree, scratch], masks, tree, run_mark(scratch))
-        path = '/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin'
+        profile = seatbelt_args([base/'bin', base/'lib', packages, *([tree] if in_place else [])],
+                                [scratch] if in_place else [tree, scratch], masks, tree, run_mark(scratch),
+                                [path for path in masks if path.name != '.git'] if in_place else ())
+        path = '/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin:/sbin'
         return [*profile, '--', '/usr/bin/env', '-i', f'PATH={path}', 'LANG=C.UTF-8',
                 f'HOME={home}', f'TMPDIR={scratch}', f'PYTHONPATH={site}', *python]  # -I ignores it; a child reads it.
     # The isolated parent uses the bootstrap. Children need the same mounted site directory.
-    return [*args, *runtime, '--setenv', 'PYTHONPATH', site, '--bind', str(tree), '/trial',
+    return [*args, *runtime, '--setenv', 'PYTHONPATH', site, '--ro-bind' if in_place else '--bind', str(tree), '/trial',
             '--chdir', '/trial', '--remount-ro', '/', '--', *python]
 
 
+# A tracked file with example values. It holds no setting of a user, and scripts/package.py needs it.
+EXAMPLE_SETTINGS = Path('.env.example')
+
+
 def has_private_name(path):
+    """True for a private file or folder. path is relative to the root of the project."""
+    if path == EXAMPLE_SETTINGS:
+        return False
     name = path.name.lower()
     if any(suffix in name for suffix in ('.sqlite', '.db-wal', '.db-shm', '.db-journal')):
         return True
@@ -485,8 +501,29 @@ def private_paths(tree):
     return found
 
 
-def run(tree, ids, *, verbose=False, snapshot=False, timeout=...):
-    """Run the tests ids. timeout: see invoke. Result: the completed process with two more keys: outcomes (read_outcomes, the text then holds
+def project_masks(root):
+    """Return the paths of the project root that its tests cannot read in place: the folder .git, each path that Git ignores
+    and each file with a private name. These paths stay readable: the installed packages, a compiled Python file, the databases of the
+    knowledge bases (kb/**/*.sqlite3) and a settings file .env that Git tracks. A new clone lacks a database that Git ignores."""
+    def listed(*options):
+        found = subprocess.run(['git', '-C', str(root), 'ls-files', '-z', *options], capture_output=True)
+        if found.returncode:
+            raise SandboxUnavailable(f'Git cannot list the files of the project: {found.stderr.decode(errors="replace").strip()}')
+        return {Path(os.fsdecode(name)) for name in found.stdout.split(b'\0') if name}
+
+    root, packages = Path(root), Path(sysconfig.get_path('purelib')).resolve()
+    tracked, ignored = listed(), listed('-o', '-i', '--exclude-standard', '--directory')
+    named = {name for name in tracked | listed('-o', '--exclude-standard') if has_private_name(name) and name != Path('.env')}
+    if Path('.env') not in tracked:
+        named.add(Path('.env'))
+    return sorted(root / name for name in {Path('.git'), *ignored, *named}
+                  if name.name != '__pycache__' and not (name in tracked and name.parts[0] == 'kb' and name.suffix == '.sqlite3')
+                  and os.path.lexists(root / name) and not packages.is_relative_to((root / name).resolve()))
+
+
+def run(tree, ids, *, verbose=False, snapshot=False, timeout=..., in_place=False):
+    """Run the tests ids. timeout: see invoke. in_place: tree is the project itself. Its tests read the project files without
+    project_masks and write their temporary folder only. Result: the completed process with two more keys: outcomes (read_outcomes, the text then holds
     no outcome line) and isolation (the name of the sandbox program)."""
     args = available()
     token = outcome_token()
@@ -505,11 +542,11 @@ def run(tree, ids, *, verbose=False, snapshot=False, timeout=...):
                 return finish(command(args, copy, ids, verbose, scratch=scratch, token=token))
         # improve.trial builds an independent Git repository using checkout-index.
         tree = Path(tree)
-        if (tree.name != 'tree' or tree != tree.resolve() or not (tree / '.git').is_dir()
-                or tree == ROOT or ROOT.is_relative_to(tree)):
+        if not in_place and (tree.name != 'tree' or tree != tree.resolve() or not (tree / '.git').is_dir()
+                             or tree == ROOT or ROOT.is_relative_to(tree)):
             raise SandboxUnavailable('proposal test requires its disposable trial checkout')
-        private = private_paths(tree)
-        argv = command(args, tree, ids, verbose, scratch=scratch, masks=private, token=token)
+        private = project_masks(tree) if in_place else private_paths(tree)
+        argv = command(args, tree, ids, verbose, scratch=scratch, masks=private, token=token, in_place=in_place)
         if args[0] != str(SEATBELT):
             masks = []
             for child in private:

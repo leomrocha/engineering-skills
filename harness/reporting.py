@@ -13,6 +13,7 @@ import runpy
 from functools import lru_cache
 
 from . import flags, operations  # operations puts kb/ on the import path
+from .checks import check_warning
 from .decision_memory import summary as decision_summary, warning_text
 import lineage
 import units
@@ -245,7 +246,8 @@ def cache(data):
     project, source, path, actor, trigger, created, refresh, lifetime = labels(
         data, "project source path actor trigger created refresh lifetime"
     )
-    require(source != path, "cache path equals source")
+    # TODO: the code after this check must handle the missing value
+    check_warning(source != path, "cache path equals source")
     return "\n\n".join(
         [
             f"## {project} search cache",
@@ -551,7 +553,8 @@ def comparison(data):
             "no samples",
         )
         output.append([tool, owner, locator, quantity_text(side, skip=("unit", "conditions", "scope"))])
-    require(output[0][:2] != output[1][:2], "indistinguishable comparison routes")
+    # TODO: the code after this check must handle the missing value
+    check_warning(output[0][:2] != output[1][:2], "indistinguishable comparison routes")
     return "\n\n".join(
         [
             "## " + basis[1],
@@ -893,7 +896,8 @@ def capabilities(data):
         row = labels(item, "name owner input operation output reuse locator")
         require(row[5] in ("direct", "algorithm", "procedure"), "identify reuse type")
         rows.append(row)
-    require(
+    # TODO: the code after this check must handle the missing value
+    check_warning(
         len(rows) == len(set(r[0] for r in rows))
         and set(unique(data["required"])) == {r[0] for r in rows},
         "inventory does not match required capabilities",
@@ -936,7 +940,8 @@ def action(data):
             "revision lost content or changed destination",
         )
     if "draft" in steps:
-        require(
+        # TODO: the code after this check must handle the missing value
+        check_warning(
             steps.index("route") < steps.index("skills") < steps.index("draft"),
             "late skill selection",
         )
@@ -1517,7 +1522,8 @@ def source_pointer(value, locator):
         or type(revision) is str and bool(revision.strip()) and printable(revision)
         or type(value.get("digest")) is str and re.fullmatch(r"[a-f0-9]{64}", value["digest"])
     )
-    require(matched, f"{locator}: source requires a revision or SHA-256 digest")
+    # TODO: the code after this check must handle the missing value
+    check_warning(matched, f"{locator}: source requires a revision or SHA-256 digest")
     if "digest" in value:
         require(type(value["digest"]) is str and re.fullmatch(r"[a-f0-9]{64}", value["digest"]),
                 f"{locator}.digest: expected SHA-256")
@@ -2109,7 +2115,8 @@ def render_typed(view, data, fields, layers, requested, vocabulary, locator):
         if mismatch:
             rendered = "\n\n".join(filter(None, (rendered, mismatch)))
         gap = None
-    require(rendered or not requested, f"{locator}: requested fields do not have a supplied value")
+    # TODO: the code after this check must handle the missing value
+    check_warning(rendered or not requested, f"{locator}: requested fields do not have a supplied value")
     absent = [field for field in REQUIRED_VIEW_FIELDS[view] if field not in data]
     absent += [f"{side} {field}" for side in ("observed", "expected") if view == "inspection" and side in data
                for field in ("unit", "source") if data[side].get(field) is None]

@@ -8,6 +8,7 @@ import sqlite3
 import stat
 from tempfile import NamedTemporaryFile
 
+from checks import check_warning
 from one_database import project_graph_path, readable_database
 from resource_store import read_json
 
@@ -15,6 +16,12 @@ SQLITE = b'SQLite format 3\0'
 SQLITE_SUFFIXES = {'.db','.sqlite','.sqlite3'}
 EXTERNAL_SUFFIXES = {'.ttl','.nt','.nq','.trig','.rdf','.bz2','.sqlite','.sqlite3','.db'}
 NAMED_SUFFIXES = tuple(sorted(SQLITE_SUFFIXES | EXTERNAL_SUFFIXES))
+
+
+def current_project():
+    """The project of the command: the one of ENGINEERING_SKILLS_BINDING, else the working directory."""
+    binding = os.environ.get('ENGINEERING_SKILLS_BINDING')
+    return Path(binding).resolve().parent.parent if binding else Path.cwd().resolve()
 
 
 def project_binding(project):
@@ -30,9 +37,11 @@ def read_project_data(owner_file):
     if owner_file.is_symlink() or not owner_file.is_file():
         raise ValueError('project data.json must be a regular file')
     data = read_json(owner_file, 'project data.json')
-    if not isinstance(data, dict) or data.keys() - {'data_root','catalog','inputs','download_root','providers'}:
+    if not isinstance(data, dict):
         raise ValueError('invalid project data.json fields')
-    paths = [v for k,v in data.items() if k not in {'inputs','providers'}]
+    unknown = data.keys() - {'data_root','catalog','inputs','download_root','providers'}
+    check_warning(not unknown, f'project data.json: no program reads the fields {sorted(unknown)}')
+    paths = [v for k,v in data.items() if k not in {'inputs','providers', *unknown}]
     inputs = data.get('inputs', [])
     if not isinstance(inputs, list) or any(not isinstance(v,str) or not v.strip() for v in paths+inputs):
         raise ValueError('project data.json requires nonempty paths')
@@ -130,10 +139,9 @@ def project_targets(project):
     """The knowledge bases of a project that its improvement loop can change, in the form of tools/improvement-loop/targets.json.
 
     kbs and targets hold each SQLite file inside the project with the ontology tables, one time. The alias of the catalogue
-    names it, else the name of the discovery. left_out names each other alias with its reason. The aliases of the package stand
-    in no list. The function writes nothing, contacts no server and opens no knowledge base outside the project."""
-    from collection_store import read_storage, routes
-    from mcp_catalog import CANONICAL_FILE, mini_file, read_config
+    names it, else the name of the discovery. left_out names each other alias with its reason. The knowledge bases of the package
+    stand in no list. The function writes nothing, contacts no server and opens no knowledge base outside the project."""
+    from mcp_catalog import CANONICAL_FILE, mini_file, project_aliases, read_config
 
     project = Path(project).resolve(strict=True)
     data = read_project_data(project_binding(project))
@@ -141,7 +149,7 @@ def project_targets(project):
     base = project/data['data_root'] if 'data_root' in data else None
     shipped = {path.resolve() for name in canonical.values() if base for path in (base/name,mini_file(base/name))}
     config = project/data['catalog'] if 'catalog' in data else None
-    aliases = {name: Path(os.path.abspath(config.parent/file)) for name,file in read_config(config).items()} if config else {}
+    aliases = {name: Path(os.path.abspath(config.parent/file)) for name,file in project_aliases(config,canonical).items()} if config else {}
     kbs, targets, left_out, seen = [], [], [], {}
 
     def leave(name, reason):
@@ -175,16 +183,11 @@ def project_targets(project):
                         files_dir=f'_local/sources/{name}'))
         targets.append(dict(name=name,kb=name,domain_id=described.get('domain'),label=described.get('domain_label') or name))
 
-    chosen = routes(read_storage(project),aliases,project=project)
-    for name,route in chosen.items():
-        if name in canonical:
-            continue
-        if route.fault:
-            leave(name,str(route.fault))
-        elif not route.local:
-            leave(name,f'the server of the profile {route.profile} holds the collection')
-        else:
-            add(name,Path(os.path.abspath(route.file)) if route.file else aliases[name])
+    for name in read_config(config) if config else ():
+        if name not in aliases:
+            leave(name,'the package owns this name')
+    for name,path in aliases.items():
+        add(name,path)
     inside = []
     for place in data.get('inputs',[]):
         if (project/place).resolve().is_relative_to(project):

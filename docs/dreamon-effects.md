@@ -18,15 +18,15 @@ Create or identify the authorized correction checkpoint before verifying the pro
 
 ## Prepare and authorize a scoped correction
 
-Keep the original receiver session. After the ordinary manual run records the selected finding and applicable helper return, use `eng_sk /eng_sk_dreamon prepare ITERATION PATCH failure=TEST`. Use a project-relative patch path and a unittest method that reproduces the failure through the ordinary entry point. Add `unaffected=TEST`, `counterexample=TEST` or `caller=TEST` when the proposed change needs that evidence. The draft identifies the finding revision, current Git checkpoint, affected files and test roles. For a project finding without a knowledge base, the draft records `kb` as `null`. Authorization rejects a draft that names a different knowledge base. Keep the affected paths clean at the checkpoint. Git must ignore the proposal directory. If preparation reports that Git does not ignore the folder, check the reported path with `git check-ignore -v -- PATH` before retrying the same iteration. An existing protected test must stay outside the patch. A new failure test can accompany the correction when the sandbox can run that test against the old code.
+Keep the original receiver session. After the DreamOn run records the selected finding and applicable helper return, use `eng_sk /eng_sk_dreamon prepare ITERATION PATCH failure=TEST`. Use a project-relative patch path and a unittest method that reproduces the failure through the ordinary entry point. Add `unaffected=TEST`, `counterexample=TEST` or `caller=TEST` when the proposed change needs that evidence. The draft identifies the finding revision, current Git checkpoint, affected files and test roles. For a project finding without a knowledge base, the draft records `kb` as `null`. Authorization rejects a draft that names a different knowledge base. Keep the affected paths clean at the checkpoint. Git must ignore the proposal directory. If preparation reports that Git does not ignore the folder, check the reported path with `git check-ignore -v -- PATH` before retrying the same iteration. An existing protected test must stay outside the patch. A new failure test can accompany the correction when the sandbox can run that test against the old code.
 
 Open the trusted local `eng_sk menu` and enter `/eng_sk_dreamon authorize PROPOSAL` using the draft's project-relative proposal path. The menu shows the exact scope, hashes and current policy before the owner confirms the grant. An existing identical grant resumes without another confirmation. This command stores a private grant for the original iteration. It never gives automatic permission. A change to the scope, input, patch, checkpoint or applicable policy requires current authorization.
 
-Run `eng_sk /eng_sk_dreamon run` in the same receiver session. DreamOn checks the authorized scope, runs the checks in the existing sandbox against the old and patched code, rechecks authority and commits the exact affected files. A sandbox or authority failure keeps the draft available. A matching receipt lets DreamOn recover a commit after interruption without repeating the effect.
+Run `eng_sk /eng_sk_dreamon run` in the same receiver session. DreamOn checks the authorized scope, [proves the patch in the files of the project](#prove-a-patch-in-the-files-of-the-project), rechecks authority and commits the exact affected files. A sandbox or authority failure keeps the draft available. A matching receipt lets DreamOn recover a commit after interruption without repeating the effect.
 
 ## Record the owner's grant
 
-The owner places `dreamon-authority.json` in the private Engineering Skills state directory for the project. This directory also contains `dreamon.sqlite3`. Use a regular file owned by the current user with mode `0600`. Store a single JSON object with these fields.
+The owner places `dreamon-authority.json` in the private Engineering Skills state directory for the project. The DreamOn database `dreamon.sqlite3` stands in the project, at `_local/statistics/dreamon.sqlite3`. Use a regular file owned by the current user with mode `0600`. Store a single JSON object with these fields.
 
 | Field | Value |
 |---|---|
@@ -43,9 +43,42 @@ The owner places `dreamon-authority.json` in the private Engineering Skills stat
 | `patch_sha256` | SHA-256 of the sibling `P-K.patch` file bytes |
 | `checks` | An object naming four distinct unittest methods from the proposal's test list |
 
-The `checks` object names `failure`, `unaffected`, `counterexample` and `caller`. The `failure` method reproduces the failure before the correction. The `unaffected` and `counterexample` methods protect behavior and must pass before and after the correction. Their sources must exist before implementation and the patch cannot change them. The `caller` method exercises the actual caller of the proposed change. Review the test body to verify that it calls the normal entry point. For example, a controller test calls the controller and checks the resulting stop signal at the limit. The method name alone cannot establish that coverage. DreamOn rejects a class name or an alias of another check such as two references to one test with and without the `tests.` prefix. DreamOn runs all four methods after the correction in the existing sandbox against a disposable copy.
+The `checks` object names `failure`, `unaffected`, `counterexample` and `caller`. The `failure` method reproduces the failure before the correction. The `unaffected` and `counterexample` methods protect behavior and must pass before and after the correction. Their sources must exist before implementation and the patch cannot change them. The `caller` method exercises the actual caller of the proposed change. Review the test body to verify that it calls the normal entry point. For example, a controller test calls the controller and checks the resulting stop signal at the limit. The method name alone cannot establish that coverage. DreamOn rejects a class name or an alias of another check such as two references to one test with and without the `tests.` prefix. DreamOn runs all four methods before and after the correction [in the files of the project](#prove-a-patch-in-the-files-of-the-project).
 
 An automatic invocation requires permission for both automatic full runs and automatic implementation in the selected area. A manual invocation can reach the same grant check with continuous operation off. The grant covers one finding revision and one proposal. Updating configuration alone does not grant a Git effect. The bridge supports existing engine and project log issue application and the knowledge proposal application path. A memory finding remains available for review.
+
+## Prove a patch in the files of the project
+
+DreamOn makes no copy and no worktree. It works in the files of the project, one patch after the other:
+
+1. It checks that no file of the patch has an open change. With such a change, DreamOn changes nothing in these files, names them in `missing` and goes on with the next bug. The stop is `file_with_open_change`. The answer stays ready for the next run.
+2. It writes the record `P-K.open` beside the patch. The record names each file before DreamOn changes it.
+3. It applies the test files of the patch and runs the test of the bug. This test must fail. A patch of test files only runs first against the unchanged files, and `warnings` of its entry in `fixes` says that it changes tests only.
+4. It applies the other files of the patch and runs the same test. This test must pass.
+5. It commits only the files of the patch. Then it deletes the record.
+
+A patch without this proof leaves the project: `git apply --reverse` takes back this patch only, one file after the other. A change that another agent made during the trial stays. It also stops the commit, because the commit would hold it.
+
+When a process ends during a trial, the next `run`, `implement` or other DreamOn tool that changes the queue finds the record and takes the patch back first. The field `open_patch` of its reply lists the files. `open_patch.left` names each file in which the reverse patch does not fit, with the reason. DreamOn leaves this file as it is. Correct it by hand. The record ends when no file holds a part of the patch.
+
+Another agent can commit a file during the trial, and the commit then holds the patch without a proof. DreamOn leaves this commit and the file as they are. `open_patch.left`, or the reason of the refusal in `missing`, names the file and the commit. Each later start names them again until Git HEAD holds no part of the patch. A person who keeps the change deletes the record `P-K.open`. When the commit is the correction of DreamOn itself, the file keeps the correction and each open change, and the record ends.
+
+The test runs in the sandbox of `kb/loop_sandbox.py`. It reads the project and writes only its own temporary folder. It cannot read `.git`, a path that Git ignores or a file with a private name, for example `tmp/`, `_local/` and `.env.local`. On macOS it sees a path that Git ignores as absent, as in a new clone. So a test that fails only without an ignored file fails here too. It can read the installed packages, and the databases `kb/**/*.sqlite3` and a `.env` that Git tracks. `kb/settings.py` then warns that the values of `.env.local` do not count.
+
+```mermaid
+flowchart TD
+    A["Open change in a file of the patch?"] -->|yes| B["Name the file, take the next bug"]
+    A -->|no| C["Write the record, apply the test files"]
+    C --> D{"Test of the bug fails?"}
+    D -->|yes| E["Apply the other files"]
+    E --> F{"Test of the bug passes?"}
+    F -->|yes| G["Commit the files of the patch, delete the record"]
+    D -->|no| H["Take the patch back, name the reason"]
+    F -->|no| H
+    I["Next start after an ended process"] --> J["Read the record"] --> H
+```
+
+These programs still make a copy: `kb/engine_loop.py propose` and `apply` by hand, `kb/improve.py`, and the proof of [an earlier correction](harness.md#permission-of-a-run), which needs the files of an earlier commit.
 
 ## Apply and recover
 
@@ -53,9 +86,9 @@ DreamOn holds the project lock. It verifies the grant, the patch and the scope, 
 
 The runner checks for a private receipt before it selects new work. Receipt presence only signals a possible interruption. DreamOn compares the project, finding revision, scope, reservation, sandbox and check results with the stored record. For a completed receipt it also checks that the correction commit follows the exact checkpoint and belongs to the current Git history. Later commits can change the component. The earlier receipt establishes the historical correction only.
 
-When a call stops before the commit, retry `/eng_sk_dreamon implement` for the same area with current authority. The owner can renew the expiry, policy and permission for automatic use. DreamOn checks those fields again and refuses a different proposal, patch, checkpoint or set of test methods. An early receipt without sandbox proof permits a fresh verification from the unchanged checkpoint only.
+When a call stops before the commit, retry `/eng_sk_dreamon implement` for the same area with current authority. The owner can renew the expiry, policy and permission for automatic use. DreamOn checks those fields again and refuses a different proposal, patch, checkpoint or set of test methods. An early receipt without sandbox proof permits a fresh verification from the unchanged checkpoint only. When a scoped correction left the files of the project and Git history holds no commit with its message, DreamOn deletes its private receipt and reports the refusal. A later run can then check another patch.
 
-When a call stops after the commit, the next call can verify the exact commit against the original receipt and patch. The bridge can report the earlier commit even after the grant expires. It never repeats that commit. If a receipt lacks valid evidence, preserve the files and compare the private receipt, original proposal and Git history before retrying. Independent review remains available. If the current Git HEAD or changed files cannot establish the previous effect, DreamOn reports the condition for review. The bridge does not reverse an ambiguous working-tree change. If the sandbox is unavailable, the bridge stops before applying the patch.
+When a call stops after the commit, the next call can verify the exact commit against the original receipt and patch. The bridge can report the earlier commit even after the grant expires. It never repeats that commit. If a receipt lacks valid evidence, preserve the files and compare the private receipt, original proposal and Git history before retrying. Independent review remains available. If the current Git HEAD or changed files cannot establish the previous effect, DreamOn reports the condition for review. The next start of DreamOn takes back the patch of a process that ended during a trial. If the sandbox is unavailable, DreamOn takes the patch back and commits nothing.
 
 Run the bound project command through its validated project Python environment. The test launcher checks that the project binding pins the loaded runtime and accepts packages only from the approved environment or Python base runtime. The sandbox mounts the runtime and installed packages without exposing the owning project. If runtime validation fails, restore the project binding or environment before retrying the same correction.
 
@@ -73,9 +106,41 @@ Use `eng_sk record` with the `dreamon_advice` JSON envelope for each host observ
 
 For the worker return, copy `assignment_version`, `assignment`, `revision` and `receipt` into the envelope. Add `outcome` with one of `answer`, `partial`, `discovered_source` or `missing_source`. Put the result in `text`. Use `references` for the supplied locator digests that support claims, and `source` for a discovered project-relative locator. A partial return or missing-source reason can carry no references. The receiver checks the current authorization, finding revision and exact receipt. A duplicate return reads the original receipt.
 
-When a manual run needs a correction, the assigned worker can return a draft with its investigation or proposal. Use `review --assignment ID` to see the optional `correction_format`. It grants no write permission. When authorized, save the unified diff at the indicated project-relative `tmp/ID.patch` path. Return an `answer` or `discovered_source` with the affected `source`, a concrete `counterexample` and a `correction` object containing the full Git `checkpoint`, `patch_sha256` and `checks` keyed by test role. Include the failing unittest as `checks.failure`.
+### Answer each missing item
 
-On resumption, a manual run with proposal assistance on can prepare the draft when the finding still needs evidence. DreamOn checks recorded worker execution, reopens the source, compares the patch digest and checkpoint, then uses the same scoped preparation procedure as `prepare`. Inspect the iteration’s `correction` for the draft path or refusal. Review and authorize the exact proposal through the existing menu. No worker return authorizes application.
+`review --assignment ID` returns `packet.missing_items` with a definition and an answer field for each item. `packet.material` holds the readable evidence texts, the named passages, the commits, the tests and the search results. Of a `.jsonl` file it holds only the named line, because each line there is another record. A database or another file without text gives only its name and the reason. `functions` holds each function that the finding names in its program files, complete and with its line numbers. `probable_tests` holds the five tests that share the most and the rarest words with the finding, because a test of an earlier correction is often one of them. The words prove nothing, so read a test before you name it. The privacy filter withholds protected lines, and `withheld_lines` gives their count. Add a `fields` object to the return, with one entry for each item that has a source:
+
+```json
+{"outcome": "answer", "text": "The comparison excludes the limit.",
+ "fields": {
+   "first_cause": {"value": {"step": "calculation", "text": "The comparison excludes the limit."},
+                   "source": "log:1:1", "quote": "leaves out the exact limit"},
+   "protected_behavior": {"value": "The pump runs below 60 N m.",
+                          "source": "pump/limit.py:2", "quote": "return torque > 60"}}}
+```
+
+| Source | Form |
+|---|---|
+| Project log record | `log:SEGMENT:LINE` |
+| Project file | `FOLDER/FILE:LINE`. The quoted text starts on this line. |
+| Commit in the current history | `commit:HASH`. The quoted text stands in the message or in the change. |
+| Knowledge record | The `knowledge:KB:TOOL:ID` locator from the packet |
+
+DreamOn accepts a file that Git tracks and a file that a record of the finding names. This includes a named file below `_local/`. The reply lists `fields.accepted` and `fields.missing` with the reason for each refused field. An accepted field enters the investigation of the finding. DreamOn opens each source again before it uses the field, so a changed source makes the item missing again. A checked quote shows that the source holds the text. The value stays a helper statement without authority. A test run of DreamOn proves the correction.
+
+A source must be older than the assignment. DreamOn records the commit, the last log record and the time when it starts an assignment. It refuses a later commit, a later log record and an uncommitted text. For a file that Git does not track, the later one of the change time and the status time counts. A complete proposal returns to the source check when a source loses its quoted text. With `off agents`, DreamOn uses no saved answer.
+
+The packet holds each line of the evidence. A word, a value such as `password=VALUE` and the start of a key hide nothing. The list `warnings` of `material` names each line that can hold a private value with `field`, `line` and `reason`. `field` is the locator of a record, a commit or a test, or the name of a file, and `line` is the line of the file. For a record, a commit or a test, `line` counts from the start of its text. A mark of the owner such as `private` still withholds its part. A private folder gets the same check in each form of its name.
+
+A word such as `token`, a path or a value such as `password=VALUE` refuses no answer. DreamOn stores the complete answer. The list `warnings` of the reply names the field, the line and the reason. The reply for a repeated answer gives the same list. It adds the found word for a line that only names such a word or a path. A field of the answer without a use of its own stays in `other_fields` of the stored answer.
+
+A partial answer leads to a new question for the items that stay missing. DreamOn reads at most three typed answers for one finding revision. The request then has the outcome `answer_limit`. Findings with the same cause, component and check can use one answer.
+
+When a DreamOn run needs a correction, the assigned worker can return a draft with its investigation or proposal. Use `review --assignment ID` to see the optional `correction_format`. The worker changes no project file. Save the unified diff at the indicated project-relative `tmp/ID.patch` path. Return an `answer` or `discovered_source` with the affected `source`, a concrete `counterexample` and a `correction` object containing the full Git `checkpoint`, `patch_sha256` and `checks` keyed by test role. Include the failing unittest as `checks.failure`. When a commit already holds the correction, return an `answer` with `already_corrected` in place of `correction`. The test must not pass on the commit before, with the test files of the correction. When the commit changed test files only, the old test runs there. `already_corrected` holds the complete `commit` hash and the `test` of this commit, and the `source` (`FILE:LINE`) and the `quote` of the line of present code that stops the first failing step of this finding. Without a right quote the reply gives a warning that names the finding, and the work goes on: the test decides. A test closes only the finding of its answer, also when another finding names the same test.
+
+A run with a [permission for corrections](harness.md#permission-of-a-run) tests the returned patch and commits it. The commit names the wrong behavior from `counterexample` and the change from `text`. When one of these texts holds a private value or an object ID, the commit names the changed files only. The named failure test must fail before the patch and pass after it. DreamOn makes short iterations: the trial runs [in the files of the project](#prove-a-patch-in-the-files-of-the-project). It holds the test of the bug only, and no other test of the changed files. The last line of the commit says `Other tests of the changed files: did not run.` A separate test campaign can read this line. When the test does not pass after the patch, the trial ends, the reason gives its error, and the run goes on with the next finding. DreamOn writes the exact grant of this patch itself and names the run in it. When another agent commits other files during the trial, DreamOn tries the patch again on the new Git HEAD. The rest of this section applies to a run with `--fixes 0`.
+
+On resumption, a DreamOn run with proposal assistance on can prepare the draft when the finding still needs evidence. DreamOn checks recorded worker execution, reopens the source, compares the patch digest and checkpoint, then uses the same scoped preparation procedure as `prepare`. Inspect the iteration’s `correction` for the draft path or refusal. Review and authorize the exact proposal through the existing menu. No worker return authorizes application.
 
 After a lost response, repeat `eng_sk /eng_sk_dreamon run` in the original session with the same trusted helper integration. DreamOn processes independent eligible work first. When no other candidate remains, it checks the saved assignment against the current finding and permission, then asks the host for the original result by assignment ID. If several helpers have pending results, DreamOn first selects an eligible iteration with the fewest ordinary reconnect selections. It saves that count before contacting the host. For example, when a lookup for A returns nothing, a second ordinary run can retrieve B while A remains pending. The selection count measures scheduling decisions. Only the host can confirm worker execution. Use `--finding FINDING_ID` to select a specific finding. Without an adapter, an idle result can still leave open questions in `review`.
 
@@ -97,9 +162,51 @@ flowchart LR
 ```
 
 
+### Start the helpers after a typed run
+
+The prompt hook starts `/eng_sk_dreamon run` as its own process and gives the client agent the run ID and the commands. The agent reads the waiting assignment IDs in the field `helper_assignments` of `/eng_sk_dreamon status`. The field `helper_groups` names the group of each ID with its reason, for example `same file: kb/loop_cleanup.py`. The first reason that joins two findings decides: the same message without a cause, the same function, the same file, the same workflow report. A name is a function only when a program file that the finding names defines it. A file with more than 40 findings joins none of them. An assignment without a partner stands under its own ID. For each group, up to the `--helpers` number, the agent starts one plugin agent `engineering-skills:dreamon-helper` and gives it the IDs of this group. So one helper reads a file or a report one time for all its findings. It takes one assignment after the other. Each assignment gets its own answer and its own test, and DreamOn runs each test. A free helper takes the next assignments of its group or the next group. After a correction with many turns, a new helper starts, because the earlier texts of the old one cost more than a start. A client without this agent uses a subagent, or does the work itself. The helper reads each packet, records its typed answer with `eng_sk record` and returns the accepted and missing fields. The run takes the answer and saves the next assignment while it works. After the end of the run, the agent runs the command again only for a later answer. The agent definition names no model. Its instructions limit the writes to the patch file and to `tmp/ASSIGNMENT_ID/`. The tool list of the definition does not enforce this limit.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant H as Prompt hook
+    participant A as Client agent
+    participant W as Helper
+    participant R as DreamOn run
+    U->>H: /eng_sk_dreamon run
+    H->>R: Start the process
+    H->>A: Run ID, commands
+    A->>R: status
+    R->>A: Assignment IDs
+    A->>W: One helper for each group, with its assignment IDs
+    W->>W: review --assignment ID
+    W->>R: eng_sk record (dreamon_advice)
+    R->>R: Test the patch before and after, commit
+    R->>A: Next assignment IDs
+    A->>R: status
+    R->>A: Commits, examined, total, stops
+```
+
 ## Record a memory proposal decision
 
 Use `/eng_sk_dreamon memory-decision ITERATION accept` or `reject` in the trusted terminal after the original manual memory iteration has reached review. The terminal checks the original receiver, current proposal revision, decision and authority. The approved operation records the decision in the existing proposal journal. It does not activate a memory rule. A repeated request returns the same record. A different existing decision remains in the journal and blocks the write.
+
+## Choose a focus for a run
+
+`eng_sk /eng_sk_dreamon run --focus TEXT` takes only the open findings that match TEXT. The order stays: the level first, then the number of findings of the same cause. The option can stand several times, and a finding that matches one TEXT belongs to the focus.
+
+- A level: `critical`, `high`, `medium` or `low`.
+- A log reference, an ID of a finding or another reference of its evidence, for example `401:76` or `bug-log-36`.
+- A file or a folder of the project, for example `kb/model_worker.py`. The finding names it as its component or in its text.
+- Other words. Each word stands in the ID, the item, the component, the check, the knowledge base or the text of the finding.
+
+`eng_sk /eng_sk_dreamon review --focus TEXT` lists the same findings with ID, level, file and one sentence. It writes nothing. Both commands use the function `focused` in `harness/dreamon_levels.py`.
+
+`eng_sk /eng_sk_dreamon review --focus TEXT --material` adds `sheets`, one for each group of these findings. A sheet holds the text of each finding, then each named function and each probable test one time. Use it when you prepare the answers before a run. `rules` states what a sheet does not prove: each finding needs its own answer and its own test, and a finding with a similar text proves nothing. The command writes nothing.
+
+DreamOn consolidate reads the project log at the start of the run, so a new log entry can belong to the focus. A log entry with the `case` of a finding and the outcome `fixed` or `obsolete` ends this finding, also when the loop file still holds its row. When no open finding matches, the run examines nothing, starts no helper and names the next step. A focus stays with its run. DreamOn saves no setting.
+
+The field `focus` of the reply and of `last_run` in the status holds the result: `corrected` with each commit, `closed`, and `open` with the reason and the action for each finding. `open` holds at most 100 findings, `open_total` counts all, and `rest` names the command for the complete list. `without_finding` names each TEXT without a finding.
 
 ## Stop and reconcile an iteration
 
@@ -109,10 +216,10 @@ The runner reads local results before building the proposal. When a helper names
 
 An embedding client can pass its trusted adapter to `harness.cli.main(["/eng_sk_dreamon", "run"], dreamon_host=adapter)`. The client supplies the adapter in memory. A prompt or project file cannot select a worker executable. Single manual stages can use this adapter. Status, review, reservation and automatic rounds never use it. A standalone command without an adapter still returns a handoff.
 
-On Linux the invoking client can pass one end of an unnamed, connected Unix stream socket pair to the installed launcher. Set `ENGINEERING_SKILLS_DREAMON_FD` to that inherited descriptor (3 or higher). The launcher passes it only to `scripts/eng_sk.py`. The command checks the peer user ID and removes the variable before starting work. If the OS blocks peer inspection, the command falls back to the saved handoff.
+On Linux and macOS the invoking client can pass one end of an unnamed, connected Unix stream socket pair to the installed launcher. Set `ENGINEERING_SKILLS_DREAMON_FD` to that inherited descriptor (3 or higher). The launcher passes it only to `scripts/eng_sk.py`. The command checks the peer user ID and removes the variable before starting work. If the OS blocks peer inspection, the command falls back to the saved handoff.
 
 Exchange one newline-terminated UTF-8 JSON object per request and reply. Each request carries `version` 1, `project` (project key), `assignment` and `method`. Launch adds `packet`, cancel adds `worker`, and lookup uses the assignment alone. Echo version, assignment and method with a single `result` containing the observation or cancellation boolean. Reply within 10 seconds and 1 MiB. Return a dispatch observation promptly for long work. After a lost launch reply, use the same assignment for lookup.
 
 When a controlled milestone needs assistance, the runner saves the pending assignment and releases the project lock. The milestone remains in `started`. Use the original receiver and the same reservation for explicit recovery. A lost launch response requires a lookup by assignment ID. Recovery checks the original finding revision and resumes the same runner after the return. A partial return supplies evidence only. Verify it independently before accepting a conclusion.
 
-An authorized host integration can supply a callable adapter to the manual run or isolated assistance stage. The adapter exposes `launch(packet)`, `lookup(assignment)` and, when supported, `cancel(assignment, worker)`. DreamOn releases its project lock before invoking the host. A launch or lookup returns an unavailable, dispatched or executed observation. An executed observation may include the typed return. An uncertain launch keeps the same assignment and requires reconnect before another launch. A stop prevents a new launch. When the host has reserved dispatch and lacks a worker handle, the stop handler can look up the assignment. DreamOn asks the host to cancel a pending worker by its exact handle when the host supports cancellation. If the worker already finished, DreamOn records execution and keeps the stop in force. The installed command can return the saved handoff to the current host when no callable adapter is available.
+An authorized host integration can supply a callable adapter to the DreamOn run or isolated assistance stage. The adapter exposes `launch(packet)`, `lookup(assignment)` and, when supported, `cancel(assignment, worker)`. DreamOn releases its project lock before invoking the host. A launch or lookup returns an unavailable, dispatched or executed observation. An executed observation may include the typed return. An uncertain launch keeps the same assignment and requires reconnect before another launch. A stop prevents a new launch. When the host has reserved dispatch and lacks a worker handle, the stop handler can look up the assignment. DreamOn asks the host to cancel a pending worker by its exact handle when the host supports cancellation. If the worker already finished, DreamOn records execution and keeps the stop in force. The installed command can return the saved handoff to the current host when no callable adapter is available.

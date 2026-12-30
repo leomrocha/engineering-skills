@@ -155,7 +155,9 @@ class Cardinalities(unittest.TestCase):
         for predicate, value, datatype, count, found in (
                 ('owl:maxCardinality', '1', 'xsd:nonNegativeInteger', 2, True), ('owl:maxCardinality', '1', 'xsd:integer', 2, True),
                 ('owl:maxCardinality', '01', 'xsd:nonNegativeInteger', 2, True), ('owl:maxCardinality', '1', 'xsd:decimal', 2, True),
-                ('owl:maxCardinality', '0', 'xsd:integer', 1, True), ('owl:maxCardinality', '1', 'xsd:integer', 1, None),
+                # The rule for the value 0 requires xsd:nonNegativeInteger. The run names the restriction in each other datatype.
+                ('owl:maxCardinality', '0', 'xsd:nonNegativeInteger', 1, True),
+                ('owl:maxCardinality', '0', 'xsd:integer', 1, 'no active rule reads this value'), ('owl:maxCardinality', '1', 'xsd:integer', 1, None),
                 ('owl:maxCardinality', '2', 'xsd:nonNegativeInteger', 3, 'value above 1'), ('owl:maxCardinality', '1', 'xsd:string', 2, 'datatype that no rule reads'),
                 ('owl:cardinality', '1', 'xsd:nonNegativeInteger', 2, 'minimum or exact cardinality')):
             with self.subTest(predicate=predicate, value=value, datatype=datatype):

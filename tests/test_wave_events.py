@@ -1,4 +1,6 @@
+from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -6,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from harness import wave_events, wave_measurements
+from harness import checks, wave_events, wave_measurements
 from kb import loop_statistics
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -242,7 +244,7 @@ class WaveEvents(unittest.TestCase):
         self.assertNotIn("tracked-other", json.dumps(view))
         self.assertEqual(self.cli("wave", "--operation", "lookup")["receipts"], 1)
         self.assertEqual(self.cli("wave", "--scope", "tracked", "--scope", "tracked-other")["receipts"], 5)
-        self.cli("wave", "--since", TIMES[2], "--cutoff", TIMES[0], status=1)
+        self.assertEqual(self.cli("wave", "--since", TIMES[2], "--cutoff", TIMES[0])["effective_events"], 0)
 
     def test_lost_database_replays_partial_events_and_corrections(self):
         self.record("original")
@@ -299,8 +301,99 @@ class WaveEvents(unittest.TestCase):
         self.assertEqual([row["path"] for row in rows], [recovered["path"]])
         self.assertEqual([row["path"] for row in errors], [after["path"]])
 
-    def test_invalid_times_or_metrics_do_not_write_a_receipt(self):
-        self.assertEqual(self.record("future", ended_at=TIMES[1])["status"], "UNAVAILABLE")
+    def aged(self, path, day):
+        """Give a receipt the file time of a finished UTC day."""
+        moment = datetime(2026, 1, day, 12, tzinfo=timezone.utc).timestamp()
+        os.utime(self.root / path, (moment, moment))
+        return path
+
+    def two_days(self):
+        for index in range(6):
+            fields = dict(once=True) if index % 2 else {}
+            self.aged(self.record(f"event-{index}", outcome="caf\u00e9 \u2028", **fields)["path"], 1 + index // 3)
+        self.record("today")
+        return wave_events.replay(self.root)
+
+    def names(self):
+        return sorted(path.name for path in (self.root / wave_events.PRIMARY).iterdir())
+
+    def test_pack_joins_each_finished_day_and_replay_gives_equal_events(self):
+        before = self.two_days()
+        found = wave_events.pack(self.root)
+        self.assertEqual((found["days"], found["files"], found["errors"]), (2, 6, []))
+        self.assertEqual(wave_events.replay(self.root), before)
+        names = self.names()
+        self.assertEqual([name for name in names if name.startswith("wave-")],
+                         ["wave-2026-01-01.jsonl.gz", "wave-2026-01-02.jsonl.gz"])
+        self.assertEqual(sum(name.endswith(".json") for name in names), 1)
+        self.assertEqual((self.root / wave_events.PRIMARY / "wave-2026-01-01.jsonl.gz").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(wave_events.pack(self.root)["files"], 0)
+        self.assertEqual(self.names(), names)
+
+    def test_capture_finds_an_observation_of_a_packed_day_and_writes_no_second_one(self):
+        first = self.record("once", once=True, metrics={"cost": amount(3, "USD")})
+        self.aged(first["path"], 1)
+        self.aged(self.record("other")["path"], 1)
+        wave_events.pack(self.root)
+        names = self.names()
+        self.assertEqual(self.record("once", 1, once=True, metrics={"cost": amount(3, "USD")}), first)
+        self.assertEqual(self.names(), names)
+        self.record("new", 1, once=True)
+        self.assertEqual(len(self.names()), len(names) + 1)
+
+    def test_a_stop_before_the_removal_gives_each_event_once_and_the_next_pack_ends_the_work(self):
+        before = self.two_days()
+        with patch.object(Path, "unlink", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            wave_events.pack(self.root)
+        self.assertIn("wave-2026-01-01.jsonl.gz", self.names())
+        self.assertEqual(sum(name.endswith(".json") for name in self.names()), 7)
+        self.assertEqual(wave_events.replay(self.root), before)
+        self.assertEqual(wave_events.pack(self.root)["files"], 6)
+        self.assertEqual(wave_events.replay(self.root), before)
+
+    def test_an_event_that_arrives_during_the_pack_stays(self):
+        self.two_days()
+        replace, late = os.replace, []
+
+        def arrive(source, target):
+            replace(source, target)
+            if not late:
+                late.append(self.aged(self.record("late")["path"], 1))
+
+        with patch.object(wave_events.os, "replace", side_effect=arrive):
+            wave_events.pack(self.root)
+        self.assertTrue((self.root / late[0]).is_file())
+        rows, errors = wave_events.replay(self.root)
+        self.assertEqual((len(rows), errors), (8, []))
+        self.assertEqual(wave_events.pack(self.root)["files"], 1)       # The late event joins the packed day.
+        self.assertEqual(wave_events.replay(self.root), (rows, []))
+
+    def test_a_damaged_receipt_or_pack_keeps_the_other_receipts(self):
+        self.two_days()
+        folder = self.root / wave_events.PRIMARY
+        damaged = folder / ("0" * 64 + ".json")
+        damaged.write_text("{}")
+        damaged.chmod(0o600)
+        self.aged(damaged, 1)
+        found = wave_events.pack(self.root)
+        self.assertEqual((found["files"], len(found["errors"])), (6, 1))
+        self.assertTrue(damaged.is_file())
+        day = folder / "wave-2026-01-02.jsonl.gz"
+        day.write_bytes(day.read_bytes()[:-9])
+        rows, errors = wave_events.replay(self.root)
+        self.assertGreaterEqual(len(rows), 4)
+        self.assertEqual({Path(row["path"]).name for row in errors}, {damaged.name, day.name})
+        self.aged(self.record("late")["path"], 2)
+        self.assertEqual(wave_events.pack(self.root)["files"], 0)       # A damaged day takes no further receipt.
+        self.assertIn("late", {row["event"]["event_id"] for row in wave_events.replay(self.root)[0]})
+
+    def test_an_end_after_the_receipt_stays_in_the_receipt_with_a_warning(self):
+        with checks.collected_warnings() as warnings:
+            self.assertEqual(self.record("future", ended_at=TIMES[1])["status"], "RECORDED")
+        self.assertIn("wave event times must be ordered and no later than its receipt", warnings[0])
+        self.assertEqual(self.view()["receipts"], 1)
+
+    def test_invalid_metrics_do_not_write_a_receipt(self):
         self.assertEqual(self.record("bad-charge", metrics={"cost": amount(float("nan"), "USD")})["status"], "UNAVAILABLE")
         self.assertEqual(self.record("bad-metrics", metrics=[])["status"], "UNAVAILABLE")
         self.assertEqual(self.view()["receipts"], 0)

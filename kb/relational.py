@@ -5,10 +5,11 @@ import json
 import os
 from pathlib import Path
 import re
-import sqlite3
 from uuid import uuid4
 
-from row_write import TIME_COLUMNS, add_time_columns, content_columns, write
+from row_write import ERROR_COLUMN, TIME_COLUMNS, add_time_columns, content_columns, value_columns, write
+from database import open_database
+from table_rules import change_texts, cover_new_tables, needs_value
 
 ROOT = Path(__file__).resolve().parent
 KINDS = dict.fromkeys(('ECSS-VCD','IAEA-GOV','NSPE-COMP'),'requirement')
@@ -24,10 +25,13 @@ def identity(prefix,*parts):
 def insert(db, table, values):
     """Reject revisions to an existing row, even if the primary key still matches.
 
-    values: one value for each column of the table without the row time columns (row_write.TIME_COLUMNS)."""
-    columns=content_columns(db,table)
+    values: one value for each column of the table without the row time columns (row_write.TIME_COLUMNS). The value of
+    row_write.ERROR_COLUMN can be absent. The comparison leaves it out: the stored row can hold further reasons."""
+    columns=value_columns(db,table,values)
+    compared={col:json.dumps(value,ensure_ascii=False) if isinstance(value,(dict,list)) else value
+              for col,value in zip(columns,values) if col!=ERROR_COLUMN}
     if db.execute(f'SELECT 1 FROM {table} WHERE '+ ' AND '.join(
-            col+' IS ?' for col in columns),values).fetchone():
+            col+' IS ?' for col in compared),tuple(compared.values())).fetchone():
         return
     write(db,table,values,columns=columns)
 
@@ -36,38 +40,23 @@ def insert(db, table, values):
 KIND_COLUMNS = {'source_statement': 'statement_kind', 'kb_entity': 'kind', 'kb_meaning': 'definition_kind'}
 
 
+def with_empty_values(sql, column):
+    """The CREATE TABLE statement whose column takes an empty value and has no default value. The other words stay."""
+    rule = rf"NOT\s+NULL|{re.escape(needs_value(column))}"
+    return re.sub(rf"\b({re.escape(column)}\s+(?!IS\b)\w+)\s+(?:{rule})(\s+DEFAULT\s+(?:'\w+'|\d+))?", r'\1', sql, count=1)
+
+
 def allow_empty_kinds(db):
-    """Let the columns of KIND_COLUMNS of a database of an earlier version hold null, with no default value. The step changes
-    the declaration of the column only (https://www.sqlite.org/lang_altertable.html, section 8): each row, index and view
-    stays. An open transaction of the caller stays open. Return the changed columns as TABLE.COLUMN."""
-    changes = []
+    """Let the columns of KIND_COLUMNS of a database of an earlier version hold null, with no default value
+    (table_rules.change_texts). Return the changed columns as TABLE.COLUMN."""
+    texts = {}
     for table, column in KIND_COLUMNS.items():
         row = db.execute("SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?", (table,)).fetchone()
-        sql, found = re.subn(rf"\b({column}\s+TEXT)\s+NOT\s+NULL(\s+DEFAULT\s+'\w+')?", r'\1', row[0] if row else '', count=1)
-        if found:
-            changes.append((sql, table))
-    if not changes:
-        return []
-    own = not db.in_transaction
-    if own:
-        db.execute('BEGIN IMMEDIATE')
-    try:
-        version = db.execute('PRAGMA main.schema_version').fetchone()[0]
-        db.execute('PRAGMA writable_schema=ON')
-        db.executemany("UPDATE main.sqlite_schema SET sql=? WHERE type='table' AND name=?", changes)
-        db.execute(f'PRAGMA main.schema_version={version + 1}')
-        db.execute('PRAGMA writable_schema=RESET')
-        if any(row[3] for _, table in changes for row in db.execute(f'PRAGMA main.table_info({table})')
-               if row[1] == KIND_COLUMNS[table]):
-            raise ValueError('the declaration of a kind column did not change')
-        if own:
-            db.execute('COMMIT')
-    except BaseException:
-        if own and db.in_transaction:
-            db.execute('ROLLBACK')
-        db.execute('PRAGMA writable_schema=RESET')
-        raise
-    return [f'{table}.{KIND_COLUMNS[table]}' for _, table in changes]
+        sql = with_empty_values(row[0], column) if row else ''
+        if row and sql != row[0]:
+            texts[table] = sql
+    change_texts(db, texts)
+    return [f'{table}.{KIND_COLUMNS[table]}' for table in texts]
 
 
 def rebuild_index(db):
@@ -135,24 +124,26 @@ def build(db,seed):
 
 def records(db,table):
     if table=='rule':
-        rows=[]
+        rows,premises=[],{}
+        for key,v,predicate in db.execute('SELECT rule_id,version,predicate FROM rule_premise ORDER BY rule_id,version,position'):
+            premises.setdefault((key,v),[]).append(predicate)
         for key,v,scope,out,cite in db.execute('SELECT rule_id,version,scope,conclusion_predicate,cited_statement_id '
                                                'FROM rule_version ORDER BY rule_id,version'):
-            inputs=[p for p, in db.execute('SELECT predicate FROM rule_premise WHERE rule_id=? AND version=? ORDER BY position',(key,v))]
-            rows.append(dict(id=key,version=v,scope=scope,output=out,citation=cite,inputs=inputs))
+            rows.append(dict(id=key,version=v,scope=scope,output=out,citation=cite,inputs=premises.get((key,v),[])))
         return rows
-    rows=[]
+    # One statement for each table: a server answers each statement over a line.
+    rows,related=[],{}
+    pins={row[0]:row[1:] for row in db.execute('SELECT edition_id,url,sha256,bytes,content_type,retrieved FROM acquisition_receipt')}
+    for subject,predicate,item in db.execute('SELECT subject_id,predicate,object_id FROM statement_relationship ORDER BY subject_id,predicate,object_id'):
+        related.setdefault(subject,{}).setdefault(predicate,[]).append(item)
     for row in db.execute('SELECT DISTINCT statement_id,issuer,title,revision,url,locator,publication_type,scope,limits,statement_text,status,acquisition,procedure_choice,edition_id FROM citation_path ORDER BY statement_id'):
         r=dict(zip(('id','issuer','title','revision','url','locator','type','scope','limits','claim','status','acquisition'),row[:12]))
         if row[12] is not None:
             r['behavior']=row[12]
-        pin=db.execute('SELECT url,sha256,bytes,content_type,retrieved FROM acquisition_receipt WHERE edition_id=?',(row[13],)).fetchone()
+        pin=pins.get(row[13])
         if pin:
             r['receipt']=dict(zip(('url','sha256','bytes','content_type','retrieved'),pin))
-        relations={}
-        for predicate,item in db.execute('SELECT predicate,object_id FROM statement_relationship WHERE subject_id=? '
-                                         'ORDER BY predicate,object_id',(r['id'],)):
-            relations.setdefault(predicate,[]).append(item)
+        relations=related.get(r['id'],{})
         # The key of each predicate holds the first object. relations holds every object, when a predicate has several.
         r.update({predicate:items[0] for predicate,items in relations.items()})
         if any(len(items)>1 for items in relations.values()):
@@ -162,7 +153,7 @@ def records(db,table):
 
 
 def migrate(db,source):
-    with sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True) as old:
+    with open_database(source.resolve(), 'ro') as old:
         seed={key:[json.loads(raw) for raw, in old.execute(f'SELECT record FROM {table} ORDER BY id')]
               for key,table in [('evidence','evidence'),('rules','rule')]}
     return build(db,seed)
@@ -214,9 +205,10 @@ def save_run(project,source,result):
         pass
     part=project.with_name(f'.{project.name}.{uuid4().hex}.part')
     try:
-        with closing(sqlite3.connect(part)) as db, db:
+        with closing(open_database(part)) as db, db:
             db.executescript((ROOT/'schema.sql').read_text())
             db.executescript((ROOT/'project.sql').read_text())
+            cover_new_tables(db,new=True)
             db.execute('PRAGMA foreign_keys=OFF')
             _copy_used_rows(db,source,result)
             case=result['inputs']

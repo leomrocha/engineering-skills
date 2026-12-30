@@ -28,6 +28,13 @@ class DraftingTests(unittest.TestCase):
             self.assertEqual(prose["A"], "The face is displaced clearance fails")
             self.assertEqual(receipt["fallback"], ["A"])
 
+    def test_a_value_that_is_no_text_has_a_reason_and_a_control_character_goes_on(self):
+        row = {"id": "A", "reason": "The face is displaced", "consequence": "clearance fails"}
+        for field in ("reason", "consequence", "observation"):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "must be text"):
+                draft_sections([dict(row, **{field: 5})])
+        self.assertEqual(draft_sections([dict(row, reason="a\x07b")])[0]["A"], "a\x07b clearance fails")
+
     def test_cache_is_keyed_by_selected_input_and_revalidated(self):
         row = {"id": "A", "reason": "The face is displaced", "consequence": "clearance fails"}
         cache = {}

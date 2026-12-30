@@ -192,7 +192,7 @@ class ImpactTests(unittest.TestCase):
 
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        home = Path(temporary.name)
+        home = Path(temporary.name).resolve()
         env = patch.dict(os.environ, XDG_STATE_HOME=str(home / 'state'))
         self.addCleanup(env.stop)
         env.start()

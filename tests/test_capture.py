@@ -1,7 +1,10 @@
 """The event capture through its terminal command, in a separate project with its own home folder."""
+from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,7 +18,7 @@ LOGBOOK = PACKAGE / "skills/verified-improvement/logbook.py"
 class CaptureTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
+        self.addCleanup(self.remove, temporary)
         home = Path(temporary.name).resolve()
         self.root = home / "plant"
         self.root.mkdir()
@@ -24,12 +27,51 @@ class CaptureTests(unittest.TestCase):
         self.config = self.root / ".engineering-skills/capture.json"
         self.events_file = self.root / "_local/workflow-evidence.md"
 
+    def remove(self, temporary):
+        """A collection that a command started as its own process can still write a file during the removal."""
+        for _ in range(200):
+            try:
+                return temporary.cleanup()
+            except OSError:
+                time.sleep(.05)
+        temporary.cleanup()
+
     def script(self, name, *arguments, text=None, code=0):
         result = subprocess.run([sys.executable, "-B", str(PACKAGE / name), *map(str, arguments)], cwd=self.root, env=self.env,
                                 input=text, text=True, capture_output=True)
         if code is not None:
             self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return result
+
+    def test_a_program_of_the_source_files_writes_no_event_into_its_bound_project(self):
+        self.script("scripts/eng_sk.py", "capture", "on")
+        self.config.with_name("binding.json").write_text("{}")
+        program = ("from harness import capture, failure_observation as f; from harness.state import Store; import sys; "
+                   "s = Store(sys.argv[1]); print(f.observe(s, 'mcp', 'FAILED', operation='discover', dispatch=False)['status'])")
+        before = self.events_file.read_bytes()
+        for place, expected in ((self.root, "DISABLED"), (self.root / "tmp/export", "DISABLED"),
+                                (self.config.parent / "runtime/1", "RECORDED")):
+            for name in ("harness", "skills/verified-improvement"):
+                shutil.copytree(PACKAGE / name, place / name, ignore=shutil.ignore_patterns("__pycache__", "benchmark"))
+            (place / "kb").mkdir(exist_ok=True)
+            shutil.copy(PACKAGE / "kb/database.py", place / "kb")        # harness/state.py opens each database with it
+            result = subprocess.run([sys.executable, "-B", "-c", program, str(self.root)], cwd=place, env=self.env,
+                                    text=True, capture_output=True)
+            self.assertEqual(result.stdout.strip(), expected, result.stderr)
+            self.assertEqual(self.events_file.read_bytes() == before, expected == "DISABLED")
+
+    def test_the_entry_of_a_message_stays_complete_and_the_reply_gives_a_warning(self):
+        self.script("scripts/eng_sk.py", "capture", "on")
+        self.config.write_text(json.dumps(dict(json.loads(self.config.read_text()), message_text=True)))
+        secret, address = "violet-" + "tractor-58", "marga" + "@plant-otter.org"
+        words = "\n".join(("No, this is wrong again. The pump stops at 40 bar.", "pass" + "word:", secret, "", f"Write to {address}."))
+        self.add(kind="submission", event_id="message-1", message=words)
+        self.add(kind="interaction.signal", event_id="signal-1", submission_event_id="message-1", signal="insult", rule="direct-signals-7")
+        reply = self.launcher("capture", "collect")
+        entry, = [row for row in self.entries() if words in row["text"]]
+        warned = [entry["text"].splitlines()[row["line"] - 1] for row in reply["warnings"] if row["field"] == "text"]
+        self.assertEqual(warned, ["pass" + "word:", f"Write to {address}."])
+        self.assertTrue(all(row["ref"] and row["reason"] for row in reply["warnings"]))
 
     def launcher(self, *arguments, text=None):
         return json.loads(self.script("scripts/eng_sk.py", *arguments, text=text).stdout)
@@ -340,6 +382,7 @@ class CaptureTests(unittest.TestCase):
     def test_worker_failure_and_ownership_changes_leave_independent_collection_available(self):
         from unittest.mock import patch
         from harness import capture
+        from harness.checks import collected_warnings
         from harness.state import Store
 
         self.launcher("capture", "on")
@@ -360,10 +403,19 @@ class CaptureTests(unittest.TestCase):
             capture.turn_on(store)
             self.assertEqual(capture.run(store, "collect")["collected"], 1)
             receipts = store.base / "collector.sqlite3"
+            # The reader corrects open file rights with a warning (harness/state.py, state_connection).
             receipts.chmod(0o644)
+            with collected_warnings() as notice:
+                self.assertEqual(capture.status(store)["collector"]["failed"], 2)
+            self.assertIn("collector.sqlite3 had the rights 0644. It has 0600 now", "".join(notice))
+            self.assertEqual(receipts.stat().st_mode & 0o777, 0o600)
+            # A damaged file stays unreadable, and the collection goes on without it.
+            kept = receipts.rename(receipts.with_suffix(".kept"))
+            receipts.write_bytes(b"damaged" * 100)
+            receipts.chmod(0o600)
             self.assertEqual(capture.status(store)["collector"]["unreadable"], 1)
             self.assertEqual(capture.run(store, "collect")["collected"], 0)
-            receipts.chmod(0o600)
+            kept.replace(receipts)
             self.assertEqual(capture.collector_status(store)["failed"], 2)
 
     def test_parallel_collectors_report_each_launch_and_one_delivery(self):
@@ -391,6 +443,264 @@ class CaptureTests(unittest.TestCase):
         self.assertNotIn("secret", self.events_file.read_text())
         uses = self.launcher("workflow-usage")["uses"]
         self.assertEqual({name: row["calls"] for name, row in uses.items()}, {"recall": 1, "procedure": 1, "record": 1})
+
+    def test_four_processes_write_during_splits_and_the_collector_reads_each_event_once(self):
+        self.script("scripts/eng_sk.py", "capture", "on")
+        program = ("import sys; from harness import incidents; from harness.state import Store; incidents.SPLIT_BYTES = 24_000; "
+                   "s = Store(sys.argv[1]); [print(incidents.emit(s, 'failure.observation', channel='cli', outcome='FAILED', "
+                   "operation=f'step-{sys.argv[2]}-{n}'), flush=True) for n in range(60)]")
+        writers = [subprocess.Popen([sys.executable, "-B", "-c", program, str(self.root), str(number)], cwd=PACKAGE, env=self.env,
+                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for number in range(4)]
+        while any(writer.poll() is None for writer in writers):     # The output of a writer is smaller than its pipe.
+            self.launcher("capture", "collect")
+        replies = [writer.communicate() for writer in writers]
+        self.assertEqual([error for _, error in replies], [""] * 4)
+        sent = [line for output, _ in replies for line in output.split()]
+        self.assertEqual(len(set(sent)), 240)
+        self.assertGreaterEqual(len(list(self.events_file.parent.glob(self.events_file.name + ".0*"))), 2)
+        self.launcher("capture", "collect")
+        self.assertEqual(sorted(row["event_id"] for row in self.entries()), sorted(sent))
+        parts = sorted(path.name for path in self.events_file.parent.glob(self.events_file.name + ".0*"))
+        self.assertTrue(all(name.endswith(".gz") for name in parts), parts)
+        self.assertEqual(self.launcher("capture", "collect")["collected"], 0)
+        self.assertEqual(self.launcher("capture", "status")["waiting"], 0)
+
+    def bound(self):
+        """A bound project with an active capture and one knowledge database."""
+        self.script("scripts/eng_sk.py", "capture", "on")
+        self.config.with_name("binding.json").write_text("{}")
+        self.script("kb/ontology.py", "--db", "kb.sqlite3", "init")
+
+    def writes(self):
+        return [row for row in self.rows() if row["kind"] == "operation"]
+
+    def load_file(self, **records):
+        path = self.root / "records.json"
+        path.write_text(json.dumps(records))
+        return path
+
+    # Stops and warnings
+
+    def test_each_place_that_stops_is_one_finding_and_the_highest_count_goes_first(self):
+        self.launcher("capture", "on")
+        program = """
+import sys
+from harness import capture, checks, incidents, state
+from harness.state import Store
+store = Store(sys.argv[1])
+incidents._bound_store = lambda: store
+
+def stop(call):
+    try:
+        call()
+    except ValueError as error:
+        checks.record_stop(error)
+
+def warn():
+    checks._RECORDED.clear()        # as a new process
+    checks.check_warning(False, "the unit is absent")
+
+stop(lambda: capture.run(store, "status", log="other"))
+for _ in range(5):
+    warn()
+for value in ("", "", None):
+    stop(lambda: state.text(value))
+"""
+        self.program(program)
+        self.launcher("/eng_sk_dreamon", "consolidate")
+        first = self.queue()
+        self.assertEqual([(row["check"], row["component"], row["occurrences"]) for row in first],
+                         [("check.stop", "harness/state.py", 3), ("check.stop", "harness/capture.py", 1), ("check.warning", "<string>", 5)])
+        self.assertEqual(first[0]["cause"], "text in harness/state.py stops the work.")
+        self.assertTrue(first[0]["text"].startswith("Stops: 3. Reasons: expected text (3). Read the place first."), first[0]["text"])
+        self.assertEqual(self.entries(), [])        # The count needs no log entry.
+        # A further stop at another line of the same function adds to the count.
+        lines = (PACKAGE / "harness/state.py").read_text().splitlines()
+        place = next(number for number, line in enumerate(lines, 1) if line.startswith("def text("))
+        self.add(kind="check.stop", event_id="later", place=f"harness/state.py:{place}", reason="another reason")
+        self.add(kind="check.stop", event_id="bad", place=7)
+        self.launcher("/eng_sk_dreamon", "consolidate")
+        second = self.queue()
+        self.assertEqual((second[0]["id"], second[0]["occurrences"], len(second)), (first[0]["id"], 4, 4))
+        self.assertIn("another reason (1)", second[0]["text"])
+
+    def program(self, text):
+        done = subprocess.run([sys.executable, "-B", "-c", text, str(self.root)], cwd=PACKAGE, env=self.env, text=True, capture_output=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def queue(self):
+        """The stops and warnings that a DreamOn run takes, in its order."""
+        return [row for row in json.loads(self.program(
+            "import json, sys; from harness import dreamon_run as d; from harness.state import Store; "
+            "from harness.dreamon_levels import rank; from kb.dreamon_analysis import rank_inputs; store = Store(sys.argv[1]); "
+            "db = d.database(store, False); print(json.dumps(rank_inputs(rank(store.snapshot(), d.pending(db, d.AREAS), {}))))"))
+            if row["id"].startswith("check:")]
+
+    def end(self, ident, outcome):
+        self.script(LOGBOOK, "_local/project-log", "append", text=json.dumps(dict(
+            kind="finding", author="agent", case=ident, outcome=outcome, text=f"The stop has the state {outcome}.")))
+        self.launcher("/eng_sk_dreamon", "consolidate")
+
+    def test_no_run_takes_a_permitted_stop(self):
+        self.launcher("capture", "on")
+        self.program("""
+import sys
+from harness import checks, incidents
+from harness.state import Store
+store = Store(sys.argv[1])
+incidents._bound_store = lambda: store
+
+exec(compile('''
+def absent_file(): raise FileNotFoundError(2, "No such file or directory")
+def permission(): raise PermissionError("the owner gave no permission")
+def defect(): raise ValueError("a real defect")
+''', checks.PACKAGE / "harness/example.py", "exec"))
+
+for call, count in ((absent_file, 40), (permission, 30), (defect, 2)):
+    for _ in range(count):
+        try:
+            call()
+        except Exception as error:
+            checks.record_stop(error)
+""")
+        self.launcher("/eng_sk_dreamon", "consolidate")
+        self.assertEqual([(row["cause"], row["occurrences"]) for row in self.queue()], [("defect in harness/example.py stops the work.", 2)])
+        kept = self.launcher("/eng_sk_dreamon", "review", "--documented")["documented"]
+        self.assertEqual([(row["documented"], row["occurrences"]) for row in kept], [("permitted", 40), ("permitted", 30)])
+        self.assertIn("2 functions stopped in a permitted case. No run takes them.", self.launcher("/eng_sk_dreamon", "status")["text"])
+        reply = self.launcher("/eng_sk_dreamon", "run", "--helpers", "0")
+        self.assertEqual((reply["examined"], reply["total"]), (1, 1))
+
+    def test_a_log_entry_ends_the_count_of_a_function(self):
+        self.launcher("capture", "on")
+        now = lambda: datetime.now(timezone.utc).isoformat()
+
+        def stop(ident, reason, name="load"):
+            self.add(kind="check.stop", event_id=ident, place="kb/none.py:3", function=name, reason=reason, captured_at=now())
+
+        def found():
+            self.launcher("/eng_sk_dreamon", "consolidate")
+            return {row["id"]: row["occurrences"] for row in self.queue()}
+
+        stop("1", "no permission for 'a.txt'")
+        stop("2", "no permission for 'b.txt'")
+        ident, = found()
+        self.end(ident, "obsolete")
+        self.assertEqual(found(), {})
+        # The same stop comes back: no run reads it again. A stop with another reason opens the finding with its own count.
+        stop("3", "no permission for 'c.txt'")
+        self.assertEqual(found(), {})
+        row, = self.launcher("/eng_sk_dreamon", "review", "--documented")["documented"]
+        self.assertEqual((row["documented"], row["occurrences"]), ("permitted", 1))
+        stop("4", "the unit is wrong")
+        self.assertEqual(found(), {ident: 1})
+        self.end(ident, "fixed")
+        self.assertEqual(found(), {})
+        stop("5", "no permission for 'd.txt'")
+        self.assertEqual(found(), {})
+        # A stop after a correction opens the finding again.
+        stop("6", "the unit is wrong")
+        self.assertEqual(found(), {ident: 1})
+
+    def test_a_correction_by_dreamon_ends_the_count(self):
+        self.launcher("capture", "on")
+        self.add(kind="check.stop", event_id="1", place="kb/none.py:3", function="load", reason="the unit is wrong")
+        self.launcher("/eng_sk_dreamon", "consolidate")
+        self.assertEqual(self.program("""
+import sys
+from harness import dreamon_run as d
+from harness.state import Store
+store, errors = Store(sys.argv[1]), []
+row, = d.capture.check_findings(d.incidents.events(store)[0])
+for kind in ("test", "correction"):
+    d.log_correction(store, row, "a", kind, "Proof: one test", errors)
+    print(errors, len(d.capture.check_findings(d.incidents.events(store)[0], d.capture.check_ends(store))))
+"""), "[] 1\n[] 0\n")
+
+    def test_a_refused_entry_and_a_type_without_a_reader_leave_events(self):
+        self.launcher("capture", "on")
+        wrapper = self.root / "wrapper.py"
+        wrapper.write_text("import os, runpy, sys\nsys.path.insert(0, sys.argv.pop(1))\nfrom harness import incidents\n"
+                           "from harness.state import Store\nstore = Store(os.getcwd())\nincidents._bound_store = lambda: store\n"
+                           "del sys.argv[0]\nsys.path.insert(0, os.path.dirname(sys.argv[0]))\n"
+                           "runpy.run_path(sys.argv[0], run_name='__main__')\n")
+
+        def run(*words, text=None):
+            return subprocess.run([sys.executable, "-B", str(wrapper), str(PACKAGE), *map(str, words)], cwd=self.root, env=self.env,
+                                  input=text, text=True, capture_output=True)
+
+        done = run(LOGBOOK, "_local/project-log", "append", text=json.dumps(dict(kind="bug", author="A", text="private words")))
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("bad kind", json.loads(done.stderr)["error"])
+        row, = [row for row in self.rows() if row["kind"] == "check.stop"]
+        self.assertEqual(row["function"], "storable")
+        self.assertNotIn("private words", json.dumps(row))
+        self.assertEqual(self.entries(), [])
+        rows = []
+        for name in ("a.zip", "b.zip", "c.xyz"):
+            (self.root / name).write_bytes(b"PK")
+            rows.append(json.dumps(dict(id=name[0], path=name)))
+        (self.root / "list.jsonl").write_text("\n".join(rows) + "\n")
+        done = run(PACKAGE / "kb/extract.py", "extract", "--source-list", "list.jsonl", "--out", "out")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([(row["function"], row["reason"]) for row in self.rows() if row["kind"] == "check.stop"][1:],
+                         [("_extract_run", "no reader of the suffix .xyz (1 of 3 sources)"),
+                          ("_extract_run", "no reader of the suffix .zip (2 of 3 sources)")])
+
+    def test_a_failure_of_the_count_keeps_the_other_findings(self):
+        self.launcher("capture", "on")
+        self.add(kind="check.stop", event_id="stop", place="harness/state.py:1", reason="absent")
+        program = ("import sys; from harness import capture, dreamon_run as d; from harness.state import Store; store = Store(sys.argv[1]); "
+                   "capture.check_findings = lambda *given: 1 / 0; errors = []; "
+                   "d.workflow_usage._completion_findings = lambda rows: [dict(event_id='kept', finding='omission')]; "
+                   "print([row['id'] for row in d.ordinary_findings(store, store.snapshot(), errors)], errors)")
+        done = subprocess.run([sys.executable, "-B", "-c", program, str(self.root)], cwd=PACKAGE, env=self.env, text=True, capture_output=True)
+        self.assertEqual(done.stdout, "['review:kept'] ['stops and warnings: ZeroDivisionError: division by zero']\n", done.stderr)
+
+    def test_a_knowledge_load_leaves_one_event_before_and_one_after_it(self):
+        self.bound()
+        start, end = self.writes()
+        self.assertEqual((start["status"], end["status"], start["operation"]), ("STARTED", "COMPLETED", "ontology.init"))
+        entity = dict(entity_id="ex:Pump", kind="class")
+        path = self.load_file(namespaces={"ex": "https://example.org/x#"}, entities=[entity, dict(kind="class")])
+        self.script("kb/ontology.py", "--db", "kb.sqlite3", "load", path, "--per-record", "--error-log", "errors.jsonl", code=1)
+        start, end = self.writes()[2:]
+        self.assertEqual((start["status"], end["status"], start["attempt_id"]), ("STARTED", "COMPLETED", end["attempt_id"]))
+        self.assertEqual((start["database"], start["input_digest"]), ("kb.sqlite3", hashlib.sha256(path.read_bytes()).hexdigest()))
+        self.assertEqual((end["written"], end["refused"], end["waiting"], end["undecided"]), (2, 1, 0, 0))
+        self.assertNotIn("written", start)
+
+    def test_a_failed_load_leaves_a_failure_event_and_a_killed_one_only_its_start(self):
+        self.bound()
+        path = self.load_file(entities=[dict(kind="class")])
+        self.script("kb/ontology.py", "--db", "kb.sqlite3", "load", path, code=2)
+        start, end = self.writes()[2:]
+        self.assertEqual((start["status"], end["status"], bool(end["failure_code"])), ("STARTED", "FAILED", True))
+        program = ("import os, signal, sys; sys.path.insert(0, sys.argv.pop(1)); import ontology; "
+                   "ontology._run = lambda *a: os.kill(os.getpid(), signal.SIGKILL); ontology.main()")
+        done = subprocess.run([sys.executable, "-B", "-c", program, str(PACKAGE / "kb"), "--db", "kb.sqlite3", "load", str(path)],
+                              cwd=self.root, env=self.env, capture_output=True)
+        self.assertEqual(done.returncode, -9)
+        self.assertEqual([row["status"] for row in self.writes()[4:]], ["STARTED"])
+
+    def test_a_source_load_leaves_its_events_and_a_folder_without_a_project_none(self):
+        self.bound()
+        (self.root / "sources.jsonl").write_text("")
+        (self.root / "out").mkdir()
+        (self.root / "out/manifest.json").write_text(json.dumps(dict(files=[])))
+        words = ("--out", "out", "--source-list", "sources.jsonl", "--db", "kb.sqlite3", "--domain", "pumps")
+        self.script("kb/load_sources.py", *words, "seed", "load")
+        start, end = self.writes()[2:]
+        self.assertEqual((start["operation"], start["status"], end["status"]), ("load_sources.seed+load", "STARTED", "COMPLETED"))
+        self.assertEqual((end["written"], end["refused"]), (0, 0))
+        self.script("kb/load_sources.py", *words[:-2], "load", "seed", "--domain", "fans", code=2)       # Another domain stops the seed.
+        self.assertEqual([row["status"] for row in self.writes()[4:]], ["STARTED", "FAILED"])
+        self.config.with_name("binding.json").unlink()
+        before = self.events_file.read_bytes()
+        self.script("kb/load_sources.py", *words, "seed")
+        self.script("kb/ontology.py", "--db", "kb.sqlite3", "load", self.load_file())
+        self.assertEqual(self.events_file.read_bytes(), before)
 
 
 if __name__ == "__main__":

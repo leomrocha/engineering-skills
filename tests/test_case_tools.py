@@ -181,6 +181,30 @@ class ServerTests(Folder):
                                       'limit must be positive', 'limit must be positive', 'restart at offset 0', 'restart at offset 0')):
             self.assertIn(part, text)
 
+    def test_a_wrong_observation_stays_out_and_the_reply_names_it(self):
+        wrong = dict(id='o2', triple=['my:fan', 'ex:shows', 'ex:Noise'])
+        good, goal = [VIBRATION, seen('o3', 'my:unit', 'ex:certifiedBy', 'ex:cert')], ['my:fan', 'ex:needs', 'ex:Balance']
+        case, plain, proof, alone = self.results(
+            ('consult_case', dict(observations=[good[0], wrong, good[1]], as_of=DAY)), ('consult_case', dict(observations=good, as_of=DAY)),
+            ('answer_goal', dict(triple=goal, observations=[wrong, VIBRATION], as_of=DAY)),
+            ('answer_goal', dict(triple=goal, observations=[wrong], as_of=DAY)))
+        self.assertEqual(case['conclusions'], plain['conclusions'])
+        self.assertTrue(plain['conclusions'])
+        self.assertEqual((case['information'], [row['field'] for row in case['missing']]), ('INCOMPLETE', ['observations[1]']))
+        self.assertIn('observation o2: an origin is required', case['missing'][0]['reason'])
+        self.assertNotIn('information', plain)
+        self.assertEqual([(row['status'], row['information'], len(row['missing'])) for row in (proof, alone)],
+                         [('holds', 'INCOMPLETE', 1), ('does_not_hold', 'INCOMPLETE', 1)])
+
+    def test_a_field_with_a_wrong_type_or_character_names_its_observation(self):
+        wrong = [dict(SUPPLY, id='o2', **fields) for fields in (dict(datatype=['x']), dict(datatype={'a': 1}), dict(datatype=5),
+                                                                dict(language=['en']), dict(applicability={'a': '\ud800'}), dict(unit='\ud800'))]
+        for observation, found in zip(wrong, self.results(*[('consult_case', dict(observations=[VIBRATION, row], as_of=DAY)) for row in wrong])):
+            with self.subTest(observation=ascii(observation)):
+                self.assertEqual([row['triple'] for row in found['conclusions']], [['my:fan', 'ex:needs', 'ex:Balance']])
+                self.assertEqual([row['field'] for row in found['missing']], ['observations[1]'])
+                self.assertRegex(found['missing'][0]['reason'], "observation '?o2'?: (datatype|language) is no text|UTF-8 cannot store")
+
     def test_server_answers_after_a_refused_call(self):
         bad, good = self.ask(('consult_case', dict(observations=[VIBRATION, VIBRATION])), ('consult_case', dict(observations=[VIBRATION])))
         self.assertEqual((bad['isError'], good['isError']), (True, False))

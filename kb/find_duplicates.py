@@ -13,7 +13,6 @@ from contextlib import closing
 import json
 from pathlib import Path
 import re
-import sqlite3
 import sys
 import unicodedata
 
@@ -21,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import detect_languages  # noqa: E402
 import discovery  # noqa: E402
 import pdf_pages  # noqa: E402
+from database import open_database  # noqa: E402
 
 SHINGLE = 5
 
@@ -100,7 +100,7 @@ def main(argv=None):
         except OSError as error:
             row['digest'] = row.get('sha256')
             unread.append({'source_id': row['id'], 'error': f'{type(error).__name__}: {error}'})
-    with closing(detect_languages.open_readonly(args.database) if args.database else sqlite3.connect(':memory:')) as db:
+    with closing(detect_languages.open_readonly(args.database) if args.database else open_database(':memory:')) as db:
         database = args.database and db
         result = find(rows, used_sources(database, args.records),
                       lambda source_id: detect_languages.source_text(source_id, args.pages, database), args.threshold)

@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 import math
 import re
 
-from . import incidents, operations, reported_work, workflow_usage
+from . import incidents, workflow_usage
 from .state import digest, printable
 
 
@@ -15,8 +15,8 @@ def _num(value):
 
 
 def _label(value):
-    return value if (isinstance(value, str) and value.strip() and value != "UNKNOWN" and printable(value)
-                     and not reported_work.outside(value) and not operations.private_report(value)) else None
+    """Return a name as it stands. A word such as `token` in the name of a rate or of a model hides nothing."""
+    return value if isinstance(value, str) and value.strip() and value != "UNKNOWN" and printable(value) else None
 
 
 def _owners(event):
@@ -247,6 +247,7 @@ def _project(state, goals, selected, attempts, diagnostics):
 
 def accounting(store, state, selected, attempts, diagnostics, request_id, goal_id, timing):
     """Project the existing read once. No new incident reads, dispatches or state writes."""
+    from .capture import private_warnings
     from kb.dreamon_report import _charges, _goal_outcomes
     from kb.wave_metrics import observed
 
@@ -291,7 +292,9 @@ def accounting(store, state, selected, attempts, diagnostics, request_id, goal_i
                       cost=total, cost_per_success=ratio[0]["cost_per_verified_goal"] if ratio else None,
                       unit=group.get("unit"), rate_version=group.get("rate_version"),
                       basis="recorded_dispatch_charge")
-    return dict(schema_version=1, comparison=comparison, goals=outcomes, charges=charges,
+    warnings = private_warnings({r["id"]: {k: v for k, v in r.items() if k != "id" and isinstance(v, str)} for r in records},
+                                store.project)
+    return dict(schema_version=1, comparison=comparison, goals=outcomes, charges=charges, **({"warnings": warnings} if warnings else {}),
                 unlinked_dispatch=unlinked, capture_diagnostics=len(diagnostics),
                 attempt_seconds=observed([r.get("seconds") for r in timing + dispatch if "seconds" in r]),
                 provider_wait_seconds=observed([r.get("wait_seconds") for r in dispatch]),
@@ -300,10 +303,29 @@ def accounting(store, state, selected, attempts, diagnostics, request_id, goal_i
                 time_to_verified_success=summary["time_to_verified_success"])
 
 
+_EVENTS = {}
+
+
+def _events(store):
+    """Read the event file again only after a change. One run asks for the same file once for each finding."""
+    try:
+        marks = []
+        for path in (store.project / incidents._CONFIG, incidents.settings(store, validate_destination=False)["path"]):
+            info = path.stat()
+            marks.append((info.st_ino, info.st_mtime_ns, info.st_size))
+    except (AttributeError, OSError, ValueError, KeyError, TypeError):
+        return incidents.events(store)
+    key = str(store.project), store.key
+    if _EVENTS.get(key, (None,))[0] != marks:
+        _EVENTS[key] = marks, incidents.events(store)
+    events, diagnostics = _EVENTS[key][1]
+    return list(events), list(diagnostics)
+
+
 def _read(store, row):
     """Read the scoped incident, journal, operation, and managed dispatch records."""
     state = store.snapshot()
-    events, diagnostics = incidents.events(store)
+    events, diagnostics = _events(store)
     scoped = [event for event in events if event.get("project") == store.key and event.get("session") == store.session]
     counts = Counter(event["event_id"] for event in scoped)
     if any(v > 1 for v in counts.values()):

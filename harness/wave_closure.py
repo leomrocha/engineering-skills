@@ -161,7 +161,7 @@ def command(store, words, *, host=None):
                                    host=None if options.phase == "reserve" else host)
     if options.phase == "acknowledge":
         return acknowledge(store, options.delivery, options.sha256, bound)
-    require((store.base / dreamon_run.DATABASE).is_file(), "closure reservation unavailable")
+    require((store.project / dreamon_run.DATABASE).is_file(), "closure reservation unavailable")
     with closing(dreamon_run.database(store, False)) as db:
         row = milestone.read(db, request.key(store))
     require(row is not None and row.get("closure") == bound, "closure reservation unavailable")

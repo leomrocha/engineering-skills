@@ -417,23 +417,31 @@
       "description": "Run or inspect DreamOn stages. Use area controls for earlier workflows and export for HTML.",
       "menu_choices": "DreamOn: improve the engine, the project, the memory or the knowledge bases.",
       "scopes": ["project"],
-      "result_fields": ["status", "saved", "effective", "automatic_full", "legacy", "source", "readers", "missing", "remaining", "current", "resources", "last_stop", "stages", "assistance", "assistance_saved", "assistance_channel", "assistance_usage"],
+      "result_fields": ["status", "saved", "effective", "automatic_full", "levels", "tools", "legacy", "source", "readers", "missing", "remaining", "current", "resources", "last_stop", "stages", "assistance", "assistance_saved", "assistance_channel", "assistance_usage", "state", "text", "now", "last_run", "last_automatic", "next_action", "assignments", "documented", "documented_causes", "occurrences", "helper_assignments", "helper_groups", "blocked", "incomplete", "stage_counts", "stages_total", "stages_rest"],
       "recovery": "/eng_sk_dreamon status",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
       "chat_model_use": "UNKNOWN",
-      "authority": "The operator launches writes in the local terminal. Only a current interactive terminal confirmation permits a DreamOn loop. The prompt hook returns a preview for writes.",
+      "authority": "The operator launches writes in the local terminal. Only a current interactive terminal confirmation permits a DreamOn loop or a change of automatic full mode. The prompt hook starts a plain run as its own process, stops the present run and reads the status. It returns a preview for each other write.",
       "routes": [
         {"action": "prepare", "suffix": "prepare", "argument": "dreamon_options", "example": "0123456789abcdef0123456789abcdef correction.patch failure=test_issue.Case.test_retry", "effect": "write", "summary": "Prepare one correction for a manual iteration and name its checks.", "mode": "stage"},
         {"action": "memory-decision", "suffix": "memory-decision", "argument": "dreamon_options", "example": "0123456789abcdef0123456789abcdef reject", "effect": "write", "summary": "Record an explicit decision on one memory proposal in the original session.", "mode": "stage"},
         {"action": "authorize", "suffix": "authorize", "argument": "dreamon_options", "example": "proposal.json", "effect": "write", "summary": "Review the exact correction and grant its scope through the local terminal.", "mode": "stage"},
-        {"action": "run", "effect": "write", "summary": "Run or resume one iteration and return its report.", "mode": "stage"},
-        {"action": "run", "suffix": "run", "effect": "write", "summary": "Run or resume one iteration and return its report.", "mode": "stage"},
+        {"action": "run", "effect": "write", "summary": "Run the code steps over each eligible finding until none is left, the user stops the run or a limit of the caller stops it. Save one helper assignment for each group of missing items.", "mode": "stage"},
+        {"action": "run", "suffix": "run", "effect": "write", "summary": "Run the code steps over each eligible finding until none is left, the user stops the run or a limit of the caller stops it. Save one helper assignment for each group of missing items.", "mode": "stage"},
         {"action": "run", "suffix": "run --iterations", "argument": "dreamon_options", "example": "2", "effect": "write", "summary": "Run at most the specified number of iterations after interactive user confirmation.", "mode": "stage"},
+        {"action": "run", "suffix": "run --helpers", "argument": "dreamon_options", "example": "3", "effect": "write", "summary": "Let the specified number of helpers work at one time. The default is 10.", "mode": "stage"},
+        {"action": "run", "suffix": "run --fixes", "argument": "dreamon_options", "example": "3", "effect": "write", "summary": "Commit at most the specified number of tested corrections. The default is 5. With 0 the run changes no code.", "mode": "stage"},
+        {"action": "run", "suffix": "run --focus", "argument": "dreamon_options", "example": "harness/state.py", "extra_examples": ["high --focus 401:76"], "effect": "write", "summary": "Take only the open findings that match the text: a file, a folder, a level, a log reference, an ID or words. The option can stand several times. The reply names each corrected finding and each open one with its reason.", "mode": "stage"},
         {"action": "run", "suffix": "run --until-idle", "effect": "write", "summary": "Run distinct eligible iterations until idle or another stop condition after interactive user confirmation.", "mode": "stage"},
-        {"action": "run", "suffix": "run", "argument": "dreamon_options", "example": "--area engine", "extra_examples": ["--finding 0123456789abcdef0123456789abcdef"], "effect": "write", "summary": "Run or resume one iteration for an area or one exact finding.", "mode": "stage"},
+        {"action": "run", "suffix": "run", "argument": "dreamon_options", "example": "--area engine", "extra_examples": ["--finding 0123456789abcdef0123456789abcdef"], "effect": "write", "summary": "Run the code steps for one area or one exact finding.", "mode": "stage"},
+        {"action": "stop", "suffix": "stop", "effect": "write", "summary": "End the present DreamOn run after its present step. The queue keeps each result.", "mode": "stage"},
+        {"action": "level", "suffix": "level", "summary": "List the bugs that have no importance level, with their text and their sources, and the levels that exist.", "mode": "stage"},
+        {"action": "level", "suffix": "level", "argument": "dreamon_options", "example": "0123456789abcdef critical The bug loses data", "extra_examples": ["--from 200"], "effect": "write", "summary": "Set the level of one bug: critical, high, medium or low, with a reason. It replaces the level of a helper. A run takes the highest level first.", "mode": "stage"},
         {"action": "on", "suffix": "on", "effect": "write", "summary": "Enable continuous operation without starting an iteration.", "mode": "stage"},
         {"action": "on", "suffix": "on", "argument": "dreamon_options", "example": "analyse engine", "effect": "write", "summary": "Enable continuous operation for an area or enable a stage for the project or area.", "mode": "stage", "extra_examples": ["--area memory", "agents", "assist-investigate", "assist-propose", "assist-fix", "ask-assist-fix"]},
+        {"action": "on", "suffix": "on automatic-full", "effect": "write", "summary": "Permit the process after an event to take older findings, prepare proposals and save helper assignments. It starts no helper. A code change still needs its grant. The owner confirms at the terminal.", "mode": "stage"},
+        {"action": "off", "suffix": "off automatic-full", "effect": "write", "summary": "Limit the process after an event to DreamOn capture, DreamOn consolidate and DreamOn analyse for one new finding. The owner confirms at the terminal.", "mode": "stage"},
         {"action": "off", "suffix": "off", "effect": "write", "summary": "Stop automatic triggers and preserve recoverable progress.", "mode": "stage"},
         {"action": "off", "suffix": "off", "argument": "dreamon_options", "example": "propose engine", "effect": "write", "summary": "Stop automatic operation for an area or disable a stage for the project or area.", "mode": "stage", "extra_examples": ["--area memory", "agents", "assist-investigate", "assist-propose", "assist-fix"]},
         {"action": "capture", "suffix": "capture", "argument": "dreamon_options", "example": "engine", "effect": "write", "summary": "Capture available activity and pending events once.", "mode": "stage"},
@@ -444,6 +452,7 @@
         {"action": "fix", "suffix": "fix", "argument": "dreamon_options", "example": "engine", "effect": "write", "summary": "Use the same implementation path and checks as implement.", "mode": "stage"},
         {"action": "status", "suffix": "status", "argument": "dreamon_options", "example": "engine", "summary": "Show saved and effective settings, sources, stage, remaining resources, reader positions, unresolved work and stop reasons.", "mode": "stage"},
         {"action": "review", "suffix": "review", "argument": "dreamon_options", "example": "engine", "summary": "Inspect private observations, remedies, missing evidence and decisions. Use --assignment ID to read one current task and its return fields.", "mode": "stage"},
+        {"action": "review", "suffix": "review --focus", "argument": "dreamon_options", "example": "harness/state.py", "extra_examples": ["harness/state.py --material"], "summary": "List the findings that a run with the same focus takes: ID, level, file and one sentence. --material adds one sheet for each group with the text of its findings, the named code and the probable tests. The command starts no run.", "mode": "stage"},
         {"action": "stats", "suffix": "stats", "argument": "dreamon_options", "example": "engine", "summary": "Read measurements, coverage, expenditure and changes without exporting a file.", "mode": "stage"},
         {"action": "report", "suffix": "report", "summary": "Render cumulative evidence in Markdown and JSON.", "mode": "stage"},
         {"action": "report", "suffix": "report", "argument": "dreamon_options", "example": "engine", "extra_examples": ["analyse engine", "0123456789abcdef0123456789abcdef"], "summary": "Render existing evidence for an area, named stage or recorded iteration ID in Markdown and JSON.", "mode": "stage"},
@@ -631,6 +640,21 @@
       "interfaces": {
         "terminal": {"command": "eng_sk workflow-feedback"},
         "action_service": {"absent": "It records an acknowledgment from the owner of the current session."},
+        "library": {}
+      }
+    },
+    {
+      "name": "programs",
+      "summary": "check the programs of this computer again, store them and name each absent program of pyproject.toml",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. It writes .engineering-skills/programs.json and installs nothing.",
+      "inputs": [],
+      "reply": {"fields": ["system", "installed", "absent", "path"]},
+      "refusals": [],
+      "reads": ["pyproject.toml of the package", "the programs of the computer and their versions", "man -k ."],
+      "interfaces": {
+        "terminal": {"command": "eng_sk programs"},
+        "action_service": {"absent": "The user checks the programs at the trusted terminal."},
         "library": {}
       }
     },
@@ -1200,6 +1224,58 @@
       "interfaces": {
         "terminal": {"command": "eng_sk recall TEXT"},
         "action_service": {"tool": "eng_sk_recall"},
+        "library": {}
+      }
+    },
+    {
+      "name": "workspace",
+      "summary": "read the shared tasks, decisions, handoffs and messages of the team workspace of this project",
+      "effect": "read",
+      "authorization": "The local user who owns the project state, with the right read in the workspace. A shared record gives no permission.",
+      "inputs": [
+        {
+          "name": "text",
+          "type": "text",
+          "required": false,
+          "argument": true,
+          "help": "words that a record holds. Without them, the reply gives each record"
+        },
+        {
+          "name": "limit",
+          "type": "count",
+          "required": false,
+          "option": "--limit",
+          "help": "number of records, or all. The default is 1000"
+        }
+      ],
+      "reply": {
+        "fields": [
+          "workspace",
+          "origin",
+          "rows",
+          "held",
+          "total",
+          "authority"
+        ]
+      },
+      "refusals": [
+        {
+          "when": "the project has no settings file of a workspace. ENGINEERING_SKILLS_WORKSPACE_FILE or its default value gives PATH",
+          "reason": "this project has no file PATH: harness/workspace.py start makes it"
+        }
+      ],
+      "reads": [
+        "journal",
+        "team workspace",
+        "knowledge bases"
+      ],
+      "interfaces": {
+        "terminal": {
+          "command": "eng_sk workspace TEXT"
+        },
+        "action_service": {
+          "tool": "eng_sk_workspace"
+        },
         "library": {}
       }
     },
@@ -1781,34 +1857,6 @@
         "terminal": {"command": "eng_sk_procedure choose SEARCH ID --reason TEXT"},
         "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
         "library": {}
-      }
-    },
-    {
-      "name": "resources.storage",
-      "summary": "show, check or change the storage choice of the project, or accept the present server of a route",
-      "effect": "write",
-      "authorization": "The local user who owns the project state. Only set, unset and accept with save write. set and unset write one file of the project settings, and accept writes the local record of the known server.",
-      "inputs": [
-        {"name": "action", "type": "text", "required": true, "argument": true, "choices": ["show", "check", "set", "unset", "accept"]},
-        {"name": "kb", "type": "text", "required": false, "option": "--kb"},
-        {"name": "route", "type": "text", "required": false, "option": "--route", "choices": ["sqlite", "postgresql", "postgresql-or-offline-copy"]},
-        {"name": "profile", "type": "text", "required": false, "option": "--profile"},
-        {"name": "collection", "type": "text", "required": false, "option": "--collection"},
-        {"name": "offline_copy", "type": "text", "required": false, "option": "--offline-copy"},
-        {"name": "permitted_age_hours", "type": "any", "required": false, "option": "--permitted-age-hours", "note": "a number of hours: a reply names an offline copy above this age as older. The default is 168"},
-        {"name": "save", "type": "flag", "required": false, "option": "--save"},
-        {"name": "config", "type": "text", "required": false, "option": "--config"},
-        {"name": "data_root", "type": "text", "required": false, "option": "--data-root"}
-      ],
-      "refusals": [
-        {"when": "set, unset or accept names no knowledge base", "reason": "ACTION requires --kb"},
-        {"when": "set names no route", "reason": "set requires --route"}
-      ],
-      "reads": ["project files", "knowledge bases"],
-      "interfaces": {
-        "terminal": {"command": "python kb/resources.py storage ACTION"},
-        "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
-        "library": {"absent": "It belongs to the program kb/resources.py, which has its own parser."}
       }
     },
     {

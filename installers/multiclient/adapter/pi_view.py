@@ -16,6 +16,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "kb")]
 
+from harness.checks import record_stop  # noqa: E402
 from harness import interface  # noqa: E402
 from harness.state import Store, project_binding, require  # noqa: E402
 
@@ -88,7 +89,7 @@ class View:
 
     def start(self, prompt, queued):
         self.settled = False
-        self.runs.append(dict(run=len(self.runs) + 1, queued=queued, completed=False, settled=False, settled_aborted=None,
+        self.runs.append(dict(run=len(self.runs) + 1, queued=queued, completed=False, settled=None, settled_aborted=None,
                               stop=None, error=None, prompt=prompt, instructions=[], models=[], calls=[], engineering=[],
                               cost=None, answers=[], requests=[], usage=[], begun=False, journal_scope=self.journal_scope))
         return self.runs[-1]
@@ -316,6 +317,7 @@ def main():
         print(text)
         return 0
     except (ValueError, OSError) as error:
+        record_stop(error)
         print(json.dumps(interface.operations.safe_failure(error)), file=sys.stderr)
         return 2
 

@@ -775,7 +775,8 @@ class MeasureStepTest(MeasureRepoTestCase):
                          dict(status='FAIL', level='L1', blocks=2, by_status={'PASS': 1, 'FAIL': 1}, not_passed=1,
                               no_level=0, without_block=0))
         self.assertEqual(measures['gate']['checks']['source.closure']['defects']['entity_without_definition'], 1)
-        self.assertEqual(measures['gate']['checks']['source.structure']['defects']['class_outside_upper'], 0)
+        self.assertNotIn('class_outside_upper', measures['gate']['checks']['source.structure']['defects'])
+        self.assertNotIn('open_work.structure', measures['gate']['checks'])
         self.assertEqual(measures['gate']['checks']['source.quote_check']['defects'], 'unavailable')
         self.assertEqual(measures['held_out'], dict(blocks=2, by_status={'PASS': 1, 'FAIL': 1}, not_passed=1))
         tests = measures['tests']
@@ -817,10 +818,6 @@ class FindingsAndSelectionTest(MeasureRepoTestCase):
         lines = self.repo.lines('tmp/loop/findings.jsonl')
         self.assertEqual([(line['check'], line['item'], line['cause'], line['affected']) for line in lines], [
             ('tests.failure', TEST_FAILURE, 'builder', 2),
-            ('oops.pitfalls.P04', 'ex:Alpha', 'content', 1),
-            ('oops.pitfalls.P04', 'ex:Gamma', 'content', 1),
-            ('open_work.structure.class_without_superclass', 'ex:Alpha', 'content', 1),
-            ('open_work.structure.class_without_superclass', 'ex:Gamma', 'content', 1),
             ('source.closure.entity_without_definition', 'ex:Delta', 'content', 1),
             ('source.cq.not_passed', 'CQ-DM-02', 'unclassified', 1),
             ('source.structure.entity_without_relation', 'ex:Alpha', 'content', 1),
@@ -831,13 +828,12 @@ class FindingsAndSelectionTest(MeasureRepoTestCase):
                               line['closed_by']), ('kb/demo', 'not fixed', 1, 1, None))
         selection = self.repo.read('tmp/loop/iteration-1/select/selection.json')
         self.assertEqual((selection['findings_per_iteration'], selection['not_fixed_in_target'], selection['reached']),
-                         (5, 9, 8))
+                         (5, 5, 4))
         self.assertEqual([(r['check'], r['item'], r['affected'], r['input']) for r in selection['selected']], [
             ('source.cq.not_passed', 'CQ-DM-02', 1, [2]),
             ('tests.failure', TEST_FAILURE, 2, [0, 1, 2]),
-            ('oops.pitfalls.P04', 'ex:Alpha', 1, [0]),
-            ('oops.pitfalls.P04', 'ex:Gamma', 1, [1]),
-            ('open_work.structure.class_without_superclass', 'ex:Alpha', 1, [0]),
+            ('source.structure.entity_without_relation', 'ex:Alpha', 1, [0]),
+            ('source.structure.entity_without_relation', 'ex:Gamma', 1, [1]),
         ])
 
     def test_open_work_input_and_pages_input(self):
@@ -1074,20 +1070,16 @@ class ContentChangeTest(MeasureRepoTestCase):
         self.assertEqual(sorted(path.name for path in folder.iterdir()),
                          ['build-rerun.txt', 'checks.json', 'content-change.json', 'facts.json', 'link.json'])
         self.assertEqual(self.items('facts'), [
-            ('open_work.structure.class_without_superclass', 'ex:Alpha', True),
-            ('open_work.structure.class_without_superclass', 'ex:Gamma', False),
-            ('source.structure.entity_without_relation', 'ex:Alpha', False),
-            ('source.structure.entity_without_relation', 'ex:Gamma', False),
+            ('source.structure.entity_without_relation', 'ex:Alpha', True),
+            ('source.structure.entity_without_relation', 'ex:Gamma', True),
         ])
         self.assertEqual(self.items('checks'), [
-            ('oops.pitfalls.P04', 'ex:Alpha', True),
-            ('oops.pitfalls.P04', 'ex:Gamma', True),
             ('source.cq.not_passed', 'CQ-DM-02', True),
         ])
         facts = self.repo.read('tmp/loop/iteration-1/content-change/facts.json')
         self.assertEqual((facts['step'], facts['prompt'], facts['input'], facts['target']),
                          ('facts', improve.build.AGENT_PROMPTS['facts'], FIXTURE_INPUT, FIXTURE_TARGET))
-        self.assertEqual([item['input'] for item in facts['items']], [[0], [1], [0], [1]])
+        self.assertEqual([item['input'] for item in facts['items']], [[0], [1]])
         summary = self.repo.read('tmp/loop/iteration-1/content-change/content-change.json')
         self.assertEqual((summary['build_step'], summary['agent_steps'], summary['returncode'],
                           summary['build_status'], summary['next_step'], summary['build_runs']),
@@ -1315,6 +1307,8 @@ class ContentChangeTest(MeasureRepoTestCase):
 
 
 DEMO_FILE = 'tests/test_demo.py'
+# The commit function names the component of the files (docs/local-generated-commits.md).
+CHANGE_SUBJECT = 'fix(tests): repair demo tests'
 FILES_TARGET = [{'kind': 'files', 'paths': [DEMO_FILE]}]
 SOURCE_INPUT = [{'kind': 'sources', 'ids': ['S-1']}]
 FIX_REASON = 'demo test checks a positive number\n\nThe test compared each number with 0.'
@@ -1446,8 +1440,7 @@ class BuilderChangeTest(MeasureRepoTestCase):
         head = self.git('rev-parse', 'HEAD')
         self.assertNotEqual(head, self.repo.head)
         self.assertEqual(changes[0]['commit'], head)
-        self.assertEqual(self.git('log', '-1', '--format=%s'), 'fix(tests): iteration 1, demo test checks a positive '
-                                                               'number')
+        self.assertEqual(self.git('log', '-1', '--format=%s'), CHANGE_SUBJECT)
         self.assertEqual(self.git('show', '--name-only', '--format=', 'HEAD'), DEMO_FILE)
         self.assertEqual(self.git('status', '--porcelain'), 'A  other.txt')
         self.assertIn('self.assertTrue(number)', (self.repo.root / DEMO_FILE).read_text(encoding='utf-8'))
@@ -1497,7 +1490,7 @@ class BuilderChangeTest(MeasureRepoTestCase):
         changes = self.run_change(demo_patch('self.assertTrue(number)'), options=('--apply-changes',),
                                   prepare=self.failing_hook)
         self.assertEqual(changes[0]['status'], 'proposal')
-        self.assertIn('git commit', changes[0]['kept_as_proposal'][0])
+        self.assertIn('Git refused commit', changes[0]['kept_as_proposal'][0])
         self.assertIn('the command reversed the patch', changes[0]['kept_as_proposal'][0])
         self.assertEqual(self.git('status', '--porcelain'), '')
         self.assertEqual(self.git('rev-parse', 'HEAD'), self.repo.head)
@@ -1580,8 +1573,7 @@ class BuilderChangeTest(MeasureRepoTestCase):
         self.assertEqual(code, 0, err)
         head = self.git('rev-parse', 'HEAD')
         self.assertIn(f'applied, commit {head}', out)
-        self.assertEqual(self.git('log', '-1', '--format=%s'), 'fix(tests): iteration 1, demo test checks a positive '
-                                                               'number')
+        self.assertEqual(self.git('log', '-1', '--format=%s'), CHANGE_SUBJECT)
         self.assertEqual(self.git('status', '--porcelain'), '')
         result = self.repo.read('tmp/loop/iteration-1/proposals/P-1.apply.json')
         self.assertEqual((result['status'], result['commit'], result['test_result']['passed']), ('applied', head, True))
@@ -1607,12 +1599,51 @@ class BuilderChangeTest(MeasureRepoTestCase):
         self.assertEqual(self.git('status', '--porcelain'), '')
         self.assertFalse((self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.apply/tree').exists())
 
+    def add_older_failure(self):
+        head = 'class DemoTest(unittest.TestCase):\n'
+        (self.repo.root / DEMO_FILE).write_text(
+            DEMO_TESTS.replace(head, head + "    def test_old(self):\n        self.fail('the old fault')\n\n"), encoding='utf-8')
+        self.git('commit', '-qam', 'An older fault')
+
+    def test_apply_changes_true_applies_with_a_warning_for_an_older_failure(self):
+        change, = self.run_change(demo_patch('self.assertTrue(number)'), options=('--apply-changes',), prepare=self.add_older_failure)
+        self.assertEqual((change['status'], change['kept_as_proposal']), ('applied', []))
+        self.assertEqual([(row['test'], row['with_patch']) for row in change['warnings']],
+                         [('test_demo.DemoTest.test_old', 'AssertionError: the old fault')])
+        self.assertIn('test_demo.DemoTest.test_old', (self.repo.root / 'tmp/loop/iteration-1/to-review.md').read_text(encoding='utf-8'))
+
+    def test_a_named_test_that_did_not_run_refuses_a_change(self):
+        for outcomes in ({'test_demo.A.setUpClass': 'error'}, {}):
+            result = dict(passed=False, passed_count=1, returncode=1, reason='the tests failed', outcomes=dict(outcomes, **{'test_x.B.test_y': 'passed'}))
+            self.assertEqual(improve.change_failures(self.repo.root, None, [], ['test_demo.A.test_z'], result, None), ([], 'the tests failed'))
+
+    def test_the_reason_of_a_refusal_names_the_error_of_the_fixture(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / 'tests.txt'
+            output.write_text('E\n' + '=' * 70 + '\nERROR: setUpClass (test_demo.A)\n' + '-' * 70 + '\nTraceback (most recent call last):\n'
+                              '  File "test_demo.py", line 3, in setUpClass\nValueError: the build failed\n\n' + '-' * 70 + '\nRan 0 tests\n')
+            cause = improve.no_pass_after({'test_demo.A.test_z': 'error'}, dict(output=str(output), outcomes={'test_demo.A.setUpClass': 'error'}))
+        self.assertIn('test_demo.A.test_z: error, test_demo.A.setUpClass: ValueError: the build failed', cause)
+
+    def test_apply_command_gives_a_warning_for_an_older_failure(self):
+        self.run_change(demo_patch('self.assertTrue(number)  # See _loc' + 'al/notes.md'))
+        self.add_older_failure()
+        code, out, err = self.apply(self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.json')
+        self.assertEqual(code, 0, err)
+        self.assertIn('applied, commit', out)
+        self.assertIn('Warning: test_demo.DemoTest.test_old', err)
+        self.assertIn(f'WARNING {DEMO_FILE}:', err)
+        warning, private = self.repo.read('tmp/loop/iteration-1/proposals/P-1.apply.json')['warnings']
+        self.assertEqual((warning['test'], warning['without_patch'], warning['with_patch']),
+                         ('test_demo.DemoTest.test_old', 'AssertionError: the old fault', 'AssertionError: the old fault'))
+        self.assertEqual(private['file'], DEMO_FILE)
+
     def test_apply_command_reverses_the_patch_after_a_failed_commit(self):
         self.run_change(demo_patch('self.assertTrue(number)'))
         self.failing_hook()
         code, _, err = self.apply(self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.json')
         self.assertEqual(code, 1)
-        self.assertIn('nothing applied: git commit', err)
+        self.assertIn('nothing applied: Git refused commit', err)
         self.assertIn('the command reversed the patch', err)
         self.assertEqual(self.git('rev-parse', 'HEAD'), self.repo.head)
         self.assertEqual(self.git('status', '--porcelain'), '')
@@ -2471,11 +2502,11 @@ class ContentChangeTasksTest(MeasureRepoTestCase):
         self.assertEqual([(task['task_id'], task['kind'], task['difficulty_level'], task['task_size'],
                            task['actual_size'], task['agent'], task['file'], task['done_file'], task['result'])
                           for task in lines if task['kind'] == 'content-change'],
-                         [('content-change.facts', 'content-change', 3, 1, {'rows': 4}, {'agent': 'level-3'},
+                         [('content-change.facts', 'content-change', 3, 1, {'rows': 2}, {'agent': 'level-3'},
                            str(folder / 'facts.json'), str(build_out / 'agent-done' / 'facts.json'), None),
                           ('content-change.link', 'content-change', 3, 2, None, {'agent': 'level-3'},
                            str(folder / 'link.json'), str(build_out / 'agent-done' / 'link.json'), None),
-                          ('content-change.checks', 'content-change', 3, 1, {'rows': 3}, {'agent': 'level-3'},
+                          ('content-change.checks', 'content-change', 3, 1, {'rows': 1}, {'agent': 'level-3'},
                            str(folder / 'checks.json'), str(build_out / 'agent-done' / 'checks.json'), None)])
 
     def test_code_steps_write_one_task_each(self):
@@ -2541,8 +2572,8 @@ class ContentChangeTasksTest(MeasureRepoTestCase):
         lines = [line for line in self.repo.lines(tasks_file) if line['kind'] == 'content-change']
         self.assertEqual([(line['task_id'], line['difficulty_level'], line['task_size'], line['actual_size'])
                           for line in lines],
-                         [('content-change.facts', 3, 1, {'rows': 4}), ('content-change.link', 3, 2, None),
-                          ('content-change.checks', 3, 1, {'rows': 3}),
+                         [('content-change.facts', 3, 1, {'rows': 2}), ('content-change.link', 3, 2, None),
+                          ('content-change.checks', 3, 1, {'rows': 1}),
                           ('content-change.decision-review.batch-1', 3, 1, {'decisions': 2}),
                           ('content-change.decision-review.batch-2', 3, 2, {'decisions': 150})])
         fixed = '2026-01-01T00:00:00Z'
@@ -2697,7 +2728,7 @@ class IterationWorkflowTest(MeasureRepoTestCase):
 
 
 GENERALIZATION = {'targets': ['kb/demo/sources.jsonl'], 'out': 'generalization'}
-REVERT_SUBJECT = 'revert(tests): iteration 1, the generalization check failed, demo test checks a positive number'
+REVERT_SUBJECT = 'revert(tests): restore prior demo tests'
 
 
 def benchmark_stub(values, seen, returncodes=None):
@@ -2773,8 +2804,7 @@ class GeneralizationCheckTest(MeasureRepoTestCase):
         self.assertGreater(counts['before']['failures'], 0)
         head = self.git('rev-parse', 'HEAD')
         self.assertEqual(self.git('log', '-1', '--format=%s', head), REVERT_SUBJECT)
-        self.assertEqual(self.git('log', '-1', '--format=%s', 'HEAD^'), 'fix(tests): iteration 1, demo test checks '
-                                                                        'a positive number')
+        self.assertEqual(self.git('log', '-1', '--format=%s', 'HEAD^'), CHANGE_SUBJECT)
         self.assertEqual(self.git('show', '--name-only', '--format=', 'HEAD'), DEMO_FILE)
         self.assertEqual((self.repo.root / DEMO_FILE).read_text(encoding='utf-8'), DEMO_TESTS)
         self.assertEqual(self.git('status', '--porcelain'), '')
@@ -2964,7 +2994,7 @@ class GeneralizationCheckTest(MeasureRepoTestCase):
         self.assertEqual((self.repo.root / DEMO_FILE).read_text(encoding='utf-8'), DEMO_TESTS)
         self.assertEqual(self.git('status', '--porcelain'), '')
         subjects = self.git('log', '-2', '--format=%s').splitlines()
-        self.assertEqual(subjects, [improve.revert_message(1, changes[0]), improve.revert_message(1, changes[1])])
+        self.assertEqual(subjects, [REVERT_SUBJECT] * 2)
         written = json.loads(summary.read_text(encoding='utf-8'))['changes']
         self.assertEqual([change['status'] for change in written], ['proposal', 'proposal'])
         for number in (1, 2):

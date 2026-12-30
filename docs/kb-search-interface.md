@@ -56,7 +56,7 @@ Read the operation from the running MCP `tools/list` reply. The versioned tools 
 
 For a page with more results, pass the returned `page.cursor` as `cursor` on the same reader with the original query and filters. Keep the legacy `offset` and `snapshot` fields for callers that still use them. A missing cursor and incomplete coverage require recovery. An exact expansion uses the supplied `source_revision`. A changed revision requires a new lookup under current access. The original impact read follows reverse dependencies and returns `direction: "reverse"` with page coverage.
 
-Call `meanings` with `{"operation_version":"1","definition_source":"contract","kb":"engineering","term":"activity.comparison","language":"en"}` to read the bundled [engineering vocabulary](terminology.md). Use a stable concept ID or a written form in English or French. A written form can match several scopes. Supply `scope` and the known `revision` to select a sense. The reply retains the concept revision, original provenance, validity and the separate catalogue publication check. A missing catalogue leaves the bundled definition available. The tool applies the normal local catalog controls.
+Call `meanings` with `{"operation_version":"1","definition_source":"contract","kb":"engineering","term":"activity.comparison","language":"en"}` to read the bundled [engineering vocabulary](terminology.md). Use a stable concept ID or a written form in English or French. Without `language`, the lookup reads the forms of both languages. A written form can match several scopes. Supply `scope` and the known `revision` to select a sense. The reply retains the concept revision, original provenance, validity and the separate catalogue publication check. A missing catalogue leaves the bundled definition available. The tool applies the normal local catalog controls.
 
 ### Scoped textual rule review
 
@@ -73,8 +73,6 @@ Send `operation_version: "1"` and `frontier: true` to use the local catalogue fr
 Use `limit`, `nodes`, `work`, `examined`, `milliseconds`, `database_work`, `reply_bytes` and `path_work` to control a page. The reply reports the cause of each pause, the checked portion and the exact `next.arguments` when the frontier can be saved. Pass its `after` handle with the same scope. The next page can change a budget. A changed catalogue revision, policy or session requires a fresh read. The frontier opens one admitted local SQLite catalogue and returns an unavailable candidate count where an endpoint or proof cannot be established. The frontier retains the exact link position. It keeps the computed targets of a partially read proof in the private cursor until that node finishes. The legacy offset and snapshot continue to support the original reverse read.
 
 ## Copy of each source
-
-In a project with `.engineering-skills/storage.json`, each row of `sources` holds `copy` with the name of the copy, its revision and the reason. A source with the index `postgresql` takes the kinds statement, passage, fact and rule, each mode and the filters of these kinds, with the matches and the order of its file. The kinds `resource`, `discovery` and `media` give the outcome `incomplete`, and `kinds_not_supported` names them. [Choose the storage of a project](../kb/RESOURCES.md#choose-the-storage-of-a-project) describes the settings.
 
 ## Requests without a date
 

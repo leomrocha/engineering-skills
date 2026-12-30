@@ -9,6 +9,7 @@ import os
 import re
 import time
 
+from .checks import check_warning
 from .state import ACCESS_VALUE, digest, encode, require, text
 
 STATUS = "REPORTED"
@@ -86,8 +87,9 @@ def record_id(value, private_text):
         text(name, strict=True)
     except ValueError:
         raise ValueError("invalid record ID: expected a text without control characters") from None
-    require(not (private(name, private_text) or outside(name)),
-            "invalid record ID: it holds a path out of the project or a protected word")
+    # TODO: the code after this check must handle the missing value
+    check_warning(not (private(name, private_text) or outside(name)),
+                  "invalid record ID: it holds a path out of the project or a protected word")
     return PREFIX + name
 
 

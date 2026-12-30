@@ -1704,6 +1704,22 @@ class SourceRecallTests(RecallProject):
         state = self.source(page(), "knowledge")
         self.assertEqual((state["outcome"], state["total"]), ("unavailable", 0))
 
+    def test_a_recall_names_the_database_that_it_does_not_read(self):
+        self.knowledge(("first",), 1)
+
+        def state():
+            reply = operations.recall_page(self.store, self.store.snapshot(), "dosing pump DP-3", sources=["knowledge"])
+            return self.source(reply, "knowledge")
+
+        self.assertNotIn("databases", state())
+        self.put(".engineering-skills/storage.json", json.dumps(dict(main="postgresql", read=["postgresql"], profile="desk")))
+        self.assertEqual([(row["database"], row["outcome"]) for row in state()["databases"]], [("postgresql", "unavailable")])
+        self.put(".engineering-skills/storage.json", json.dumps(dict(main="postgresql", read=["sqlite", "postgresql"], profile="desk")))
+        found = state()
+        self.assertEqual([(row["database"], row["outcome"]) for row in found["databases"]],
+                         [("sqlite", found["outcome"]), ("postgresql", "not read")])
+        self.assertIn("SQLite only", found["databases"][1]["reason"])
+
     def test_a_knowledge_search_without_a_match_names_its_causes(self):
         folder = self.knowledge(("first",), 3)
 

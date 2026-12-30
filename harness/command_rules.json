@@ -1,0 +1,84 @@
+{
+  "words": "git&push|sudo|kb,_local,sqlite,.db,project-log,clean,rm -&rm ,unlink ,shred ,truncate ,mv ,cp ,tee ,clean |sqlite,.db,project-log&>|pip&install|git&add -,add .,add :,commit -|git&--hard,checkout,restore,clean,stash|git&worktree,checkout -,switch|git&revert,cherry-pick, am,rebase,pull,commit -,--no-veri,hooksPath,hookspath",
+  "start": "(?:^|[;|&(\\n`{])[ \\t]*(?:(?:then|do|else|if|while|until|!|env|nohup|time|command|exec|timeout[ \\t]+\\S+|xargs(?:[ \\t]+-\\S+)*|[A-Za-z_]\\w*=[^\\s;&|]*)[ \\t]+)*",
+  "git": "<start>(?:\\S*/)?git(?:[ \\t]+(?:(?:-[Cc]|--git-dir|--work-tree)[ \\t]+\\S+|--?(?![cC][ \\t])[a-zA-Z][\\w-]*(?:=\\S+)?))*[ \\t]+",
+  "databases": "^(?!(?:.*/)?cache/)(?:_local/project-log(?:/|$)|(?:kb|_local)/(?:.*/)?[^/]*\\.(?:sqlite3?|db)(?:-wal|-shm|-journal)?$)",
+  "goes_on": "The command runs.",
+  "again": "The command did not run. Go on with the other work. When the task needs this command, run it once more: the client program then asks the owner.",
+  "question": "An agent wants to run this command a second time. The owner decides.",
+  "final": "The command did not run, and each later try gets the same answer. Go on with the other work. Name this command in your report: the owner can run it.",
+  "rules": [
+    {
+      "name": "push",
+      "action": "stop",
+      "applies": "session",
+      "words": [[["git"], ["push"]]],
+      "pattern": "<git>push(?=$|[\\s;&|)])",
+      "text": "`AGENTS.md` says: \"Never push.\" The owner pushes by hand.",
+      "instead": "Keep the commit local."
+    },
+    {
+      "name": "sudo",
+      "action": "stop",
+      "applies": "session",
+      "words": [[["sudo"]]],
+      "pattern": "<start>(?:\\S*/)?sudo[ \\t]+(?=[^\\s;&|)])",
+      "text": "`AGENTS.md` says: \"Never use sudo.\"",
+      "instead": "Use a command that needs no administrator right."
+    },
+    {
+      "name": "delete-db",
+      "action": "stop",
+      "applies": "data",
+      "words": [[["kb", "_local", "sqlite", ".db", "project-log", "clean", "rm -"], ["rm ", "unlink ", "shred ", "truncate ", "mv ", "cp ", "tee ", "clean "]], [["sqlite", ".db", "project-log"], [">"]]],
+      "pattern": "<start>(?P<command>(?:\\S*/)?(?:rm|unlink|shred|truncate|mv|cp|tee|git(?=[^\\n;&|]*[ \\t](?:rm|mv|clean)[ \\t]))[ \\t](?:(?!\\d?>)[^\\n;&|<)])*)|(?<![>&=\\-])>\\|?[ \\t]*(?P<target>[^\\s;&|()<>]+)",
+      "text": "this command deletes, moves or overwrites a knowledge base file or the project log. The data in it can be lost.",
+      "instead": "Write a new file under another name, and leave the present file in its place."
+    },
+    {
+      "name": "pip",
+      "action": "warn",
+      "applies": "session",
+      "words": [[["pip"], ["install"]]],
+      "pattern": "<start>(?:\\S*/)?(?:pip[\\d.]*|python[\\d.]*(?:[ \\t]+-[A-Za-z]+)*[ \\t]+-m[ \\t]+pip)[ \\t]+(?:install|uninstall)(?=$|[\\s;&|)])",
+      "text": "`AGENTS.md` says: \"Never use bare `pip`.\"",
+      "instead": "Install the dependencies of the project with `uv sync --locked --inexact`."
+    },
+    {
+      "name": "add-all",
+      "action": "warn",
+      "applies": "folder",
+      "words": [[["git"], ["add -", "add .", "add :", "commit -"]]],
+      "pattern": "<git>(?:add(?![^\\n;&|]*[ \\t](?:-[nN]|--dry-run|--intent-to-add)(?=$|[\\s;&|)]))(?:[ \\t]+-\\S+)*[ \\t]+(?:-A|--all|-u|--update|\\.|:/)[ \\t]*(?=$|[\\n;&|)]|\\d?>)|commit(?:[ \\t]+--?[a-z][\\w=-]*)*?[ \\t]+(?:-[b-zA-Z]*a[a-zA-Z]*|--all)(?=$|[\\s;&|)]))",
+      "text": "this command stages each changed file. `AGENTS.md` says: \"Stage only the files belonging to the authorized task.\" Other agents have open work in this folder.",
+      "instead": "Name each file: `git add -- PATH` and `git commit -- PATH`."
+    },
+    {
+      "name": "discard",
+      "action": "warn",
+      "applies": "folder",
+      "words": [[["git"], ["--hard", "checkout", "restore", "clean", "stash"]]],
+      "pattern": "<git>(?:reset[ \\t]+(?:[^\\s;&|]+[ \\t]+)*--hard|checkout[ \\t]+(?:[^\\s;&|]+[ \\t]+)*(?:--[ \\t]|\\.(?=$|[\\s;&|)]))|restore[ \\t]+(?![^\\n;&|]*--staged)|clean(?![^\\n;&|]*[ \\t](?:--dry-run|-[a-zA-Z]*n))[ \\t]+(?:[^\\s;&|]+[ \\t]+)*(?:-[a-zA-Z]*f|--force)|stash(?![ \\t]+(?:list|show)\\b)(?=$|[\\s;&|)]))",
+      "text": "this command removes open changes from the folder. Other agents have open work in this folder, and Git keeps no copy of a discarded change.",
+      "instead": "Read an earlier version with `git show COMMIT:PATH`. Undo your own lines with an edit. Make a test that needs another state in a copy of the repository outside this folder."
+    },
+    {
+      "name": "branch",
+      "action": "warn",
+      "applies": "folder",
+      "words": [[["git"], ["worktree", "checkout -", "switch"]]],
+      "pattern": "<git>(?:worktree[ \\t]+add|checkout[ \\t]+-[bB]|switch[ \\t]+-[cC])(?=$|[\\s;&|)])",
+      "text": "`AGENTS.md` says: \"Local commits, branches and worktrees require authorization.\" A change of the branch also changes the folder of each other agent.",
+      "instead": "Continue when the task gives this authorization."
+    },
+    {
+      "name": "skip-hooks",
+      "action": "warn",
+      "applies": "folder",
+      "words": [[["git"], ["revert", "cherry-pick", " am", "rebase", "pull", "commit -", "--no-veri", "hooksPath", "hookspath"]]],
+      "pattern": "<git>(?:commit(?![\\w-])(?=[^\\n;&|]*?[ \\t](?:--no-veri(?:fy?)?|-[aeiopqsvz]*n[a-zA-Z]*)(?=$|[\\s;&|)]))|(?:merge|pull)(?![\\w-])(?=[^\\n;&|]*?[ \\t]--no-veri(?:fy?)?(?=$|[\\s;&|)]))|pull(?![\\w-])(?=[^\\n;&|]*?[ \\t](?:--reb[ase]*(?!=(?:false|no|off|0)(?=$|[\\s;&|)]))(?=$|[\\s=;&|)])|-[aefknpqtuv46]*r(?=$|[\\s;&|)])))|(?:revert|cherry-pick)(?![^\\n;&|]*[ \\t](?:--abort|--quit|--continue|--no-commit|-[efrsx]*n[efrsx]*)(?=$|[\\s;&|)]))(?=$|[\\s;&|)])|am(?![^\\n;&|]*[ \\t](?:--abort|--quit|--show-current-patch(?:=\\S+)?)(?=$|[\\s;&|)]))(?=$|[\\s;&|)])|rebase(?![^\\n;&|]*[ \\t](?:--abort|--quit|--show-current-patch|--edit-todo)(?=$|[\\s;&|)]))(?=$|[\\s;&|)]))|<start>(?:\\S*/)?git(?:[ \\t]+(?:-[Cc][ \\t]+\\S+|--?[a-zA-Z][\\w-]*(?:=\\S+)?))*?[ \\t]+-c[ \\t]+(?i:core\\.hookspath)=",
+      "text": "this command skips the Git hook `pre-commit` or `commit-msg`. An agent change of the marked text of a person can then go into a commit without a notice.",
+      "instead": "After the command, look at `git show --stat` of each new commit. Tell the owner when a file with marked text changed."
+    }
+  ]
+}

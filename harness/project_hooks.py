@@ -8,7 +8,7 @@ from pathlib import Path
 
 from installers.native import component_controls
 from . import components, incidents, project_graph as graph
-from .state import project_binding, project_root, require
+from .state import binding_damage, project_binding, project_root, require
 
 EVENTS = {
     "SessionStart": ("harness/session_start.py", components.SESSION_HOOK),
@@ -89,7 +89,7 @@ def _runtime(store, path):
     result = dict(packaged=MISSING, installed=MISSING, activated=MISSING)
     try:
         binding = project_binding(store.project)
-        if binding is None or binding.parent.parent != store.project or project_root() != store.project:
+        if binding is None or binding.parent.parent != store.project or project_root() != store.project or binding_damage(binding):
             return result
         data = json.loads(binding.read_bytes())
         runtime = (store.project / data["runtime_path"]).resolve(strict=True)

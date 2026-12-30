@@ -9,10 +9,13 @@ import sqlite3
 import sys
 import tempfile
 
+from checks import record_stop
+from project_catalog import current_project
 from resource_rules import contract, replay
 from resource_model import evaluate, open_items, open_text
 from resource_private import run as private_run
 from resource_store import DATE_APPLICABILITY, ROOT, Hits, by_goal_words, dbopen, discover, get, import_reviewed, parse_json, public_only, require, superseded_by, verify_common, verify_provenance
+from database import open_database
 
 
 def checked_args(args,allowed):
@@ -266,9 +269,13 @@ def _method_source(db, statement):
     return rows[0]
 
 
-def method_publication_receipt(path, spec):
-    """Read the exact receipt carried by the owning resource snapshot."""
-    with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+def method_publication_receipt(path, spec, lock_seconds=10):
+    """Read the exact receipt carried by the owning resource snapshot.
+
+    lock_seconds: see lock_wait of kb/collection_store.py. A choice of a procedure continues without this receipt, so the
+    default is below the time limit of a hook."""
+    from collection_store import lock_wait
+    with contextlib.closing(open_database(path, 'ro', wait=lock_wait(lock_seconds))) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
         return _method_receipt(db, spec)
@@ -315,7 +322,7 @@ def publish_method(path, spec, candidate, permit):
 
 def command_parser(argv):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--db',type=Path,required=argv[:1] not in (['mcp'],['add-source'],['storage']))
+    parser.add_argument('--db',type=Path,required=argv[:1] not in (['mcp'],['add-source']))
     sub=parser.add_subparsers(dest='op',required=True)
     make=sub.add_parser('build',help='import reviewed resources into the file of --db, in one transaction')
     make.add_argument('destination',type=Path,help='the file of --db; another file is an error, because the command writes no second database')
@@ -331,19 +338,6 @@ def command_parser(argv):
                           'Use operation_version "1" for reverse direction, coverage and a checked page cursor.')
     add=sub.add_parser('add-source',help='register a project KB file or directory without copying it')
     add.add_argument('path',type=Path)
-    storage=sub.add_parser('storage',help='show, check or change the storage choice of the project (.engineering-skills/storage.json)')
-    storage.add_argument('action',choices=('show','check','set','unset','accept'),
-                         help='show opens no connection; check opens one read-only connection for each server route and tests it at once; set and unset write with '
-                              '--save only; accept --kb ALIAS --save takes the present server as the known one after another identity or an earlier revision')
-    storage.add_argument('--kb',help='alias; show and check take each alias without it')
-    storage.add_argument('--route',choices=('sqlite','postgresql','postgresql-or-offline-copy'))
-    storage.add_argument('--profile',help='name of a profile in the user file engineering-skills/postgresql.json')
-    storage.add_argument('--collection',help='ID of the collection on the server; the default is the alias')
-    storage.add_argument('--offline-copy',help='SQLite file with the receipt FILE.copy.json; for the route postgresql-or-offline-copy')
-    storage.add_argument('--permitted-age-hours',type=float,metavar='N',help='age of the offline copy that the reply names as older, for each use; default 168')
-    storage.add_argument('--save',action='store_true',help='write the change; without it the command shows the change only')
-    storage.add_argument('--config',type=Path,help='JSON object mapping KB aliases to database files, as for mcp')
-    storage.add_argument('--data-root',type=Path,help='checkout containing canonical kb/ databases, as for mcp')
     mcp=sub.add_parser('mcp')
     mcp.add_argument('--session', help='explicit Engineering Skills control session')
     mcp.add_argument('--config',type=Path,help='JSON object mapping KB aliases to database files')
@@ -374,39 +368,12 @@ def impact_command(db, path, args):
     return finish('impact', result, versioned)
 
 
-def current_project():
-    binding = os.environ.get('ENGINEERING_SKILLS_BINDING')
-    return Path(binding).resolve().parent.parent if binding else Path.cwd().resolve()
-
-
-def storage_command(a):
-    """Show, test or change the storage choice of the project. The reply names no host, user, database or password."""
-    from collection_store import change_settings
-    given={'route':a.route,'profile':a.profile,'collection':a.collection,'offline_copy':a.offline_copy,
-           'permitted_age_hours':int(a.permitted_age_hours) if a.permitted_age_hours is not None and a.permitted_age_hours%1==0 else a.permitted_age_hours}
-    entry={name:value for name,value in given.items() if value is not None}
-    if a.action in ('show','check'):
-        require(not entry and not a.save,a.action+' takes --kb, --config and --data-root only')
-        from mcp_catalog import storage_report
-        return storage_report(a.config,a.data_root,current_project(),kb=a.kb,check=a.action=='check')
-    require(a.kb,a.action+' requires --kb')
-    if a.action=='accept':
-        require(not entry,'accept takes --kb, --save, --config and --data-root only')
-        from mcp_catalog import accept_server
-        return accept_server(a.config,a.data_root,current_project(),a.kb,save=a.save)
-    require(a.route if a.action=='set' else not entry,'set requires --route' if a.action=='set' else 'unset takes --kb and --save only')
-    return change_settings(current_project(),a.kb,entry if a.action=='set' else None,save=a.save)
-
-
 def main():
     parser=command_parser(sys.argv[1:])
     a=parser.parse_args()
     if a.op=='add-source':
         from project_catalog import add_path
         print(json.dumps(add_path(current_project(),a.path),sort_keys=True))
-        return
-    if a.op=='storage':
-        print(json.dumps(storage_command(a),ensure_ascii=False,indent=2))
         return
     if a.op=='mcp' and a.db is None:
         from mcp_catalog import serve_catalog
@@ -449,4 +416,5 @@ def main():
 if __name__=='__main__':
     try:main()
     except (ValueError,OSError,KeyError,TypeError,sqlite3.Error) as e:
+        record_stop(e)
         sys.exit(str(e))

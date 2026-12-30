@@ -77,6 +77,37 @@ class Acquire(unittest.TestCase):
         self.assertEqual(receipt['bytes'], path.stat().st_size)
         self.assertEqual(sorted(p.name for p in self.work.iterdir()), ['copy.bin'])
 
+    def redirected(self, address, entry='S1'):
+        """The source list entry after a redirect of the publisher to the address."""
+        def opened(self, url, timeout):
+            handler = acquire.SamePublisher()
+            handler.redirect_request(acquire.urllib.request.Request(url), None, 302, 'Found', email.message.Message(), address)
+            return Response(b'text', address)
+
+        listing = self.work / 'sources.jsonl'
+        with mock.patch.object(acquire.urllib.request, 'build_opener', return_value=type('Moved', (), dict(open=opened))()):
+            result = acquire.fetch(self.URL, self.work / f'{entry}.html', listing, entry)
+        return result, {row['id']: row for row in acquire.read_source_list(listing)}
+
+    def test_a_redirect_to_another_publisher_stops_one_source_and_names_the_address(self):
+        result, entries = self.redirected('https://reader:pass@files.example:8443/a/spec.html?token=t0k#part')
+        self.assertEqual((result['downloaded'], entries['S1']['status'], entries['S1']['sha256']), (False, acquire.INVALID_SOURCE, None))
+        self.assertIn('the publisher publisher.example redirects to https://files.example:8443/a/spec.html. ', entries['S1']['reason'])
+        for secret in ('reader', 'pass@', 't0k', 'part'):
+            self.assertNotIn(secret, json.dumps(entries))
+        self.assertFalse((self.work / 'S1.html').exists())
+        # An address without HTTPS stops too. The next source of the same list goes on.
+        self.assertIn('redirects to http://publisher.example/x. ', self.redirected('http://publisher.example/x', 'S2')[1]['S2']['reason'])
+        result, entries = self.redirected('https://publisher.example/new.html', 'S3')
+        self.assertEqual((result['downloaded'], sorted(entries), entries['S3'].get('status')), (True, ['S1', 'S2', 'S3'], None))
+
+    def test_the_reason_of_a_redirect_holds_no_session_value_of_the_path(self):
+        for number, path in enumerate(('/a;jsessionid=5E55/spec.html;jsessionid=5E55', '/a%3bjsessionid=5E55/spec.html;v=1;jsessionid=5E55?x=1')):
+            entry = f'S{number}'
+            reason = self.redirected('https://files.example' + path, entry)[1][entry]['reason']
+            self.assertIn('redirects to https://files.example/a/spec.html. ', reason)
+            self.assertNotIn('5E55', reason)
+
     def test_existing_save_path_is_kept(self):
         path = self.work / 'copy.bin'
         path.write_bytes(b'owner bytes')

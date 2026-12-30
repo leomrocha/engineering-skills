@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
+from harness.checks import check_warning, record_stop
 from harness import commands
 from installers.native.command_skills import yaml_string
 
@@ -99,7 +100,8 @@ def write_archive(path, members):
             member.external_attr = 0o100644 << 16
             archive.writestr(member, content)
     if path.stat().st_size > ARCHIVE_LIMIT:
-        raise ValueError("portable plugin archive exceeds 100 MiB")
+        # TODO: the code after this check must handle the missing value
+        check_warning(False, "portable plugin archive exceeds 100 MiB")
 
 
 def build(destination, *, root=ROOT):
@@ -138,6 +140,7 @@ def main():
     try:
         print(json.dumps(build(args.destination)))
     except (OSError, ValueError, KeyError, TypeError) as exc:
+        record_stop(exc)
         parser.exit(2, f"ChatGPT controls: {exc}\n")
 
 

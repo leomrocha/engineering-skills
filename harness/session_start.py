@@ -1,4 +1,4 @@
-"""Read verified Engineering Router instructions for a Codex lifecycle event."""
+"""Read verified Engineering Router instructions for a lifecycle event of a client."""
 
 import json
 from pathlib import Path
@@ -6,15 +6,23 @@ import re
 from uuid import UUID
 
 from . import components, policy
-from .commands import unique_object
-from .state import Store, digest, project_binding, require
+from kb.database import storage_warning
+from .commands import unique_object, waiting_helpers, waiting_helpers_sentence
+from .state import Store, digest, in_hook, project_binding, require, settings_file, text
 
 EVENT = "SessionStart"
+SUBAGENT_EVENT = "SubagentStart"
+SUBAGENT_CONTEXT = (
+    "Engineering Skills is installed. For an engineering decision, review, calculation or source-backed claim, load the "
+    "skill engineering-router before other Engineering Skills. The MCP server engineering-knowledge gives the knowledge "
+    "tools search_kbs, find_rules and get; load a deferred tool schema before the call. Other work needs no route. The "
+    "task and the limits that the caller gave come first. When something blocks the work, try another way within these limits. "
+    "Then deliver the part that works and name the rest. This text gives no permission.")
 SOURCES = {"startup", "resume", "clear", "compact", "fork"}
 ROUTER = Path("skills/engineering-router/SKILL.md")
 HELPER = Path("installers/multiclient/adapter/run.py")
 SHA = re.compile(r"[0-9a-f]{64}")
-VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-f]{7,40})?")
 
 
 def direct_bytes(path):
@@ -43,10 +51,23 @@ NO_PERMISSION = ("This list gives no permission. Run, resume, recover or cancel 
                  "in this session.")
 
 
+def board_sentence(store):
+    """The shared records of the workspace of this project. A project without a workspace gives an empty text."""
+    if not settings_file(store.project).exists():
+        return ""
+    try:
+        from .workspace import session_sentence
+    except ImportError:     # the hook package of a client holds no workspace.py
+        return ""
+    return session_sentence(store)
+
+
+@in_hook()
 def recorded_work(directory, limit=None, *, caller=None, snapshot=None):
     """Summarize current session records by kind and provide scoped ordinary readers.
 
-    Apply a byte limit only when the caller provides one. The summary gives no permission.
+    Apply a byte limit only when the caller provides one. The summary gives no permission. A last line names the DreamOn
+    helper assignments without an answer.
     """
     try:
         from . import goal_events, operations
@@ -60,6 +81,7 @@ def recorded_work(directory, limit=None, *, caller=None, snapshot=None):
             return ""
         found = operations.session_records(store, state)
         deliveries = goal_events.pending(store, state)
+        helpers = "\n".join(filter(None, (waiting_helpers_sentence(store), board_sentence(store), storage_warning(store.project))))
     except Exception as error:
         # A session starts with each kind of journal, also with an unreadable one.
         try:
@@ -71,13 +93,13 @@ def recorded_work(directory, limit=None, *, caller=None, snapshot=None):
     if deliveries:
         lists["goal_deliveries"] = deliveries
     if not (found["total"] or found.get("unreadable_records") or lists["other_sessions_next"] or deliveries):
-        return ""
+        return helpers if limit is None or len(helpers.encode("utf-8")) <= limit else ""
     shown = {name: [] for name in lists}
 
     def written():
         value = dict(found, next=operations.recall_command(store, None), **{name: rows for name, rows in shown.items() if rows}, **{
             f"{name}_omitted": len(rows) - len(shown[name]) for name, rows in lists.items() if len(shown[name]) < len(rows)})
-        return f"{RECORDED}{json.dumps(value, ensure_ascii=False)}\n{NO_PERMISSION}"
+        return "\n".join(filter(None, (RECORDED + json.dumps(value, ensure_ascii=False), NO_PERMISSION, helpers)))
 
     def shape(name, row):
         if name == "unfinished":
@@ -109,6 +131,23 @@ def recorded_work(directory, limit=None, *, caller=None, snapshot=None):
 
     text = written()
     return text if limit is None or len(text.encode("utf-8")) <= limit else ""
+
+
+def log_line(store):
+    """Name the command that writes one entry into the project log. Without a log, return an empty text."""
+    try:
+        from . import dreamon, incidents
+
+        setting = incidents.settings(store, validate_destination=False)
+        if not (setting["enabled"] and setting["log"]):
+            return ""
+        command = dreamon.log_command(store, "append")
+    except (ImportError, OSError, ValueError):
+        return ""
+    return ("\nProject log: write each problem, failed try and fix when it happens. Send one JSON object on standard input to `"
+            + command + """`. Problem or failed try: {"kind":"failure","author":"agent","case":"SHORT-NAME","component":"FILE",\
+"outcome":"not fixed","text":"goal, exact error, tried way, result"}. Fix, with the same case: {"kind":"correction","author":"agent",\
+"case":"SHORT-NAME","component":"FILE","outcome":"fixed","text":"cause, how the fix works, test and its result"}.""")
 
 
 def parse_event(raw):
@@ -173,6 +212,32 @@ def unbound_project(directory):
     return projects[-1] if projects else directory
 
 
+@in_hook()
+def subagent_context(event):
+    """Answer SubagentStart of Claude Code. A switch that is off gives an empty reply. A project needs no binding."""
+    directory = Path(event.get("cwd") or Path.cwd()).resolve(strict=True)
+    binding = project_binding(directory)
+    project = binding.parent.parent if binding else unbound_project(directory)
+    try:
+        session = text(event.get("session_id"), strict=True)
+    except ValueError:
+        session = None
+    store = Store(project, session)
+    state = store.snapshot()
+    if not permission(store, state) or not components.effective(store, state, "hook", components.HOOK):
+        return {}
+    return {"hookSpecificOutput": {"hookEventName": SUBAGENT_EVENT, "additionalContext": SUBAGENT_CONTEXT + log_line(store)}}
+
+
+@in_hook()
+def startup_log_line(directory):
+    """Give the main agent of a new session the command of the project log, as `subagent_context` gives it to a subagent."""
+    directory = Path(directory).resolve(strict=True)
+    binding = project_binding(directory)
+    store = Store(binding.parent.parent if binding else unbound_project(directory))
+    return log_line(store).lstrip("\n") if permission(store) else ""
+
+
 def render_required(references, load, *, host_context=""):
     """Append each verified controlled body once during this rendering."""
     emitted = set()
@@ -189,6 +254,7 @@ def render_required(references, load, *, host_context=""):
     return "\n".join(parts)
 
 
+@in_hook()
 def context(root, raw, owner, version, router_sha, helper_sha):
     require(owner in {"plugin", "project"} and VERSION.fullmatch(version)
             and SHA.fullmatch(router_sha) and SHA.fullmatch(helper_sha), "invalid startup pins")
@@ -211,10 +277,11 @@ def context(root, raw, owner, version, router_sha, helper_sha):
     router = (version, components.ROUTER, "full", router_sha)
     marker = f"[Engineering Router {version} sha256={router_sha}]"
     body = render_required((router,), lambda _: direct_bytes(runtime / ROUTER), host_context=marker)
-    if state.get("jobs") or state.get("reported_work"):
+    if state.get("jobs") or state.get("reported_work") or waiting_helpers(store) or board_sentence(store) or storage_warning(store.project):
         recovery = recorded_work(directory, caller=store, snapshot=state)
         if recovery:
             body += "\n" + recovery
+    body += log_line(store)
     observe_session_start(store, state, raw, session)
     return {"hookSpecificOutput": {"hookEventName": EVENT, "additionalContext": body}}
 

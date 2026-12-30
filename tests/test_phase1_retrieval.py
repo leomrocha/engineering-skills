@@ -1039,6 +1039,13 @@ class Phase1Retrieval(unittest.TestCase):
                 self.assertEqual(row["status"], "CONFLICT")
                 self.assertEqual([p["pin"]["id"] for p in row["provisions"]], ["A", "source"])
 
+    def test_a_required_bibliography_without_a_source_id_verifies_nothing(self):
+        row, _ = self.phase_lookup({"exact": {"A": 10}, "phrase": {}}, spec=dict(require_bibliography=True))
+        self.assertEqual((row["status"], row["reason"]), ("UNKNOWN", "required bibliography names no source ID"))
+        self.assertEqual([item["pin"]["id"] for item in row["provisions"]], ["A"])
+        row, _ = self.phase_lookup({"exact": {"A": 10}, "phrase": {"B": 25}}, spec=dict(require_bibliography=True))
+        self.assertEqual(row["status"], "CONFLICT")
+
     def test_a_phase_that_did_not_run_has_a_name_and_a_reason(self):
         row, calls = self.phase_lookup({"exact": {"A": 10}}, spec=dict(related_terms=["near term"]))
         self.assertEqual((row["status"], calls, row["contradiction_coverage"]), ("PASS", ["exact", "phrase"], "OPEN"))

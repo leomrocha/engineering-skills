@@ -71,6 +71,26 @@ class BindRuntime(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(json.loads(run.stdout)['status'], 'UNCHANGED')
 
+    def test_the_reply_names_the_driver_of_the_package_and_installs_it_on_request_only(self):
+        """The package holds an invented driver module. No test starts an installation."""
+        self.assertIn('holds no harness/local_models.py', json.loads(self.bind('--runtime', self.package).stdout)['postgresql']['reason'])
+        (self.package / 'harness').mkdir()
+        (self.package / 'harness/__init__.py').touch()
+        module = "import json, sys\nfrom pathlib import Path\nLOG = Path(__file__).with_name('calls')\n" \
+                 "def driver_state(**more):\n    return dict(driver='3.3.0', root=more['root'], seconds=more.get('seconds'))\n" \
+                 "def install_driver(**more):\n    LOG.write_text('installed')\n    if more.get('seconds') == 5: raise ValueError('no network')\n"
+        (self.package / 'harness/local_models.py').write_text(module)
+        calls, root = self.package / 'harness/calls', str(self.package.resolve())
+        script = ROOT / 'installers/multiclient/adapter/bind_runtime.py'
+        found = self.bind('--runtime', self.package, script=script)
+        self.assertEqual((found.returncode, json.loads(found.stdout)['postgresql'], calls.exists()), (0, dict(driver='3.3.0', root=root, seconds=None), False))
+        found = self.bind('--runtime', self.package, '--postgresql', script=script)
+        self.assertEqual((found.returncode, calls.exists()), (0, True))
+        found = self.bind('--runtime', self.package, '--postgresql', '--postgresql-seconds', '5', script=script)
+        reply = json.loads(found.stdout)
+        self.assertEqual((found.returncode, reply['status'], reply['postgresql']['fault'], reply['postgresql']['seconds']), (2, 'UNCHANGED', 'no network', 5))
+        self.assertIn('The project is bound, and the PostgreSQL driver is not installed: no network', found.stderr)
+
     def test_bind_excludes_database_and_local_environment(self):
         (self.package/'.env').write_text('PRIVATE=fixture')
         manifest = self.package/'engineering-package.json'

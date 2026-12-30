@@ -11,7 +11,9 @@ from urllib.parse import quote
 
 from relational import ROOT, allow_empty_kinds, insert, rebuild_index
 from resource_store import BASE_TABLES as TABLES, MERGE_RECEIPT, TABLES as RESOURCE_TABLES, merge_receipt_contract, public_only, rebuild_resource_index, verify_common
-from row_write import add_time_columns, content_columns
+from row_write import ERROR_COLUMN, add_time_columns, content_columns
+from table_rules import cover_new_tables
+from database import open_database
 
 def tokens(s):
     return re.findall(r'\w+',s.casefold())
@@ -137,6 +139,7 @@ def require_no_copy(path,file):
 
 
 def main():
+    from collection_store import lock_option, lock_wait
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--db',type=Path,required=True,help='database file')
     sub=p.add_subparsers(dest='cmd',required=True)
@@ -149,12 +152,17 @@ def main():
     sub.add_parser('reindex')
     sub.add_parser('jsonl');sub.add_parser('triples')
     sub.add_parser('restore').add_argument('file',type=Path)
+    lock_option(p)
     a=p.parse_args()
     if a.cmd=='restore':
         from one_database import require_only
         require_only(a.db,command='kb/catalog.py --db {found} restore FILE')
         require_no_copy(a.db,a.file)
-    db=sqlite3.connect(a.db.resolve().as_uri()+('?mode=rwc' if a.cmd in ('restore','reindex') else '?mode=ro'),uri=True)
+    if a.cmd in ('restore','reindex'):
+        from one_database import open_writer
+        db=open_writer(a.db,a.lock_seconds,create=True)
+    else:
+        db=open_database(a.db.resolve(), 'ro', wait=lock_wait(a.lock_seconds))
     db.row_factory=sqlite3.Row
     db.execute('PRAGMA foreign_keys=ON')
     if a.cmd!='restore' or db.execute("SELECT 1 FROM sqlite_schema WHERE type='table'").fetchone():
@@ -193,8 +201,11 @@ def main():
                     continue
                 if t not in TABLES+RESOURCE_TABLES:raise ValueError('unknown table')
                 if t=='source_representation':db.execute((ROOT/'source_representation.sql').read_text())
-                cols=content_columns(db,t)
-                insert(db,t,tuple(row['fields'][c] for c in cols))
+                cols,fields=content_columns(db,t),row['fields']
+                if ERROR_COLUMN in fields and ERROR_COLUMN not in cols:     # the records of a file with this column
+                    cover_new_tables(db,new=True)
+                    cols=content_columns(db,t)
+                insert(db,t,tuple(fields.get(c) if c==ERROR_COLUMN else fields[c] for c in cols))
             rebuild_index(db)
             if has_resources:
                 verify_common(db)

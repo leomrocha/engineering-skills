@@ -49,13 +49,9 @@ The tasks of the three levels have their [own description](cases/levels/README.m
 
 `uv run --offline --no-sync python -B benchmarks/knowledge_replies.py` shows the replies of the knowledge server outside a benchmark run: a compact search without sources, the general rules beside references, and a change of the package files while the server runs. It uses invented records, and gives exit code 0 when each case is correct. `--source DIRECTORY` runs the same cases on another source tree. [The search reference](../docs/kb-search-backend.md) states the rules.
 
-`uv run --offline --no-sync python -B benchmarks/collection_move.py` moves an invented knowledge base from a file to a PostgreSQL server and back, and prints the time of each step. `ENG_SK_TEST_POSTGRES` and `ENG_SK_TEST_POSTGRES_PASSWORD_FILE` name a disposable server. Without them the command shows the plan of the copy and a load into the file.
-
-`uv run --offline --no-sync python -B benchmarks/publication.py` publishes selected records of an invented project, activates a rule in a second project and refreshes its file. Without a server the command shows the release of a new collection.
+`uv run --offline --no-sync python -B benchmarks/grammar_reading.py` reads 16 sentences and expressions with versioned languages, and prints the fields, the checks and the problems. It uses invented examples from software, mechanical and electrical engineering. `--source DIRECTORY` selects another source tree, and `--commit COMMIT` the files of a commit.
 
 `uv run --offline --no-sync python -B benchmarks/project_loop.py` shows how the memory of a project improves in three invented projects, and which knowledge bases of a project the improvement loop takes. It counts the trials of a task without the memory and the calls of a second task with it. The tasks follow a fixed rule, and no model runs. `--source DIRECTORY` selects another source tree.
-
-`uv run --offline --no-sync python -B benchmarks/server_search.py` asks 36 questions with a known answer, and 25 further calls, to three invented files and to the same collections on that server. It prints the places of the right records, the median time and each reply that differs. Without the variables it asks the files only. `benchmarks/cases/storage/README.md` describes the cases.
 
 `uv run --offline --no-sync python -B benchmarks/search_replies.py` shows a search of invented records: the first full search beside a second larger file, the text of each reference, a request with typing errors, the records that depend on a passage, and two refusals. Exit code 0 means that each reply is the expected one, and `--source DIRECTORY` selects another source tree.
 
@@ -166,7 +162,7 @@ Limits of this classification:
 
 `harness/benchmark/model.py` holds the versioned result model (`SCHEMA_VERSION`). Each record is a dataclass with `to_json()` and `from_json()`. A record refuses an unknown field, a missing field and an unknown choice.
 
-- `Case`: manifest of one case: task, input, expected answer, scoring rule, source with license, permitted and forbidden results, profiles, size, time limit. A digest covers every field.
+- `Case`: manifest of one case: task, input, expected answer, scoring rule, source with license, permitted and forbidden results, profiles, size, time limit. The time limit applies to the preparation, the setup, each warm-up run, the run, the score and the cleanup, each on its own. The start and the end of a process have at least 60 s. A digest covers every field.
 - `Variant`: one way to do the task, for example `scan` or `index`.
 - `Comparison`: a declared pair of variants with its question, metrics and the factor that differs. Several factors need the kind `whole-system`. `comparison_class` is `internal`, `matched local run`, `reproduction of a published protocol`, `adapted workload` or `published context only`.
 - `Attempt`: one execution. The identifier is `SUITE:CASE:VARIANT:rREPETITION:aATTEMPT`.
@@ -203,7 +199,7 @@ Write one module in `harness/benchmark/suites/`. Define `SUITES = [MySuite()]`. 
 | `variants`, `comparisons`, `metrics` | Declarations. The runner checks them before a run. |
 | `repetitions`, `warmups` | Optional values for each profile, for example `{'standard': 5}`. The command option wins. |
 | `parallel_safe` | `False` keeps every other attempt away while an attempt of this suite runs. |
-| `cases(profile)` | The `Case` records of the profile `quick`, `standard` or `full`. `load_cases('NAME')` reads `benchmarks/cases/NAME/*.json`. |
+| `cases(profile)` | The `Case` records of the profile `quick`, `standard` or `full`. `load_cases('NAME')` reads `benchmarks/cases/NAME/*.json`. A record that is no case gives a warning, the run goes on without it, and `problems` names it with exit code 3. |
 | `variants_of(case)` | The variants that apply to the case. Default: all. |
 | `prerequisites(case, variant)` | List of absent prerequisites as texts. An empty list means that the attempt can run. |
 | `excluded(case, variant)` | Reason of a declared exclusion, or an empty text. |
@@ -262,4 +258,4 @@ A run directory has the name `<UTC>-<revision>-<run-id>` below `_local/benchmark
 
 Write one module in `harness/benchmark/render/`. Define `RENDERERS = [MyRenderer()]` with instances of `harness.benchmark.renderer.Renderer`. `render(run)` receives a `Run` view of a saved directory and returns `{relative path: text or bytes}`. The runner writes the files. A renderer reads the run directory only: no clock, no network, no benchmark work. `run.json('metrics')`, `run.json('system')`, `run.cases`, `run.attempts`, `run.observations` and `run.failures` give the data. A renderer with a higher `order` replaces a page of a renderer with a lower one. The core has a text renderer with `order` 0, so a run always has its pages.
 
-The limits suite (version 2) counts numeric defaults in both direct dictionary lookups and calls to `count_limit` that wrap a lookup. A default alone does not establish a maximum.
+The limits suite (version 3) counts numeric defaults in both direct dictionary lookups and calls to `count_limit` that wrap a lookup. It counts each constant whose name ends in `_DEFAULT`. A default alone does not establish a maximum.

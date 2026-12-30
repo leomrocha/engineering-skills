@@ -1,7 +1,9 @@
 """One database file for each knowledge base: a stopped process, a full disk and a refused record leave the content of before
 the command, no command writes a second file, and kb-stats --copies names each second file. Each database is invented."""
-from contextlib import closing
+import argparse
+from contextlib import closing, redirect_stderr
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -11,17 +13,20 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 KB = ROOT / 'kb'
 sys.path.insert(0, str(KB))
 sys.path.insert(0, str(ROOT / 'tools/improvement-loop'))
+from collection_store import lock_option  # noqa: E402
 import improve  # noqa: E402
 import launcher_phase_git  # noqa: E402
 import one_database  # noqa: E402
 import ontology  # noqa: E402
 import row_write  # noqa: E402
+import table_rules  # noqa: E402
 
 HEADER = b'SQLite format 3\0'
 # Run one program with one fault: a stop of the process in the middle or before the last step, or a full disk.
@@ -225,6 +230,10 @@ class RunFile(Folder):
         program('knowledge.py', '--db', self.live, 'build', '--seed', KB / 'seed.json')
         with closing(sqlite3.connect(self.live)) as db, db:
             db.executemany('INSERT INTO source_document(document_id,issuer,title) VALUES(?,?,?)', [(name, 'x', 'unused') for name in NAMES])
+        table_rules.add_to_file(self.live)
+        reason = table_rules.error_text([('limits', 'NOT NULL', None, 'the source states no limit')])
+        with closing(sqlite3.connect(self.live)) as db, db:
+            db.execute('UPDATE source_statement SET limits=NULL,check_errors=?', (reason,))
         before, run = self.live.read_bytes(), self.dir / 'run.sqlite3'
         done = program('knowledge.py', '--db', self.live, 'infer', KB / 'example.json', '--project-run', run)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -237,27 +246,46 @@ class RunFile(Folder):
         self.assertEqual(rows(run, "SELECT count(*) FROM source_document WHERE title='unused'"), [(0,)])
         self.assertGreater(rows(self.live, 'SELECT count(*) FROM source_statement')[0][0], rows(run, 'SELECT count(*) FROM source_statement')[0][0])
         self.assertTrue(rows(run, 'SELECT * FROM project_observation'))
+        self.assertEqual(rows(run, 'SELECT DISTINCT limits,check_errors FROM source_statement'), [(None, reason)])
         # The name of a run belongs to one run.
         kept = run.read_bytes()
         self.assertNotEqual(program('knowledge.py', '--db', self.live, 'infer', KB / 'example.json', '--project-run', run).returncode, 0)
         self.assertEqual(run.read_bytes(), kept)
 
 
-class ChangeRecord(Folder):
-    def test_the_record_is_complete_at_its_place_or_absent(self):
-        target = self.dir / 'kb.sqlite3.changed.jsonl'
-        for end, left in (('finish', [target.name]), ('drop', [])):
-            with self.subTest(end):
-                record = one_database.ChangeRecord(target, dict(format='fixture'))
-                record.add('own_note', dict(rowid=1), dict(body=b'\x00\xff', size=float('inf')), None)
-                self.assertFalse(target.exists())
-                getattr(record, end)()
-                self.assertEqual([path.name for path in self.dir.iterdir()], left)
-                if left:
-                    self.assertEqual(list(map(json.loads, target.read_text().splitlines())), [dict(format='fixture'), dict(
-                        table='own_note', key=dict(rowid=1), changed=dict(body={'blob': '00ff'}, size={'real': 'inf'}), new=None)])
-                    record.drop()       # the write that the record belongs to did not happen
-                    self.assertEqual(list(self.dir.iterdir()), [])
+class Limit(Folder):
+    """The wait for the lock of another program (collection_store.lock_wait)."""
+
+    def test_the_option_for_the_lock(self):
+        parser = argparse.ArgumentParser()
+        lock_option(parser)
+        self.assertEqual([parser.parse_args(args).lock_seconds for args in ([], ['--lock-seconds', '0'], ['--lock-seconds', '2.5'])], [None, 0, 2.5])
+        for text in ('-1', 'nan', 'inf', 'x'):
+            with self.subTest(text), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                parser.parse_args(['--lock-seconds', text])
+
+    def test_a_held_file_gives_the_limit_of_the_caller_and_no_limit_waits(self):
+        self.base(self.live, 'one')
+        with closing(sqlite3.connect(self.live, isolation_level=None)) as holder:
+            holder.execute('BEGIN IMMEDIATE')
+            done = program('ontology.py', '--db', self.live, '--lock-seconds', '0.01', 'load', self.records('new.json', dict(entities=[dict(entity_id='ex:New', kind='class')])))
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn('locked', done.stderr)
+            result, asked = [], threading.Event()
+
+            def write():
+                with closing(ontology.open_db(self.live, 'load', lock_seconds=0)) as db:
+                    db.set_trace_callback(lambda sql: asked.set())          # SQLite calls it at the start of BEGIN, before the lock
+                    db.execute('BEGIN IMMEDIATE')
+                    result.append('written')
+                    db.rollback()
+            thread = threading.Thread(target=write)
+            thread.start()
+            self.assertTrue(asked.wait(600))
+            self.assertEqual(result, [])
+            holder.rollback()
+            thread.join(600)
+            self.assertEqual(result, ['written'])
 
 
 class Overwrite(Folder):
@@ -489,6 +517,8 @@ class Program(unittest.TestCase):
         'kb/project_catalog.py': 'a JSON setting', 'kb/loop_sandbox.py': 'program files; has_private_name leaves each database out',
         'kb/ocr.py': 'a page image and its result', 'kb/improve.py': 'program files and source lists; prepare_probe leaves each database out',
         'kb/extract.py': 'a document and its extraction', 'harness/comparison.py': 'a result file', 'harness/library.py': 'a member file of a library',
+        'harness/wave_events.py': 'an event record',
+        'harness/project_inventory.py': 'the earlier program graph of the project, in memory or in the staged graph file',
         'harness/benchmark/suites/construction.py': 'an empty invented database', 'harness/benchmark/suites/_knowledge.py': 'a cache file',
         'harness/benchmark/suites/evidence.py': 'a PDF', 'harness/benchmark/suites/scale.py': 'an invented database of the run',
         'harness/benchmark/suites/existing.py': 'an invented database in memory', 'tools/improvement-loop/iteration_file.py': 'a JSON setting',

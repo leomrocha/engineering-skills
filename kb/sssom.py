@@ -39,11 +39,11 @@ specification: a mapping set can leave these prefixes out of its curie_map.
 import json
 import math
 from pathlib import Path
-import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rdfimport import compact  # noqa: E402
+from database import open_database  # noqa: E402
 
 MAPPING_SLOTS = ('record_id', 'subject_id', 'subject_label', 'subject_category', 'predicate_id', 'predicate_label',
                  'predicate_modifier', 'object_id', 'object_label', 'object_category', 'mapping_justification',
@@ -341,7 +341,7 @@ class Mappings:
     mapping set nodes, the mapping nodes and the extension definition nodes. close() deletes the temporary table."""
 
     def __init__(self):
-        self.db = sqlite3.connect('')
+        self.db = open_database('')
         self.db.execute('CREATE TABLE record(ord INTEGER PRIMARY KEY, text TEXT, mapping_set INTEGER)')
         self.sets, self.other_triples = [], 0
 

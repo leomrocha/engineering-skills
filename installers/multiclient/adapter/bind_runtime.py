@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -17,10 +18,20 @@ CODE_SUFFIXES = {'.json', '.md', '.py', '.sql'}
 CODE_INPUTS = {'kb/request-examples.jsonl'}
 CATALOG = 'kb/mcp-catalog.json'
 SQLITE_HEADER = b'SQLite format 3\0'
+# A build of one commit adds the commit hash, for example 1.2.003-0a1b2c3d.
+VERSION = re.compile(r'(\d+\.\d+\.\d+)(?:-[0-9a-f]{7,40})?')
 
 
 class BindError(ValueError):
     pass
+
+
+def version_key(version):
+    """Order two versions by their three numbers. The commit of a build gives no order."""
+    match = VERSION.fullmatch(version) if isinstance(version, str) else None
+    if match is None:
+        raise BindError(f'package version must be major.minor.patch with an optional commit: {version}')
+    return tuple(map(int, match[1].split('.')))
 
 
 def sha_file(path):
@@ -115,6 +126,42 @@ def data_root_state(project, runtime):
                 message=message)
 
 
+# The package of the runtime states and installs the driver, so the binder needs no module of its own for it.
+DRIVER_CALL = """import json, sys
+sys.path.insert(0, sys.argv[1])
+from harness.local_models import driver_state, install_driver
+fault, options = None, dict(root=sys.argv[1], **({} if sys.argv[3] == '-' else dict(seconds=float(sys.argv[3]))))
+if sys.argv[2] == 'install':
+    try:
+        install_driver(**options)
+    except ValueError as error:
+        fault = str(error)
+print(json.dumps(dict(driver_state(**options), **(dict(fault=fault) if fault else {}))))
+"""
+
+
+def driver_report(source, install=False, seconds=None):
+    """The PostgreSQL driver in the environment of the package at source, whose interpreter runs the project runtime.
+
+    install also adds the extra postgresql there. fault gives the reason of a failed installation. The binding never needs the driver."""
+    if not (source / 'harness/local_models.py').is_file():
+        return dict(driver=None, reason=f'{source} holds no harness/local_models.py', **(dict(fault='the package cannot install the driver') if install else {}))
+    done = subprocess.run([sys.executable, '-B', '-c', DRIVER_CALL, str(source), 'install' if install else 'state', '-' if seconds is None else str(seconds)],
+                          cwd=source, capture_output=True, text=True)
+    try:
+        return json.loads(done.stdout.splitlines()[-1])
+    except (ValueError, IndexError):
+        reason = 'the test of the driver failed: ' + done.stderr.strip()[-500:]
+        return dict(driver=None, reason=reason, **(dict(fault=reason) if install else {}))
+
+
+def add_driver_options(parser):
+    parser.add_argument('--postgresql', action='store_true',
+                        help='also install the extra postgresql into the environment of the package, for a collection on a PostgreSQL server')
+    parser.add_argument('--postgresql-seconds', type=float, metavar='SECONDS',
+                        help='time limit for the test and for the installation of the driver; 0 sets no limit (default: 1200 for a test, 9000 for each command of an installation)')
+
+
 def other_runtime(project, existing, binding, source):
     """Name both runtimes and the commands that move the project to the new one."""
     current = existing.get('code_binding_version') == binding['code_binding_version']
@@ -143,8 +190,7 @@ def read_manifest(source):
     if not isinstance(manifest, dict):
         raise BindError('package manifest must be an object')
     version = str(manifest.get('version'))
-    if not re.fullmatch(r'\d+\.\d+\.\d+', version):
-        raise BindError('package version must be major.minor.patch')
+    version_key(version)
     files = manifest.get('files')
     if (not isinstance(files, list) or any(not isinstance(f, str) for f in files)
             or len(set(files)) != len(files)):
@@ -202,6 +248,17 @@ def write_new(path, data):
         os.fsync(f.fileno())
 
 
+def registered(home):
+    """The clients and the skills that the project setup recorded, for a binding that somebody writes again."""
+    try:
+        clients = json.loads((home / 'registry.json').read_text())['clients']
+        return dict(clients=sorted(clients), selected_skills=sorted({name for row in clients.values() for name in row['selected_skills']}))
+    except FileNotFoundError:
+        return dict(clients=[], selected_skills=[])
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise BindError(f'no program can read the clients in {home / "registry.json"}: {type(error).__name__}: {error}')
+
+
 def bind(project, source):
     project = project.resolve()
     if not project.is_dir():
@@ -236,7 +293,7 @@ def bind(project, source):
                        installed_at=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                        scope='project',
                        runtime_helper_sha256=helper_sha, code_sha256=code_digests(stage, files),
-                       clients=[], selected_skills=[])
+                       **registered(home))
         if existing is not None:
             if any(existing.get(k) != binding[k] for k in ('package_version', 'runtime_path', 'code_binding_version')):
                 raise BindError(other_runtime(project, existing, binding, source))
@@ -270,10 +327,15 @@ def main(argv=None):
     parser.add_argument('--runtime', type=Path, required=True,
                         help='local package root that holds engineering-package.json, '
                              'for example the path of a cloned repository')
+    add_driver_options(parser)
     args = parser.parse_args(argv)
     result = bind(args.project, args.runtime)
+    driver = result['postgresql'] = driver_report(args.runtime.resolve(), args.postgresql, args.postgresql_seconds)
     print(json.dumps(result, indent=2))
     print(result['data']['message'], file=sys.stderr)
+    if driver.get('fault'):
+        print(f"The project is bound, and the PostgreSQL driver is not installed: {driver['fault']}", file=sys.stderr)
+        return 2
     return 0
 
 

@@ -60,8 +60,9 @@ Each rule loads as kind case: its condition and its action, without a pattern (c
 One wrong record stops no other record. A record that names an entity of another records file waits until that file
 loads. The error log --error-log gets one JSON line per record that did not load, with the keys of `kb/ontology.py load
 --per-record`: time, source_id, file, table, record_id, field, error, record, waiting, status. status: refused, waiting,
-field_removed, source_failed, note (a stored passage has another text than the pages file, and the stored text stays; a stored
-record that a corrected file lacks stays), replaced (a corrected record took the place of the record), or loaded (a record
+field_removed, source_failed, incomplete (the record is in the database, and field and error name the rule that it breaks),
+note (a stored passage has another text than the pages file, and the stored text stays; a stored record that a corrected file
+lacks stays), replaced (a corrected record took the place of the record), or loaded (a record
 that waited before and is now in the database). An error of a whole
 source gives one line, and the next source continues.
 
@@ -93,7 +94,7 @@ import traceback
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acquire  # noqa: E402
 import check_records  # noqa: E402
-from collection_store import StoreFault, require_writer  # noqa: E402
+from collection_store import lock_option  # noqa: E402
 import discovery  # noqa: E402
 import links  # noqa: E402
 import export_entities  # noqa: E402
@@ -141,18 +142,13 @@ def is_busy(error):
     return isinstance(error, sqlite3.OperationalError) and name.startswith(('SQLITE_BUSY', 'SQLITE_LOCKED'))
 
 
-def fact_terms(fact):
-    """The columns that identify a fact: subject, predicate, object, object_kind, datatype and language."""
-    return (*fact['triple'], fact.get('object_kind') or 'entity', fact.get('datatype'), fact.get('language'))
-
-
 def rule_text(rule):
     return rule['condition'], rule['action'], rule['passage_id']
 
 
 def record_key(name, record):
     """The key of a record. Each passage that states a fact gives one record."""
-    return (*fact_terms(record), record['passage_id']) if name == 'facts' else check_records.record_id(name, record)
+    return (*ontology.fact_terms(record), record['passage_id']) if name == 'facts' else check_records.record_id(name, record)
 
 
 def is_reordered(line):
@@ -204,10 +200,8 @@ class Known(dict):
 
 class Loop:
     def __init__(self, db_path, work, source_lists, error_log, media=None, media_root=None, languages=None,
-                 parts=None, hold=None, server=None):
-        """server: the connection of a server collection (postgres_writer.ServerConnection). db_path then names a file that does
-        not exist, in the folder with kb.json and checks.json of the collection."""
-        self.server = server
+                 parts=None, hold=None, lock_seconds=None):
+        """lock_seconds: the wait for the lock of another program on the file (collection_store.lock_wait)."""
         self.parts, self.hold = set(parts or PARTS), Path(hold) if hold else None
         self.db_path, self.work = Path(db_path).resolve(), Path(work)
         self.source_lists, self.error_log = [Path(p) for p in source_lists], Path(error_log)
@@ -223,11 +217,8 @@ class Loop:
                           abbreviation_links=(self.work / 'links', '.abbreviation_links.jsonl'),
                           forms=(self.work / 'records', '.abbreviations.records.json'))
         self.links_pending, self.links_held = self.work / 'links.pending', None
-        if server is not None:
-            place = server.identity()
-        else:
-            stat = self.db_path.stat()
-            place = f'{self.db_path}:{stat.st_dev}:{stat.st_ino}'
+        stat = self.db_path.stat()
+        place = f'{self.db_path}:{stat.st_dev}:{stat.st_ino}'
         self.target = hashlib.sha256(place.encode()).hexdigest()
         self.pending_held = set()
         self.seen = {}        # (part, source ID) -> signature of the input files of the last run
@@ -247,8 +238,7 @@ class Loop:
         self.unclear_known = merge_labels.unclear_keys(self.unclear)
         self.languages, self.lists_seen, self.loader = {}, None, None
         self.entity_file, self.listed, self.listed_seen = self.work / 'entities.jsonl', set(), None
-        self.db = ontology.open_db(self.db_path, 'load') if server is None else server
-        self.db.execute('PRAGMA busy_timeout=120000')
+        self.db = ontology.open_db(self.db_path, 'load', lock_seconds=lock_seconds)
         self.db.execute('PRAGMA cache_size=-65536')
         try:
             as_of = passages.checks_as_of(passages.kb_checks(self.db_path))
@@ -257,15 +247,11 @@ class Loop:
         if as_of:
             ontology.use_as_of(self.db, as_of)
         with self.lock():
-            if server is not None:
-                with self.db:
-                    self.db.update_layer()
-                    self.db.update_layer(discovery.SCHEMA.read_text(encoding='utf-8'))
-            else:
-                if not self.db.execute("SELECT 1 FROM sqlite_schema WHERE name='discovery_record'").fetchone():
-                    discovery._install_schema(self.db)
-                ontology.add_link_tables(self.db)
-                public_only(self.db)
+            if not self.db.execute("SELECT 1 FROM sqlite_schema WHERE name='discovery_record'").fetchone():
+                discovery._install_schema(self.db)
+            ontology.add_link_tables(self.db)
+            public_only(self.db)
+        with self.lock():
             with self.db:
                 ontology.settle_present(self.db)
             self.read_lists()
@@ -311,14 +297,9 @@ class Loop:
     # Shared state
     @contextmanager
     def lock(self):
-        if self.server is not None:
-            with self.server.held():
-                yield
-            return
         handle = os.open(str(self.db_path) + '.source-batch.lock', os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
         try:
             fcntl.flock(handle, fcntl.LOCK_EX)
-            require_writer(self.db_path)
             yield
         finally:
             os.close(handle)
@@ -506,8 +487,6 @@ class Loop:
         except Exception as error:
             if self.db.in_transaction:
                 self.db.rollback()
-            if isinstance(error, StoreFault):       # another writer, or no answer of the server: no fault of this file
-                raise
             if is_busy(error):
                 status = 'busy'
                 self.seen.pop((part, source_id), None)
@@ -840,6 +819,8 @@ class Loop:
                 name: [*begun.get(name, ()), *accepted.get(name, ())] for name in ('meanings', 'forms', 'facts', 'rules')})
         self.move_meanings(moved)
         result = self.loader.load(accepted, None, source_id, file)
+        if result['incomplete']:
+            ontology.append_lines(self.error_log, result['incomplete'])
         lines = result['refused'] + result['waiting']
         for line in lines:
             ident = line['error'].removesuffix(' is not stored').rsplit(' ', 1)[-1]
@@ -971,7 +952,7 @@ class Loop:
 
     def stored_support(self, fact):
         """(fact ID, support) of the assertion with the terms and the passage of a fact, or (None, None)."""
-        ident = ontology.reasoning.stored_fact_id(self.db, fact_terms(fact))
+        ident = ontology.reasoning.stored_fact_id(self.db, ontology.fact_terms(fact))
         return next(((ident, s) for s in ontology.reasoning.fact_supports(self.db, ident)
                      if s['passage_id'] == fact['passage_id']), (None, None)) if ident else (None, None)
 
@@ -1005,14 +986,14 @@ class Loop:
                              for r in rows] + [(e['list'], e['record']) for e in open_entries]:
             try:
                 listed.setdefault(name, {})[record_key(name, record)] = record
-            except (KeyError, TypeError, AttributeError):    # a refused record without the fields of its key
+            except (KeyError, TypeError, AttributeError, ValueError):    # a refused record without the fields of its key
                 continue
         for entry in open_entries:
             # A fact that did not load with its new passage still stands in the file: its earlier passage stays.
             if entry['list'] == 'facts' and entry['status'] in OPEN:
                 try:
-                    listed.setdefault('facts', {})[fact_terms(entry['record'])] = entry['record']
-                except (KeyError, TypeError, AttributeError):
+                    listed.setdefault('facts', {})[ontology.fact_terms(entry['record'])] = entry['record']
+                except (KeyError, TypeError, AttributeError, ValueError):
                     continue
         steps = [*self.rule_steps(accepted, known, listed), *self.fact_steps(source_id, accepted, known, listed),
                  *self.meaning_steps(accepted, known), *self.form_steps(accepted, known, listed)]
@@ -1096,15 +1077,15 @@ class Loop:
         for f in accepted.get('facts', ()):
             if record_key('facts', f) not in before and self.is_stored('facts', f):
                 new[(*f['triple'][:2], f['passage_id'])] = f
-                moved[fact_terms(f)] = f
+                moved[ontology.fact_terms(f)] = f
         for key, f in before.items():
-            corrected = moved.get(fact_terms(f)) or new.get((*f['triple'][:2], f['passage_id']))
-            if corrected and key not in now_listed and fact_terms(f) not in now_listed and self.is_stored('facts', f):
+            corrected = moved.get(ontology.fact_terms(f)) or new.get((*f['triple'][:2], f['passage_id']))
+            if corrected and key not in now_listed and ontology.fact_terms(f) not in now_listed and self.is_stored('facts', f):
                 ended.append((f, corrected))
         others = self.other_holders(source_id, [f for f, _ in ended]) if ended else {}
         for f, corrected in ended:
             yield 'kb_fact', check_records.record_id('facts', f), (
-                lambda f=f, corrected=corrected: self.end_fact(f, corrected, others.get(fact_terms(f), ())))
+                lambda f=f, corrected=corrected: self.end_fact(f, corrected, others.get(ontology.fact_terms(f), ())))
 
     def end_fact(self, fact, corrected, others):
         """End the support of the passage of an earlier fact. The fact ends when no other support is current."""
@@ -1124,7 +1105,7 @@ class Loop:
         for place, row in rows().items():
             if earlier.get(place) and earlier[place] != row:
                 self.keep_history(place[0], earlier[place], day)
-        if keeper and fact_terms(corrected) == fact_terms(fact):
+        if keeper and ontology.fact_terms(corrected) == ontology.fact_terms(fact):
             yield 'replaced', 'the corrected passage takes the place of the earlier one'
         elif keeper:
             source = next((f'the records file of {name} holds this fact' for name, other in others
@@ -1142,14 +1123,14 @@ class Loop:
 
     def other_holders(self, source_id, facts):
         """Terms of a fact -> [(source ID, fact)] of the other loaded records files that hold it."""
-        found, aliases, wanted = {}, self.aliases(), {fact_terms(f) for f in facts}
+        found, aliases, wanted = {}, self.aliases(), {ontology.fact_terms(f) for f in facts}
         for other in sorted(name for name, state in self.state.items() if state.get('records') and name != source_id):
             path = self.work / 'checked' / f'{other}.accepted.json'
             for fact in json.loads(path.read_text(encoding='utf-8')).get('facts', ()) if path.is_file() else ():
                 fact = merge_labels.rewrite('facts', fact, aliases)
-                if fact_terms(fact) in wanted and fact.get('status') != 'withdrawn' and self.db.execute(
+                if ontology.fact_terms(fact) in wanted and fact.get('status') != 'withdrawn' and self.db.execute(
                         'SELECT 1 FROM src_source_passage WHERE passage_id=?', (fact['passage_id'],)).fetchone():
-                    found.setdefault(fact_terms(fact), []).append((other, fact))
+                    found.setdefault(ontology.fact_terms(fact), []).append((other, fact))
         return found
 
     def reopen_facts(self, source_id, path, accepted):
@@ -1353,7 +1334,7 @@ class Loop:
         with open(path, encoding='utf-8') as file:
             lines = [(number, text) for number, text in enumerate(file, 1) if text.strip()]
         for first in range(0, len(lines), MEDIA_BATCH):
-            errors = []
+            errors, incomplete, db.row_errors = [], [], {}
             with db:
                 db.execute('BEGIN IMMEDIATE')
                 for number, text in lines[first:first + MEDIA_BATCH]:
@@ -1364,10 +1345,14 @@ class Loop:
                         done = media_reference.add_reference(db, record, self.media_root)
                         counts['stored' if done['idempotent'] else 'loaded'] += 1
                         counts['segments'] += done['segments']
+                        incomplete += ontology.incomplete_lines(db, record.get('record_id'), record, source_id, path)
                     except ontology.RECORD_ERRORS as error:
                         db.execute('ROLLBACK TO one_reference')
                         errors.append((number, record, error))
+                        db.row_errors = {}
                     db.execute('RELEASE one_reference')
+            if incomplete:
+                ontology.append_lines(self.error_log, incomplete)
             for number, record, error in errors:
                 counts['refused'] += 1
                 self.log_error(source_id, path, f'line {number}: {error}', 'media_reference',
@@ -1422,7 +1407,7 @@ class Loop:
         head, rows = self.read_rows(source_id, path, table)
         names = {str(row.get(key)) for _, row in rows}
         for first in range(0, len(rows), LINK_BATCH):
-            errors = []
+            errors, incomplete, db.row_errors = [], [], {}
             with db:
                 db.execute('BEGIN IMMEDIATE')
                 for number, record in rows[first:first + LINK_BATCH]:
@@ -1436,10 +1421,14 @@ class Loop:
                         if record.get('edition_id', edition) != edition:
                             raise ValueError(f'the passage belongs to the edition {edition}')
                         counts[self.load_row(table, columns, change(record) if change else record)] += 1
+                        incomplete += ontology.incomplete_lines(db, record.get(key), record, source_id, path)
                     except ontology.RECORD_ERRORS as error:
                         db.execute('ROLLBACK TO one_row')
                         errors.append((number, record, error))
+                        db.row_errors = {}
                     db.execute('RELEASE one_row')
+            if incomplete:
+                ontology.append_lines(self.error_log, incomplete)
             for number, record, error in errors:
                 counts['refused'] += 1
                 self.log_error(source_id, path, f'line {number}: {error}', table, record.get(key), record=record)
@@ -1589,13 +1578,7 @@ class Loop:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    place = parser.add_mutually_exclusive_group(required=True)
-    place.add_argument('--db', type=Path, help='existing knowledge base')
-    place.add_argument('--kb', metavar='ALIAS', help='knowledge base of the catalogue: the loop writes into its present writer, a file or the server')
-    parser.add_argument('--profile', help='with --kb: name of a server profile; default: the profile of the route')
-    parser.add_argument('--collection', help='with --kb: ID of the collection on the server')
-    parser.add_argument('--config', type=Path, help='with --kb: JSON object mapping KB aliases to database files')
-    parser.add_argument('--data-root', type=Path, help='with --kb: checkout with the canonical kb/ databases')
+    parser.add_argument('--db', type=Path, required=True, help='existing knowledge base')
     parser.add_argument('--work', type=Path, required=True, help='work directory')
     parser.add_argument('--source-list', type=Path, nargs='+', required=True, help='source lists (JSON Lines)')
     parser.add_argument('--error-log', type=Path, required=True, help='JSON Lines file; the loop appends')
@@ -1607,6 +1590,7 @@ def main(argv=None):
     parser.add_argument('--hold', type=Path, help='JSON list of source IDs that stay out of this run')
     parser.add_argument('--once', action='store_true', help='end when no input is left')
     parser.add_argument('--poll', type=float, default=5.0, help='seconds between two looks at an empty queue')
+    lock_option(parser)
     args = parser.parse_args(argv)
     for path in args.source_list:
         if not path.is_file():
@@ -1617,33 +1601,16 @@ def main(argv=None):
         fcntl.flock(own, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         raise ValueError(f'another ingest loop runs on {args.work}') from None
-    with store_of(args) as (path, server):
-        loop = Loop(path, args.work, args.source_list, args.error_log, args.media, args.media_root, args.languages,
-                    args.parts, args.hold, server)
-        print(json.dumps(dict(started=now(), pid=os.getpid(), entities=len(loop.index.kinds))), flush=True)
-        try:
-            result = loop.run(args.once, args.poll)
-            if server is not None:
-                result.update(copy='postgresql', revision=server.session.one('SELECT revision FROM kb_state'))
-        finally:
-            loop.db.close()
-            os.close(own)
-    print(json.dumps(result if server is not None else dict(result, file_checked=ontology.keep_file_check(path))), flush=True)
+    loop = Loop(args.db, args.work, args.source_list, args.error_log, args.media, args.media_root, args.languages,
+                args.parts, args.hold, args.lock_seconds)
+    print(json.dumps(dict(started=now(), pid=os.getpid(), entities=len(loop.index.kinds))), flush=True)
+    try:
+        result = loop.run(args.once, args.poll)
+    finally:
+        loop.db.close()
+        os.close(own)
+    print(json.dumps(dict(result, file_checked=ontology.keep_file_check(args.db))), flush=True)
     return 0
-
-
-@contextmanager
-def store_of(args):
-    """(database file, None), or (a path in the folder with the side files, connection) for a collection of the server."""
-    if args.db is not None:
-        yield args.db, None
-        return
-    import collection_load
-    target = collection_load.Target(args)
-    with collection_load.server_writer(target) as found:
-        if found is not None:
-            passages.use_checks(passages.kb_checks(found[1]))
-        yield (target.file(), None) if found is None else (found[1], found[0])
 
 
 if __name__ == '__main__':

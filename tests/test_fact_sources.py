@@ -203,12 +203,13 @@ class Load(Facts):
         wrong = [fact('no passage'), fact('PB', status='draft'), fact('PB', status='withdrawn'), dict(fact('PB'), triple=['ex:Crane'])]
         reply = self.command('load', self.file('f.json', dict(facts=[*wrong, fact('PC')])), '--per-record', '--error-log',
                              self.dir / 'log.jsonl', code=1)
-        self.assertEqual((reply['refused'], reply['loaded']), (4, dict(facts=1)))
-        self.assertEqual([s[0] for s in self.supports()], ['PA', 'PC'])
+        # The wrong status and the absent object go in with a reason. PB then states the fact.
+        self.assertEqual((reply['refused'], reply['incomplete'], reply['loaded']), (2, 2, dict(facts=3)))
+        self.assertEqual([s[0] for s in self.supports()], ['PA', 'PB', 'PC'])
         self.assertIn('no passage', (self.dir / 'log.jsonl').read_text())
         with self.assertRaises(sqlite3.IntegrityError):
-            self.load(fact('PB'), fact('no passage'))
-        self.assertEqual([s[0] for s in self.supports()], ['PA', 'PC'])
+            self.load(fact('PD'), fact('no passage'))
+        self.assertEqual([s[0] for s in self.supports()], ['PA', 'PB', 'PC'])
 
     def test_a_source_that_states_a_derived_fact_keeps_it_after_the_end_of_the_premise(self):
         premise = dict(triple=['ex:Lift', 'rdf:type', 'owl:Class'], passage_id='PA')
@@ -487,6 +488,20 @@ class Batches(Facts):
             self.run_batch(batches[0])
         self.assertEqual(self.facts(), [('5000', 'psg:T2:0001', None, None)])
 
+    def test_a_batch_loads_a_record_with_an_error_and_a_later_load_completes_it(self):
+        good = fact('psg:T1:0001')
+        absent = {k: v for k, v in fact('', value='carries').items() if k != 'passage_id'}
+        batch = self.batch('T1', [good, absent, dict(good, object_kind='text'), dict(good, passage_id='psg:T2:0001')])
+        found = load_sources.inspect_batch(batch)
+        self.assertEqual([(row['index'], row['field']) for row in found['incomplete_records']], [(1, None), (2, 'object_kind')])
+        self.assertEqual([row['index'] for row in found['refused_records']], [3])
+        self.assertEqual([self.run_batch(batch), self.run_batch(batch)], ['complete_with_refusals'] * 2)
+        wrong = "SELECT count(*) FROM kb_fact WHERE check_errors IS NOT NULL"
+        self.assertEqual((len(self.facts()), self.rows(wrong)), (3, [(2,)]))
+        self.load(dict(absent, passage_id='psg:T1:0001'))
+        self.assertEqual(self.rows(wrong), [(1,)])
+        self.assertEqual(self.run_batch(batch), 'complete_with_refusals')
+
     def test_the_receipt_of_the_first_batch_keeps_its_digest(self):
         first = self.batch('T1')
         self.run_batch(first)
@@ -634,6 +649,18 @@ class FileCheck(loops.LoopCase):
             self.assertEqual(store.call_count, 1)
             self.assertIs(ontology.keep_file_check(self.db_path), True)
             self.assertEqual(store.call_count, 1)
+
+    def test_a_restart_repeats_no_check_and_another_change_time_does(self):
+        self.command('ontology.py', 'load', self.records())
+        target = mcp_catalog.passed_check_file(self.db_path)
+        good = json.loads(target.read_text())
+        for part, checks in ((0, 0), (-1, 1)):      # the device number, and the change time of the inode
+            row = json.loads(json.dumps(good))
+            row['stamp'][0][part] += 1
+            target.write_text(json.dumps(row))
+            with self.subTest(part=part), mock.patch.object(mcp_catalog, 'store_file_check', wraps=mcp_catalog.store_file_check) as store:
+                self.assertIs(ontology.keep_file_check(self.db_path), True)
+                self.assertEqual(store.call_count, checks)
 
     def test_a_refused_record_leaves_the_check_of_the_loaded_records(self):
         reply = self.command('ontology.py', 'load', self.records(fact('no passage')), '--per-record', '--error-log', self.errors, code=1)

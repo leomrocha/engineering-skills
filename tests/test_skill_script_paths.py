@@ -69,18 +69,16 @@ class ClaudePlugin(unittest.TestCase):
         source = json.loads((ROOT / 'engineering-package.json').read_text())
         manifest = json.loads((self.plugin / 'engineering-package.json').read_text())
         self.assertNotIn('command_skills', manifest)
-        left_out = set(source['files']) - set(manifest['files'])
-        self.assertEqual({Path(name).parts[1] for name in left_out}, set(source['command_skills']))
-        own = {'.mcp.json', '.claude-plugin/plugin.json', 'hooks/hooks.json', 'hooks/session_start.py'}
+        self.assertEqual(manifest['files'], source['files'])
+        # The build writes these files itself. hooks/command_* is the command hook, and engineering-package.json names none of them.
+        own = {'.mcp.json', '.claude-plugin/plugin.json', 'hooks/hooks.json', 'hooks/session_start.py', 'bin/eng_sk',
+               'hooks/command_hook.sh', 'hooks/command_hook.py', 'hooks/command_check.py', 'hooks/command_rules.json',
+               *(f'agents/{path.name}' for path in (ROOT / 'installers/native/claude_agents').glob('*.md'))}
         present = {path.relative_to(self.plugin).as_posix() for path in self.plugin.rglob('*') if path.is_file()}
         self.assertEqual(present - own, set(manifest['files']))
         self.assertFalse([name for name in present if Path(name).name in ('.env', '.env.local')
                           or name.endswith(('.sqlite3', '.db'))])
         self.assertEqual(self.reply['broken_links'], {'count': 0, 'items': []})
-        # The plugin leaves out the command skills of the other client: a page names them without a link.
-        page = (self.plugin / 'reference/technical.md').read_text()
-        for name in re.findall(r'\[(eng_sk_\w+)\]\(', (ROOT / 'reference/technical.md').read_text()):
-            self.assertIn(f'- {name}\n', page)
 
     def test_skill_scripts_start_from_the_plugin_folder(self):
         skills = self.plugin / 'skills'

@@ -8,11 +8,11 @@ import importlib
 import json
 import os
 from pathlib import Path
-import sqlite3
 import sys
 
 from harness.benchmark.model import Case, Comparison, Failure, Metric, Observation, Score, Variant
 from harness.benchmark.suite import ROOT, Suite
+from kb.database import open_database
 
 ROWS = {'standard': 5000, 'full': 100000}
 REVISION = '0' * 40       # phase1_replay needs a commit text; the run record holds the real revision
@@ -294,7 +294,7 @@ def defect_database(folder):
             for record in fixture['records']:
                 ontology.load(db, record['load'])
         (folder / 'reference.ttl').write_text(ontology.export_turtle(db), encoding='utf-8')
-        with closing(sqlite3.connect(folder / 'defects.sqlite3')) as target:
+        with closing(open_database(folder / 'defects.sqlite3')) as target:
             db.backup(target)
 
 

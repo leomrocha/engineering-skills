@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -17,7 +18,7 @@ class ModelUsage(unittest.TestCase):
         ), **fields)
 
     def usage(self, *attempts, **scope):
-        store = SimpleNamespace(key="project", actor="actor", session="session")
+        store = SimpleNamespace(key="project", actor="actor", session="session", project=Path("."))
         state = {"attempts": dict(enumerate(attempts))}
         with patch("harness.incidents.events", return_value=([], [])):
             return workflow_usage.report(store, state, **scope)["dispatch_usage"]

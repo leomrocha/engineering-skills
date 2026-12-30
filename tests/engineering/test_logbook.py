@@ -51,6 +51,20 @@ class LogbookHostTests(unittest.TestCase):
     def database(self,name,locator):
         return citation_database(self.base/name,locator)
 
+    @unittest.skipIf(os.getuid()==0,'the superuser reads each folder')
+    def test_a_folder_above_the_log_needs_no_permission_to_list_its_names(self):
+        above=self.base/'above'
+        (above/'project').mkdir(parents=True)
+        above.chmod(0o300)
+        self.addCleanup(above.chmod,0o700)
+        for create in (True,False):
+            with log.directory(above/'project/log',create=create) as fd:
+                self.assertEqual(os.listdir(fd),[])
+        (self.base/'link').symlink_to(above)
+        with self.assertRaises(OSError):
+            with log.directory(self.base/'link/project/log'):
+                self.fail('the way to the log holds a link')
+
     def test_source_resolution_reads_the_file_that_passed_the_digest_check(self):
         path=self.database('kb.sqlite3','checked')
         other=self.database('other.sqlite3','replaced')
@@ -319,8 +333,12 @@ with m.directory(sys.argv[2]) as fd:
         for name in fields:
             for value in ('',' ',7,['a'],'x'*(log.CANDIDATE_TEXT_LIMIT+1)):
                 with self.subTest(name=name,value=value):
-                    refused=cli('append',data=dict(event,**{name:value}),code=2)
-                    self.assertIn('invalid '+name,json.dumps(refused))
+                    stored=cli('append',data=dict(event,**{name:value}))
+                    self.assertEqual([row['field'] for row in stored['fields']],[name])
+                    self.assertIn('invalid '+name,stored['fields'][0]['reason'])
+                    entry=cli('original',stored['ref'])
+                    self.assertNotIn(name,entry)
+                    self.assertIn(f'\nfield {name}: {value if str(value).strip() and isinstance(value,str) else json.dumps(value)}',entry['text'])
         ref=cli('append',data=dict(event,**fields))['ref']
         found=cli('candidate',ref)
         self.assertEqual({name:found['entry'][name] for name in fields},fields)
@@ -584,6 +602,20 @@ class CompactionTests(unittest.TestCase):
         self.assertEqual([self.groups('--limit',2,'--after',4)[k] for k in ('shown','next')],[1,None])
         self.assertEqual(self.groups('--limit','all')['shown'],5)
 
+    def test_a_group_keeps_the_complete_text_of_its_entry(self):
+        text='The pump stops at the wrong pressure. '*20+'The place is pump/limit.py:2.'
+        self.add(text)
+        self.compact()
+        self.assertEqual(self.groups()['groups'][0]['cause'],text)
+
+    def test_a_cut_text_of_an_earlier_result_stays_similar_to_a_complete_one(self):
+        words=' '.join(f'word{chr(97+i//26)}{chr(97+i%26)}' for i in range(200))
+        rows=[log.compact_row(f'1:{i}',dict(kind='failure',scope='PROJECT',author='a',text=f'{words} {end}',date='2026-01-01'))
+              for i,end in ((1,'first'),(2,'second'))]
+        rows[0]['text']=rows[0]['text'][:160]
+        found,kept,_=log.cause_groups(rows)
+        self.assertEqual([row['refs'] for row in log.near(found,kept)],[['1:1','1:2']])
+
     def test_near_proposes_similar_texts_and_joins_none(self):
         self.add('The seal of the pump leaks at six bar.')
         self.add('The seal of the pump leaks at nine bar.')
@@ -727,8 +759,11 @@ class CompactionTests(unittest.TestCase):
         with log.directory(self.root) as fd:
             counts=log.signal_counts([dict(row,ref=ref) for ref,row in log.load(fd).after(None)])['correction']
         self.assertEqual((counts['count'],counts['not fixed'],counts['unconfirmed'],'open' in counts),(3,2,1,False))
-        with self.assertRaisesRegex(ValueError,'missing repair state'):
-            self.add('Text.',kind='interaction',signal='correction',repair='other',refs=dict(request='r'))
+        reply=self.cli('append',data=dict(kind='interaction',author='A',text='Text.',signal='correction',repair='other',refs=dict(request='r')))
+        self.assertEqual([row['field'] for row in reply['fields']],['repair','kind'])
+        entry=self.cli('original',reply['ref'])
+        self.assertEqual((entry['kind'],entry['text'],entry['signal']),
+                         ('finding','Text.\nfield kind: interaction\nfield repair: other','correction'))
 
     def test_a_link_without_effect_has_a_reason(self):
         self.add('Pressure 5.',units='bar')
@@ -781,9 +816,48 @@ class CompactionTests(unittest.TestCase):
 
     def test_cause_and_link_need_the_written_form(self):
         for fields in (dict(cause=''),dict(cause='two\nlines'),dict(cause='x'*2001),dict(cause=5),dict(same_cause_as='1'),dict(same_cause_as=None)):
-            with self.assertRaises(ValueError,msg=fields):
-                self.add('Leak.',**fields)
+            row,wrong=log.storable(dict(kind='failure',author='A',text='Leak.',**fields))
+            name,=fields
+            self.assertEqual(([item['field'] for item in wrong],name in row),([name],False),fields)
+            self.assertTrue(row['text'].startswith(f'Leak.\nfield {name}: '))
         self.assertEqual(self.add('Leak.',cause='x'*2000),'1:1')
+        self.assertNotIn('cause: ',self.cli('original','1:1')['text'])
+
+    def test_an_entry_with_wrong_fields_stands_in_the_log_and_the_compaction_reads_it(self):
+        event=dict(kind='failure',text='The pump stops.',severity='high',event_id='E1',scope='TEAM',units=float('nan'),
+                   note='password'+' = "kept-in-the-text"')
+        first=self.cli('append',data=event)
+        self.assertEqual({row['field'] for row in first['fields']},{'author','severity','scope','units','note'})
+        entry=self.cli('original',first['ref'])
+        self.assertEqual((entry['author'],entry['scope']),('not supplied','PROJECT'))
+        self.assertEqual(entry['text'].splitlines()[1:],['field note: '+event['note'],'field scope: TEAM','field severity: high','field units: NaN'])
+        self.assertEqual([(row['field'],row['line']) for row in first['warnings']],[('text',2)])
+        self.assertEqual(self.cli('append',data=dict(reversed(event.items()))),first)
+        self.compact()
+        self.assertEqual(self.groups()['total'],1)
+        for wrong in (dict(kind='failure',author='A'),dict(author='A',text='T'),dict(kind='bug',author='A',text='T')):
+            self.assertIn(', '.join(log.KINDS),self.cli('append',data=wrong,error=True)['error'])
+
+    def test_a_wrong_field_does_not_split_the_repeats_of_one_error(self):
+        for more in (dict(severity='low'),dict(severity='high'),dict(severity='mid',note='The valve was open.'),{}):
+            self.cli('append',data=dict(kind='failure',author='A',text='The pump stops.',**more))
+        self.add('The pump stops at 5 kPa.',project=None)
+        self.compact()
+        found=self.groups()
+        self.assertEqual([(row['count'],row['cause']) for row in found['groups']],[(4,'The pump stops.'),(1,'The pump stops at 5 kPa.')])
+        self.assertEqual(self.cli('original','1:2')['text'],'The pump stops.\nfield severity: high')
+
+    def test_a_shared_scope_needs_an_author_and_a_complete_interaction(self):
+        for event in (dict(kind='finding',text='T'),dict(kind='interaction',author='A',text='T')):
+            row,wrong=log.storable(dict(event,scope='COMMON'))
+            self.assertEqual((row['kind'],row['scope'],'scope' in [item['field'] for item in wrong]),('finding','PROJECT',True))
+            self.assertIn('field scope: COMMON',row['text'])
+
+    def test_an_author_that_utf_8_cannot_store_stays_out_and_the_entry_stands(self):
+        reply=self.cli('append',data=dict(kind='failure',author='\ud800',text='The pump stops.'))
+        self.assertEqual([row['field'] for row in reply['fields']],['author'])
+        entry=self.cli('original',reply['ref'])
+        self.assertEqual((entry['author'],entry['text']),('not supplied','The pump stops.\nfield author: "\\ud800"'))
 
     def test_a_relocated_log_keeps_results_and_pointers(self):
         self.add('Leak.')

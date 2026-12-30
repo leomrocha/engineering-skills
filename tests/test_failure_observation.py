@@ -114,6 +114,16 @@ class FailureObservationTests(unittest.TestCase):
         self.assertEqual([(r["channel"], r["outcome"]) for r in rows], [("tool", "FAILED"), ("worker", "INTERRUPTED")])
         self.assertNotIn("private message", self.events.read_text())
 
+    def test_a_failed_knowledge_request_names_the_class_of_its_error(self):
+        from harness.boundary import Boundary
+
+        span = Boundary(self.store, "mcp", "knowledge")
+        span.record_mcp_failure("impact", ValueError("private message"), "tool_error")
+        span.finish(None, failed=True)
+        row, = [r for r in self.rows() if r["kind"] == "failure.observation"]
+        self.assertEqual((row["channel"], row["outcome"], row.get("code")), ("mcp", "FAILED", "ValueError"))
+        self.assertNotIn("private message", self.events.read_text())
+
     def test_command_and_host_share_only_the_explicit_invocation(self):
         import contextlib
         import io

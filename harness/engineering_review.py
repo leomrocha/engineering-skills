@@ -35,7 +35,7 @@ def _show(key, value, context, layers):
     return True
 
 
-def _project(value, context, layers, denied_sources, key=None):
+def _project(value, context, layers, denied_sources, key=None, texts=True):
     if isinstance(value, dict):
         if value.get("private") or value.get("permitted", True) is not True:
             return WITHHELD
@@ -44,11 +44,11 @@ def _project(value, context, layers, denied_sources, key=None):
         local = {**context, **value}
         clean = {}
         for field, raw in value.items():
-            if not isinstance(field, str) or reporting.PRIVATE_VALUE.search(field):
+            if not isinstance(field, str) or texts and reporting.PRIVATE_VALUE.search(field):
                 continue
             if raw is not None and not _show(field, raw, local, layers):
                 continue
-            child = _project(raw, local, layers, denied_sources, field)
+            child = _project(raw, local, layers, denied_sources, field, texts)
             if child is not WITHHELD:
                 clean[field] = child
         if clean != value and key is not None:
@@ -58,19 +58,22 @@ def _project(value, context, layers, denied_sources, key=None):
                 return WITHHELD
         return clean
     if isinstance(value, list):
-        return [child for child in (_project(row, context, layers, denied_sources, key) for row in value)
+        return [child for child in (_project(row, context, layers, denied_sources, key, texts) for row in value)
                 if child is not WITHHELD]
-    if isinstance(value, str) and (reporting.PRIVATE_VALUE.search(value)
-                                   or reporting.ACCESS_VALUE.search(f"{key}: {value}")
+    if isinstance(value, str) and (texts and (reporting.PRIVATE_VALUE.search(value)
+                                              or reporting.ACCESS_VALUE.search(f"{key}: {value}"))
                                    or (key in ("source", "sources", "scope_source", "exception_source")
                                        and value in denied_sources)):
         return WITHHELD
     return value
 
 
-def project_evidence(value, *, context=None, layers=(), denied_sources=()):
-    """Project nested evidence before use. A visible parent grants no child access."""
-    projected = _project(value, context or {}, layers, tuple(denied_sources))
+def project_evidence(value, *, context=None, layers=(), denied_sources=(), texts=True):
+    """Project nested evidence before use. A visible parent grants no child access.
+
+    With texts=False, only a permission withholds a part: a mark such as `private`, a layer or a denied source. The words
+    and the values of a text withhold nothing."""
+    projected = _project(value, context or {}, layers, tuple(denied_sources), texts=texts)
     return None if projected is WITHHELD else projected
 
 

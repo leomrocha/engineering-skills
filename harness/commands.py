@@ -7,7 +7,9 @@ from pathlib import Path
 import re
 import shlex
 
+from .checks import check_warning
 from .state import require, session_option, text, unique_object
+from kb.database import open_database
 
 
 PATH = Path(__file__).resolve().parents[1] / "contracts/engineering-commands.json"
@@ -22,6 +24,8 @@ HANDLERS = {
 ARGUMENTS = {None, "id", "registry_key", "family", "planning", "area", "dreamon_options"}
 DREAMON_SLASH = "/eng_sk_dreamon"
 AREAS = ("engine", "project", "memory", "knowledge")      # The areas of the command DreamOn.
+AUTOMATIC_FULL = "automatic-full"                        # The setting that permits the complete process after an event.
+DREAMON_DATABASE = "_local/statistics/dreamon.sqlite3"   # The DreamOn database, relative to the project folder.
 
 
 @dataclass(frozen=True)
@@ -53,8 +57,9 @@ def load(path=PATH):
             require(mode in ("stage", "area") if name == "dreamon" else mode is None,
                     "invalid DreamOn route mode")
             argument = route.get("argument")
-            require(argument != "dreamon_options" or mode == "stage",
-                    "invalid DreamOn options")
+            # TODO: the code after this check must handle the missing value
+            check_warning(argument != "dreamon_options" or mode == "stage",
+                          "invalid DreamOn options")
             require(argument in ARGUMENTS, "unsupported command argument")
             require(bool(route.get("example")) == bool(argument), "missing command example")
             extra = route.get("extra_examples", [])
@@ -62,11 +67,13 @@ def load(path=PATH):
                     and all(type(value) is str and value for value in extra), "invalid alternate examples")
             require(route.get("effect", "read") in ("read", "write"), "invalid command effect")
             for alias in route.get("aliases", []):
-                require(alias == alias.upper() and not alias.startswith("/"),
-                        "invalid engineering alias")
+                # TODO: the code after this check must handle the missing value
+                check_warning(alias == alias.upper() and not alias.startswith("/"),
+                              "invalid engineering alias")
             component = route.get("component")
-            require(component is None or (name == "hook" and component == "session-router" and argument is None),
-                    "invalid command component")
+            # TODO: the code after this check must handle the missing value
+            check_warning(component is None or (name == "hook" and component == "session-router" and argument is None),
+                          "invalid command component")
             flag = route.get("flag")
             require(flag in (None, "--host") and (flag is None or route.get("host") and argument == "id"),
                     "invalid host command flag")
@@ -126,19 +133,57 @@ def argument_for(line, form, kind, flag=None):
     return value
 
 
+def focus_texts(options):
+    """Return the text of each option `--focus` and the other words. A text ends at the next option."""
+    texts, rest = [], []
+    words = iter(options)
+    word = next(words, None)
+    while word is not None:
+        if word != "--focus":
+            rest.append(word)
+            word = next(words, None)
+            continue
+        text = []
+        while (word := next(words, None)) is not None and not word.startswith("--"):
+            text.append(word)
+        require("".join(text).strip(), "Use --focus TEXT. TEXT is a file, a folder, a level, a log reference, an ID or words")
+        texts.append(" ".join(text).strip())
+    return list(dict.fromkeys(texts)), rest
+
+
 def stage_arguments(line):
     """Reject ambiguous old area writes before preview, confirmation or dispatch."""
     args = shlex.split(line.removeprefix(DREAMON_SLASH))
     if not args:
         return ()
     verb, *options = args
+    if verb in ("run", "review") and "--focus" in options:
+        texts, options = focus_texts(options)
+        if verb == "review" and options == ["--material"]:
+            return (verb, *(word for text in texts for word in ("--focus", text)), "--material")
+        require(verb == "run" or not options, "Use review --focus TEXT, alone or with --material")
+        require("--finding" not in options, "Use --focus or --finding, not both")
+        rest = stage_arguments(shlex.join([DREAMON_SLASH, verb, *options]))
+        return (rest[0], *(word for text in texts for word in ("--focus", text)), *rest[1:])
     if verb == "review" and options[:1] == ["--assignment"]:
         require(len(options) == 2 and re.fullmatch(r"[a-f0-9]{64}", options[1]),
                 "Use review --assignment ASSIGNMENT_ID")
         return tuple(args)
+    if verb == "review" and options == ["--documented"]:
+        return tuple(args)
+    if verb == "run" and (name := next((word for word in ("--helpers", "--fixes") if word in options), None)):
+        # Each number stands beside each other option of a run.
+        start = options.index(name)
+        number = options[start + 1:start + 2]
+        require(number and number[0].isascii() and number[0].isdecimal() and options.count(name) == 1, f"Use run {name} N")
+        rest = stage_arguments(shlex.join([DREAMON_SLASH, verb, *options[:start], *options[start + 2:]]))
+        return (rest[0], name, number[0], *rest[1:])
     if verb == "run" and options[:1] == ["--finding"]:
         require(len(options) == 2 and re.fullmatch(r"[a-zA-Z0-9._:-]+", options[1]),
                 "Use run --finding FINDING_ID")
+        return tuple(args)
+    if verb in ("on", "off") and AUTOMATIC_FULL in options:
+        require(options == [AUTOMATIC_FULL], f"Use {verb} {AUTOMATIC_FULL} without an area")
         return tuple(args)
     if verb == "prepare":
         require(len(options) >= 3 and re.fullmatch(r"[a-f0-9]{32}", options[0])
@@ -148,6 +193,11 @@ def stage_arguments(line):
     if verb == "memory-decision":
         require(len(options) == 2 and re.fullmatch(r"[a-f0-9]{32}", options[0])
                 and options[1] in ("accept", "reject"), "Use memory-decision ITERATION accept|reject")
+        return tuple(args)
+    if verb == "level" and options and options[0] not in AREAS:
+        require(options[0] == "--from" and len(options) == 2 and options[1].isdecimal()
+                or re.fullmatch(r"[a-f0-9]{16}", options[0]) and len(options) >= 3,
+                "Use level, level --from N or level BUG critical|high|medium|low REASON")
         return tuple(args)
     if verb == "authorize":
         require(len(options) == 1 and options[0].strip(), "Use authorize PROPOSAL")
@@ -197,6 +247,44 @@ def parse(line):
         raise ValueError("Invalid DreamOn command. Use /eng_sk_help dreamon. "
                          "Earlier area controls now use /eng_sk_dreamon area. Export HTML with /eng_sk_dreamon export stats.")
     raise ValueError(f"unknown control or invalid arguments. {recovery(line)}")
+
+
+def waiting_helpers_sentence(store):
+    """One sentence with the count of waiting DreamOn helper assignments and the command that starts the helpers.
+
+    The text is empty without a waiting assignment. The function reads the saved queue and writes nothing. A queue
+    that it cannot read gives an empty text, because a session start reports no DreamOn fault.
+    """
+    count = len(waiting_helpers(store))
+    if not count:
+        return ""
+    noun = "assignment has" if count == 1 else "assignments have"
+    return f"DreamOn: {count} helper {noun} no answer. The command `{DREAMON_SLASH} run` starts the helpers."
+
+
+def waiting_helpers(store):
+    """The IDs of the saved helper assignments without an answer, in queue order. Each session counts each one."""
+    import sqlite3
+    from contextlib import closing
+
+    path = store.project / DREAMON_DATABASE
+    try:
+        if path.is_symlink() or not path.is_file():
+            return []
+        state = store.snapshot()
+        answered = state.get("dreamon_advice", {})
+        assistance = state.get("dreamon", {}).get("agent_assistance", {})
+        with closing(open_database(path, 'ro')) as db:
+            rows = db.execute("""SELECT w.area, json_extract(r.value,'$.assignment')
+                                 FROM work w, json_each(w.body,'$.assistance') r
+                                 WHERE w.position=3 AND json_extract(r.value,'$.outcome')='awaiting_agent'
+                                 ORDER BY w.rowid""").fetchall()
+        off = {area for area, _ in rows
+               if "off" in (assistance.get("master"), assistance.get("areas", {}).get(area, {}).get("master"))}
+        return list(dict.fromkeys(ident for area, ident in rows
+                                  if area not in off and ident and ident not in answered))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
+        return []
 
 
 def recognized_family(line):

@@ -140,7 +140,8 @@ class Transport(unittest.TestCase):
                     patch("harness.failure_observation.observe") as log:
                 code = cli.main(["hook"])
             self.assertEqual(len(self.records()), old+1)
-            self.assertEqual(log.called, code != 0)
+            self.assertEqual(code, 0)  # A hook failure keeps exit code 0 and records the failure.
+            self.assertTrue(log.called)
             self.assertIn(len(text.encode()), [r["metrics"]["request_wire_bytes"]["value"] for r in self.records()])
 
     def test_live_hook_joins_projection_and_final_wire_to_original_submission(self):
@@ -178,7 +179,7 @@ class Transport(unittest.TestCase):
                 cli, "prompt_hook", side_effect=ValueError("route failed")), patch(
                 "sys.stdin", io.StringIO(json.dumps(payload))), contextlib.redirect_stdout(self.output), \
                 contextlib.redirect_stderr(errors), patch("harness.capture.start_collect"):
-            self.assertEqual(cli.main(["hook"]), 2)
+            self.assertEqual(cli.main(["hook"]), 0)
         entries, _ = incidents.events(self.store)
         submission, = [row for row in entries if row["kind"] == "submission"]
         self.assertFalse(any(row["kind"] == "route" for row in entries))
@@ -216,12 +217,12 @@ class Transport(unittest.TestCase):
                     self.assertEqual(boundary.process_peak_memory(), expected)
 
     def test_cli_refusal_adds_independent_flags_without_changing_normal_reply(self):
-        for text, expected_code in (('{"prompt":"fixture","hook_event_name":"Other"}', 0), ('{', 2)):
+        for text, refused in (('{"prompt":"fixture","hook_event_name":"Other"}', False), ('{', True)):
             out, errors = io.StringIO(), io.StringIO()
             with patch.object(cli, "Store", return_value=self.store), patch.object(cli, "prompt_hook", return_value={}), \
                     patch("sys.stdin", io.StringIO(text)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(errors):
-                self.assertEqual(cli.main(["hook"]), expected_code)
-            if expected_code == 0:
+                self.assertEqual(cli.main(["hook"]), 0)
+            if not refused:
                 self.assertNotIn("check_scope", json.loads(out.getvalue()))
             else:
                 diagnostic = next(json.loads(line) for line in errors.getvalue().splitlines() if line.startswith("{"))

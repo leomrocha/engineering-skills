@@ -117,7 +117,12 @@ class Libraries(Case):
             self.assertIn('electrical engineering', reply['subjects'])
         reply = self.library('catalogue', '--subject', 'electric')
         self.assertEqual((reply['status'], reply['libraries']), ('NO_MATCH', []))
-        self.assertIn('expected a word', self.refused('catalogue', '--subject', ' '))
+        done = self.run_script('package.py', 'library', 'catalogue', '--subject', ' ')
+        self.assertIn('expected a word', done.stderr)
+        self.assertEqual((done.returncode, json.loads(done.stdout)['total']), (0, self.library('catalogue')['total']))
+        # Without a word the reply also holds a library that states no subject.
+        self.manifest({name: value for name, value in CABLES.items() if name != 'subjects'})
+        self.assertEqual([row['id'] for row in self.own(self.library('catalogue', '--subject', ' '))], ['cables', 'imports', 'joints'])
 
     def test_subjects_of_other_scripts(self):
         self.write(FILES)
@@ -1052,6 +1057,8 @@ class Archives(Case):
             ('c:\\work\\part.step', rule), ('C:/Work/part.step', rule), ('/mnt/c/Users/sample/plan.csv', rule),
             ('/Volumes/disk/Users/sample/plan.csv', rule), ('\\\\server\\Users\\sample', rule), ('vscode://file/Users/sample/a', rule),
             ('https://user:pa55word@host.example/x', 'an access value'), ('store://user:geheim@host/x', 'an access value'),
+            ('\\\\server\\plans', rule), ('"\\\\\\\\server\\\\plans"', rule), ('/mnt/plans/a.csv', rule), ('/var/log/pump.log', rule),
+            ('AKIA' + 'AB12' * 4, 'an access value'),
             ('token: string = "geheim"', 'an access value'), ('password: string theory', 'an access value'))
         for text, expected in cases:
             with self.subTest(text):
@@ -1224,10 +1231,15 @@ class Sharing(Case):
         _, reply = self.packed('joints', 'shim')
         self.assertEqual((reply['omitted'], reply['problems']), (['terms', 'offer', 'late', 'wrong'], []))
         self.enter('giver')
-        for member, part in (('offer', 'line 1'), ('late', 'differs from its stated digest'), ('wrong', 'no valid member'),
-                             ('absent', 'has the ID absent')):
+        for member, part in (('offer', 'line 1'), ('late', 'differs from its stated digest')):
             self.assertIn(part, self.refused('build', 'joints', self.place / 'no.zip', '--member', 'shim', '--member', member))
             self.assertFalse((self.place / 'no.zip').exists())
+        self.assertIn('no valid member', self.refused('build', 'joints', self.place / 'no.zip', '--member', 'wrong'))
+        for member, part in (('wrong', 'no valid member'), ('absent', 'has the ID absent')):
+            done = self.run_script('package.py', 'library', 'build', 'joints', self.place / f'{member}.zip', '--member', 'shim',
+                                   '--member', member)
+            self.assertIn(part, done.stderr)
+            self.assertEqual((done.returncode, json.loads(done.stdout)['members']), (0, ['shim']))
 
     # Import as an inactive candidate.
 

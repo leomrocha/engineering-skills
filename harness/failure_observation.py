@@ -1,14 +1,13 @@
 """Append operational failures to the project evidence stream with durable retry."""
 
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
-import os
 import sqlite3
 import sys
 
 from . import incidents
-from .state import digest, private
+from .state import digest, state_database
 
 CHANNELS = frozenset({"hook", "activity", "reply", "cli", "mcp", "worker", "tool", "effect"})
 FAILURES = incidents.FAILURES | {"VIOLATION", "UNAVAILABLE", "CALLBACK_MISSING"}
@@ -17,13 +16,8 @@ FAULTS = (OSError, ValueError, TypeError, KeyError, sqlite3.Error)
 
 @contextmanager
 def _pending(store):
-    path = private(store.base) / "failure-observation.sqlite3"
-    fd = os.open(path, os.O_CREAT | os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, 0o600)
-    try:
-        incidents._private_info(os.fstat(fd))
-    finally:
-        os.close(fd)
-    with closing(sqlite3.connect(path, timeout=1)) as db, db:
+    # A hook writes this file, so it waits one second at most and never for a server.
+    with state_database(store.base, "failure-observation.sqlite3", write=True, timeout=1) as db, db:
         db.execute("""CREATE TABLE IF NOT EXISTS observation (
             id TEXT PRIMARY KEY, payload TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0,
             append_error TEXT

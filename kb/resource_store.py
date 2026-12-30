@@ -8,9 +8,11 @@ import re
 import sqlite3
 import sys
 
+from file_cache import list_total
 from resource_model import KINDS, OUTCOMES, valid
 from settings import count_limit
-from row_write import HISTORY_TABLE, add_time_columns, content_columns, write
+from row_write import HISTORY_TABLE, add_time_columns, digest_columns, write
+from database import open_database
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 ROOT=Path(__file__).resolve().parent
@@ -91,7 +93,7 @@ ONTOLOGY_TABLES=('kb_namespace','src_source_passage','kb_domain','kb_entity','kb
 ONTOLOGY_TABLES += ('src_occurrence_review', 'src_edition_evidence', 'src_review_gap')
 ONTOLOGY_TABLES += ('src_document_item', 'src_passage_link')
 ONTOLOGY_TABLES += ('src_fact_passage',)
-# The original records of a local variant of a shared collection (kb/publication.py refresh).
+# A table of an earlier program. Its files stay readable.
 SHARED_BASE_TABLES=('kb_shared_base',)
 # Tables of an earlier ontology layer. `init` of kb/ontology.py drops them, so public_only accepts them.
 # Tables that older databases hold: the removed triage tables, the removed digest table and the ontology tables before the
@@ -134,14 +136,14 @@ def validate_discovery_layout(db, names):
     if not present:
         return
     require(present==set(DISCOVERY_TABLES),'incomplete discovery search schema')
+    sql=db.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='discovery_fts'").fetchone()
     for table,expected in DISCOVERY_COLUMNS.items():
         actual=tuple(row[1] for row in db.execute(f'PRAGMA table_info({table})'))
         require(actual==expected,'unexpected discovery table columns: '+table)
-    sql=db.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='discovery_fts'").fetchone()
     expected_fts=("CREATE VIRTUAL TABLE discovery_fts USING fts5( title, metadata_text, content, ngram_text, "
                   "source_id UNINDEXED, edition_id UNINDEXED, content='discovery_record', "
                   "content_rowid='rowid', tokenize='unicode61 remove_diacritics 2' )")
-    normalized_fts=' '.join(sql[0].split()) if sql else ''
+    normalized_fts=' '.join(sql[0].split())
     require(normalized_fts==expected_fts,
             'unexpected discovery FTS5 definition')
     actual_shadows={name for name in names if name.startswith('discovery_fts_')}
@@ -163,9 +165,9 @@ def distribution_digest(db):
         if table=='source_representation' and not has_representations(db):continue
         cols=sorted((r for r in db.execute('PRAGMA table_info('+table+')') if r[5]),key=lambda r:r[5])
         order=','.join(r[1] for r in cols)
-        # The digest covers the content columns: the row time columns stay out.
+        # The digest covers the content columns: the row time columns and an empty ERROR_COLUMN stay out.
         state.update(canonical(table)+b'\n')
-        for row in db.execute('SELECT '+','.join(content_columns(db,table))+' FROM '+table+' ORDER BY '+order):
+        for row in db.execute('SELECT '+','.join(digest_columns(db,table))+' FROM '+table+' ORDER BY '+order):
             state.update(canonical(list(row))+b'\n')
     return state.hexdigest()
 
@@ -192,13 +194,13 @@ def end_stopped_write(path):
     process holds its lock, so SQLite leaves its journal alone. A refusal stays for the caller: its read names it."""
     if not Path(f'{path}-journal').exists():
         return
-    with suppress(sqlite3.Error),closing(sqlite3.connect(Path(path).resolve().as_uri()+'?mode=rw',uri=True,timeout=1)) as db:
+    with suppress(sqlite3.Error),closing(open_database(Path(path).resolve(), 'rw', wait=1)) as db:
         db.execute('SELECT 1 FROM sqlite_schema LIMIT 1').fetchone()
 
 
 def dbopen(path,mode='ro'):
     end_stopped_write(path)
-    db=sqlite3.connect(Path(path).resolve().as_uri()+'?mode='+mode,uri=True)
+    db=open_database(Path(path).resolve(), mode)
     db.row_factory=sqlite3.Row
     db.execute('PRAGMA foreign_keys=ON')
     if mode=='ro':
@@ -538,7 +540,7 @@ def discover(db,args,all_words=True,any_word=True):
     why={k:v for k,v in args.items() if k!='facts'}
     hits,ran,total,limit=Hits(),[],0,None
     for name,sql,values,limit in steps:
-        total=db.execute('SELECT count(*) FROM ('+sql+')',values).fetchone()[0] if sql else 0
+        total=list_total(db,'SELECT count(*) FROM ('+sql+')',values) if sql else 0
         ran.append(dict(match=name,total=total,**({'words':words} if name=='any subject word' else {})))
         if total:
             break

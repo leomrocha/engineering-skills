@@ -63,9 +63,7 @@ def read_json(root, rel):
 
 def package_version(runtime):
     value = json.loads((runtime / 'engineering-package.json').read_text())['version']
-    if not re.fullmatch(r'\d+\.\d+\.\d+', value):
-        raise ValueError(f'unsupported package version: {value}')
-    return value, tuple(map(int, value.split('.')))
+    return value, setup.version_key(value)
 
 
 def safe_runtime(value):
@@ -146,14 +144,14 @@ def cache_candidates(project, old_runtime, new_runtime, new_version, references)
     roots = project / old_runtime.parent
     for folder in sorted(roots.iterdir()):
         rel = folder.relative_to(project)
-        if rel in (old_runtime, new_runtime) or not re.fullmatch(r'\d+\.\d+\.\d+-[0-9a-f]{12}', folder.name):
+        if rel in (old_runtime, new_runtime) or not re.fullmatch(r'\d+\.\d+\.\d+(?:-[0-9a-f]{7,40})?-[0-9a-f]{12}', folder.name):
             continue
         if cache_referenced(project, rel, references):
             retained.append({'path': str(rel), 'reason': 'local skill lock reference'})
             continue
         try:
             version, identity, _ = cache_identity(project, rel)
-            if tuple(map(int, version.split('.'))) > tuple(map(int, new_version.split('.'))):
+            if setup.version_key(version) > setup.version_key(new_version):
                 raise ValueError('runtime version exceeds the replacement version')
             stamp = runtime_stamp(project, rel, True)
         except (OSError, ValueError) as error:
@@ -485,7 +483,9 @@ def stage_upgrade(args):
     if runtime_stamp(project, old_runtime, transition) != old_fingerprint:
         raise ValueError('previous runtime changed while preparing the update')
     cache_plan = {'previous': None, 'stale': [], 'retained': []}
-    if not transition and old_runtime != new_runtime:
+    if getattr(args, 'keep_runtimes', False):
+        cache_plan['retained'].append({'path': str(old_runtime), 'reason': 'kept for running programs and for a return'})
+    elif not transition and old_runtime != new_runtime:
         references = cache_references(project, result_lock)
         if cache_referenced(project, old_runtime, references):
             cache_plan['retained'].append({'path': str(old_runtime), 'reason': 'local skill lock reference'})
@@ -736,6 +736,8 @@ def main():
             stage.add_argument('--data-root', required=True)
         else:
             setup.add_command_skill_options(stage)
+            stage.add_argument('--keep-runtimes', action='store_true',
+                               help='retire no earlier runtime folder, because a running program can use it')
         setup.add_capture_option(stage)
         stage.set_defaults(run=stage_upgrade)
     for name in ('apply', 'rollback', 'recover'):

@@ -3,6 +3,8 @@
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
 from io import StringIO
+from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 import json
@@ -79,6 +81,9 @@ class ConflictSurfaceTests(unittest.TestCase):
         apply.assert_not_called()
 
     def test_cli_mcp_menu_and_report_surfaces_for_unresolved_and_selected_cases(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        folder = Path(temporary.name).resolve()
         for selected in (False, True):
             with self.subTest(selected=selected):
                 projection = self.projection("conflict-selected" if selected else "conflict-open", selected)
@@ -104,7 +109,7 @@ class ConflictSurfaceTests(unittest.TestCase):
                                                                               "response_mode": "compact"}}},
                 ]
                 output = StringIO()
-                fake_store = SimpleNamespace(snapshot=lambda: {"jobs": {}})
+                fake_store = SimpleNamespace(snapshot=lambda: {"jobs": {}}, project=folder)
                 with patch.object(action_mcp.components, "effective", return_value=True), \
                         patch.object(action_mcp.operations, "continue_goal", return_value=job), \
                         patch("sys.stdin", StringIO("\n".join(json.dumps(row) for row in requests) + "\n")), \

@@ -34,6 +34,11 @@ os.execv(sys.executable, [sys.executable, "-B", os.path.join({root!r}, sys.argv[
 """
 
 
+def declares(name):
+    """True when the installed version of Pi gives this name to an extension: an event or a field of an event."""
+    return any(name in path.read_text() for path in (Path(PI).resolve().parent / "core/extensions").glob("*.d.ts"))
+
+
 def say(text="", *calls, usage=(11, 7), cut=False, status=200, gate=None):
     """One scripted answer: a text, then tool calls as (name, arguments). The answer waits for the event `gate`."""
     return dict(text=text, calls=calls, usage=usage, cut=cut, status=status, gate=gate)

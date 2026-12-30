@@ -1,15 +1,17 @@
 """Offline evidence search, append-only import and deterministic rule replay.
 
 Every command needs --db FILE; build also needs --seed FILE. No command has a default database file."""
+from checks import record_stop
 from relational import build, migrate, records, save_run
 from resource_store import public_only, verify_common
-from row_write import TIME_COLUMNS
+from row_write import TIME_COLUMNS, shown_row
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import sqlite3
 import sys
+from database import open_database
 
 ROOT = Path(__file__).resolve().parent
 
@@ -96,6 +98,7 @@ def infer(db, case, *, pinned_only=False):
 
 
 def main():
+    from collection_store import lock_option, lock_wait
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--db', type=Path, required=True, help='database file')
     sub = parser.add_subparsers(dest='action',required=True)
@@ -106,14 +109,18 @@ def main():
     inference=sub.add_parser('infer')
     inference.add_argument('case',type=Path)
     inference.add_argument('--project-run',type=Path,help='new file for the inputs, the results and the used rules with their citations')
+    lock_option(parser)
     args = parser.parse_args()
     from settings import require_engineering_path
     require_engineering_path(args.db, allow_unified=args.action not in ('build','migrate-03'))
     if args.action in ('build','migrate-03'):
         from one_database import require_only
         require_only(args.db, command='kb/knowledge.py --db {found} build --seed FILE')
-    uri = args.db.resolve().as_uri() + ('?mode=rwc' if args.action in ('build','migrate-03') else '?mode=ro')
-    with sqlite3.connect(uri,uri=True) as db:
+        from one_database import open_writer
+        connection = open_writer(args.db, args.lock_seconds, create=True)
+    else:
+        connection = open_database(args.db.resolve(), 'ro', wait=lock_wait(args.lock_seconds))
+    with connection as db:
         db.execute('PRAGMA foreign_keys=ON')
         exists=db.execute("SELECT 1 FROM sqlite_schema WHERE type='table'").fetchone()
         if exists:
@@ -129,7 +136,7 @@ def main():
         elif args.action=='navigate':
             db.row_factory=sqlite3.Row
             # The output holds the content columns of citation_path, without the row time columns.
-            result=[{k:row[k] for k in row.keys() if k not in TIME_COLUMNS} for row in db.execute('SELECT * FROM citation_path WHERE ? IN (statement_id,document_id,edition_id,section_id,rule_id) ORDER BY statement_id,rule_id',(args.id,))]
+            result=[{k:v for k,v in shown_row(row).items() if k not in TIME_COLUMNS} for row in db.execute('SELECT * FROM citation_path WHERE ? IN (statement_id,document_id,edition_id,section_id,rule_id) ORDER BY statement_id,rule_id',(args.id,))]
         elif args.action=='search':
             result=search(db,args.term)
         else:
@@ -145,5 +152,6 @@ if __name__=='__main__':
     try:
         main()
     except (OSError,ValueError,sqlite3.Error,KeyError,TypeError) as error:
+        record_stop(error)
         print(json.dumps({'error':str(error)}),file=sys.stderr)
         sys.exit(2)

@@ -66,6 +66,12 @@ class DreamOnUsageTests(unittest.TestCase):
         self.assertEqual(ordinary["input_tokens"]["observed"], 7)
         self.assertIsNone(summary["cost_per_verified_goal"])
 
+    def test_a_word_in_the_name_of_a_rate_or_a_model_hides_nothing(self):
+        state = {"decision_goals": {"g": goal(status="ACTIVE")}, "attempts": {
+            "a": attempt(status="VERIFIED", uncertain_sends=0, charge=3, rate_version="per-token-2", actual_model="secret-scan")}}
+        record = next(row for row in self.collect(state, [], {"goal_id": "g"}) if row["id"].startswith("dispatch:"))
+        self.assertEqual((record["rate_version"], record["model"]), ("per-token-2", "secret-scan"))
+
     def test_owned_journal_revision_is_retained_and_unowned_request_is_excluded(self):
         store = SimpleNamespace(key="project", session="session", actor="actor")
         from harness import reported_work
@@ -162,7 +168,7 @@ class DreamOnUsageTests(unittest.TestCase):
 
     def read(self, goals, events, attempts, diagnostics=(), goal_id=None):
         from harness import workflow_usage
-        store = SimpleNamespace(key="project", session="session", actor="actor")
+        store = SimpleNamespace(key="project", session="session", actor="actor", project=Path("."))
         with patch.object(dreamon_usage.incidents, "events", return_value=(events, list(diagnostics))) as reader:
             answer = workflow_usage.report(store, dict(decision_goals=goals, attempts=attempts), goal_id=goal_id)
         reader.assert_called_once_with(store)

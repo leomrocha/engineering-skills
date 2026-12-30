@@ -1,16 +1,18 @@
 """A new session, a compacted session and another agent receive each cause, counterexample and open task, and no permission."""
 
+from contextlib import closing
 import json
 import os
 from pathlib import Path
 import shlex
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from harness import operations, session_start
+from harness import capture, commands, operations, session_start
 from harness.state import Store, digest
 import test_phase1_recall
 
@@ -399,7 +401,10 @@ class PlainRecallTests(Recovery):
             self.assertNotIn("no unit", json.dumps(page))
             found = self.cli(*shlex.split(rows[1]["command"])[1:])
             self.assertEqual([row["task"] for row in found["context"]["failures"]["items"]], ["one"])
-        self.assertEqual(self.ask(f"Audit the {SUBJECTS[0]}.")["other_sessions_next"][0]["session"], "two")
+        reply = self.ask(f"Audit the {SUBJECTS[0]}.", host_capabilities={"context_bytes": 8192})
+        self.assertEqual([row["session"] for row in reply["other_sessions_next"]], ["two", "night shift"])
+        # The command has no place beside the texts of `work` in a short reply. The number of the tasks stays.
+        self.assertEqual(self.ask(f"Audit the {SUBJECTS[0]}.")["other_sessions"]["count"], 3)
 
 
 class HookTests(Recovery):
@@ -435,8 +440,11 @@ class HookTests(Recovery):
 
         compact = self.ask(f"Audit the {SUBJECTS[0]}.", host_capabilities={"context_bytes": 4096})
         self.assertEqual(compact["recall_total"], 2)
-        next_command = shlex.split(compact["recall_next"])[1:]
-        actual = self.cli(*next_command)
+        if "recall_next" not in compact:
+            # A host without a volatile store gets each reference in the reply, so no command is necessary.
+            self.assertFalse(compact["more_references"])
+            self.assertEqual({row["cause"] for row in compact["recall"] if "runs" in row}, {"first", "second"})
+        actual = self.cli(*shlex.split(compact.get("recall_next") or compact["work"]["more"])[1:])
         self.assertEqual({row["cause"] for row in actual["context"]["failures"]["groups"]["items"]}, {"first", "second"})
         self.assertEqual({row["task"] for row in actual["context"]["failures"]["items"]}, {"one"})
 
@@ -486,6 +494,15 @@ class SessionStartTests(Recovery):
         self.assertEqual(self.start(), self.router)
         self.assertFalse(self.store.base.exists())
 
+    def test_a_project_with_an_active_log_gives_the_command_of_the_log(self):
+        capture.turn_on(self.store)
+        lead, _, line = self.start().partition("Project log: ")
+        self.assertEqual(lead, self.router + "\n")
+        command = line.split("standard input to `")[1].split("`")[0]
+        entry = '{"kind":"failure","author":"agent","case":"gate","component":"src/gate.py","text":"tried a tolerance, failed"}'
+        done = subprocess.run(command, shell=True, input=entry, text=True, capture_output=True, cwd=self.project)
+        self.assertEqual(json.loads(done.stdout)["ref"], "1:1", done.stderr)
+
     def test_each_event_gives_the_recorded_work(self):
         self.procedure("m", dict(input={}, reason="a wet joint"))
         self.add("rare", gap=RARE)
@@ -506,6 +523,31 @@ class SessionStartTests(Recovery):
         self.assertEqual(found["other_sessions_next"][0]["command"], "eng_sk --session one recall")
         self.assertNotIn("hidden cause", json.dumps(found))
         self.assertEqual(digest(self.journal.read_bytes()), before)
+
+    def test_waiting_helper_assignments_have_their_own_last_line(self):
+        sentence = ("DreamOn: 2 helper assignments have no answer. "
+                    "The command `/eng_sk_dreamon run` starts the helpers.")
+        self.write(self.state)
+        database = self.project / commands.DREAMON_DATABASE
+        database.parent.mkdir(mode=0o700, parents=True)
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute("CREATE TABLE work(area TEXT, position INTEGER, body TEXT)")
+            rows = [dict(assignment=letter * 32, outcome=outcome) for letter, outcome in
+                    (("a", "awaiting_agent"), ("b", "awaiting_agent"), ("c", "answered"))]
+            db.execute("INSERT INTO work VALUES('engine', 3, ?)", (json.dumps(dict(assistance=rows)),))
+        self.assertEqual(self.start(), self.router + "\n" + sentence)
+        self.add("rare", gap=RARE)
+        self.write(self.state)
+        text = self.start()
+        self.assertTrue(text.endswith(session_start.NO_PERMISSION + "\n" + sentence), text[-400:])
+        self.assertIn(RARE, text)
+        self.state["dreamon"] = dict(agent_assistance=dict(master="off"))
+        self.write(self.state)
+        self.assertNotIn("DreamOn:", self.start())
+        self.state["dreamon"] = {}
+        self.write(self.state)
+        database.write_text("no database")
+        self.assertEqual([row["cause"] for row in self.block()["failures"]], [RARE])
 
     def test_a_private_object_is_withheld_and_counted(self):
         for number, name in enumerate(("/Users/somebody/model.step", "password=hunter2", "C:\\parts\\a.step")):

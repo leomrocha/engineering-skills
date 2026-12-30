@@ -2,10 +2,10 @@
 import json
 import os
 from pathlib import Path
-import sqlite3
 
 from resource_store import require, safe_id, get, dbopen
 from row_write import write
+from database import open_database
 
 SCHEMA = '''
 CREATE TABLE private_record(
@@ -26,7 +26,7 @@ def run(db,path,op,args):
     if op=='private-init':
         fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
         os.close(fd)
-        with sqlite3.connect(path) as project:
+        with open_database(path) as project:
             project.executescript(SCHEMA)
         return dict(created=True)
     with dbopen(path,'rw' if op=='private-add' else 'ro') as project:

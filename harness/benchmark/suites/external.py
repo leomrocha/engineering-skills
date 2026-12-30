@@ -8,13 +8,13 @@ from contextlib import closing
 from fractions import Fraction
 import json
 import math
-import sqlite3
 import statistics
 import time
 
 from harness.benchmark.model import Comparison, Failure, Observation, Score, Variant, digest
 from harness.benchmark.suite import CASES, Suite
 from harness.benchmark.suites import _knowledge as kb
+from kb.database import open_database
 
 FOLDER = CASES / 'external'
 CRITICAL = {8: 2.306, 118: 1.984}       # two-sided 5 % values of Student's t that the sources state
@@ -406,7 +406,7 @@ class External(Suite):
             return None
         path = ctx.shared / 'records.sqlite3'
         if variant.id == 'database-words':
-            db = sqlite3.connect(':memory:')
+            db = open_database(':memory:')
             db.execute('CREATE VIRTUAL TABLE words USING fts5(docno UNINDEXED,title,body)')
             db.executemany('INSERT INTO words VALUES(:docno,:title,:body)', case.input['documents'])
             return db
@@ -479,7 +479,7 @@ class External(Suite):
         path, count = ctx.folder / f'rows-{ctx.repetition}.sqlite3', case.input['rows']
         path.unlink(missing_ok=True)
         rows = ((number, f'w{number % 997}', f'Invented row {number} with the word w{number % 997} in its text') for number in range(count))
-        with closing(sqlite3.connect(path)) as db:
+        with closing(open_database(path)) as db:
             started = time.perf_counter()
             with db:
                 if variant.id == 'full-text':

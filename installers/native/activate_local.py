@@ -17,6 +17,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from harness.checks import record_stop  # noqa: E402
 from harness.commands import slash, unique_object  # noqa: E402
 from harness.state import digest, private, require, save  # noqa: E402
 
@@ -78,8 +79,8 @@ def skill_hash(files):
     return h.hexdigest()
 
 
-def launcher():
-    return _native_launcher(ROOT)
+def launcher(root=None):
+    return _native_launcher(ROOT if root is None else root)
 
 
 def _native_launcher(root):
@@ -140,12 +141,12 @@ def verify_hook_ownership(project, record, *, allow_legacy=False):
     except (OSError, ValueError):
         # The installed copy has no checkout virtual environment. Only the exact
         # owning project's verified runtime may examine the checkout's launcher.
-        from harness.state import project_binding, project_root
+        from harness.state import binding_damage, project_binding, project_root
 
         binding = project_binding(project)
         if binding is None or binding.parent.parent != project or not ROOT.is_relative_to(binding.parent):
             raise
-        require(project_root() == project, "project prompt launcher requires a verified project binding")
+        require(project_root() == project and not binding_damage(binding), "project prompt launcher requires a verified project binding")
         data = json.loads(binding.read_bytes())
         require((project / data["runtime_path"]).resolve(strict=True) == ROOT,
                 "project prompt launcher requires the loaded bound runtime")
@@ -220,8 +221,8 @@ def session_changes(project, prior, mode, owner_raw, owner_mode):
     return after, mode if mode is not None else 0o600, owner_data
 
 
-def launcher_change(home):
-    command = shlex.join(launcher())
+def launcher_change(home, root=ROOT):
+    command = shlex.join(launcher(root))
     binary = home / ".local/bin/eng_sk"
     before, _ = direct(binary)
     old_script = 'case "${1-}" in /eng_sk_*) set -- control "$*" ;; esac\n'
@@ -565,17 +566,8 @@ def project_guard(project):
 @contextmanager
 def activation_guard(*projects):
     with ExitStack() as stack:
-        for project in sorted(set(projects)):
+        for project in sorted({*projects, Path.home()}):    # The lock of the home folder protects its shared files.
             stack.enter_context(project_guard(project))
-        with shared_guard():
-            yield
-
-
-@contextmanager
-def shared_guard():
-    lock = private(Path.home() / ".local/state/engineering-skills-activation") / "activation.lock"
-    with os.fdopen(os.open(lock, os.O_NOFOLLOW | os.O_CREAT | os.O_RDWR, 0o600), "r+") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
         yield
 
 
@@ -696,6 +688,7 @@ def main():
             result = install(stage, args.approval, args.action == "rollback")
         print(json.dumps(result))
     except (OSError, ValueError, TypeError, KeyError) as exc:
+        record_stop(exc)
         parser.exit(2, f"activation: {exc}\n")
 
 

@@ -454,27 +454,34 @@ CREATE VIEW IF NOT EXISTS entity_label AS
   FROM current_meaning m JOIN kb_meaning_form mf USING(meaning_id) JOIN kb_lexical_form f USING(form_id);
 -- definition: the value of the first item of definitions; for a meaning with no item, the column definition (a writer
 -- other than kb/ontology.py load can leave definitions empty until the next upgrade, fill_definitions).
--- definitions and examples: the JSON columns of kb_meaning.
+-- definitions and examples: the JSON columns of kb_meaning. The view reads the source of one passage by its keys.
 CREATE VIEW IF NOT EXISTS entity_definition AS
   SELECT m.entity_id,e.kind,m.meaning_id,m.domain_id,COALESCE(json_extract(m.definitions,'$[0]."@value"'),m.definition) AS definition,
          m.definition_kind,m.authority,
-         COALESCE(c.title,m.reference_title) AS source_title,COALESCE(c.url,m.reference_uri) AS source_uri,
-         COALESCE(c.revision,m.reference_edition) AS source_edition,COALESCE(c.passage_locator,m.reference_locator) AS source_locator,
+         COALESCE(d.title,m.reference_title) AS source_title,COALESCE(CASE WHEN d.document_id IS NOT NULL THEN n.url END,m.reference_uri) AS source_uri,
+         COALESCE(CASE WHEN d.document_id IS NOT NULL THEN n.revision END,m.reference_edition) AS source_edition,
+         COALESCE(CASE WHEN d.document_id IS NOT NULL THEN p.locator END,m.reference_locator) AS source_locator,
          m.definitions,m.examples
-  FROM current_meaning m JOIN kb_entity e USING(entity_id) LEFT JOIN passage_citation c USING(passage_id);
+  FROM current_meaning m JOIN kb_entity e USING(entity_id) LEFT JOIN src_source_passage p ON p.passage_id=m.passage_id
+  LEFT JOIN document_section s ON s.section_id=p.section_id LEFT JOIN document_edition n ON n.edition_id=s.edition_id
+  LEFT JOIN source_document d ON d.document_id=n.document_id;
 CREATE VIEW IF NOT EXISTS relation AS
   SELECT f.* FROM current_fact f JOIN current_entity p ON p.entity_id=f.predicate
   WHERE p.kind IN ('object_property','datatype_property','rdf_property');
 -- Each fact of the derivation tree of a root fact, once. The recursion keeps no depth, so a fact reached through
 -- many paths is visited once. `ontology.py explain` gives the depth of each step.
+-- The view starts a recursion for each root fact, so a query for one root fact reads its own tree only.
 CREATE VIEW IF NOT EXISTS fact_explanation AS
-  WITH RECURSIVE step(root_id,fact_id) AS (
-    SELECT fact_id,fact_id FROM kb_fact
-    UNION
-    SELECT step.root_id,premise.premise_fact_id FROM step JOIN kb_fact_premise premise USING(fact_id))
-  SELECT step.root_id,f.fact_id,f.subject,f.predicate,f.object,f.object_kind,f.origin,f.passage_id,
+  SELECT root.fact_id AS root_id,f.fact_id,f.subject,f.predicate,f.object,f.object_kind,f.origin,f.passage_id,
          t.rule_id,t.version,r.passage_id AS rule_passage_id
-  FROM step JOIN kb_fact f USING(fact_id) LEFT JOIN kb_fact_trace t USING(fact_id) LEFT JOIN kb_inference_rule r USING(rule_id,version);
+  FROM kb_fact root CROSS JOIN json_each((
+    WITH RECURSIVE step(fact_id) AS (
+      SELECT root.fact_id
+      UNION
+      SELECT premise.premise_fact_id FROM step JOIN kb_fact_premise premise USING(fact_id))
+    SELECT json_group_array(step.fact_id) FROM step)) tree
+  CROSS JOIN kb_fact f ON f.fact_id=tree.value LEFT JOIN kb_fact_trace t ON t.fact_id=f.fact_id
+  LEFT JOIN kb_inference_rule r ON r.rule_id=t.rule_id AND r.version=t.version;
 -- The passages that support a fact: its assertions and rules. An asserted fact with a trace that is outside its
 -- validity dates is active through its rule only, so its own passage is history: kb_fact.passage_id and
 -- fact_explanation keep it.
@@ -505,14 +512,17 @@ CREATE VIEW IF NOT EXISTS marked_meaning AS
 -- definition_mark: the mark of the meaning (the term entity of the case), or null when a kb_vocabulary_gap row
 -- names the case (case_id).
 CREATE VIEW IF NOT EXISTS derived_fact_mark AS
-  WITH RECURSIVE step(root_id,fact_id) AS (
-    SELECT fact_id,fact_id FROM kb_fact_trace
-    UNION
-    SELECT step.root_id,premise.premise_fact_id FROM step JOIN kb_fact_premise premise USING(fact_id))
-  SELECT DISTINCT step.root_id AS fact_id,f.fact_id AS premise_fact_id,m.entity_id,m.meaning_id,m.definition_mark,
+  SELECT DISTINCT root.fact_id AS fact_id,f.fact_id AS premise_fact_id,m.entity_id,m.meaning_id,m.definition_mark,
          g.case_id
-  FROM step JOIN kb_fact f USING(fact_id)
-  JOIN marked_meaning m ON m.entity_id IN (f.subject,f.predicate,CASE WHEN f.object_kind='entity' THEN f.object END)
+  FROM kb_fact_trace root CROSS JOIN json_each((
+    WITH RECURSIVE step(fact_id) AS (
+      SELECT root.fact_id
+      UNION
+      SELECT premise.premise_fact_id FROM step JOIN kb_fact_premise premise USING(fact_id))
+    SELECT json_group_array(step.fact_id) FROM step)) tree
+  CROSS JOIN kb_fact f ON f.fact_id=tree.value
+  CROSS JOIN json_each(json_array(f.subject,f.predicate,CASE WHEN f.object_kind='entity' THEN f.object END)) term
+  CROSS JOIN marked_meaning m ON m.entity_id=term.value
   LEFT JOIN kb_vocabulary_gap g ON g.record_table='kb_meaning' AND g.record_id=m.meaning_id;
 CREATE VIEW IF NOT EXISTS meaning_without_label AS
   SELECT m.* FROM current_meaning m WHERE NOT EXISTS(SELECT 1 FROM kb_meaning_form mf WHERE mf.meaning_id=m.meaning_id AND mf.form_type='canonical');
@@ -612,11 +622,21 @@ CREATE VIEW IF NOT EXISTS entity_with_two_names AS
       JOIN kb_meaning_form mf USING(meaning_id) JOIN kb_lexical_form f USING(form_id)
       WHERE f.language='zxx' AND instr(f.written_form,':')>0 GROUP BY m.entity_id,f.normalized ORDER BY 1,3) n
   GROUP BY n.entity_id HAVING count(*)>1;
--- A type that only rules prp-dom or prp-rng give: no asserted type of the entity is the class or a subclass of it.
+-- A type that only rules prp-dom or prp-rng give: no asserted type of the entity is the class or a subclass of it, and
+-- kb_entity.kind does not state the class. Each OWL property kind also states rdf:Property.
 CREATE VIEW IF NOT EXISTS type_from_domain_only AS
   SELECT f.subject AS entity_id,f.object AS class,t.rule_id FROM current_fact f JOIN kb_fact_trace t USING(fact_id)
   WHERE f.predicate='rdf:type' AND f.origin='derived' AND t.rule_id IN ('owl2rl:prp-dom','owl2rl:prp-rng')
     AND f.object NOT IN ('owl:Thing','rdfs:Resource')
     AND NOT EXISTS(SELECT 1 FROM current_fact a WHERE a.subject=f.subject AND a.predicate='rdf:type' AND a.origin='asserted'
       AND (a.object=f.object OR EXISTS(SELECT 1 FROM current_fact c WHERE c.subject=a.object AND c.predicate='rdfs:subClassOf'
-        AND c.object=f.object)));
+        AND c.object=f.object)))
+    AND NOT EXISTS(SELECT 1 FROM kb_entity e WHERE e.entity_id=f.subject AND (
+      (e.kind='class' AND f.object IN ('owl:Class','rdfs:Class'))
+      OR (e.kind='individual' AND f.object='owl:NamedIndividual')
+      OR (e.kind='object_property' AND f.object IN ('owl:ObjectProperty','rdf:Property'))
+      OR (e.kind='datatype_property' AND f.object IN ('owl:DatatypeProperty','rdf:Property'))
+      OR (e.kind='annotation_property' AND f.object IN ('owl:AnnotationProperty','rdf:Property'))
+      OR (e.kind='datatype' AND f.object='rdfs:Datatype')
+      OR (e.kind='concept' AND f.object='skos:Concept')
+      OR (e.kind='rdf_property' AND f.object='rdf:Property')));

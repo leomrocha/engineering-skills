@@ -390,8 +390,8 @@ class FunctionTests(PassageProject):
         self.assertEqual((page["status"], self.state(page, "helpers")["absent_words"]), ("EMPTY", ["function", "paints", "bridge"]))
 
     def test_the_named_file_a_script_and_an_unreadable_file(self):
-        for name in ("a/one.py", "b/two.py"):
-            self.put(name, "def load_table():\n    '''Load the table of tariffs.'''\n")
+        for name in ("a/one.py", "b/two.py"):  # Equal code would appear one time.
+            self.put(name, f"def load_table():\n    '''Load the table of tariffs.'''\n    return {name!r}\n")
         self.assertEqual(self.ids("load the table of tariffs in b/two.py", source="helpers")[0], "b/two.py#L1")
         self.put("scripts/mixer_m21.py", "def mixer_m21_speed(): return 1\n")
         self.put("scripts/mixer_m20.py", "def mixer_m20_speed(): return 1\n")
@@ -401,10 +401,32 @@ class FunctionTests(PassageProject):
         self.assertEqual((page["total"], self.state(page, "helpers")["outcome"]), (2, "incomplete"))
         self.assertIn("b/broken.py (not a readable Python file)", self.state(page, "helpers")["reason"])
 
+    def test_a_request_for_the_writers_of_a_database_gives_each_function_that_opens_one_to_write(self):
+        self.put("depot/tools.py", (
+            "import sqlite3\nfrom store import open_writer\n\n\n"
+            "def direct(path):\n    return sqlite3.connect(f'file:{path}?mode=rw', uri=True)\n\n\n"
+            'def through(path):\n    """Add the times. Each row gets one."""\n    with open_writer(path) as db:\n        db.execute("BEGIN")\n\n\n'
+            "def reads(path):\n    return sqlite3.connect(f'file:{path}?mode=ro', uri=True)\n\n\n"
+            "def memory():\n    return sqlite3.connect(':memory:')\n\n\n"
+            "def outer(path):\n    def inner():\n        return sqlite3.connect(path)\n    return inner\n"))
+        self.put("depot/names.py", 'def base_name(path):\n    """Return the name of the writer of a knowledge base file."""\n')
+        self.put("tests/test_depot.py", "import sqlite3\n\n\ndef test_writer():\n    sqlite3.connect('base')\n")
+        rows = self.ask("each writer of a knowledge base file", source="helpers")["references"]
+        self.assertEqual({row["labels"][0] for row in rows[:3]}, {"direct", "through", "inner"})
+        self.assertEqual(rows[3]["labels"], ["base_name"])
+        self.assertIn("def through(path): Add the times. Writer: it opens a database file to write it, or states no read-only mode.",
+                      [row["finding"] for row in rows])
+        self.assertFalse([row for row in rows if row["labels"][0] in ("reads", "memory", "outer") and "Writer:" in row["finding"]])
+        for text in ("which function writes a knowledge base file", "write the name of a knowledge base file"):
+            with self.subTest(text):
+                rows = self.ask(text, source="helpers")["references"]
+                self.assertEqual({row["labels"][0] for row in rows[:3]}, {"direct", "through", "inner"})
+        # Another request keeps the order of its words.
+        self.assertEqual(self.ids("the name of a knowledge base file", source="helpers")[0], "depot/names.py#L1")
+
     def test_an_installed_library_is_no_project_file(self):
-        text = "def weld_seam():\n    '''Weld the seam.'''\n"
         for name in ("env/lib/x.py", "lib/site-packages/y.py", ".hidden/z.py", "own/w.py"):
-            self.put(name, text)
+            self.put(name, f"def weld_seam():\n    '''Weld the seam.'''\n    return {name!r}\n")
         self.put("env/pyvenv.cfg", "home = x\n")
         self.assertEqual(self.ids("weld the seam", source="helpers"), ["own/w.py#L1"])
         self.git("init", "-q")
@@ -483,7 +505,7 @@ export default function () { return 2; }
         def size(count):
             source = "".join(f"function f{number}(a,b){{var c=a+b*{number};return c.value(d{number})}};" for number in range(count))
             rows, _, _ = passages.script_passages("v.min.js", source + "var z=0" + "".join(f",g{number}=function(a){{return a}}" for number in range(count)))
-            self.assertEqual((len(rows), len({(row[0], row[6]) for row in rows})), (2 * count, 2 * count))
+            self.assertEqual((len(rows), len({(row[0], row[7]) for row in rows})), (2 * count, 2 * count))
             return len(json.dumps(rows))
         self.assertLess(size(400), 5 * size(100))
 
@@ -491,13 +513,13 @@ export default function () { return 2; }
         self.put("own/w.py", "def weld_seam():\n    '''Weld the seam.'''\n")
         self.put("cmd/main.go", "func weldSeam() {}\n")
         for number in range(101):
-            self.put(f"lib/f{number:03}.sh", "weld_seam() { :; }\n")
+            self.put(f"lib/f{number:03}.lua", "function weld_seam() end\n")
         page = self.ask("weld the seam", source="helpers")
         row = self.state(page, "helpers")
         self.assertEqual((page["total"], row["outcome"], row["languages"]), (1, "incomplete", ["Python"]))
-        self.assertIn("1 .go file (no reader for this language is installed): cmd/main.go; 101 .sh files", row["reason"])
-        self.assertIn("lib/f099.sh and 1 more; find . -iname '*.sh' names each one", row["reason"])
-        self.assertNotIn("lib/f100.sh", row["reason"])
+        self.assertIn("1 .go file (no reader for this language is installed): cmd/main.go; 101 .lua files", row["reason"])
+        self.assertIn("lib/f099.lua and 1 more; find . -iname '*.lua' names each one", row["reason"])
+        self.assertNotIn("lib/f100.lua", row["reason"])
         self.assertNotIn("reason", self.state(self.ask("weld the seam"), "documents"))
 
     def test_an_absent_reader_leaves_the_python_functions(self):

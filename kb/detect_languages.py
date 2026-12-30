@@ -13,11 +13,12 @@ from contextlib import closing
 import json
 from pathlib import Path
 import re
-import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from collection_store import lock_wait  # noqa: E402
 import pdf_pages  # noqa: E402
+from database import open_database  # noqa: E402
 
 SAMPLE = 60_000     # characters of text that the detection reads
 MIN_LETTERS = 60
@@ -104,7 +105,7 @@ def source_text(source_id, pages, database):
 
 
 def open_readonly(path):
-    return sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True, timeout=120)
+    return open_database(Path(path).resolve(), 'ro', wait=lock_wait())
 
 
 def main(argv=None):
@@ -116,7 +117,7 @@ def main(argv=None):
     parser.add_argument('--compare', action='store_true', help='also print the agreement with the declared languages')
     args = parser.parse_args(argv)
     found, agree, differ = [], 0, []
-    with closing(open_readonly(args.database) if args.database else sqlite3.connect(':memory:')) as db:
+    with closing(open_readonly(args.database) if args.database else open_database(':memory:')) as db:
         for row in pdf_pages.read_sources(args.sources):
             declared = row.get('language')
             if declared and not args.compare:

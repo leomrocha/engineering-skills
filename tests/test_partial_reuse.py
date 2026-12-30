@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from harness import operations, planning, policy, procedure, registry  # noqa: E402
+from harness import checks, operations, planning, policy, procedure, registry  # noqa: E402
 from harness.state import Store, digest  # noqa: E402
 
 # Each result holds a random mark. An equal mark in two requests proves that the step ran one time.
@@ -334,9 +334,6 @@ class Partial(unittest.TestCase):
             ("definition.steps[0].outputs[0].type", lambda spec, stated, steps: steps[0]["outputs"][0].update(type="other")),
             ("definition.inputs[4].name: the name steps",
              lambda spec, stated, steps: stated["inputs"].append(dict(name="steps.a", type="number", required=False))),
-            ("definition.inputs[4].name: no step reads this input",
-             lambda spec, stated, steps: stated["inputs"].append(dict(name="safety", type="number", required=False))),
-            ("definition.inputs[2].name: no step reads this input", lambda spec, stated, steps: steps[1].update(inputs=[])),
             ("definition.steps[0]: unknown field", lambda spec, stated, steps: steps[0].update(other=1)),
         ):
             with self.subTest(words), self.assertRaises(ValueError) as caught:
@@ -347,6 +344,16 @@ class Partial(unittest.TestCase):
         reply = self.cli("stage", data=spec(lambda spec, stated, steps: steps[0].update(needs=["load"])), code=2)
         self.assertIn("needs[0]", reply["reason"])
         self.assertEqual(self.store.snapshot()["stages"], {})
+        with checks.collected_warnings() as warnings:
+            self.activate(spec(lambda spec, stated, steps: stated["inputs"].append(
+                dict(name="safety", type="number", required=False))))
+        self.assertIn("definition.inputs[4].name: no step reads this input", warnings[0])
+        # A request that gives this value gets its name in a warning.
+        unread = "input safety: no step reads this value, so the result does not use it"
+        for ident, given in (("n1", {}), ("n2", dict(safety=2))):
+            with self.subTest(ident), checks.collected_warnings() as warnings:
+                self.assertEqual(self.execute(ident, store=self.store, **given)["status"], "VERIFIED")
+                self.assertEqual(any(unread in text for text in warnings), bool(given))
 
     def test_wrong_output_is_no_refusal_of_a_counterexample(self):
         self.write(**{name.removesuffix(".py"): body for name, body in PLATE["files"].items()})

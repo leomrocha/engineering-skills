@@ -34,12 +34,18 @@ class ReasoningCaseTests(unittest.TestCase):
             def diagnose(item):
                 return cases.weigh(question_type='cause', options=cases.options('leak','lock'),
                                    tests=cases.TESTS, observations=[item])
-            self.assertTrue(diagnose(row)['excluded'])
-            for bad in (dict(row, evidence_id=''), dict(row, origin=None), dict(row, result=None),
-                        dict(row, evidence_id=' ')):
-                with self.assertRaises(ValueError):
-                    diagnose(bad)
-            self.assertFalse(diagnose(dict(row,origin='assumption'))['excluded'])
+            # Only a reviewed protocol gives evidence (docs/experiment-protocols.md). The result names each supplied observation.
+            for supplied in (row, dict(row, evidence_id=''), dict(row, origin=None), dict(row, result=None),
+                             dict(row, evidence_id=' ')):
+                result = diagnose(supplied)
+                self.assertEqual((result['excluded'], set(result['close_options'])), ([], {'leak', 'lock', 'other'}))
+                self.assertEqual([(gap['test_id'], gap['evidence_id']) for gap in result['observation_gaps']],
+                                 [('count handles', supplied['evidence_id'])])
+            with self.assertRaisesRegex(ValueError, 'unknown test'):
+                diagnose(dict(row, test_id='absent'))
+            assumed = diagnose(dict(row, origin='assumption'))
+            self.assertEqual((assumed['excluded'], assumed['assumed_observations']), ([], ['count handles']))
+            self.assertNotIn('observation_gaps', assumed)
 
     def test_later_outcome_matches_the_expected_quantity_and_conditions(self):
         from harness.decisions import compare_outcome

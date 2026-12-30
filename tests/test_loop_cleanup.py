@@ -236,6 +236,29 @@ class ClassTest(CleanupCase):
         self.assertEqual([row['class'] for row in self.call('run')['classes']], ['duplicate'])
         self.assertEqual((live.is_file(), copy.exists()), (True, False))
 
+    def test_the_write_ahead_log_of_a_database_that_stays_also_stays(self):
+        live = self.write('tmp/parts/a/cache/live.sqlite3')
+        live.unlink()
+        with contextlib.closing(sqlite3.connect(live)) as db:
+            db.execute('PRAGMA journal_mode=WAL')
+            db.execute('CREATE TABLE seal(size)')
+            db.commit()
+            parts = {end: Path(f'{live}{end}').read_bytes() for end in ('', '-wal')}
+        for end, data in parts.items():         # the files that a stopped writer leaves
+            self.write(f'tmp/parts/a/cache/live.sqlite3{end}', data)
+            os.utime(self.write(f'tmp/a/copy.sqlite3{end}', data), (1_000_000, 1_000_000))
+        self.write('.engineering-skills/data.json', json.dumps(dict(catalog='catalog.json')))
+        self.write('catalog.json', json.dumps(dict(plant='tmp/parts/a/cache/live.sqlite3')))
+        for name, line in dict(ps='1 0 init', lsof='p1').items():       # an invented list of processes
+            (self.base / 'bin').mkdir(exist_ok=True)
+            (self.base / 'bin' / name).write_text(f'#!/bin/sh\necho {line}\n')
+            (self.base / 'bin' / name).chmod(0o755)
+        env = dict(self.env, PATH=f'{self.base}/bin:{os.environ["PATH"]}')
+        self.stays('tmp/parts/a/cache/live.sqlite3-wal', 'a file of the database beside it', env=env)
+        self.call('run', env=env)
+        with contextlib.closing(sqlite3.connect(live)) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM seal').fetchone(), (0,))
+
     def test_an_unreadable_catalog_keeps_each_database_and_no_other_file(self):
         self.databases()
         for name in ('tmp/a/1.bin', 'tmp/b/2.bin'):
@@ -417,6 +440,15 @@ class ExclusionTest(CacheFileCase):
         programs.mkdir()
         for name in ('git', 'ps'):
             (programs / name).symlink_to(shutil.which(name))
+        self.stays(self.file, 'no program can show the processes', env=dict(self.env, PATH=str(programs)))
+
+    def test_a_program_that_does_not_start_shows_no_process(self):
+        programs = self.base / 'programs'
+        programs.mkdir()
+        # The path holds no other ps, because a start that fails goes on to the next folder of the path.
+        for name, first in (('git', '/bin/sh'), ('ps', '/an/absent/program'), ('lsof', '/an/absent/program')):
+            (programs / name).write_text(f'#!{first}\nexec "{shutil.which(name)}" "$@"\n')
+            (programs / name).chmod(0o755)
         self.stays(self.file, 'no program can show the processes', env=dict(self.env, PATH=str(programs)))
 
     def test_never_and_links(self):

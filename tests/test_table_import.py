@@ -453,8 +453,8 @@ class FixedSchemaTest(unittest.TestCase):
     def section(self):
         with closing(ontology.open_db(self.db, 'load')) as db, db:
             db.execute("INSERT OR IGNORE INTO source_document(document_id,issuer,title) VALUES ('doc:t','x','t')")
-            db.execute("INSERT OR IGNORE INTO document_edition VALUES ('ed:t','doc:t','1','dataset','u',NULL,NULL)")
-            db.execute("INSERT OR IGNORE INTO document_section VALUES ('sec:t','ed:t','whole document',NULL,NULL)")
+            db.execute("INSERT OR IGNORE INTO document_edition(edition_id,document_id,revision,publication_type,url) VALUES ('ed:t','doc:t','1','dataset','u')")
+            db.execute("INSERT OR IGNORE INTO document_section(section_id,edition_id,locator) VALUES ('sec:t','ed:t','whole document')")
 
     def records(self):
         with closing(ontology.open_db(self.db, 'read')) as db:
@@ -770,8 +770,8 @@ class FixedSchemaTest(unittest.TestCase):
         self.assertFalse(table_import.map_blocks(dict(item, file='j.csv'), 'proposed', False))
         with closing(ontology.open_db(self.db, 'load')) as db, db:
             db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES ('doc:j','x','j')")
-            db.execute("INSERT INTO document_edition VALUES ('ed:j','doc:j','1','dataset','u',NULL,NULL)")
-            db.execute("INSERT INTO document_section VALUES ('sec:j','ed:j','whole document',NULL,NULL)")
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) VALUES ('ed:j','doc:j','1','dataset','u')")
+            db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES ('sec:j','ed:j','whole document')")
         write_map_file(self.tmp, item, [code_label_table('items')])
         with self.assertRaisesRegex(ValueError, 'status proposed; the import needs the status reviewed'):
             table_import.import_source(self.db, out, item, {'id': 'j'}, self.tmp, 'general', 'map')

@@ -18,7 +18,9 @@ from catalog_ranking import browse
 from media_access import byte_range,open_scoped_media
 from mcp_catalog import capabilities,catalog_dispatch
 from media_reference import add_reference,main,normalize,safe_relative_path,safe_url
+from row_write import content_columns,write
 import acquire
+import checks
 import load_sources
 
 
@@ -131,6 +133,38 @@ class MediaReferenceTests(unittest.TestCase):
         self.assertEqual(self.db.execute('PRAGMA foreign_key_check').fetchall(),[])
         self.assertEqual(self.db.execute('PRAGMA table_info(media_reference)').fetchall()[17][3],0)
         self.assertEqual(self.db.execute('SELECT count(*) FROM media_reference').fetchone()[0],2)
+
+    def test_a_write_works_on_a_file_with_and_without_the_column_of_the_broken_rules(self):
+        media=(ROOT/'kb/media_reference.sql').read_text()
+        rule='CHECK(source_statement_id IS NOT NULL OR passage_id IS NOT NULL)'
+        self.assertIn(rule,media)
+        document=('D2','Fixture','Second document')
+        write(self.db,'source_document',document)
+        self.assertTrue(add_reference(self.db,self.reference,self.media_root)['segments'])
+        self.db.executescript('DELETE FROM source_document WHERE document_id=\'D2\';DROP TABLE media_segment;DROP TABLE media_reference;')
+        self.db.execute('ALTER TABLE source_document ADD COLUMN check_errors TEXT')
+        self.db.executescript(media.replace(rule,'CHECK(check_errors IS NOT NULL OR ('+rule[6:-1]+'))')
+                              .replace(' _last_updated_at TEXT,',' _last_updated_at TEXT, check_errors TEXT,'))
+        write(self.db,'source_document',document)
+        self.assertEqual(tuple(self.db.execute("SELECT title,check_errors FROM source_document WHERE document_id='D2'").fetchone()),
+                         ('Second document',None))
+        reason='[{"column":"title","rule":"NOT NULL","value":null,"reason":"no title in the source"}]'
+        write(self.db,'source_document',('D3','Fixture','Third document',reason),columns=content_columns(self.db,'source_document'))
+        self.db.execute('CREATE TABLE copied AS SELECT * FROM source_document WHERE 0')
+        names=content_columns(self.db,'source_document')
+        write(self.db,'copied',select=f"SELECT {','.join(names)} FROM source_document WHERE document_id='D3'")
+        for row in self.db.execute(f"SELECT {','.join(names)} FROM source_document WHERE document_id='D3'").fetchall():
+            write(self.db,'copied',tuple(row),columns=names)
+        self.assertEqual([tuple(row) for row in self.db.execute('SELECT document_id,check_errors FROM copied')],[('D3',reason)]*2)
+        for repeated in (False,True):
+            self.assertEqual(add_reference(self.db,self.reference,self.media_root)['idempotent'],repeated)
+        self.assertEqual([row[0] for row in self.db.execute('SELECT check_errors FROM media_reference UNION ALL '
+                                                            'SELECT check_errors FROM media_segment')],[None,None])
+        shown=media_record(self.db,search_media(self.db,'bridge elevation')[0]['media_reference_id'])
+        for row in (*search_media(self.db,'bridge elevation'),shown,*shown['segments']):
+            self.assertNotIn('check_errors',row)
+        self.db.execute("UPDATE media_segment SET check_errors='[]'")
+        self.assertEqual(media_record(self.db,shown['media_reference_id'])['segments'][0]['check_errors'],[])
 
     def test_normal_builder_passage_is_media_search_and_citation_source(self):
         base=self.root/'normal-builder'
@@ -291,9 +325,17 @@ class MediaReferenceTests(unittest.TestCase):
           'canonical_uri':'https://dbpedia.org/resource/Example_record'}
         self.assertTrue(add_reference(self.db,dbpedia,self.media_root)['media_reference_id'])
 
-    def test_invalid_mime_time_page_and_region_values_fail_before_writes(self):
+    def test_another_mime_type_or_time_form_keeps_the_reference_with_a_warning(self):
+        for fields,message in ((dict(mime_type='text/html'),'mime_type does not match media_type'),
+                               (dict(observed_at='2026-02-30T10:00:00Z'),'observed_at must be an ISO 8601 timestamp')):
+            self.db.execute('DROP TABLE IF EXISTS media_reference')
+            with self.subTest(message=message),checks.collected_warnings() as warnings:
+                result=add_reference(self.db,{**self.reference,**fields},self.media_root)
+                self.assertIn(message,warnings[0])
+                self.assertEqual({name:media_record(self.db,result['media_reference_id'])[name] for name in fields},fields)
+
+    def test_invalid_time_page_and_region_values_fail_before_writes(self):
         invalid=[
-          ({**self.reference,'mime_type':'text/html'},'does not match'),
           ({**self.reference,'duration_ms':-1},'duration_ms'),
           ({**self.reference,'segments':[{'segment_type':'chapter','text':'bad','start_ms':900,'end_ms':100}]},'segment times'),
           ({**self.reference,'segments':[{'segment_type':'page','text':'bad','page_number':0}]},'page_number'),

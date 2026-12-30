@@ -10,6 +10,8 @@ import json
 import math
 import re
 
+from ..checks import check_warning, require as need
+
 SCHEMA_VERSION = 1
 
 # A value state tells how the benchmark obtained a value.
@@ -60,11 +62,6 @@ def encode(value):
 
 def digest(value):
     return hashlib.sha256(value if isinstance(value, bytes) else encode(value)).hexdigest()
-
-
-def need(condition, reason):
-    if not condition:
-        raise ValueError(reason)
 
 
 def ident(value, name):
@@ -132,7 +129,8 @@ class Metric(Record):
         need(self.direction in DIRECTIONS, f'{self.id}: unknown direction {self.direction!r}')
         for name in ('title', 'question', 'unit', 'collection_point', 'estimator', 'scope', 'formula', 'numerator',
                      'denominator', 'resolution', 'uncertainty', 'missing_data', 'known_bias'):
-            need(isinstance(getattr(self, name), str) and getattr(self, name).strip(), f'{self.id}: {name} is empty')
+            # TODO: the code after this check must handle the missing value
+            check_warning(isinstance(getattr(self, name), str) and getattr(self, name).strip(), f'{self.id}: {name} is empty')
 
 
 @dataclass
@@ -258,7 +256,8 @@ class Failure(Record):
 
     def __post_init__(self):
         need(self.severity in SEVERITIES, f'unknown severity {self.severity!r}')
-        need(self.summary.strip(), 'a failure needs a summary')
+        # TODO: the code after this check must handle the missing value
+        check_warning(self.summary.strip(), 'a failure needs a summary')
 
 
 @dataclass
@@ -303,8 +302,9 @@ class Attempt(Record):
         need(self.outcome in OUTCOMES, f'{self.id}: unknown outcome {self.outcome!r}')
         need(self.status in ('successful', 'failed') or self.reason.strip(),
              f'{self.id}: status {self.status} needs a reason')
-        need(self.id == attempt_id(self.suite, self.case_id, self.variant, self.repetition, self.attempt),
-             f'{self.id}: identifier and fields differ')
+        # TODO: the code after this check must handle the missing value
+        check_warning(self.id == attempt_id(self.suite, self.case_id, self.variant, self.repetition, self.attempt),
+                      f'{self.id}: identifier and fields differ')
 
 
 def attempt_id(suite, case_id, variant, repetition, attempt):

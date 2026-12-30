@@ -32,6 +32,7 @@ from common import HELD_OUT, RUN_CONFIG, ROOT, emit, read_json, read_jsonl, targ
 from promote_sources import promote, refused_text
 
 sys.path.insert(0, str(ROOT / 'kb'))
+from collection_store import lock_wait  # noqa: E402
 import gaps  # noqa: E402
 
 QUESTIONS = 5
@@ -80,7 +81,7 @@ domain_id = target.get('domain_id') or (read_json(folder / 'kb.json', {}) or {})
 rows = set()
 db = ROOT / kb['db']
 if db.is_file():
-    with closing(sqlite3.connect(f'file:{db}?mode=ro', uri=True)) as connection:
+    with closing(sqlite3.connect(f'file:{db}?mode=ro', uri=True, timeout=lock_wait())) as connection:
         try:
             rows = {row[0] for row in connection.execute('SELECT domain_id FROM kb_domain')}
         except sqlite3.Error:

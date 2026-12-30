@@ -13,7 +13,7 @@ import time
 from . import local_models, operations
 from .engineering_review import project_evidence
 from .state import digest
-from .knowledge_transport import ScopedReader, permission, project_mcp, source_revisions
+from .knowledge_transport import STOP_CHECK_SECONDS, ScopedReader, permission, project_mcp, source_revisions
 
 CATALOGUE_ERRORS = (*operations.CATALOGUE_ERRORS, AttributeError, ImportError)
 PINNED_READS = {"get", "fact_record", "passage_source", "statement_source", "discovery_record", "media_record"}
@@ -55,7 +55,7 @@ def _lookup(call, args, before, catalogue, databases, remaining):
         db.set_progress_handler(None, 0)
     if catalog_revision(databases[alias], catalogue[alias])[0] != source:
         return dict(operation=operation, status="stale source revision")
-    cleaned = project_evidence(reply)
+    cleaned = project_evidence(reply, texts=False)
     if cleaned != reply:
         return dict(operation=operation, status="source content restricted")
     return dict(operation=operation, status="read", source_revision=source, reply=cleaned)
@@ -276,7 +276,7 @@ def graph_evidence(store, request):
         if request["arguments"].get("mode") == "source" or request["arguments"].get("source") is True:
             return dict(status="graph source bytes require a separate exact read")
         result = interface.call(store, tools[request["tool"]], dict(request["arguments"]), side="action_service")
-        return project_evidence(result)
+        return project_evidence(result, texts=False)
     except CATALOGUE_ERRORS as error:
         if str(error) == "project graph continuation source changed; restart this read":
             return dict(status="graph read unavailable", reason="source changed",
@@ -340,7 +340,7 @@ def reuse_context(store, row, query, authority):
 
 def _catalog(store, query, remaining, until, permit, primary=None, fallback_reason=None):
     from catalog_search import catalog_revision
-    from collection_store import Storage
+    from database import answer, server_only
     from mcp_catalog import CATALOG_TOOLS, catalog_dispatch, catalog_metadata, launch_paths, open_until
     from resource_mcp import validate_arguments
     from resources import query as resource_query
@@ -349,28 +349,27 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
     if binding and Path(binding).resolve().parent.parent != store.project:
         return dict(status="another project owns the current binding")
     configured, official = launch_paths(None, None)
-    storage = Storage(store.project)
-    metadata = catalog_metadata(configured, official, project=store.project, compact=True, storage=storage)
-    sources = query["sources"]
-    remote = {alias for alias in sources if alias in storage.routes and not storage.routes[alias].local}
-    local = set(sources).intersection(metadata[1]) - remote
-    state = [dict(kb=alias, status="local route unavailable" if alias in remote else "source absent")
-             for alias in sources if alias not in local]
-    if not local:
-        result = dict(status="no local sources", sources=state)
-        meaning = query.get("meaning")
-        if type(meaning) is dict and meaning.get("definition_source") == "contract":
-            from kb.vocabulary_projection import lookup
-
-            def unavailable(_):
-                raise ValueError("catalogue unavailable")
-            result["meanings"] = lookup(meaning, unavailable)
-        return result
+    sources, server = query["sources"], server_only(store.project)
+    metadata = None if server else catalog_metadata(configured, official, project=store.project, compact=True)
     with ExitStack() as stack:
+        catalogue, databases = server.readers(stack, sources) if server else ({}, {})
+        known = set(sources).intersection(databases if server else metadata[1])
+        state = [dict(kb=alias, status="source absent") for alias in sources if alias not in known]
+        if not known:
+            result = dict(status="no local sources", sources=state)
+            meaning = query.get("meaning")
+            if type(meaning) is dict and meaning.get("definition_source") == "contract":
+                from kb.vocabulary_projection import lookup
+
+                def unavailable(_):
+                    raise ValueError("catalogue unavailable")
+                result["meanings"] = lookup(meaning, unavailable)
+            return result
         access = {}
-        catalogue, databases = open_until(until, stack, official, project=store.project, selected=local,
-                                          metadata=metadata, storage=storage, access=access)
-        for alias in local:
+        if not server:
+            catalogue, databases = open_until(until, stack, official, project=store.project, selected=known,
+                                              metadata=metadata, access=access)
+        for alias in known:
             if alias not in databases:
                 status = "source access denied" if catalogue.get(alias, {}).get("_availability") == "denied" else (
                     "source check incomplete" if catalogue.get(alias, {}).get("_checking") else "source unavailable")
@@ -383,7 +382,8 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
                 raise ValueError("local knowledge access changed")
             validate_arguments(name, args, CATALOG_TOOLS)
             # Match the ordinary JSON transport, including numeric keys in proof trees.
-            return json.loads(json.dumps(dispatch(databases, name, args), ensure_ascii=False, allow_nan=False))
+            reply = answer(store.project, name, args, lambda name, args: dispatch(databases, name, args), lambda: None)
+            return json.loads(json.dumps(reply, ensure_ascii=False, allow_nan=False))
 
         def exact_current(alias, pin):
             return alias in databases and catalog_revision(databases[alias], catalogue[alias])[0] == pin
@@ -434,7 +434,7 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
                             if key in reply}
                 if any(before.get(alias) != revision for alias, revision in observed.items()):
                     discovery = dict(status="incomplete", reason="reader source revision differs from local scope")
-                elif project_evidence(selected) != selected:
+                elif project_evidence(selected, texts=False) != selected:
                     discovery = dict(status="source content restricted")
                 else:
                     discovery = dict(status="candidates require applicability review", **selected)
@@ -484,12 +484,12 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
                                                         access="local", time_limit=remaining(), page_size=8))
                     proposed = dict(status="candidate only", matches=candidate.get("matches", []),
                                     source_states=candidate.get("sources", []), page=candidate.get("page"))
-                    semantic = proposed if project_evidence(proposed) == proposed else dict(status="restricted")
+                    semantic = proposed if project_evidence(proposed, texts=False) == proposed else dict(status="restricted")
                 except CATALOGUE_ERRORS as error:
                     semantic = dict(status="unavailable", reason=type(error).__name__)
             else:
                 semantic = dict(status="unavailable", reason="term or time budget unavailable")
-        if launch_paths(None, None) != (configured, official) or Storage(store.project).text != storage.text:
+        if launch_paths(None, None) != (configured, official):
             return dict(status="catalogue configuration changed")
         if any(catalog_revision(db, catalogue[alias])[0] != before[alias] for alias, db in databases.items()):
             # A change in one alias invalidates its joined ranking. Independent recall
@@ -502,8 +502,8 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
                     reads=call.receipts)
 
 
-def investigate(store, row, *, seconds=2):
-    """Use exact references, scoped discovery, rule proof and recall as applicable."""
+def investigate(store, row, *, seconds=2, stop=None):
+    """Use exact references, scoped discovery, rule proof and recall as applicable. A true `stop()` ends the time."""
     scope = row.get("scope")
     if type(scope) is not dict:
         return dict(status="no scoped knowledge request")
@@ -511,7 +511,7 @@ def investigate(store, row, *, seconds=2):
     software = scope.get("software_inventory") if row.get("discipline", scope.get("discipline")) == "software" else None
     if type(query) is not dict or not query and type(software) is not dict:
         return dict(status="no scoped knowledge request")
-    if project_evidence(query) != query or project_evidence(software) != software:
+    if project_evidence(query, texts=False) != query or project_evidence(software, texts=False) != software:
         return dict(status="request content restricted")
     if query.get("needed") is False and type(software) is not dict:
         reason = query.get("reason")
@@ -521,10 +521,16 @@ def investigate(store, row, *, seconds=2):
     permit = _scope(store)
     if permit is None:
         return dict(status="local knowledge access denied")
-    until = time.monotonic() + seconds
+    until, next_check = time.monotonic() + seconds, 0
 
     def remaining():
-        return max(0, until - time.monotonic())
+        nonlocal until, next_check
+        now = time.monotonic()
+        if stop and now >= next_check:
+            next_check = now + STOP_CHECK_SECONDS
+            if stop():
+                until = now
+        return max(0, until - now)
 
     result = dict(status="checked", finding_revision=row.get("revision"))
     sources = query.get("sources")
@@ -541,7 +547,7 @@ def investigate(store, row, *, seconds=2):
             # Preserve stable references and mandatory conflicts. Exact records stay
             # in their ordinary recall scope.
             result["recall"] = project_evidence({key: reply[key] for key in
-                                                  ("status", "references", "required", "next")})
+                                                  ("status", "references", "required", "next")}, texts=False)
         except CATALOGUE_ERRORS as exc:
             result["recall"] = dict(status="recall unavailable", error=type(exc).__name__)
     if isinstance(query.get("term"), str) and remaining() and _scope(store) == permit:
@@ -550,7 +556,7 @@ def investigate(store, row, *, seconds=2):
             match = local_models.classify_loaded(query["term"], timeout=min(remaining(), 0.25)) if enabled else None
             result["classifier"] = dict(status="used" if match else "unavailable" if enabled else "disabled")
             if match:
-                result["classifier"]["suggestions"] = project_evidence(match)
+                result["classifier"]["suggestions"] = project_evidence(match, texts=False)
         except CATALOGUE_ERRORS as exc:
             result["classifier"] = dict(status="unavailable", error=type(exc).__name__)
     if "graph" in query:
@@ -574,3 +580,39 @@ def investigate(store, row, *, seconds=2):
     result["request"] = digest([store.key, store.session, context, query, software])
     result["evidence_scope"] = context
     return result
+
+
+def find_records(store, sources, term, *, seconds, stop=None):
+    """Search the named knowledge bases for one term through the permitted reader. Return the exact references."""
+    reply = investigate(store, dict(revision=None, scope=dict(knowledge=dict(sources=list(sources), term=term))),
+                        seconds=seconds, stop=stop)
+    catalogue = reply.get("catalogue") or {}
+    discovery = catalogue.get("discovery") or {}
+    matches = []
+    for match in discovery.get("matches") or ():
+        expand = match.get("expand") or {}
+        inputs = expand.get("arguments") or {}
+        if expand.get("tool") in PINNED_READS and isinstance(inputs.get("id"), str):
+            revision = f":{inputs['rev']}" if type(inputs.get("rev")) is int else ""
+            matches.append(dict(locator=f"knowledge:{match.get('kb')}:{expand['tool']}:{inputs['id']}{revision}",
+                                text=match.get("excerpt")))
+    status = discovery.get("status") or catalogue.get("status") or reply.get("status")
+    complete = status == "candidates require applicability review" and not discovery.get("continuation")
+    return dict(status=status, matches=matches, complete=complete,
+                unavailable=[row for row in catalogue.get("sources") or ()])
+
+
+def read_record(store, kb, tool, ident, *, revision=None, seconds):
+    """Open one exact record of a knowledge base through the permitted reader. Return the record or a reason."""
+    if tool not in PINNED_READS:
+        return dict(status="the tool opens no exact record")
+    arguments = dict(kb=kb, id=ident, **({"rev": revision} if revision is not None else {}))
+    reply = investigate(store, dict(revision=None, scope=dict(knowledge=dict(
+        sources=[kb], exact=[dict(tool=tool, arguments=arguments)]))), seconds=seconds)
+    catalogue = reply.get("catalogue") or {}
+    found = next(iter(catalogue.get("exact") or ()), {})
+    if found.get("status") != "read" or not (found.get("reply") or {}).get("result"):
+        return dict(status=found.get("status") if found.get("status") != "read" and found.get("status")
+                    else catalogue.get("status") if catalogue.get("status") != "read" and catalogue.get("status")
+                    else "record not found" if found else reply.get("status"))
+    return dict(status="read", record=found["reply"]["result"], source_revision=found.get("source_revision"))

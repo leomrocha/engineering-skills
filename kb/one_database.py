@@ -2,14 +2,12 @@
 
 A knowledge base has exactly one database file. A write of the complete content runs in one transaction on this file
 (OneConnection.begin_whole), and the rollback journal of SQLite gives the earlier content back after an error, a full
-disk or a stopped process. The exported offline copy of a server collection follows the same rule (kb/collection_load.py): it
-stands beside the original file of the switch, which keeps its state.
+disk or a stopped process.
 
 Parts:
   OneConnection      a connection whose nested transactions and scripts stay inside one transaction
   replace_content    empties the file inside the transaction and keeps each earlier row in hist_replaced_row
   settle_replaced    removes the kept rows that the new content holds with equal values
-  ChangeRecord       the record of the differences between a changed offline copy and its new content (JSON Lines)
   require_only       stops a program before the first byte of a second knowledge base file
   file_of            finds the file of a knowledge base from its documents and statements
   copies             lists each second file and each second name of a knowledge base; kb/kb_stats.py --copies
@@ -29,9 +27,12 @@ import stat
 import time
 
 from row_write import HISTORY_TABLE, TIME_COLUMNS, all_columns, time_tables, utc_now
+from database import open_database, warn_sqlite_write
 
 ROOT = Path(__file__).resolve().parent
 HEADER = b'SQLite format 3\0'
+# Virtual tables that a program of kb/ computes from other tables.
+DERIVED_INDEXES = ('statement_fts', 'resource_fts', 'discovery_fts')
 HISTORY = f"""CREATE TABLE IF NOT EXISTS {HISTORY_TABLE}(
   replaced_id INTEGER PRIMARY KEY, replaced_at TEXT NOT NULL, source_sha256 TEXT NOT NULL,
   table_name TEXT NOT NULL, record TEXT NOT NULL)"""
@@ -60,11 +61,15 @@ def project_graph_path(path):
 
 # One transaction
 
+
 class OneConnection(sqlite3.Connection):
     """A connection that can put every step of a program into one transaction.
 
     Between begin_whole and end_whole, BEGIN, COMMIT and commit() have no effect, a nested `with db:` is a savepoint,
-    and a script runs statement by statement. close() without end_whole gives the earlier content back."""
+    and a script runs statement by statement. close() without end_whole gives the earlier content back.
+
+    With writes, a script outside of begin_whole runs in one transaction."""
+    writes = False          # True for the connection of a command that changes the file
     depth = None            # count of the open savepoints, or None outside of begin_whole
     before_end = None       # a function that runs as the last step of the transaction
     held = ()               # open file handles: a closed handle would end the SQLite locks of this process
@@ -104,6 +109,16 @@ class OneConnection(sqlite3.Connection):
         return self.cursor() if self._waits(sql) else super().executemany(sql, *values)
 
     def executescript(self, script):
+        if self.depth is None and self.writes:
+            self.begin_whole()
+            try:
+                cursor = self.executescript(script)
+                self.end_whole()
+            except BaseException:
+                self.depth = None
+                self.rollback()
+                raise
+            return cursor
         if self.depth is None:
             return super().executescript(script)
         statement = ''
@@ -143,15 +158,24 @@ class OneConnection(sqlite3.Connection):
         self.held = ()
 
 
-def open_whole(path, *attached, foreign_keys=False):
+def open_writer(path, lock_seconds=None, create=False):
+    """The connection of a command that changes the file at path.
+
+    lock_seconds: the wait for the lock of another program (collection_store.lock_wait). create: make an absent file."""
+    from collection_store import lock_wait
+    path = Path(path)
+    warn_sqlite_write(path)
+    db = open_database(path.resolve(), 'rwc' if create else 'rw', factory=OneConnection, wait=lock_wait(lock_seconds))
+    db.writes = True
+    return db
+
+
+def open_whole(path, *attached, foreign_keys=False, lock_seconds=None):
     """Open the live file at path in one transaction. foreign_keys: True for the immediate check of each row. attached: (schema name, file) of each file that the
-    connection reads. A second writer waits, and a file whose writer is a server gives an error."""
-    from collection_store import require_writer
-    from ontology import LOCK_WAIT
+    connection reads. A second writer waits lock_seconds (collection_store.lock_wait)."""
     if any(project_graph_path(value) for value in (path, *(file for _, file in attached))):
         raise sqlite3.OperationalError("project graph members require their dedicated operation")
-    require_writer(path)
-    db = sqlite3.connect(Path(path).resolve().as_uri() + '?mode=rw', uri=True, factory=OneConnection, timeout=LOCK_WAIT)
+    db = open_writer(path, lock_seconds)
     try:
         db.execute(f'PRAGMA foreign_keys={int(foreign_keys)}')
         for name, file in attached:
@@ -163,10 +187,27 @@ def open_whole(path, *attached, foreign_keys=False):
     return db
 
 
-def finish(db, live, output, result, call):
-    """End the transaction of open_whole. An output that is another file than live writes nothing: the transaction goes back."""
+def broken_references(db):
+    """The count of each (table, rowid, parent) of the main database that names an absent row."""
+    return Counter(tuple(row[:3]) for row in db.execute('PRAGMA main.foreign_key_check'))
+
+
+def finish(db, live, output, result, call, before):
+    """End the transaction of open_whole. An output that is another file than live writes nothing: the transaction goes back.
+    A further broken reference writes nothing either, because the readers refuse a file with one. before: the
+    broken_references of the file before the command. The result key error names the cause."""
+    after = broken_references(db)
+    result['foreign_key_problems'] = [dict(table=table, rowid=rowid, parent=parent) for table, rowid, parent in after.elements()]
     result.update(output=str(live), written=output is None or Path(output).exists() and os.path.samefile(output, live))
-    if result['written']:
+    added = after - before
+    if added:
+        db.rollback()
+        names = ', '.join(sorted({f'{table} -> {parent}' for table, _, parent in added}))
+        result['written'] = False
+        result['error'] = result['written_reason'] = (
+            f'{added.total()} rows name an absent row ({names}). The file {live} is unchanged. foreign_key_problems lists the '
+            'rows, and conflicts lists each refused row with its reason.')
+    elif result['written']:
         db.end_whole()
     else:
         db.rollback()
@@ -241,7 +282,6 @@ def rows_with_names(db, table):
 def holds_rows(name, sql):
     """True for a table with rows of its own: each ordinary table, and an FTS5 table that keeps its text and that no program of
     kb/ computes."""
-    from sqlite_forms import DERIVED_INDEXES
     words = ''.join(sql.lower().split())
     return not words.startswith('createvirtual') or name not in DERIVED_INDEXES and 'usingfts5(' in words and 'content=' not in words
 
@@ -249,7 +289,6 @@ def holds_rows(name, sql):
 def _index_tables(db, name, sql):
     """The tables that hold the only content of a virtual table without readable rows (another module than FTS5, or an FTS5
     index without a content table)."""
-    from sqlite_forms import DERIVED_INDEXES
     words = ''.join(sql.lower().split())
     if name in DERIVED_INDEXES or 'usingfts5(' in words and 'content=' in words and "content=''" not in words and 'content=""' not in words:
         return []
@@ -321,47 +360,6 @@ def settle_replaced(db, first):
     return counts
 
 
-# Record of the local changes of an offline copy
-
-class ChangeRecord:
-    """A file (JSON Lines) with a header and one line {table, key, changed, new} for each row that differs between the changed
-    content of a file and its new content. The program gives each difference to add before it commits the new content, and
-    finish puts the complete file at its place and on the disk."""
-
-    def __init__(self, path, header):
-        self.path, self.part = path, path.with_name(f'.{path.name}.{os.getpid()}.part')
-        self.out = open(self.part, 'x', encoding='utf-8')
-        self.out.write(json.dumps(header, ensure_ascii=False, sort_keys=True) + '\n')
-
-    def add(self, table, key, changed, new):
-        row = dict(table=table, key=key, changed=changed, new=new)
-        self.out.write(json.dumps({name: {column: plain(value) for column, value in given.items()} if isinstance(given, dict) else given
-                                   for name, given in row.items()}, ensure_ascii=False) + '\n')
-
-    def finish(self):
-        self.out.flush()
-        os.fsync(self.out.fileno())
-        self.out.close()
-        os.replace(self.part, self.path)
-        sync_folder(self.path.parent)
-
-    def drop(self):
-        """Remove the record of a write that did not happen."""
-        self.out.close()
-        if self.part.exists():
-            self.part.unlink()
-        else:
-            self.path.unlink(missing_ok=True)
-
-
-def sync_folder(folder):
-    handle = os.open(folder, os.O_RDONLY)
-    try:
-        os.fsync(handle)
-    finally:
-        os.close(handle)
-
-
 # Guard against a second file
 
 def has_header(path):
@@ -387,14 +385,14 @@ def readable_database(src):
     if project_graph_path(src):
         raise sqlite3.OperationalError("project graph members require their dedicated reader")
     if log_file(src) is None:
-        mode = "?mode=ro&immutable=1"
+        mode, flags = 'ro', '&immutable=1'
     else:
-        mode = "?mode=ro" if Path(str(src) + "-shm").exists() else "?mode=rw"
-    if mode == "?mode=rw" and not (os.access(src, os.W_OK) and os.access(log_file(src), os.W_OK)):
+        mode, flags = 'ro' if Path(str(src) + '-shm').exists() else 'rw', ''
+    if mode == 'rw' and not (os.access(src, os.W_OK) and os.access(log_file(src), os.W_OK)):
         raise sqlite3.OperationalError(f"the log {src.name}-wal holds rows, and SQLite reads them only with the right to "
                                        f"write {src.name} and its log or with the index file {src.name}-shm")
-    with closing(sqlite3.connect(src.as_uri() + mode, uri=True)) as connection:
-        if mode == "?mode=rw":
+    with closing(open_database(src, mode, flags=flags)) as connection:
+        if mode == 'rw':
             connection.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
             connection.execute("PRAGMA locking_mode=EXCLUSIVE")
         connection.execute("PRAGMA query_only=ON")
@@ -484,7 +482,7 @@ def _shared_by_all():
     import ontology
     import owl2rl
     import relational
-    with closing(sqlite3.connect(':memory:')) as db:
+    with closing(open_database(':memory:')) as db:
         relational.build(db, owl2rl.source_seed())
         ontology.migrate(db, {})
         return {(table, key) for table, column in KEY_TABLES for key, in db.execute(f'SELECT {column} FROM {table}')}

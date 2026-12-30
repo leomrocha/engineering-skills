@@ -28,9 +28,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acquire  # noqa: E402
 from catalog_ranking import UNSPACED_SCRIPT  # noqa: E402
-from collection_store import require_writer  # noqa: E402
-from file_cache import file_value  # noqa: E402
+from collection_store import lock_wait  # noqa: E402
+from file_cache import file_value, list_rows, list_total  # noqa: E402
 from settings import count_limit  # noqa: E402
+from database import open_database, warn_sqlite_write  # noqa: E402
 
 SCHEMA = Path(__file__).with_name('discovery.sql')
 SCHEMA_VERSION = 1
@@ -778,9 +779,10 @@ def _read_native_payload(path, source_id, source_sha256, page_range, expected_pa
     return rows
 
 
-def _range_page_text(source_path, first, last, pdftotext):
+def _range_page_text(source_path, first, last, pdftotext, seconds=1200):
+    """The text of a page range. seconds: the time limit of pdftotext, and 0 sets no limit."""
     output = subprocess.run([pdftotext, '-layout', '-f', str(first), '-l', str(last), str(source_path), '-'],
-                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120)
+                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=seconds or None)
     if output.returncode:
         raise RuntimeError(output.stderr.strip()[:300] or 'pdftotext returned an error for the selected range')
     pages = output.stdout.split('\f')
@@ -791,9 +793,10 @@ def _range_page_text(source_path, first, last, pdftotext):
     return {page: pages[page - first].strip() for page in range(first, last + 1)}
 
 
-def _single_page_text(source_path, page, pdftotext):
+def _single_page_text(source_path, page, pdftotext, seconds=300):
+    """The text of one page. seconds: the time limit of pdftotext, and 0 sets no limit."""
     output = subprocess.run([pdftotext, '-layout', '-f', str(page), '-l', str(page), str(source_path), '-'],
-                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
+                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=seconds or None)
     if output.returncode:
         raise RuntimeError(output.stderr.strip()[:300] or f'pdftotext failed on physical page {page}')
     return output.stdout.strip()
@@ -801,12 +804,12 @@ def _single_page_text(source_path, page, pdftotext):
 
 def _pdf_records(source_path, page_range, language='', page_status=None, payload_path=None,
                  source_id=None, source_sha256=None, language_overrides=None,
-                 expected_payload_sha256=None):
+                 expected_payload_sha256=None, seconds=300):
     pdfinfo = shutil.which('pdfinfo')
     pdftotext = shutil.which('pdftotext')
     if not pdfinfo or not pdftotext:
         raise RuntimeError('PDF text extraction requires existing pdfinfo and pdftotext commands')
-    info = subprocess.run([pdfinfo, str(source_path)], capture_output=True, text=True, timeout=30)
+    info = subprocess.run([pdfinfo, str(source_path)], capture_output=True, text=True, timeout=seconds or None)
     match = re.search(r'^Pages:\s+(\d+)\s*$', info.stdout, re.MULTILINE)
     if info.returncode or not match:
         raise RuntimeError('pdfinfo could not read the PDF page count')
@@ -1491,8 +1494,7 @@ def remove_source(db_path, source_id, edition_id, *, confirm=None):
             fd = os.open(str(path) + '.source-batch.lock', os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
             stack.callback(os.close, fd)
             fcntl.flock(fd, fcntl.LOCK_EX)
-            require_writer(path)     # a change of the writer holds the same lock
-        db = stack.enter_context(closing(sqlite3.connect(f'{path.as_uri()}?mode={mode}', uri=True)))
+        db = stack.enter_context(closing(open_database(path, mode, wait=lock_wait())))
         db.execute('PRAGMA foreign_keys=ON')
         db.execute('BEGIN' if confirm is None else 'BEGIN IMMEDIATE')
         where = 'WHERE source_id=? AND edition_id=?'
@@ -1900,8 +1902,8 @@ def import_batch(db_path, batch):
     lock_path = Path(str(db_path) + '.source-batch.lock')
     with lock_path.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        require_writer(db_path)      # before the schema step, which writes too
-        with closing(sqlite3.connect(db_path, timeout=30)) as db:
+        warn_sqlite_write(db_path)
+        with closing(open_database(db_path, wait=lock_wait())) as db:
             _prepare_import(db, db_path)
             if completion:
                 return _import_ocr_completion(db, completion)
@@ -1964,7 +1966,6 @@ def _import_selection(db_path, selection_path, *, limit=100, restore_missing=Fal
     lock_path = Path(str(db_path) + '.source-batch.lock')
     with lock_path.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        require_writer(db_path)      # one refusal of the command, not one failure for each source
         meta = db_path.stat()
         target = hashlib.sha256(_json([str(db_path), meta.st_dev, meta.st_ino]).encode()).hexdigest()
         # Detect a new file at the same destination without sharing receipts across different paths.
@@ -1973,7 +1974,8 @@ def _import_selection(db_path, selection_path, *, limit=100, restore_missing=Fal
         targets = selection.setdefault('imports_by_target', {})
         imported = targets.setdefault(target, dict(targets.get(paths.get(path_key), {})))
         paths[path_key] = target
-        with closing(sqlite3.connect(db_path, timeout=30)) as db:
+        warn_sqlite_write(db_path)
+        with closing(open_database(db_path, wait=lock_wait())) as db:
             _prepare_import(db, db_path)
             for item, result in candidates:
                 if result.get('selection_status') != 'prepared':
@@ -2299,11 +2301,11 @@ def expand_query(db, query, tables, as_of=None, *, entities=None):
     meanings = [meaning for entity in entities for meaning in by_entity.get(entity, ())]
     found = {entity: [] for entity in entities}
     for entity, form, language, form_type, start, end, entity_start, entity_end in db.execute(
-            f"""SELECT DISTINCT m.entity_id,f.written_form,f.language,mf.form_type,{','.join(period)} FROM kb_meaning m
+            f"""SELECT * FROM (SELECT DISTINCT m.entity_id,f.written_form,f.language,mf.form_type,{','.join(period)} FROM kb_meaning m
                 CROSS JOIN kb_meaning_form mf USING(meaning_id) CROSS JOIN kb_lexical_form f USING(form_id) {entity_row}
-                WHERE m.meaning_id IN (SELECT value FROM json_each(?)) AND mf.form_type<>'misspelling'{current}
-                ORDER BY CASE mf.form_type WHEN 'canonical' THEN 0 WHEN 'abbreviation' THEN 1 WHEN 'acronym' THEN 1
-                         WHEN 'synonym' THEN 2 ELSE 3 END, f.language<>'en', f.written_form, f.language""",
+                WHERE m.meaning_id IN (SELECT value FROM json_each(?)) AND mf.form_type<>'misspelling'{current}) q
+                ORDER BY CASE q.form_type WHEN 'canonical' THEN 0 WHEN 'abbreviation' THEN 1 WHEN 'acronym' THEN 1
+                         WHEN 'synonym' THEN 2 ELSE 3 END, q.language<>'en', q.written_form, q.language""",
             (json.dumps(meanings), *dates)):
         start = max(filter(None, (start, entity_start)), default=None)
         end = min(filter(None, (end, entity_end)), default=None)
@@ -2520,10 +2522,11 @@ def _record_filter(args):
     return ' AND '.join(filters), params
 
 
+SHARED_DIGESTS = 'SELECT source_sha256 FROM discovery_source WHERE source_sha256 IS NOT NULL GROUP BY source_sha256 HAVING count(DISTINCT source_id)>1'
+
+
 def _shared_digests(db):
-    return {row[0] for row in db.execute(
-        'SELECT source_sha256 FROM discovery_source WHERE source_sha256 IS NOT NULL '
-        'GROUP BY source_sha256 HAVING count(DISTINCT source_id)>1')}
+    return {row[0] for row in db.execute(SHARED_DIGESTS)}
 
 
 def _page_keys(db):
@@ -2858,15 +2861,14 @@ def get_discovery(db, source_id, edition_id=None, page=None, limit=None, offset=
     selected = sources[0]
     record_where, record_params = ['source_id=?', 'edition_id=?'], [source_id, selected['edition_id']]
     if page is not None:
-        if type(page) is not int or page < 1:
-            raise ValueError('page must be a positive physical page number')
+        if type(page) is not int or not 1 <= page < 2**63:
+            raise ValueError('page must be a positive physical page number of at most 64 bits')
         record_where.append('page_number=?')
         record_params.append(page)
     if record_id is not None:
         record_where.append('discovery_id=?')
         record_params.append(record_id)
-    total = db.execute('SELECT count(*) FROM discovery_record WHERE ' + ' AND '.join(record_where),
-                       record_params).fetchone()[0]
+    total = list_total(db, 'SELECT count(*) FROM discovery_record WHERE ' + ' AND '.join(record_where), record_params)
     records = []
 
     def shorten(row, name):
@@ -2880,9 +2882,8 @@ def get_discovery(db, source_id, edition_id=None, page=None, limit=None, offset=
         row.update(fields)
         return fields
 
-    for row in db.execute('SELECT * FROM discovery_record WHERE ' + ' AND '.join(record_where) +
-                           ' ORDER BY page_number,locator,discovery_id LIMIT ? OFFSET ?',
-                          (*record_params, min(record_limit, complete), min(offset, complete))):
+    for row in list_rows(db, 'SELECT * FROM discovery_record', ' FROM discovery_record', ('page_number', 'locator', 'discovery_id'),
+                         ' WHERE ' + ' AND '.join(record_where), record_params, min(record_limit, complete), min(offset, complete)):
         value = dict(row)
         shorten(value, 'evidence')
         value.pop('ngram_text', None)

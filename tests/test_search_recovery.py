@@ -1,5 +1,4 @@
 """The causes and the records of a request that finds no match, through the knowledge server in its own process."""
-from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3

@@ -2,7 +2,7 @@
 
 [Engineering Skills](../README.md) › [Tasks, roles and reports](../DOCUMENTATION.md#tasks-roles-and-reports)
 
-**On this page** — [Select Writing, Discussion or Format](#select-writing-discussion-or-format) · [Review a reply and resolve an ambiguous term](#review-a-reply-and-resolve-an-ambiguous-term) · [Audit a release document](#audit-a-release-document) · [English imperative sentence fixture](#english-imperative-sentence-fixture) · [French infinitive instruction fixture](#french-infinitive-instruction-fixture) · [German key-press directive fixtures](#german-key-press-directive-fixtures) · [Resolve and pin a writing brief](#resolve-and-pin-a-writing-brief)
+**On this page** — [Select Writing, Discussion or Format](#select-writing-discussion-or-format) · [Review a reply and resolve an ambiguous term](#review-a-reply-and-resolve-an-ambiguous-term) · [Audit a release document](#audit-a-release-document) · [Read a sentence with a versioned language](#read-a-sentence-with-a-versioned-language) · [English imperative sentence fixture](#english-imperative-sentence-fixture) · [French infinitive instruction fixture](#french-infinitive-instruction-fixture) · [German key-press directive fixtures](#german-key-press-directive-fixtures) · [Resolve and pin a writing brief](#resolve-and-pin-a-writing-brief)
 
 ## Select Writing, Discussion or Format
 
@@ -34,13 +34,15 @@
      "issuer": "Fixture log",
      "locator": "row 2",
      "wave": "B6",
+     "what": "Reading of one gauge",
      "action": "Read gauge",
+     "plan": "COMPLETE",
      "model": "Synthetic fixture",
      "state": "DONE"
    }
    ```
 
-   The renderer returns the heading `Execution Status`, five numbered fields and a table with the columns `Wave`, `Name`, `Tasks executed here`, `Model` and `Status`. The record field `language` with the value `fr` gives the column names `Vague`, `Nom`, `Tâches exécutées ici`, `Modèle` and `Statut`. An absent field stays absent: the text shows `(not supplied)`, and one section names each absent field and the item that it affects. The table row contains `B6`, `Fixture gauge`, `Read gauge`, `Synthetic fixture` and `DONE`. The JSON record is preserved.
+   The renderer returns the heading `Execution Status`, five numbered fields and a table with the columns `Wave`, `Name`, `What it is`, `Tasks executed here`, `Plan`, `Model` and `Status`. The record field `language` with the value `fr` gives the column names `Vague`, `Nom`, `Définition`, `Tâches exécutées ici`, `Plan`, `Modèle` and `Statut`. An absent field stays absent: the text shows `(not supplied)`, and one section names each absent field and the item that it affects. The table row contains `B6`, `Fixture gauge`, `Reading of one gauge`, `Read gauge`, `COMPLETE`, `Synthetic fixture` and `DONE`. The skill [Engineering format](../skills/engineering-format/SKILL.md) defines each status word. The JSON record is preserved.
 
 5. The outer skill performs one bounded review of the final wording and requested structure. Direct Format owns the review of its rendered revision. Format used inside Writing or Discussion supplies checks to the existing owner. The review record, when retained by the caller, identifies the request, review owner, exact output revision and disposition. It is an operator record. The drafting workflow has no automatic review log.
 
@@ -257,6 +259,106 @@ The first invocation returns `verified_revision` with `recheck_can_correct: fals
 3. For final reconciliation set `grouping.action` to `reconcile` and include the keyed raw section receipts. The tool verifies one section at a time and returns its digest, status and byte range. Submit a cross-section review with `basis` from `cross_section_basis`, ordered `sections`, authorized `reviewer`, `state` (pass or violation), `reason` and evidence IDs. Relay terminology conflicts across sections in that review. The output remains incomplete for missing receipts, a missing cross-section judgment or budget exhaustion. Count and layout constraints that require a whole-document check explicitly fall back to the flat audit.
 4. For a batched role-based corpus request, include an item with its own ID, role, domain, context and `"rules_for_role":true` alongside ordinary term requests. Only matching curated rule roles are selected. An unindexed role returns absent. An ambiguous term still returns all senses for judgment. A curator encodes the role labels in each applicable rule's data.roles array. The role query refuses a result larger than 64 rule IDs.
 
+## Read a sentence with a versioned language
+
+`kb/grammar.py` reads a text with a selected language. It gives the tree, each field with its byte range, and typed records. A grammar verdict proves the tested syntax only. The value of a field is a reading of the text and no confirmed fact, so each record has the status `candidate`. The program writes no file, starts no model and gives no permission.
+
+GBNF means GGML Backus-Naur Form. A language definition is one file with the name `NAME.language.json`. It names the grammar files, the fields and the records.
+
+```sh
+uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/grammar.py languages
+uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/grammar.py read --language minimum-dimension-en@2 --text "The minimum bar diameter is 8 mm."
+```
+
+In a source checkout, run `python -B kb/grammar.py`. The second command gives this record and further keys:
+
+```json
+{"field": "bar_diameter", "op": "ge", "type": "number", "value": 8, "unit": "mm"}
+```
+
+| Command | Reply |
+| --- | --- |
+| `languages` | Each known language with its digests, each unreadable definition with the reason, and each conflict |
+| `read --language ID@REVISION` | `syntax`, `tree`, `fields`, `records`, `problems`. The text comes from `--text`, `--file` or standard input |
+| `check --language ID@REVISION --case FILE` | The reply of `read`, nine `checks`, and `open` with the names of the checks that have no `PASS` and no `NOT_APPLICABLE` |
+| `test --language ID@REVISION` | The problems of the grammar and the result of each case of the definition |
+| `compare --old ID@REVISION --new ID@REVISION` | The difference of two revisions on the same texts. `--texts FILE` names a JSON list of texts |
+| `compose --language ID@REVISION` | The joined grammar text of all components and its digest |
+
+Each reply is one JSON object with exit code 0, also for a rejected text. A refusal is one line on standard error with exit code 2.
+
+### Packaged languages
+
+- `instruction-en@1` and `instruction-fr@1`: an instruction with one action and one object. *Check the page.* and *Vérifier la page.* give one equal record.
+- `minimum-dimension-en@1` and `minimum-dimension-en@2`: a minimum dimension. Revision 1 reads the fixture with the fixed unit `mm`. Revision 2 reads the unit from the sentence.
+- `resource-check@1`: the checks of `kb/resource_model.py`, for example `margin >= 0.1 1 and owner is present as text`. A unit with a space stands in quotation marks.
+- `rule-filter@1`: the filters of a rule, for example `?t <= 80 degC`.
+- `evidence-review-en@1`: the evidence instruction and the prohibition of the two fixtures below. Its reader is an agent.
+
+### Definition of a language
+
+A project keeps its definitions in `engineering-languages/` of the current folder. `--definition FILE` names a further file, also of an imported library. The program reads no imported library without this argument.
+
+```json
+{"format_version": 1, "id": "supply-voltage", "revision": 1, "layer": "user", "tag": "en",
+ "components": [{"path": "supply.gbnf"}],
+ "files": {"supply.gbnf": "SHA-256 of the file"},
+ "fields": {"part": {"rule": "part", "type": "text", "values": {"the relay": "relay_voltage"}},
+            "value": {"rule": "number", "type": "number"}, "unit": {"rule": "unit", "type": "unit"}},
+ "records": [{"rule": "root", "record": {"field": "$part", "op": "le", "type": "number", "value": "$value", "unit": "$unit"}}],
+ "statement": "claim",
+ "cases": [{"text": "The supply voltage of the relay is at most 24 V.", "accepted": true}]}
+```
+
+- The definition needs `format_version`, `id`, `revision` and `components`. The reply lists an absent `layer`, `tag`, `files` or `cases` in `absent`, and an unknown key in `unknown_fields`. An unknown key has no effect.
+- `layer` is `user`, `expression`, `procedure` or `interface`. `statement` is `instruction`, `claim`, `observation`, `inference` or `decision`.
+- `type` of a field is `text`, `number`, `integer`, `boolean`, `unit` or `string`. `values` maps the text to the value of the record. `decimal` is `.` or `,`. With `"optional": true`, an absent field removes its key from the record. In a list, its place holds `null`.
+- A text `$NAME` in a record takes the value of the field. `$$` at the start stands for one `$`. The program makes one record for each node of the rule. A field belongs to the nearest record around it that uses the field.
+- `names` checks names inside one text: `{"declare": "RULE", "use": ["RULE"]}`. Each declared name occurs one time, and each use needs an earlier declaration.
+- Give a changed meaning a new `revision` and a new file. The old file stays, so a stored text stays readable. `ID` without a revision selects the only known revision. With several revisions the command refuses and names them.
+- Two files with one `ID@REVISION` and different content stop this language. The refusal names both files. The other languages stay usable.
+
+### Composition
+
+The components join their rules, and the first one holds `root`. Two different definitions of one rule stop the language, and the problem names both files and lines. Two equal definitions count as one. With `"as": "evidence"`, the rule `root` of a component becomes `evidence`, and each other rule `NAME` becomes `evidence-NAME`. So a language uses a grammar with its own `root` without a change of the file.
+
+The reader takes literals, character classes, `.`, groups, `|`, `*`, `+`, `?`, `{m}`, `{m,}`, `{m,n}` and comments. `test` names each other form with its file and line. A rule that starts with itself and an unlimited repetition of an empty item stop the language.
+
+### Problems of a text
+
+Each problem has `stage`, `kind`, the byte range `start` and `end`, `line` and `column`. The kinds of the syntax are `unexpected_end`, `trailing_text` and `unexpected_text`, with the `expected` text. A wrong byte gives `invalid_encoding`. Two different trees give `ambiguous`: `readings` holds two of them, and the program selects none. A wrong value (`wrong_type`, `unknown_value`, `several_values`) or a wrong name (`repeated_name`, `unknown_reference`) leaves the verdict `accepted`. The record then names the field in `missing`, and each other record stays usable.
+
+The time limit of one text is 600 s. `--seconds N` sets another limit, and `--seconds 0` sets none. After the limit the verdict is `not_run`, and the problem `time_limit` names the reached byte. The time grows with the square of the length when a rule repeats through its own last item, for example `list ::= item list?`. Write `item+` for a long text.
+
+`--native PROGRAM` or `GBNF_VALIDATOR` names `test-gbnf-validator` of llama.cpp. `native` then compares its verdict and its position with the parser. Without a program, `native.state` is `did_not_run`.
+
+### Checks apart from the syntax
+
+`check` reads one JSON object from `--case FILE`. Each key is optional. A missing item gives `UNKNOWN` for the check that needs it, and the text names the item and the consequence.
+
+```json
+{"scope": "footing", "as_of": "2018-05-01", "facts": {"bar_diameter": {"value": 1, "unit": "cm"}},
+ "quantities": {"bar_diameter": "mm"},
+ "statement": {"id": "S1", "kind": "claim", "scope": "footing", "valid_from": "2015-01-01"},
+ "evidence": [{"id": "E1", "path": "note.txt", "sha256": "SHA-256 of the file", "quote": "at least 8 mm", "start": 29}],
+ "premises": [{"id": "P1", "scope": "footing", "record": {"field": "bar_diameter", "op": "le", "type": "number", "value": 2, "unit": "cm"}}],
+ "authority": [{"id": "A1", "kind": "instruction", "scope": "footing"}]}
+```
+
+- `syntax`: the verdict of the parser. After a `FAIL` each other check is `UNDETERMINED`.
+- `units`: `kb/units.py` holds the unit of each number.
+- `dimensions`: the unit of the text and the unit in `quantities` have one dimension.
+- `expressions`: an order has a number, a tolerance is not below 0, and the bounds of one field have a common value.
+- `evidence`: the file has the stated digest, and the quotation stands at the byte `start`. The check does not prove that the quotation supports the statement.
+- `premises`: two bounds of one field in one scope have a common value. A `CONFLICT` names both sources. `not_compared` names each premise of another scope.
+- `applicability`: the statement and the case have one scope. `validity` compares the dates with `as_of` and does not change the result.
+- `authority`: an instruction and a decision need a row of the same kind and scope. A `PASS` runs nothing.
+- `facts`: `kb/resource_model.py` compares the records with the facts.
+
+Each check gives the [three flags](harness.md) result, information and validity. No reply gives one result for all checks.
+
+`uv run --offline --no-sync python -B benchmarks/grammar_reading.py` in the source checkout shows 16 examples from software, mechanical and electrical engineering.
+
 ## English imperative sentence fixture
 
 The [GBNF grammar](../kb/controlled-language/en-imperative.gbnf) describes one English sentence pattern. The writing skill and the audit keep their existing entry points.
@@ -358,6 +460,8 @@ The ASD-STE100 FAQ recommends stating a condition first when a reader needs to k
 The [knowledge-search procedure](../skills/knowledge-search/SKILL.md) gives two instructions in its ITS review and Table 7-2 equipment examples. One begins *If the method record is missing* and requests the observation. The other begins *If assignment evidence is missing* and requests it. Both direct the reader to report UNKNOWN.
 
 The separate [condition-first grammar](../kb/controlled-language/en-conditional-evidence.gbnf) combines an explicit finite condition with a comma and a common two-part imperative. Each condition has its own permitted request objects. The method branch accepts *the observation*, *the method record* or *it*. The assignment branch accepts *assignment evidence* or *it*. In either branch the condition explicitly names the missing item before the pronoun can occur. The [native test](../tests/test_instruction_gbnf_native.py) checks the two source sentences and three constructed variants absent from that procedure. Acceptance checks the wording only. The project review must establish whether a record is missing and whether the status applies.
+
+These sentences address an agent. `UNKNOWN` is a result word of a check, and it is correct in a record between two programs. A person cannot see from the sentence which check has this result and which decision it stops. The grammar also permits *the observation* as the request for a missing method record, and these are two items. For a person, name the missing fact and the consequence in prose: *The method record is missing. The trace check gives no result. The request to the review owner is the method record.* This finding also applies to the two-sentence evidence review procedure below.
 
 ## English minimum dimensions in millimetres
 

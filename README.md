@@ -1,3 +1,7 @@
+<!-- BEGIN HUMAN-ONLY -->
+TODO Human written thing here
+<!-- END HUMAN-ONLY -->
+
 # Engineering Skills
 
 Engineering Skills gives an AI assistant procedures and tools for engineering work. Ask it to review requirements, trace decisions to their sources, or write a technical report. With project setup, the assistant can also reopen earlier decisions and show which evidence it used.

@@ -168,6 +168,36 @@ flowchart TD
 
 For the bore inspection, a revised drawing can change the limits while the original observation remains valid. Recall identifies the earlier result and its basis. A match by name gives the reason of the match and grants no reuse. A knowledge search without a match names the cause for each collection, and gives the records behind other written forms, linked concepts, removed filters and source passages. It states nothing about the content of a publication. Each reference names its memory role. The context names each gap and fills none. Its field `work` gives the instructions for the kind of work and grants no permission. `eng_sk delegate` puts them in the assignment of another agent, and `eng_sk delegate --check` compares the return with files and digests. Each reply states the outcome of every source and names a source that it did not search. The launcher checks whether that basis permits reuse. [Save and recall project evidence](https://leomrocha.github.io/engineering-skills/memory-and-knowledge.html)
 
+The class `Store` of [harness/state.py](../../harness/state.py) is the one interface of the work state. Its default form is the private file `state.json`. A new project can select a work database of PostgreSQL in its settings file. The variable `ENGINEERING_SKILLS_WORKSPACE_FILE` gives the path of this file, with the default value `.engineering-skills/workspace.json`. The class `WorkState` of [harness/workspace.py](../../harness/workspace.py) then writes the tasks, decisions, goals and reported work to this database, and the settings and each record with private text stay in the file. A work database holds no knowledge collection.
+
+```mermaid
+flowchart LR
+    command["Command"] --> store["Store: read, transaction, claim, history"]
+    hook["Hook"] --> store
+    store -->|"default"| file["state.json"]
+    store -->|"work_state postgresql"| work["WorkState"]
+    work -->|"settings, private records, records that wait"| file
+    work -->|"commands and hooks"| server[("Work database: record, event")]
+```
+
+The same tables hold the board of a team workspace: tasks, decisions, handoffs, messages, rights and events. The server checks the right of each member with row rules, and no program can change an event. Before a send, the program removes private text. Before a read of a text with knowledge sources, it opens each source with the knowledge role of the reader. A hook reads the server too, and it waits at most `hook_seconds` of the profile.
+
+[Keep the work state of a project on a PostgreSQL server](../workspace.md)
+
+The module [kb/database.py](../../kb/database.py) is the one interface of the knowledge databases. The settings file `.engineering-skills/storage.json` names the database of each write and the databases of each read. The classes `SqliteDatabase` and `PostgresDatabase` have the same operations.
+
+```mermaid
+flowchart LR
+    server["Knowledge server"] --> interface["kb/database.py"]
+    commands["write, migrate, export"] --> interface
+    interface -->|"default"| sqlite["SqliteDatabase"]
+    interface -->|"storage.json"| postgres["PostgresDatabase"]
+    sqlite --> file[("One SQLite file for each knowledge base")]
+    postgres --> schema[("One PostgreSQL schema for each knowledge base")]
+```
+
+[Keep a knowledge base in PostgreSQL](../../kb/RESOURCES.md#keep-a-knowledge-base-in-postgresql)
+
 ## 4. Knowledge-base schemas and source evidence
 
 The SQL tables connect a procedure to the statement it relies on, the section that contains it and the edition the publisher issued. The package revision of a resource and the publisher's edition identify different things.
@@ -203,33 +233,13 @@ erDiagram
     }
 ```
 
-The ontology schema records entities, meanings, facts and rules. The discovery index helps a reader find candidate records. A separate owner-controlled SQLite store can hold private notes, observations, rules, decisions and improvements. Each private record has an ID, revision, access scope, kind and content. It can point to a common resource by ID, revision and snapshot. A project can select a PostgreSQL collection for a knowledge base, and each reply then names the copy that answered. A knowledge base has one database file: each program writes into it in one transaction. A server collection has one offline copy, and an export and a refresh write into this file. One store takes the changes of a collection. A change of the writer raises its generation, and each store refuses the writes of an earlier generation. During an outage a verified offline copy answers, and each reply names its revision and age. [Knowledge interfaces](../../kb/RESOURCES.md) · [Source tables](../../kb/schema.sql) · [Resource tables](../../kb/resources.sql) · [Ontology](../../kb/ontology.sql) · [Discovery index](../../kb/discovery.sql)
+The ontology schema records entities, meanings, facts and rules. The discovery index helps a reader find candidate records. A separate owner-controlled SQLite store can hold private notes, observations, rules, decisions and improvements. Each private record has an ID, revision, access scope, kind and content. It can point to a common resource by ID, revision and snapshot. A knowledge base has one database file: each program writes into it in one transaction.
 
 ```mermaid
 flowchart LR
-    records["Records, sources and batches"] --> writer{"Present writer of the collection"}
-    writer -->|SQLite| file[("Database file")]
-    writer -->|PostgreSQL| server[("Collection on the server")]
-    file -->|stage, compare, switch| server
-    server -->|export, refresh| offline[("Verified offline copy: one file, one transaction")]
-    offline -->|switch| writer
-    offline -->|answers during an outage| reader["Reply with the copy, its revision and age"]
-    server -->|answers| reader
-```
-
-A project can publish selected records to a shared collection. The user reads the exact release first, and one transaction then writes the records, the rights and the receipt. A published rule answers in a project after its activation there. A refresh compares the original shared record, the present one and the local one. [Publish selected records](../../kb/RESOURCES.md#choose-the-storage-of-a-project)
-
-```mermaid
-flowchart LR
-    private["Private project: selected records and library members"] --> release["Release: content, sources, prerequisites, readers"]
-    release -->|a held member or a changed record| stop["No write: the reply names it"]
-    release -->|approved release, one transaction| shared[("Shared collection")]
-    shared -->|visible records| receiver["Second project"]
-    shared -->|published rules| candidate["Inactive candidates"]
-    candidate -->|activate| receiver
-    shared -->|refresh| compare{"Original, shared, local"}
-    compare -->|no local change| variant[("File of the local variant")]
-    compare -->|two changes| competing["Three values: the local record stays"]
+    records["Records, sources and batches"] --> writer["Command with a file argument"]
+    writer -->|one transaction| file[("Database file")]
+    file -->|answers| reader["Reply"]
 ```
 
 ## 5. Project observations, calculations and reports

@@ -18,7 +18,7 @@ import unittest
 from unittest.mock import patch
 
 from benchmarks import phase1_replay
-from harness import cli, operations, session_start
+from harness import cli, disclosure, operations, session_start
 from harness.state import RelatedObjects, Store
 from installers.native import activate_local
 import test_phase1_intent
@@ -586,16 +586,17 @@ class Phase1Context(unittest.TestCase):
     def test_ordinary_oversized_context_retains_the_exact_subject_and_required_obligations(self):
         subject = "棚" * 2000
         prompt = "Review software architecture using only this supplied description: " + subject
-        wire = self.cli("eng_sk", "hook", data=prompt_event(prompt)).stdout
-        self.assertLessEqual(len(wire), WIRE_CAP)
-        route = self.read_route(json.loads(wire))
-        self.assertTrue(route["required_before_dependent_action"])
-        args = route["expand"]["arguments"]
-        fixed = ("recall", "--continuation", args["continuation"], "--operation-version", args["operation_version"])
-        exact = json.loads(self.cli("eng_sk", *fixed, "--group", "subject").stdout)
+        # The folder takes the place of the memory file system, which some hosts do not have.
+        with patch.object(disclosure, "_volatile_root", return_value=self.root):
+            reply = self.hook(prompt)
+            self.assertLessEqual(operations.hook_size(reply), WIRE_CAP)
+            route = self.read_route(reply)
+            self.assertTrue(route["required_before_dependent_action"])
+            args = route["expand"]["arguments"]
+            exact, duties = (disclosure.recall(self.store, self.store.snapshot(), **dict(args, group=group))
+                             for group in ("subject", "obligation_ids"))
         self.assertEqual(exact["status"], "FOUND")
         self.assertIn(subject, exact["records"][0]["value"])
-        duties = json.loads(self.cli("eng_sk", *fixed, "--group", "obligation_ids").stdout)
         self.assertEqual([row["value"] for row in duties["records"]], route["obligation_ids"])
 
     def test_exact_controls_and_disabled_components_recover(self):
@@ -676,7 +677,7 @@ class Phase1Context(unittest.TestCase):
                 self.assertIn("trusted", source)
                 self.assertIn("evidence", source)
                 failure_check = (
-                    "stop the dependent operation"
+                    "get its verified section another way"
                     if relative.endswith("engineering-router/SKILL.md")
                     else "fallback"
                 )

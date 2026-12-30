@@ -221,7 +221,8 @@ The program does not compare the text of the variant with its base. A member wit
 
 `build` stops at these texts in the manifest, in a file name or in a file. `check` lists them in `private`. The message gives the file, the line and the rule, and not the text.
 
-- a path of a home folder, also below a mount point such as `/mnt/` or `/Volumes/`, on a server share (`\\server\Users\name`) or in an address with another scheme than `http`
+- a path of a home folder, also below a mount point such as `/Volumes/`, or in an address with another scheme than `http`
+- a path below `/mnt/` or `/var/log/`, and a server share (`\\server\share`)
 - `/root/`, `/private/`, `file:/` and a path with a Windows drive letter
 - the path of the project and of your home folder, also in a web address
 - an access value, for example a password with its value, a password in a web address or a private key
@@ -242,7 +243,7 @@ A digest proves equal bytes. It proves no right, no correct content and no origi
 ## Starter libraries
 
 - `unit-conversion`: a procedure that converts a value to another unit, the table of the units and check cases
-- `controlled-language-grammars`: the grammars of controlled sentences
+- `controlled-language-grammars`: the grammars of controlled sentences and the language definitions that [give their fields and records](controlled-language.md#read-a-sentence-with-a-versioned-language). `kb/grammar.py` reads a definition of an imported library only with `--definition FILE`
 - `feature-tolerances`: the skill for tolerances and its scalar comparison
 - `software-engineering-knowledge`: the sample of the software engineering knowledge base. A package holds no database, so an installed package gives its members as `absent`
 

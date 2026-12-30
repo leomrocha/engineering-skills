@@ -1,3 +1,4 @@
+import contextlib
 import json
 import sqlite3
 import sys
@@ -432,12 +433,42 @@ class RdfIdWithoutBase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / 'x.owl'
             path.write_text(XML_NO_BASE)
-            p = rdfimport.Parsed(path)
-        self.assertEqual(p.lines['file:///x.owl#latitude'], 4)
-        self.assertEqual(p.lines['file:///x.owl#Place'], 5)
-        self.assertEqual(sorted(p.entities), ['file:///x.owl#Place', 'file:///x.owl#latitude'])
+            p = rdfimport.Parsed(path, base='urn:engineering-skills:source:X-1')
+        base = 'urn:engineering-skills:source:X-1#'
+        self.assertEqual(p.lines[base + 'latitude'], 4)
+        self.assertEqual(p.lines[base + 'Place'], 5)
+        self.assertEqual(sorted(p.entities), [base + 'Place', base + 'latitude'])
         self.assertEqual({f['line'] for f in p.facts.values()}, {4, 5})
         self.assertEqual(p.counts()['unlocated'], 0)
+
+
+class SourceBase(unittest.TestCase):
+    """write gives a relative IRI the url of the source entry or a URN with its ID, and keeps stored identifiers."""
+
+    TTL = '@prefix : <#> .\n@prefix owl: <http://www.w3.org/2002/07/owl#> .\n:Place a owl:Class .\n:latitude a owl:DatatypeProperty .\n'
+
+    def entities(self, db_path):
+        with contextlib.closing(sqlite3.connect(db_path)) as db:
+            return {row[0] for row in db.execute("SELECT entity_id FROM kb_entity WHERE entity_id LIKE '%#%'")}
+
+    def test_url_urn_and_stored_identifiers(self):
+        url = 'https://example.org/geo'
+        for name, text in (('x.owl', XML_NO_BASE), ('x.ttl', self.TTL)):
+            for options, base in (({}, 'urn:engineering-skills:source:S1'), ({'url': url}, url),
+                                  ({'base': 'file:///' + name}, 'file:///' + name)):
+                with self.subTest(name=name, base=base), tempfile.TemporaryDirectory() as d:
+                    path, db_path = Path(d) / name, schema_db(d)
+                    path.write_text(text)
+                    rdfimport.write(db_path, path, 'S1', **options)
+                    expected = {base + '#Place', base + '#latitude'}
+                    self.assertEqual(self.entities(db_path), expected)
+                    # A repeated import of this source, also with the url, makes no second entity.
+                    rdfimport.write(db_path, path, 'S1', url=url)
+                    self.assertEqual(self.entities(db_path), expected)
+                    # Another source with an equal file name shares no identifier with it.
+                    rdfimport.write(db_path, path, 'S2')
+                    self.assertEqual(self.entities(db_path) - expected, {f'urn:engineering-skills:source:S2#{name}'
+                                                                         for name in ('Place', 'latitude')})
 
 
 class WriteTwoFiles(unittest.TestCase):

@@ -49,8 +49,11 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from checks import record_stop  # noqa: E402
+from collection_store import lock_wait  # noqa: E402
 from pdf_pages import LEADER_LINE, classify_text, text_sha256, write_atomic  # noqa: E402
 from relational import identity  # noqa: E402
+from database import open_database  # noqa: E402
 
 METHOD, VERSION = 'text_pattern', '2'
 GAP = re.compile(r'(?<=[a-zà-ÿ])([-\u00ad\u2010])[ \t]*\n[ \t]*(?=[a-zà-ÿ])|\s{2,}|[^\S ]')
@@ -130,7 +133,7 @@ def in_order(lines):
 
 
 def open_read(database):
-    return closing(sqlite3.connect(Path(database).resolve().as_uri() + '?mode=ro', uri=True, timeout=120))
+    return closing(open_database(Path(database).resolve(), 'ro', wait=lock_wait()))
 
 
 def stored_lines(db, source_id):
@@ -664,7 +667,7 @@ def run_sources(args, db, build):
 
 
 def extract(args):
-    with open_read(args.db) if args.db else closing(sqlite3.connect(':memory:')) as db:
+    with open_read(args.db) if args.db else closing(open_database(':memory:')) as db:
         stored = db if args.db else None
         documents = document_keys(sorted({**dict(titles_of_lists(args.source_list)), **(dict(db.execute(
             'SELECT document_id,title FROM source_document')) if stored else {})}.items()))
@@ -719,5 +722,6 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (OSError, ValueError, sqlite3.Error) as error:
+        record_stop(error)
         print(json.dumps({'error': f'{type(error).__name__}: {error}'}), file=sys.stderr)
         sys.exit(2)

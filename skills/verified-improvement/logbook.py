@@ -35,6 +35,20 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
+def private_warnings(event):
+    """The places of the entry that can hold a private value, with field, line and reason. The entry stays complete."""
+    path=Path(__file__).resolve().with_name('share.py')
+    if not path.is_file():
+        return []
+    spec=importlib.util.spec_from_file_location('engineering_skills_share',path)
+    module=sys.modules.get(spec.name)
+    if module is None:
+        module=importlib.util.module_from_spec(spec)
+        sys.modules[spec.name]=module
+        spec.loader.exec_module(module)
+    return module.private_warnings(event,Path.cwd())
+
+
 def check(test, message):
     if not test:
         raise ValueError(message)
@@ -68,13 +82,16 @@ def directory(path, create=False):
     check('..' not in path.parts, 'parent traversal')
     path = path.absolute()
     flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
-    fd = os.open('/', flags)
+    # A folder above is only a way to the log. This opening needs no permission to list its names.
+    through = os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, 'O_SEARCH', getattr(os, 'O_PATH', os.O_RDONLY))
+    read_from = len(path.parts) - (2 if create else 1)  # fsync of the parent of a new folder needs a readable one.
+    fd = os.open('/', through if read_from > 0 else flags)
     try:
         for i, part in enumerate(path.parts[1:], 1):
             if create and i == len(path.parts) - 1:
                 os.mkdir(part, mode=0o700, dir_fd=fd)
                 os.fsync(fd)
-            child = os.open(part, flags, dir_fd=fd)
+            child = os.open(part, flags if i >= read_from else through, dir_fd=fd)
             os.close(fd)
             fd = child
         info = os.fstat(fd)
@@ -289,13 +306,18 @@ class Store:
         self.save()
 
     def append(self, event, reader, collected=None):
-        """Save one entry. `collected` is the position of a capture file, and one write stores it with the cursor."""
-        validate_event(event)
+        """Save one entry, and name each wrong field in `fields` (storable).
+
+        `collected` is the position of a capture file, and one write stores it with the cursor.
+        """
+        event,wrong=storable(event)
+        warnings=private_warnings(event)
+        warning=dict(**(dict(warnings=warnings) if warnings else {}),**(dict(fields=wrong) if wrong else {}))
         key=event.get('event_id')
         previous=self.state.get('last_event',{})
         if key and key==previous.get('id'):
             check(previous['sha256']==digest(encode(event)),'retry event differs')
-            return previous['receipt']
+            return dict(previous['receipt'],**warning)
         row=dict(event, date=now())
         n=self.state['active']
         c=self.state['cursors'][seg(n)]
@@ -329,7 +351,7 @@ class Store:
             self.state['objects'][object_name]=len(original)
         self.save()
         self.finish_append(False)
-        return dict(ref=f'{n}:{ordinal}',active=name,tokens=tokens,payload=object_name)
+        return dict(ref=f'{n}:{ordinal}',active=name,tokens=tokens,payload=object_name,**warning)
 
     def finish_append(self, recovering):
         intent=self.state['intent']
@@ -812,44 +834,113 @@ CANDIDATE_TEXT=('first_failing_step','expected_behavior','counterexample')
 CANDIDATE_TEXT_LIMIT=2000
 
 
-def validate_event(row,dated=False):
-    check(isinstance(row,dict),'expected an event object')
-    row.setdefault('scope','PROJECT')
-    required=('author','text')
-    for name in required:
-        check(isinstance(row.get(name),str) and row[name].strip(),'missing '+name)
-    check(row['kind'] in ('decision','failure','test','finding','interaction','correction','conflict'),'bad kind')
-    check(row['scope'] in ('PROJECT','LOCAL','COMMON'),'invalid scope')
+KINDS=('decision','failure','test','finding','interaction','correction','conflict')
+NOT_SUPPLIED='not supplied'      # the author of an entry that names no author
+
+
+def faults(row,dated=False):
+    """Each wrong field of an event with its reason. The next fault can depend on the correction of the one before."""
+    for name in ('author','text'):
+        if not (isinstance(row.get(name),str) and row[name].strip()):
+            yield name,'missing '+name
+    if row.get('kind') not in KINDS:
+        yield 'kind','bad kind'
+    if row.get('scope') not in ('PROJECT','LOCAL','COMMON'):
+        yield 'scope','invalid scope'
     allowed={'event_id','author','text','kind','scope','case','project','component','subject','conditions','units',
              'versions','outcome','signal','refs','repair','original_needed','candidate','replay_tests','sources','cause','same_cause_as',*CANDIDATE_TEXT}
     if dated:
         allowed.add('date')
-    check(not set(row)-allowed,'unrecognized event fields')
+    for key in sorted(set(row)-allowed,key=str):
+        yield key,'unrecognized event fields'
     for key in ('event_id','case','project','component','subject','repair','candidate'):
-        if key in row:
-            check(isinstance(row[key],str) and row[key].strip(),'invalid '+key)
+        if key in row and not (isinstance(row[key],str) and row[key].strip()):
+            yield key,'invalid '+key
     for key in CANDIDATE_TEXT:
-        if key in row:
-            check(isinstance(row[key],str) and row[key].strip() and len(row[key])<=CANDIDATE_TEXT_LIMIT,'invalid '+key)
-    if 'cause' in row:
-        check(isinstance(row['cause'],str) and row['cause'].strip() and len(row['cause'].splitlines())==1
-              and len(row['cause'])<=CANDIDATE_TEXT_LIMIT,'invalid cause: one line of at most 2000 characters')
-    if 'same_cause_as' in row:
-        check(position(row['same_cause_as'])[0],'invalid same_cause_as')
-    if row['kind']=='interaction':
-        check(row.get('signal') in ('correction','repetition','insistence','confusion','unreadability','frustration'),
-              'explicit user signal required')
+        if key in row and not (isinstance(row[key],str) and row[key].strip() and len(row[key])<=CANDIDATE_TEXT_LIMIT):
+            yield key,'invalid '+key+f': a text of at most {CANDIDATE_TEXT_LIMIT} characters'
+    if 'cause' in row and not (isinstance(row['cause'],str) and row['cause'].strip() and len(row['cause'].splitlines())==1
+                               and len(row['cause'])<=CANDIDATE_TEXT_LIMIT):
+        yield 'cause',f'invalid cause: one line of at most {CANDIDATE_TEXT_LIMIT} characters'
+    if 'same_cause_as' in row and not re.fullmatch(r'[1-9]\d*:[1-9]\d*',str(row['same_cause_as'])):
+        yield 'same_cause_as','invalid same_cause_as: the reference of an entry, such as 1:7'
+    if row.get('kind')=='interaction':
+        if row.get('signal') not in ('correction','repetition','insistence','confusion','unreadability','frustration'):
+            yield 'signal','explicit user signal required'
         refs=row.get('refs',{})
-        check(isinstance(refs,dict) and isinstance(refs.get('request'),str) and refs['request'].strip()
-              and not set(refs)-{'request','action','correction','result'},'request and typed refs required')
-        check(row.get('repair') in REPAIRS,'missing repair state')
-        if row['repair']=='confirmed':
-            check(bool(refs.get('result')),'confirmation needs a result reference')
-    if row.get('candidate')=='skill':
-        check(bool(row.get('replay_tests')),'skill candidate needs replay tests')
-    if row.get('candidate')=='knowledge':
-        check(all(isinstance(row.get(k),list) and row[k] and all(isinstance(x,str) and x for x in row[k])
-                  for k in ('sources','versions')),'knowledge candidate needs source/version')
+        typed=isinstance(refs,dict) and isinstance(refs.get('request'),str) and refs['request'].strip()
+        if not typed or set(refs)-{'request','action','correction','result'}:
+            yield 'refs','request and typed refs required'
+        if row.get('repair') not in REPAIRS:
+            yield 'repair','missing repair state'
+        if row.get('repair')=='confirmed' and not (typed and refs.get('result')):
+            yield 'repair','confirmation needs a result reference'
+    if row.get('candidate')=='skill' and not row.get('replay_tests'):
+        yield 'candidate','skill candidate needs replay tests'
+    if row.get('candidate')=='knowledge' and not all(
+            isinstance(row.get(k),list) and row[k] and all(isinstance(x,str) and x for x in row[k]) for k in ('sources','versions')):
+        yield 'candidate','knowledge candidate needs source/version'
+
+
+def validate_event(row,dated=False):
+    check(isinstance(row,dict),'expected an event object')
+    row.setdefault('scope','PROJECT')
+    for _,reason in faults(row,dated):
+        raise ValueError(reason)
+
+
+def field_line(name,value):
+    """The line of the text that holds a wrong field. A text stands as the writer gave it, and each other value stands as JSON."""
+    shown=value if isinstance(value,str) and value.strip() else json.dumps(value,ensure_ascii=False,sort_keys=True)
+    try:
+        shown.encode()
+    except UnicodeEncodeError:
+        shown=json.dumps(value)
+    name=str(name)
+    return f'field {name if name and name.isprintable() else json.dumps(name)}: {shown}'
+
+
+def storable(event):
+    """The entry that the log stores for an event, and each wrong field with its reason.
+
+    A wrong field goes into the text, so each version of this program reads the entry. An event without a text or a kind stops.
+    """
+    check(isinstance(event,dict),'expected an event object')
+    row=dict(event)
+    row.setdefault('scope','PROJECT')
+    moved={}
+    wrong={}
+    def wrong_fields():
+        for name in sorted(set(row)-{'text','kind'},key=str):
+            try:
+                encode(row[name])
+            except (TypeError,ValueError) as error:
+                yield name,f'invalid {name}: {error}'
+        yield from faults(row)
+    while fault:=next(wrong_fields(),None):
+        name,reason=fault
+        check(name not in ('text','kind'),f"{reason}. An entry needs a text and one of the kinds {', '.join(KINDS)}")
+        if name in row:
+            moved[name]=row.pop(name)
+            reason+='. The text of the entry holds the value'
+        elif name!='author':
+            # Only an interaction needs a field that the event does not hold.
+            moved['kind']=row['kind']
+            row['kind']='finding'
+            wrong['kind']=f"an interaction needs signal, refs and repair, and {name} is absent. The log stores a finding"
+        if name=='author':
+            row['author']=NOT_SUPPLIED
+            reason+=f'. The entry holds the author "{NOT_SUPPLIED}"'
+        if name=='scope':
+            row['scope']='PROJECT'
+        wrong.setdefault(name,reason)
+    if row['scope']=='COMMON' and wrong.keys()&{'author','kind'}:
+        # A share needs a reviewer who is not the author, and it takes no interaction. Neither one is certain here.
+        moved['scope']=row['scope']
+        row['scope']='PROJECT'
+        wrong['scope']='COMMON needs an author and a complete kind. The log stores PROJECT'
+    row['text']='\n'.join((row['text'],*(field_line(name,moved[name]) for name in sorted(moved,key=str))))
+    return row,[dict(field=str(name),reason=reason) for name,reason in wrong.items()]
 
 
 def summary(row,ref):
@@ -913,12 +1004,20 @@ def named_entries(row):
     return list(dict.fromkeys(name for name in found if name))
 
 
+FIELD_LINES=re.compile(r'(?:\nfield (?:"[^\n]*"|[^\s:]+): [^\n]*)+\Z')
+
+
 def compact_row(ref,row):
-    """What a compaction result keeps of one entry. The original stays in its segment."""
+    """What a compaction result keeps of one entry. The original stays in its segment.
+
+    The lines of the wrong fields (field_line) at the end of a text state no cause. They stand in `fields`, so repeats of one error join.
+    """
+    said=FIELD_LINES.sub('',row['text'])
+    added=row['text'][len(said):].split('\n')[1:]
     content={k:v for k,v in row.items() if k!='date'}
     return dict({k:row[k] for k in (*CONTEXT,*KEPT,'event_id') if row.get(k) is not None},ref=ref,date=row['date'],
-                sha256=digest(encode(content))[:32],text_sha256=digest(normal(row['text']).encode())[:32],
-                text=' '.join(row['text'].split())[:160],**({'same_as':names} if (names:=named_entries(row)) else {}))
+                sha256=digest(encode(content))[:32],text_sha256=digest(normal(said).encode())[:32],
+                text=' '.join(said.split()),**(dict(fields=added) if added else {}),**({'same_as':names} if (names:=named_entries(row)) else {}))
 
 
 def row_refs(row):
@@ -1090,14 +1189,20 @@ def cause_groups(rows):
     return found,rows,idle
 
 
-def near(groups):
+NEAR_START=160      # The results of an earlier version keep this many characters of a text.
+
+
+def near(groups,rows=()):
     """Groups of one context with a similar text. A proposal: nothing joins them.
 
     Each row starts with one group and lists each later group that shares at least 0.6 of its words. A group stands in the row with
-    the highest share. The reply thus grows with the groups and not with their pairs.
+    the highest share. The reply thus grows with the groups and not with their pairs. A group without a stated cause gives the
+    start of its text, so an earlier result with a cut text and a new result with the complete text stay comparable.
     """
+    texts={row['ref']:row['text'] for row in rows if not row.get('cause')}
+    starts=[group['cause'][:NEAR_START] if texts.get(group['refs'][0])==group['cause'] else group['cause'] for group in groups]
     # An ID of an event or a record is no word of the text.
-    words=[{w for w in re.findall(r'\w+',normal(group['cause']).casefold()) if len(w)<8 or not re.search(r'\d',w)} for group in groups]
+    words=[{w for w in re.findall(r'\w+',normal(start).casefold()) if len(w)<8 or not re.search(r'\d',w)} for start in starts]
     number={}
     for found in words:
         for word in found:
@@ -1250,7 +1355,7 @@ def groups_reply(store,state,after,limit,near_after=0):
         if reason:
             damaged.append(damage(record,reason,'not readable' if rows is None else 'read from the original entries'))
     found,rows,idle=cause_groups(stored)
-    similar=near(found)
+    similar=near(found,rows)
     chosen=[g for g in found if state is None or state in g['states']]
     def part(items,start):
         page=items[start:] if limit is None else items[start:start+limit]
@@ -1802,6 +1907,19 @@ def create(root,config,kb=None,limits=None):
         return store.state
 
 
+def record_refusal(error):
+    """Write one event of the refusal into the event file. The project log gets no entry, so no refusal follows from it."""
+    package=Path(__file__).resolve().parents[2]
+    if not (package/'harness/checks.py').is_file():       # the skill also works without the other parts of the package
+        return
+    sys.path.append(str(package))
+    try:
+        from harness.checks import record_stop
+        record_stop(error)
+    except Exception as fault:
+        print(f'WARNING: the refusal left no event: {type(fault).__name__}: {fault}',file=sys.stderr)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('root',type=Path)
@@ -1855,6 +1973,9 @@ def main():
         config=json.loads(args.reader.read_bytes()) if args.reader else dict(PLAIN_READER)
         if args.kb or args.kb_sha256:
             check(args.kb and args.kb_sha256,'both --kb and --kb-sha256 required')
+            package=str(Path(__file__).resolve().parents[2]/'kb')
+            if Path(package,'collection_store.py').is_file():       # the skill also works without the other parts of the package
+                sys.path.append(package)
             with args.kb.open('rb') as stream:
                 check(hashlib.file_digest(stream,'sha256').hexdigest()==args.kb_sha256,'wrong knowledge snapshot digest')
             kb=dict(path=str(args.kb.resolve()),sha256=args.kb_sha256)
@@ -1882,5 +2003,6 @@ if __name__=='__main__':
     try:
         print(json.dumps(main(),sort_keys=True))
     except (OSError,ValueError,KeyError,TypeError,IndexError,EOFError) as error:
-        print(json.dumps(dict(error=str(error))),file=sys.stderr)
+        print(json.dumps(dict(error=str(error))),file=sys.stderr,flush=True)
+        record_refusal(error)
         sys.exit(2)

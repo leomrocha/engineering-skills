@@ -12,7 +12,7 @@ from pathlib import Path
 import subprocess
 
 from . import commands, incidents, operations, policy
-from .state import digest, project_binding, project_root, require, unique_object
+from .state import digest, project_binding, project_root, require, settings_file, unique_object
 
 ROOT = Path(__file__).resolve().parents[1]
 SIDES = ("terminal", "action_service", "library")
@@ -587,6 +587,14 @@ def _capture(store, given, side):
     return capture.run(store, given.pop("mode"), **given)
 
 
+def _programs(store, given, side):
+    from . import programs
+
+    result = programs.check(store.project)
+    return dict(system=result["system"], installed=len(result["programs"]), absent=programs.absent_rows(result),
+                path=str(programs.RESULT))
+
+
 def _recall(store, given, side):
     if version := given.get("operation_version"):
         from . import disclosure
@@ -598,9 +606,22 @@ def _recall(store, given, side):
                                   detail=given.get("detail"), after=given.get("after"))
         return dict(reply, capability_id=contract["capability_id"],
                     encoding=contract["versions"][version]["encoding"])
-    return operations.recall_page(store, store.snapshot(), given.get("text"), operation=given.get("operation"), task=given.get("task"),
+    reply = operations.recall_page(store, store.snapshot(), given.get("text"), operation=given.get("operation"), task=given.get("task"),
                                   after=given.get("after"), sources=given.get("source", ()), limit=given.get("limit"),
                                   tool=form(find("recall"), side).get("tool"))
+    if settings_file(store.project).exists():
+        from . import workspace
+
+        reply["workspace"] = workspace.recalled(store, given.get("text"))
+    return reply
+
+
+def _workspace(store, given, side):
+    from . import workspace
+
+    workspace.board_setting(store)
+    limit = given.get("limit")
+    return workspace.shared(store, given.get("text"), 0 if limit == "all" else limit)
 
 
 def _project_inventory(store, given, side):
@@ -678,6 +699,7 @@ RUN = {
     "workflow-usage": _workflow_usage,
     "workflow-feedback": _workflow_feedback,
     "capture": _capture,
+    "programs": _programs,
     "control": _control,
     "budget": _budget,
     "reconcile": _reconcile,
@@ -699,6 +721,7 @@ RUN = {
     "execute": _execute,
     "status": _status,
     "recall": _recall,
+    "workspace": _workspace,
     "project-inventory": _project_inventory,
     "project-impact": _project_impact,
     "project-inventory-refresh": _project_inventory_refresh,

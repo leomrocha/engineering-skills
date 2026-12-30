@@ -5,6 +5,7 @@ a file; counts of definitions, checked and skipped, and status PARTIAL of quote-
 verify-extraction and the two shares per document of coverage; option values from checks.json and the status
 NONSTANDARD; command gate with the sections source and derived; structure set entity_with_two_names; seeded
 defects of tests/fixtures/ontology_defects.json that gate reports."""
+from contextlib import closing
 from datetime import date
 import hashlib
 import json
@@ -252,9 +253,10 @@ class DecisionReviewTests(unittest.TestCase):
                                 (dict(document_id=self.document), 'no form decision'),
                                 (dict(reviewer=' '), 'reviewer is missing'),
                                 (dict(reviewer=None), 'reviewer is missing'),
-                                (dict(reviewed_on='2026-12-7'), 'reviewed_on is no date'),
-                                (dict(reviewed_on=None), 'reviewed_on is no date')):
-            with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, message):
+                                (dict(reviewed_on='2026-12-7'), 'reviewed_on IS date'),
+                                (dict(reviewed_on=None), 'NOT NULL.*reviewed_on')):
+            # The file has no column check_errors, so the rules of the table refuse a wrong date.
+            with self.subTest(fields=fields), self.assertRaisesRegex((ValueError, sqlite3.IntegrityError), message):
                 ontology.load(self.db, dict(decision_reviews=[self.review(**fields)]))
         self.assertEqual(self.db.execute('SELECT count(*) FROM tmp_build_decision_review').fetchone()[0], 0)
 
@@ -1575,17 +1577,32 @@ class GateTests(GateFixture, unittest.TestCase):
         self.assertGreater(db.execute("SELECT count(*) FROM kb_fact WHERE origin='derived'").fetchone()[0], 0)
         db.close()
 
+    def test_a_derived_domain_counts_as_present_and_an_absent_one_stays_a_gap(self):
+        with closing(sqlite3.connect(self.db)) as db:
+            fact = lambda s, p, o: dict(triple=[s, p, o], object_kind='entity', passage_id=P3)
+            ontology.load(db, dict(entities=[dict(entity_id=f'ex:{k}', kind='object_property') for k in ('joins', 'bolts', 'alone')],
+                                   facts=[fact('ex:joins', 'rdfs:domain', 'ex:Node'), fact('ex:joins', 'rdfs:range', 'ex:Node'),
+                                          fact('ex:bolts', 'rdfs:subPropertyOf', 'ex:joins')]))
+            reasoning.reason(db, AS_OF)
+            db.commit()
+        ontology.gate(self.db, self.out, self.inputs)
+        lists = json.loads((self.out / 'defects' / 'source.structure.json').read_text())['lists']
+        self.assertEqual((lists['property_without_domain'], lists['property_without_range']), ([['ex:alone']],) * 2)
+
     def test_the_oops_section_runs_each_pitfall_check_of_the_generic_file(self):
         out = ontology.gate(self.db, self.out, self.inputs)
         generic = json.loads((ROOT / 'kb' / 'checks.json').read_text())
         pitfalls = sorted(c['pitfall'] for c in generic['checks'] if c['kind'] == 'oops')
         oops = out['oops']
-        self.assertEqual(sorted(k for k in oops if k.startswith('P')), pitfalls)
+        information = sorted(c['pitfall'] for c in generic['checks'] if c.get('information'))
+        self.assertEqual(sorted(oops['review']), information)
+        defects = [p for p in pitfalls if p not in information]
+        self.assertEqual(sorted(k for k in oops if k.startswith('P')), defects)
         self.assertEqual(oops['not_detectable'], list(generic['oops_not_detectable']))
-        self.assertEqual(oops['status'], 'PASS' if all(not oops[p]['count'] for p in pitfalls) else 'FAIL')
+        self.assertEqual(oops['status'], 'PASS' if all(not oops[p]['count'] for p in defects) else 'FAIL')
         self.assertEqual(oops['P02']['check'], 'oops.P02')
         lists = json.loads((self.out / 'defects' / 'oops.pitfalls.json').read_text())['lists']
-        self.assertEqual(sorted(lists), pitfalls)
+        self.assertEqual(sorted(lists), sorted(defects + [f'review.{p}' for p in information]))
 
     def test_a_gate_that_checked_nothing_gives_no_pass(self):
         (self.folder / 'cq.sql').write_text('')
@@ -1646,13 +1663,14 @@ class GateTests(GateFixture, unittest.TestCase):
             self.assertIn(name, derived)
             self.assertNotIn(name, source)
         self.assertEqual(source['declaration_without_isdefinedby']['count'], 1)
-        self.assertIsNone(source['class_outside_upper']['count'])
         self.assertEqual(source['status'], 'INCOMPLETE')
         self.assertNotIn('class_without_superclass', source)
+        self.assertNotIn('class_outside_upper', source)
+        self.assertIsNone(out['open_work']['class_outside_upper']['count'])
         self.assertIn('class_without_superclass', out['open_work'])
         self.write_checks(declaration=[], upper=['ex:Node'])
         out = ontology.gate(self.db, self.out, self.inputs)
-        self.assertEqual(out['source']['structure']['class_outside_upper']['count'], 0)
+        self.assertEqual(out['open_work']['class_outside_upper']['count'], 0)
         self.assertIsNone(out['source']['structure']['declaration_without_isdefinedby']['count'])
 
     def test_quote_check_and_support_report_the_denominators_of_each_document(self):

@@ -1,0 +1,152 @@
+{
+  "format_version": 1,
+  "id": "rule-filter",
+  "revision": 1,
+  "layer": "expression",
+  "title": "Filters of a rule",
+  "components": [
+    {
+      "path": "rule-filter.gbnf"
+    },
+    {
+      "path": "quantity.gbnf"
+    }
+  ],
+  "files": {
+    "rule-filter.gbnf": "888f2e21b02b79ba7410afb72d21b6d9d301cf8b64995b34df95158c236270f3",
+    "quantity.gbnf": "764ea6d40eb46ff2955a5a9e47b1c1f891fbaf7099528d822c9a874ebfe841fa"
+  },
+  "fields": {
+    "variable": {
+      "rule": "variable",
+      "type": "text"
+    },
+    "other": {
+      "rule": "other",
+      "type": "text"
+    },
+    "sign": {
+      "rule": "sign",
+      "type": "text"
+    },
+    "equality": {
+      "rule": "equality",
+      "type": "text"
+    },
+    "number": {
+      "rule": "number",
+      "type": "number"
+    },
+    "quantity": {
+      "rule": "quantity",
+      "type": "text"
+    },
+    "text": {
+      "rule": "text",
+      "type": "string"
+    }
+  },
+  "records": [
+    {
+      "rule": "number-filter",
+      "record": [
+        "$variable",
+        "$sign",
+        "$number"
+      ]
+    },
+    {
+      "rule": "quantity-filter",
+      "record": [
+        "$variable",
+        "$sign",
+        "$quantity"
+      ]
+    },
+    {
+      "rule": "variable-filter",
+      "record": [
+        "$variable",
+        "$sign",
+        "$other"
+      ]
+    },
+    {
+      "rule": "text-filter",
+      "record": [
+        "$variable",
+        "$equality",
+        "$text"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "text": "?t > 80",
+      "accepted": true,
+      "records": [
+        [
+          "?t",
+          ">",
+          80
+        ]
+      ]
+    },
+    {
+      "text": "?t <= 80 degC",
+      "accepted": true,
+      "records": [
+        [
+          "?t",
+          "<=",
+          "80 degC"
+        ]
+      ]
+    },
+    {
+      "text": "?a <> ?b",
+      "accepted": true,
+      "records": [
+        [
+          "?a",
+          "<>",
+          "?b"
+        ]
+      ]
+    },
+    {
+      "text": "?state = \"open\" and ?t > 5 kPa",
+      "accepted": true,
+      "records": [
+        [
+          "?state",
+          "=",
+          "open"
+        ],
+        [
+          "?t",
+          ">",
+          "5 kPa"
+        ]
+      ]
+    },
+    {
+      "text": "?t < \"warm\"",
+      "accepted": false
+    },
+    {
+      "text": "t > 80",
+      "accepted": false
+    }
+  ],
+  "references": [
+    {
+      "id": "kb/rule_evaluation.py",
+      "locator": "_compile"
+    },
+    {
+      "id": "kb/units.py",
+      "locator": "compare"
+    }
+  ]
+}

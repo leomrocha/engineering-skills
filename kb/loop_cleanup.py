@@ -41,6 +41,7 @@ sys.path[:0] = [entry for entry in (str(PACKAGE), str(PACKAGE / 'kb')) if entry 
 import engine_loop
 import improve
 import loop_statistics
+from checks import record_stop
 from loop_statistics import relative
 
 logbook = engine_loop.logbook
@@ -57,6 +58,7 @@ DEFAULTS = {'min_age_hours': 3, 'duplicate_min_bytes': 1_000_000, 'largest_index
             'not_records': [], 'database_roots': []}
 OWN_KEYS = ('never', 'closed', 'database_roots')
 SIDE_FILES = ('-wal', '-journal', '-shm')
+BESIDE = 'a file of the database beside it, which stays'
 MANY_BYTES = 200_000_000        # above it, several processes read the records
 NO_POLICY = 'the repository has no cleanup policy of its own'
 NAMED = 'a record or a program names this path'
@@ -129,12 +131,14 @@ def matches(pattern, name):
 # The state of the computer
 
 def program_lines(*command):
-    """The output lines of a program that shows the processes, or None when it is absent or shows nothing."""
+    """The output lines of a program that shows the processes, or None when it is absent, does not start or shows nothing."""
     if shutil.which(command[0]) is None:
         return None
-    # In the C locale, ps and lsof write codes in place of the bytes of an accent.
-    lines = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, env=dict(os.environ, LC_ALL='C.UTF-8')
-                           ).stdout.decode('utf-8', 'surrogateescape').splitlines()
+    try:        # In the C locale, ps and lsof write codes in place of the bytes of an accent.
+        lines = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, env=dict(os.environ, LC_ALL='C.UTF-8')
+                               ).stdout.decode('utf-8', 'surrogateescape').splitlines()
+    except OSError:     # A sandbox can deny the start.
+        return None
     return lines or None
 
 
@@ -343,6 +347,11 @@ def search_records(names, records):
 def identity(path):
     row = os.lstat(path)
     return [row.st_dev, row.st_ino, row.st_size, row.st_mtime_ns]
+
+
+def database_of(path):
+    """The database beside a -wal, -journal or -shm file, or None. Such a file can hold committed rows of this database."""
+    return next((path.removesuffix(end) for end in SIDE_FILES if path.endswith(end) and os.path.lexists(path.removesuffix(end))), None)
 
 
 def is_database(path):
@@ -650,6 +659,7 @@ class Selection:
                           self.stays.get(path) or stable(path) or
                           ('outside tmp/' if not below(path, work) else None) or
                           (NO_POLICY if not self.policy['own'] else None) or
+                          (BESIDE if database_of(path) else None) or
                           ('a database with an open journal' if any(os.path.lexists(path + end) for end in SIDE_FILES[:2]) else None))
                 running = self.in_use(path) or (self.stays.get(path) if path in self.running else None)
                 if reason or running:
@@ -740,6 +750,9 @@ class Selection:
                 reason = 'outside tmp/'
             if reason:
                 self.keep(path, reason)
+        for path in list(self.items):
+            if (base := database_of(path)) and base not in self.items:
+                self.keep(path, BESIDE)
         segments = [os.path.basename(path) for path, reason in self.stays.items()
                     if self.log is not None and os.path.dirname(path) == str(self.log) and reason in (NAMED, 'the policy keeps this path')]
         self.kept_segments = segments
@@ -1176,8 +1189,10 @@ def main(argv=None):
             refuse(f'--root {a.root}: no root folder of a Git repository')
         code, reply = dict(list=command_list, run=command_run)[a.command](root, improve.out_dir(root, a.out), a)
     except improve.Refusal as refusal:
+        record_stop(refusal)
         code, reply = 2, dict(status='refused', cause='; '.join(refusal.messages))
     except (Stop, OSError, ValueError, KeyError, TypeError) as error:
+        record_stop(error)
         code, reply = 1, dict(status='stopped', cause=f'{type(error).__name__}: {error}')
     print(json.dumps(reply, ensure_ascii=False))
     return code

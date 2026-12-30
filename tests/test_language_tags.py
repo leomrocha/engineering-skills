@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
 import acquire  # noqa: E402
 import build  # noqa: E402
+import checks  # noqa: E402
 import ontology  # noqa: E402
 import passages  # noqa: E402
 import rdfimport  # noqa: E402
@@ -266,11 +267,17 @@ class LanguageCheckStep(unittest.TestCase):
 
     def test_result_without_the_shape_stops_the_build(self):
         self.build(language_check='log')
-        for result in (dict(language='french', sure=True), dict(language=None, sure=True), dict(language='fr')):
+        for result in (dict(language='french', sure=True), dict(language='fr')):
             with self.subTest(result=result):
                 self.write_result(**result)
                 with self.assertRaises(ValueError):
                     self.build()
+        # A sure result without a language gives a warning, and the source keeps its unknown language.
+        self.write_result(language=None, sure=True)
+        with checks.collected_warnings() as warnings:
+            self.build()
+        self.assertIn('a sure result needs a language', warnings[0])
+        self.assertIn(('pompe', 'und'), self.forms())
 
     def definitions(self):
         with closing(ontology.open_db(self.db, 'read')) as db:
@@ -325,11 +332,21 @@ class LanguageCheckStep(unittest.TestCase):
                          dict(mode=None, languages={}, undetermined=[], reason=build.LANGUAGE_EARLIER_STATE))
         self.assertEqual(state['imported']['p'], digest)
 
-    def test_key_language_of_the_source_list_without_the_shape_of_a_tag_stops_the_build(self):
+    def test_key_language_of_the_source_list_without_the_shape_of_a_tag_gives_a_warning(self):
         acquire.write_source_list(self.listing, [dict(id='p', path='src/p.ttl', language='french')])
-        with self.assertRaisesRegex(ValueError, 'source list entry p'):
+        with checks.collected_warnings() as warnings:
+            self.assertIsNone(build.source_language(dict(id='p', language='french'), {}))
+            self.assertEqual(build.source_language(dict(id='p', language='french'), dict(p=dict(sure=True, language='de'))), 'de')
+            self.assertEqual(build.source_language(dict(id='p', language='FR'), {}), 'fr')
             self.build()
-        self.assertEqual(build.source_language(dict(id='p', language='FR'), {}), 'fr')
+        self.assertIn('source list entry p: key language: ', warnings[0])
+        # The step language-check asks for the language of this source, as for a source without the key language.
+        self.assertEqual(self.build()['next']['inputs']['sources'], ['p'])
+        self.assertEqual(self.build(language_check='wait')['next']['step'], 'language-check')
+        self.assertEqual(build.unsure_language_results(self.out, self.listing), ['p'])
+        self.write_result(language='fr', sure=True)
+        self.build()
+        self.assertIn(('pompe', 'fr'), self.forms())
 
     def test_markdown_source_is_checked_and_a_knowledge_base_source_is_not(self):
         (self.tmp / 'src' / 'a.md').write_text('# Titel\n\nDie Pumpe fördert das Wasser.\n', encoding='utf-8')

@@ -1,35 +1,128 @@
 [project]
 name = "engineering-skills"
-version = "0.6.029"
+version = "0.6.031"
 requires-python = ">=3.12"
 license = "LicenseRef-MITNC-1.1"
 license-files = ["LICENSE"]
 dependencies = [
-    "docling>=2.157.0",
-    "markdown-it-py>=4.4.0",
-    "openpyxl>=3.1",
-    "owlrl==7.6.2",
-    "pyarrow>=18",
-    "pypdfium2==5.15.2",
-    "pyyaml>=6.0.5",
-    "rdflib>=7.6.0",
-    "tree-sitter>=0.26.1",
-    "tree-sitter-bash>=0.25.1",
-    "tree-sitter-javascript>=0.25.0",
-    "tree-sitter-sql>=0.3.13",
-    "tree-sitter-typescript>=0.23.2",
-    "xlrd>=2.0",
+    "docling>=2.157.0",  # Text, tables and layout of PDF and office files
+    "markdown-it-py>=4.4.0",  # Parser of Markdown
+    "openpyxl>=3.1",  # XLSX files
+    "owlrl==7.6.2",  # OWL and RDFS reasoning over RDF graphs
+    "pyarrow>=18",  # Parquet and Arrow tables
+    "pypdfium2==5.15.2",  # Pages, text and images of PDF files
+    "pyyaml>=6.0.5",  # YAML files
+    "rdflib>=7.6.0",  # RDF graphs, Turtle files and SPARQL
+    "tree-sitter>=0.26.1",  # Parser of program code
+    "tree-sitter-bash>=0.25.1",  # Grammar of Bash for tree-sitter
+    "tree-sitter-javascript>=0.25.0",  # Grammar of JavaScript for tree-sitter
+    "tree-sitter-sql>=0.3.13",  # Grammar of SQL for tree-sitter
+    "tree-sitter-typescript>=0.23.2",  # Grammar of TypeScript for tree-sitter
+    "xlrd>=2.0",  # XLS files
 ]
 
 [project.optional-dependencies]
-ui = ["mcp==1.29.0", "starlette>=0.37", "uvicorn>=0.30"]
-nlp = [
-    "en-core-web-md",
-    "fr-core-news-md",
-    "spacy==3.8.21",
+ui = [
+    "mcp==1.29.0",  # Server and client of the Model Context Protocol
+    "starlette>=0.37",  # Web application of the user interface
+    "uvicorn>=0.30",  # HTTP server of the web application
 ]
-postgresql = ["psycopg[binary]>=3.3,<4"]
+nlp = [
+    "en-core-web-md",  # English language model of spaCy
+    "fr-core-news-md",  # French language model of spaCy
+    "spacy==3.8.21",  # Analysis of English and French text
+]
+postgresql = ["psycopg[binary]>=3.3,<4"]  # Connection to PostgreSQL
 
 [tool.uv.sources]
 en-core-web-md = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_md-3.8.0/en_core_web_md-3.8.0-py3-none-any.whl" }
 fr-core-news-md = { url = "https://github.com/explosion/spacy-models/releases/download/fr_core_news_md-3.8.0/fr_core_news_md-3.8.0-py3-none-any.whl" }
+
+# Recommended programs. `eng_sk recall --source helpers` and `eng_sk programs` read this table. `work` holds the words that an
+# agent uses in a search. A program with two forms has one example for each form: `gnu` and `bsd`.
+[tool.engineering-skills.programs.git-apply]
+program = "git"
+work = "Replace, change or edit exact text in one or several files. Apply or test a patch. Commit only own changes."
+example = "git apply --recount FILE.patch"
+install = { macos = "xcode-select --install", debian = "sudo apt install git" }
+instead = "sed"
+
+[tool.engineering-skills.programs.git]
+program = "git"
+work = "Show the history, the earlier versions and the changes of a file. Commit files."
+example = "git log -p -- FILE"
+install = { macos = "xcode-select --install", debian = "sudo apt install git" }
+
+[tool.engineering-skills.programs.uv]
+program = "uv"
+work = "Run a Python script with its dependencies. Install a Python library into the project environment."
+example = "uv run python FILE.py"
+install = { macos = "brew install uv", debian = "pipx install uv" }
+
+[tool.engineering-skills.programs.rg]
+program = "rg"
+work = "Search text in files"
+example = "rg -n TEXT FOLDER"
+install = { macos = "brew install ripgrep", debian = "sudo apt install ripgrep" }
+instead = "grep"
+
+[tool.engineering-skills.programs.jq]
+program = "jq"
+work = "Read, filter or change a JSON file or JSON lines"
+example = "jq '.KEY' FILE.json"
+install = { macos = "brew install jq", debian = "sudo apt install jq" }
+
+[tool.engineering-skills.programs.sed]
+program = "sed"
+work = "Replace a short text inside one line"
+example = { gnu = "sed -i 's/OLD/NEW/' FILE", bsd = "sed -i '' 's/OLD/NEW/' FILE" }
+install = { macos = "brew install gnu-sed", debian = "sudo apt install sed" }
+
+[tool.engineering-skills.programs.diff]
+program = "diff"
+work = "Compare two files or two folders and show the differences"
+example = "diff -u OLD NEW"
+install = { macos = "brew install diffutils", debian = "sudo apt install diffutils" }
+
+[tool.engineering-skills.programs.pdftotext]
+program = "pdftotext"
+work = "Extract the text of a PDF file"
+example = "pdftotext -layout FILE.pdf -"
+install = { macos = "brew install poppler", debian = "sudo apt install poppler-utils" }
+
+[tool.engineering-skills.programs.pdfinfo]
+program = "pdfinfo"
+work = "Count the pages of a PDF file and show its title, size and dates"
+example = "pdfinfo FILE.pdf"
+install = { macos = "brew install poppler", debian = "sudo apt install poppler-utils" }
+
+[tool.engineering-skills.programs.tesseract]
+program = "tesseract"
+work = "Read the text of a scanned page or an image (OCR)"
+example = "tesseract FILE.png stdout"
+install = { macos = "brew install tesseract", debian = "sudo apt install tesseract-ocr" }
+
+[tool.engineering-skills.programs.lsof]
+program = "lsof"
+work = "Find the process that listens on a port or holds a file open"
+example = "lsof -nP -iTCP:PORT -sTCP:LISTEN"
+install = { macos = "brew install lsof", debian = "sudo apt install lsof" }
+
+[tool.engineering-skills.programs.gh]
+program = "gh"
+work = "Read and change pull requests, issues and workflow runs of GitHub"
+example = "gh pr list"
+install = { macos = "brew install gh", debian = "sudo apt install gh" }
+
+[tool.engineering-skills.programs.ast-grep]
+program = "ast-grep"
+work = "Search and rewrite program code by its syntax"
+example = "ast-grep run -p 'PATTERN' FOLDER"
+install = { macos = "brew install ast-grep", debian = "npm install -g @ast-grep/cli" }
+instead = "rg"
+
+[tool.engineering-skills.programs.jscpd]
+program = "jscpd"
+work = "Find copied and duplicate code in several files"
+example = "jscpd FOLDER"
+install = { macos = "npm install -g jscpd", debian = "npm install -g jscpd" }

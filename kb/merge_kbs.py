@@ -68,7 +68,8 @@ ontology.upgrade. Two of these steps can delete rows of an earlier layer: drop_r
 left the layer, and upgrade_decisions deletes each lexical form of a form decision that no meaning uses.
 hist_record_withdrawal keeps each row of a dropped table and each deleted occurrence. Then the command runs
 marks.apply (the marks and the vocabulary gap rows of the known unknowns), and lists the rows with a broken foreign
-key (PRAGMA foreign_key_check) under foreign_key_problems. The key reasoning states that the last reasoning run of the
+key (PRAGMA foreign_key_check) under foreign_key_problems. When the merge adds such a row, the command writes nothing, and the
+key error names the cause. The key reasoning states that the last reasoning run of the
 output is earlier than a changed assertion or rule.
 
 Command:
@@ -83,6 +84,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from checks import record_stop  # noqa: E402
 import marks  # noqa: E402
 import one_database  # noqa: E402
 import ontology  # noqa: E402
@@ -417,6 +419,7 @@ def merge(into_db, from_db, output=None):
     result['from'] = str(from_db)
     db = one_database.open_whole(into_db, (SOURCE, from_db))
     try:
+        broken = one_database.broken_references(db)
         known = _before_the_merge(db)
         result['time_columns_added'] = add_time_columns(db)
         result['created'], result['columns_added'] = _sync_schema(db, SOURCE)
@@ -439,10 +442,8 @@ def merge(into_db, from_db, output=None):
         if _upgrade_marks(db):
             result['marks_upgrade'] = True
         result['marks'] = marks.apply(db)
-        result['foreign_key_problems'] = [dict(table=r[0], rowid=r[1], parent=r[2])
-                                          for r in db.execute('PRAGMA main.foreign_key_check')]
         result.update(reasoning.run_note(db))
-        one_database.finish(db, into_db, output, result, f'kb/merge_kbs.py --into {into_db} --from {from_db}')
+        one_database.finish(db, into_db, output, result, f'kb/merge_kbs.py --into {into_db} --from {from_db}', broken)
     finally:
         db.close()
     return result
@@ -457,12 +458,15 @@ def main(argv=None):
     args = parser.parse_args(argv)
     result = merge(args.into, args.source, args.output)
     print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
+    if 'error' in result:
+        raise ValueError(result['error'])
 
 
 if __name__ == '__main__':
     try:
         main()
     except Exception as error:  # Each error gives the exit code 2 of the module text.
+        record_stop(error)
         print(json.dumps({'error': f'{type(error).__name__}: {error}' if not isinstance(
             error, (OSError, ValueError, sqlite3.Error)) else str(error)}), file=sys.stderr)
         sys.exit(2)

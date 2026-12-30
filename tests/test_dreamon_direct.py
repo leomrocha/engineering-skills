@@ -141,14 +141,24 @@ class DirectCorrection(fixture.EngineCase):
         self.assertEqual(self.lines()[self.row["item"]]["status"], "closed")
         return commit
 
+    def test_the_owner_grant_goes_before_an_open_question_for_a_patch(self):
+        self.investigate(self.submit_and_review())
+        waiting = self.command("run")
+        packet, = [packet for run in waiting["iterations"] for packet in run.get("pending_assignments", ())]
+        self.assertIn("Write the smallest correction", packet["question"])
+        self.prepare()
+        self.apply_one()
+
     def test_active_agent_counterexample_needs_independent_replay(self):
         self.investigate(self.submit_and_review(), assisted=True)
         self.prepare()
-        self.assertEqual(self.command("fix")["stop"], "independent_review_required")
+        waiting = self.command("fix")
+        self.assertEqual(waiting["stop"], "independent_review_required")
+        packet, = waiting["iterations"][0]["pending_assignments"]
         self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
         row, = [r for r in self.command("review")["pending"] if r.get("journal_links")]
         req, = [q for q in row["assistance"] if q["stage"] == "fix"]
-        advice = dict(req, hypothesis="boundary", alternative="strict comparison",
+        advice = dict(req, assignment_version="1", receipt=packet["receipt"], hypothesis="boundary", alternative="strict comparison",
                       counterexample=CHECKS["counterexample"], consequence="false stop below threshold",
                       assumptions="same input", model="fixture")
         operations.record_work(self.store, {"dreamon_advice":advice})
@@ -179,7 +189,7 @@ class DirectCorrection(fixture.EngineCase):
             sibling, = parent["observations"]
             self.assertEqual(sibling["source"]["observation_index"], 1)
             self.assertEqual(sibling["statement"], "The log omits the unit.")
-            self.assertNotIn("item", parent)
+            self.assertEqual((parent["item"], parent["check"]), (parent["id"], "log.issue"))
 
     def test_recurrence_verifies_new_correction_with_history(self):
         self.investigate(self.submit_and_review())
@@ -200,7 +210,7 @@ class DirectCorrection(fixture.EngineCase):
         self.assertEqual(len(rows), 2)
         for row in rows:
             self.assertIn("mapping_gap", row["observations"][0])
-            self.assertNotIn("item", row)
+            self.assertEqual((row["item"], row["check"]), (row["id"], "log.issue"))
             self.assertEqual(len(row["observations"]), 2)
         self.assertFalse(self.authority.exists())
         self.assertFalse(self.command("implement")["iterations"])

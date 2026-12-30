@@ -14,12 +14,14 @@ Commands (the first argument; the default is extract):
         without the key, the folder is $PWD/_local/sources/NAME: $PWD is the current working directory and NAME is
         the name of the folder of the source list. An explicit option wins over the key.
       .html, .htm, .md, .docx, .pptx: Docling converts the file to one DoclingDocument JSON file OUT/docling/<id>.json.
-      .txt: a text document. The code writes one DoclingDocument JSON file OUT/docling/<id>.json (text_document):
+      .txt, .rst, .rmd, .asc, .org: a text document. The code writes one DoclingDocument JSON file OUT/docling/<id>.json (text_document):
         one text item per paragraph, in file order. A paragraph is a run of lines with text; a line with only white
         space ends it. The item meta key source__locator holds the locator "line N": N is the line number of the
         first line of the paragraph, from 1. Only LF, CR and CR LF end a line (text_lines). Encoding of a text file
         (text_encoding): the byte order mark, else the key encoding of the entry, else UTF-8 with the Windows-1252 sign
-        of each byte outside UTF-8 and one text of source_gaps.
+        of each byte outside UTF-8 and one text of source_gaps. The reader reads the markup of .rst, .rmd, .asc and
+        .org as plain text, and the manifest key text_format holds the suffix without the dot. An .asc file that starts
+        with "-----BEGIN PGP" is a signature or a key and gets class unsupported with a class_reason.
       .png, .jpg, .jpeg, .tif, .tiff, .bmp, .webp: kb/docling_convert.py reads the image with the OCR engine and the
         layout models. An image without a result gives the invalid source mark.
       .pdf: with --pdf-route docling (the default of the command), kb/docling_convert.py converts the PDF with local
@@ -208,6 +210,7 @@ import sqlite3
 import sys
 import tempfile
 import textwrap
+from collections import Counter
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timezone
 from datetime import time as dt_time
@@ -219,9 +222,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import acquire  # noqa: E402
 import error_document  # noqa: E402
+from checks import record_stop  # noqa: E402
 from one_database import log_file, readable_database  # noqa: E402
 import paths  # noqa: E402
 import settings  # noqa: E402
+from database import open_database  # noqa: E402
 
 DOCLING_DIR = "docling"
 EXTRACT_LOG = "extract-log.jsonl"  # log OUT/extract-log.jsonl of a run, one JSON object per line
@@ -233,11 +238,16 @@ ROWS_DIR = "rows"  # folder OUT/rows/ of the row files of the database sources a
 # Docling reads text documents, image documents and PDF files only. A structured source gets no DoclingDocument.
 OFFICE_SUFFIXES = (".docx", ".pptx")
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp")
-DOCLING_SUFFIXES = (".html", ".htm", ".md", ".txt", ".pdf", ".tex", ".bbl", *OFFICE_SUFFIXES, *IMAGE_SUFFIXES)
+# Text with markup that no reader interprets: text_document reads it as plain text (manifest key text_format).
+PLAIN_MARKUP_SUFFIXES = (".rst", ".rmd", ".asc", ".org")
+DOCLING_SUFFIXES = (".html", ".htm", ".md", ".txt", *PLAIN_MARKUP_SUFFIXES, ".pdf", ".tex", ".bbl", *OFFICE_SUFFIXES,
+                    *IMAGE_SUFFIXES)
 PDF_ROUTES = ("docling", "windows")  # local conversion by kb/docling_convert.py, or window files for an agent
 PDF_ROUTE_VARIABLE = "ENG_SK_PDF_ROUTE"  # environment variable with the default of --pdf-route
 CONVERTED_DIR = "converted"  # folder OUT/converted/ of kb/docling_convert.py: documents, run files and OCR lines
-TEXT_SUFFIX = ".txt"  # suffix of a text document: text_document writes its DoclingDocument file
+TEXT_SUFFIX = ".txt"  # suffix of a text document without markup
+TEXT_SUFFIXES = (TEXT_SUFFIX, *PLAIN_MARKUP_SUFFIXES)  # text_document writes the DoclingDocument file of these suffixes
+PGP_START = "-----BEGIN PGP"  # first text of an .asc file that holds a signature or a key
 TEXT_MIMETYPE = "text/plain"  # mimetype of the origin of the DoclingDocument of a text document
 LOCATOR_META = "source__locator"  # item meta key of the locator of an item (kb/passages.py LOCATOR_META)
 # Folder of the Docling extractions without --extractions and without the key extractions of kb.json:
@@ -370,7 +380,7 @@ def convert_other(path):
 
 
 def text_document(src, source_id, digest, stated=None):
-    """DoclingDocument of the text document src (suffix TEXT_SUFFIX), with the name source_id and the SHA-256 digest
+    """DoclingDocument of the text document src (TEXT_SUFFIXES), with the name source_id and the SHA-256 digest
     of src in its origin. The function reads src line by line (text_lines) with the encoding of text_encoding;
     stated is the key encoding of the source list entry. The document holds one text item per paragraph, in file
     order. A paragraph is a run of lines with text; a line with
@@ -708,7 +718,8 @@ def entry_class(src):
     """Class of the source file src from its suffix only. The function reads no file. Class docling: a text document
     or a PDF file (DOCLING_SUFFIXES). Class structured: an RDF file (STRUCTURED), a database source or a table source
     (ROW_SUFFIXES). Docling reads no structured source. main sets the class unsupported for a database file without
-    the SQLite header and an .xml file without the ClaML root element."""
+    the SQLite header, an .xml file without the ClaML root element and an .asc file with a signature or a key
+    (is_pgp_file)."""
     suffix = src.suffix.lower()
     if suffix in DOCLING_SUFFIXES:
         return "docling"
@@ -724,6 +735,28 @@ def row_entry(entry):
     """True when the manifest entry entry is a database source or a table source: class structured and a suffix of
     ROW_SUFFIXES. Its row file is OUT/<rows>."""
     return entry.get("class") == "structured" and Path(entry["file"]).suffix.lower() in ROW_SUFFIXES
+
+
+PGP_REASON = "a line of the file starts with -----BEGIN PGP: a signature, a key or a signed message"
+
+
+def is_pgp_file(src):
+    """True when a line of the .asc file src starts with PGP_START. A block of AsciiDoc between two equal delimiter lines can
+    show such a line as an example, and it does not count."""
+    if Path(src).suffix.lower() != ".asc":
+        return False
+    data = Path(src).read_bytes()
+    encoding = next((name for mark, name in TEXT_BYTE_ORDER_MARKS if data.startswith(mark)), None) or (
+        "utf-16-le" if data[1:2] == b"\0" else "utf-16-be" if data[:1] == b"\0" else "utf-8")
+    block = None
+    for line in data.decode(encoding, errors="windows_1252_bytes" if encoding == "utf-8" else "replace").lstrip("\ufeff \t\r\n\f\xa0").splitlines():
+        line = line.lstrip("\ufeff\xa0").rstrip()
+        if block is None and line.startswith(PGP_START):
+            return True
+        mark = re.match(r"(?:-{4,}|\.{4,}|\+{4,}|/{4,})$|`{3,}", line)
+        if mark:
+            block = mark[0] if block is None else None if mark[0] == block else block
+    return False
 
 
 def has_database_header(src):
@@ -768,8 +801,7 @@ def is_knowledge_base(src):
             return False
         return set(KB_TABLES) <= names
 
-    main_file = src.absolute().as_uri() + "?mode=ro&immutable=1"
-    return holds_tables(lambda: closing(sqlite3.connect(main_file, uri=True))) or log_file(src) is not None and holds_tables(
+    return holds_tables(lambda: closing(open_database(src, 'ro', flags='&immutable=1'))) or log_file(src) is not None and holds_tables(
         lambda: readable_database(src))
 
 
@@ -2002,7 +2034,7 @@ def _json_tables(src, parsed=NOT_PARSED, stated=None):
 
 # Revision of the reader of a suffix. kept_entry reads a source again when its manifest entry names another revision.
 READER_REVISIONS = {suffix: 3 if suffix in (".csv", ".tsv", ".json") else 2
-                    for suffix in (*TABLE_SUFFIXES, TEXT_SUFFIX) if suffix != ".xml"}
+                    for suffix in (*TABLE_SUFFIXES, *TEXT_SUFFIXES) if suffix != ".xml"}
 
 
 def reader_state(src, item):
@@ -2608,9 +2640,11 @@ def convert_source(src, source_id, digest, out_dir, entry, version, run, pdf_rou
         document, inventory = tex_source.extract(src, source_id, digest)
         entry["tools"] = {"docling-core": version("docling-core"), "reader": "tex_source"}
         entry["source_gaps"] = inventory["gaps"]
-    elif suffix == TEXT_SUFFIX:
+    elif suffix in TEXT_SUFFIXES:
         document = text_document(src, source_id, digest, encoding)
         entry["tools"] = {"docling-core": version("docling-core")}
+        if suffix in PLAIN_MARKUP_SUFFIXES:
+            entry["text_format"] = suffix[1:]
         if gaps := text_encoding(src, encoding)[2]:
             entry["source_gaps"] = gaps
     else:
@@ -2734,6 +2768,8 @@ def inventory(source_list, sources=None):
             except OSError as error:
                 invalid.append({"id": item["id"], "path": str(src), "reason": f"read failed: {error_text(error)}"})
                 continue
+        elif is_pgp_file(src):
+            kind, class_reason = "unsupported", PGP_REASON
         if suffix == ".pdf" and src not in valid:
             try:
                 pdf_pages += pdf_page_count(src)
@@ -2795,7 +2831,7 @@ def _extract_run(source_list, out_dir, extractions=None, pdf_route="windows"):
     one log line with "status": EXTRACTED and the entry (log_extracted). The entries of the log lines of a stopped
     run (stopped_run_entries: run later than the run of the earlier manifest) replace the entries of the earlier
     manifest for the keep rule. The function writes manifest.json once, at the end of the run.
-    Docling reads no structured source. A text document (TEXT_SUFFIX) gets one DoclingDocument file from
+    Docling reads no structured source. A text document (TEXT_SUFFIXES) gets one DoclingDocument file from
     text_document. A database source (database_rows) and a table source (table_rows) get class
     structured, the row file OUT/rows/<id>.jsonl (write_row_file), the keys rows and rows_sha256 and docling null.
     A database file without the SQLite header gets class unsupported and the key class_reason. A table source
@@ -2875,6 +2911,8 @@ def _extract_run(source_list, out_dir, extractions=None, pdf_route="windows"):
         class_reason, parsed = None, NOT_PARSED
         if database and not has_database_header(src):
             kind, class_reason = "unsupported", "no SQLite header"
+        if is_pgp_file(src):
+            kind, class_reason = "unsupported", PGP_REASON
         entry = None
         if table:
             # The keep rule comes first: a kept table entry needs no read of the file.
@@ -2976,6 +3014,10 @@ def _extract_run(source_list, out_dir, extractions=None, pdf_route="windows"):
         add_entry(entry, item)
         extracted.append(item["id"])
         log_extracted(out_dir, entry, src, run)
+    no_reader = Counter(Path(entry["file"]).suffix.lower() or "(none)" for entry in files
+                        if entry["class"] == "unsupported" and not entry.get("class_reason"))
+    for suffix, count in sorted(no_reader.items()):
+        record_stop(ValueError(f"no reader of the suffix {suffix} ({count} of {len(files)} sources)"))
     manifest = {"run_date": date.today().isoformat(), "run": run, "extracted": extracted, "kept": kept,
                 "files": files}
     if not_read:
@@ -4219,4 +4261,5 @@ if __name__ == "__main__":
         else:
             print(json.dumps({"sequences": plan(args.out, args.short_pdf_pages)}))
     except (OSError, ValueError, KeyError) as error:
+        record_stop(error)
         raise SystemExit(json.dumps({"error": str(error)}))

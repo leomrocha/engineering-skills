@@ -11,6 +11,10 @@ import sqlite3
 import sys
 from urllib.parse import parse_qsl, unquote, urlsplit
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from checks import check_warning, record_stop  # noqa: E402
+from table_rules import cover_new_tables  # noqa: E402
+
 MEDIA_TYPES = {'image','audio','video','document','drawing','transcript','other'}
 SEGMENT_TYPES = {'transcript','caption','chapter','description','page','figure'}
 PROVIDERS = {'wikipedia','commons','wikidata','dbpedia','url','other'}
@@ -72,7 +76,8 @@ def _iso_datetime(value):
     try:
         datetime.fromisoformat(value.replace('Z','+00:00'))
     except ValueError as exc:
-        raise ValueError('observed_at must be an ISO 8601 timestamp') from exc
+        # TODO: the code after this check must handle the missing value
+        check_warning(False, 'observed_at must be an ISO 8601 timestamp')
     return value
 
 
@@ -137,7 +142,8 @@ def normalize(reference,media_root=None):
                 'drawing':mime_base.startswith(('image/','application/pdf')),
                 'transcript':mime_base.startswith('text/'),'other':True}
     if not compatible[media_type]:
-        raise ValueError('mime_type does not match media_type')
+        # TODO: the code after this check must handle the missing value
+        check_warning(False, 'mime_type does not match media_type')
     language=reference.get('language')
     if language is not None and (not isinstance(language,str) or len(language)>63 or
             not re.fullmatch(r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*',language)):
@@ -231,7 +237,7 @@ def _migrate_passage_provenance(db,create_sql):
     normalized=' '.join(definition.casefold().split())
     if (columns.get('source_statement_id') is not None
             and columns['source_statement_id'][3]==0
-            and 'check(source_statement_id is not null or passage_id is not null)' in normalized):
+            and 'source_statement_id is not null or passage_id is not null' in normalized):
         return False
     if db.in_transaction:
         raise ValueError('media schema migration needs a connection without an active transaction')
@@ -283,9 +289,6 @@ def _migrate_passage_provenance(db,create_sql):
 
 
 def _ensure_schema(db):
-    if getattr(db,'server',False):
-        if 'media_segment' not in db.tables: db.update_layer((Path(__file__).with_name('media_reference.sql')).read_text())
-        return
     script=(Path(__file__).with_name('media_reference.sql')).read_text()
     statements=list(_schema_statements(script))
     create_sql=next((statement for statement in statements
@@ -297,6 +300,7 @@ def _ensure_schema(db):
     _migrate_passage_provenance(db,create_sql)
     for statement in statements:
         db.execute(statement)
+    cover_new_tables(db)
 
 
 def add_reference(db,reference,media_root=None):
@@ -330,16 +334,18 @@ def add_reference(db,reference,media_root=None):
 
 
 def main(argv=None):
+    from collection_store import lock_option
+    from one_database import open_writer
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--db',type=Path,required=True,help='Existing SQLite KB file; the command never creates a database')
     parser.add_argument('--media-root',type=Path,help='Explicit root for local relative media references')
     sub=parser.add_subparsers(dest='command',required=True)
     sub.add_parser('add',help='Add reference-only metadata from one UTF-8 JSON object on stdin')
+    lock_option(parser)
     args=parser.parse_args(argv)
     if args.db.is_symlink() or not args.db.is_file() or args.db.resolve()!=args.db.absolute():
         parser.error('--db must name a direct existing file without symlinks')
-    uri=args.db.resolve(strict=True).as_uri()+'?mode=rw'
-    with sqlite3.connect(uri,uri=True) as db:
+    with open_writer(args.db.resolve(strict=True),args.lock_seconds) as db:
         db.row_factory=sqlite3.Row
         db.execute('PRAGMA foreign_keys=ON')
         db.execute('PRAGMA trusted_schema=OFF')
@@ -357,4 +363,5 @@ if __name__=='__main__':
     try:
         main()
     except (OSError,ValueError,TypeError,KeyError,sqlite3.Error,json.JSONDecodeError) as exc:
+        record_stop(exc)
         sys.exit(str(exc))

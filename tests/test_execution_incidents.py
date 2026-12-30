@@ -7,17 +7,22 @@ import test_harness
 import test_stage_decisions
 
 
+def activate_capture(project):
+    """Only a project with an active capture gets operation events."""
+    (project / "_local").mkdir(mode=0o700)
+    capture = project / ".engineering-skills/capture.json"
+    capture.write_text('{"enabled":true,"path":"_local/incidents.md"}', encoding="utf-8")
+    capture.chmod(0o600)
+    log = project / "_local/incidents.md"
+    log.touch(mode=0o600)
+    log.chmod(0o600)
+
+
 class LocalExecutionIncidentTests(TestCase):
     def setUp(self):
         test_harness.Work.setUp(self)
         (self.project / ".engineering-skills").mkdir(mode=0o700)
-        (self.project / "_local").mkdir(mode=0o700)
-        capture = self.project / ".engineering-skills/capture.json"
-        capture.write_text('{"enabled":true,"path":"_local/incidents.md"}', encoding="utf-8")
-        capture.chmod(0o600)
-        log = self.project / "_local/incidents.md"
-        log.touch(mode=0o600)
-        log.chmod(0o600)
+        activate_capture(self.project)
 
     def collect(self, calls):
         def emit(store, kind, **fields):
@@ -230,6 +235,7 @@ class StageResultIncidentTests(TestCase):
         self.fixture = test_stage_decisions.StageDecisions("test_result_binding_matches_original_batch_and_editor_effect")
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
+        activate_capture(self.fixture.project)
 
     def test_bound_stage_result_emits_verified_and_no_effect_events(self):
         calls = []

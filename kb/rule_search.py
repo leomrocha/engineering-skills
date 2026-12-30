@@ -48,7 +48,9 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
-from file_cache import file_stamp, file_value, store, stored_path  # noqa: E402
+from checks import record_stop  # noqa: E402
+from file_cache import file_stamp, file_value, same_file, store, stored_path  # noqa: E402
+from row_write import ERROR_COLUMN, all_columns, shown_row  # noqa: E402
 
 # The default page. No evidence supports a smaller one: expected rules stood behind position 5,000 of 10,457.
 PAGE = 1000
@@ -81,25 +83,41 @@ def dated_fields(records, as_of=None):
         'validity for this question is unknown. ' + ('End dates: ' + '; '.join(ends) + '.' if ends else 'None of them has an end date.')))
 
 
-def read_rules(db, as_of=None):
-    """The text rules with the source of each one, in the order of the ID. A date selects the rules that are valid on it.
+def shown_rules(db):
+    """The SQL condition of the rules that a rule search shows: each active text rule, and each rule with an error that nobody
+    withdrew. A rule with an error can have another kind, no kind and no status, and no program evaluates it."""
+    return "r.kind='case' AND r.status='active'" + (
+        f" OR r.{ERROR_COLUMN} IS NOT NULL AND coalesce(r.status,'')<>'withdrawn'" if ERROR_COLUMN in all_columns(db, 'kb_inference_rule') else '')
 
-    Without a date, a rule keeps its place and shows its dates."""
-    rows = db.execute("""SELECT r.rule_id,r.version,r.condition,r.action,r.passage_id,p.locator,d.document_id,d.title,e.url,
-               r.valid_from,r.valid_until
+
+def _active_rules(db):
+    """[(rule, start date, end date)] of the rules of shown_rules, in the order of the ID. A rule with an error has
+    ERROR_COLUMN and information INCOMPLETE, and an empty text for an absent condition or action."""
+    errors = f'r.{ERROR_COLUMN}' if ERROR_COLUMN in all_columns(db, 'kb_inference_rule') else 'NULL'
+    rows = db.execute(f"""SELECT r.rule_id,r.version,r.condition,r.action,r.passage_id,p.locator,d.document_id,d.title,e.url,
+               r.valid_from,r.valid_until,{errors}
         FROM kb_inference_rule r LEFT JOIN src_source_passage p USING(passage_id)
         LEFT JOIN document_section s ON s.section_id=p.section_id LEFT JOIN document_edition e USING(edition_id)
         LEFT JOIN source_document d USING(document_id)
-        WHERE r.kind='case' AND r.status='active' AND (:d IS NULL OR (r.valid_from IS NULL OR r.valid_from<=:d)
-          AND (r.valid_until IS NULL OR r.valid_until>:d)) ORDER BY r.rule_id,r.version""", dict(d=as_of))
+        WHERE {shown_rules(db)} ORDER BY r.rule_id,r.version""")
     names = ('rule_id', 'version', 'condition', 'action', 'passage_id', 'locator', 'document_id', 'source', 'url')
-    return [dict(zip(names, row), condition_id=condition_id(row[2]), **{
-        name: value for name, value in zip(('valid_from', 'valid_until'), row[9:]) if value}) for row in rows]
+    return [(dict(zip(names, row), condition=row[2] or '', action=row[3] or '', condition_id=condition_id(row[2] or ''), **{
+        name: value for name, value in zip(('valid_from', 'valid_until'), row[9:11]) if value}, **(
+        dict(shown_row({ERROR_COLUMN: row[11]}), information='INCOMPLETE') if row[11] else {})), *row[9:11]) for row in rows]
+
+
+def read_rules(db, as_of=None):
+    """The text rules with the source of each one, in the order of the ID. A date selects the rules that are valid on it.
+
+    Without a date, a rule keeps its place and shows its dates. The process reads the rules one time for each state of the
+    file, and each date uses the same rules. Callers must not change a rule."""
+    return [rule for rule, start, end in file_value(db, 'active rules', _active_rules)
+            if as_of is None or (start is None or start <= as_of) and (end is None or end > as_of)]
 
 
 def outside_date(db, rules, as_of):
     """The count of the active rules that a date leaves out, with a sentence about them. Empty when it leaves out none."""
-    total = db.execute("SELECT count(*) FROM kb_inference_rule WHERE kind='case' AND status='active'").fetchone()[0] if as_of else 0
+    total = len(file_value(db, 'active rules', _active_rules)) if as_of else 0
     left = total - len(rules)
     return dict(rules_outside_date=left, rules_outside_date_text=(
         f'{left} of {total} active rules are not valid on {as_of} and are absent from this reply. '
@@ -465,43 +483,84 @@ def name_replaced(db, rows):
     return rows
 
 
+RULE_SOURCE = """LEFT JOIN document_section s ON s.section_id={0}.section_id LEFT JOIN document_edition e ON e.edition_id=s.edition_id
+        LEFT JOIN source_document d ON d.document_id=e.document_id"""
+
+
+def rule_rows(read, chosen='', values=()):
+    """The active text rules in the order of their IDs. read(part, sql, values) gives rows, and chosen is a condition on rule_id."""
+    exceptions = collections.defaultdict(list)
+    for rule, version, text in read('exceptions of the rules', 'SELECT rule_id,version,description FROM kb_rule_exception '
+                                    f"{f'WHERE {chosen} ' if chosen else ''}ORDER BY rule_id,version,position", values):
+        exceptions[rule, version].append(text)
+    names = ('id', 'version', 'condition', 'action', 'passage_id', 'locator', 'edition_id', 'edition', 'document_id', 'source',
+             'valid_from', 'valid_until', 'pattern')
+    return [dict(zip(names, row), kind='rule', exceptions=exceptions.get((row[0], row[1]))) for row in read(
+        'text rules', f"""SELECT r.rule_id,r.version,r.condition,r.action,r.passage_id,p.locator,e.edition_id,e.revision,d.document_id,
+            d.title,r.valid_from,r.valid_until,r.body_pattern FROM kb_inference_rule r LEFT JOIN src_source_passage p USING(passage_id)
+            {RULE_SOURCE.format('p')} WHERE r.kind IN ('case','kb') AND r.status='active'{f' AND {chosen}' if chosen else ''} ORDER BY r.rule_id,r.version""", values)]
+
+
+def statement_rows(read, chosen='', values=()):
+    """The source statements in the order of their IDs, for read and chosen as in rule_rows with a condition on t.statement_id."""
+    names = ('id', 'statement_kind', 'text', 'scope', 'status', 'locator', 'edition_id', 'edition', 'document_id', 'source')
+    return (dict(zip(names, row), kind='statement') for row in read(
+        'source statements', f"""SELECT t.statement_id,t.statement_kind,t.statement_text,t.scope,t.status,s.locator,e.edition_id,
+            e.revision,d.document_id,d.title FROM source_statement t {RULE_SOURCE.format('t')}{f' WHERE {chosen}' if chosen else ''} ORDER BY t.statement_id""", values))
+
+
+def unread_rows(patterns, without_kind, example):
+    """({term: the rules whose pattern reads it}, the texts on the rows that the comparison cannot use).
+
+    patterns holds (rule, its ID, its pattern). without_kind counts the statements without a kind, and example is the ID of the first one."""
+    terms, unread, no_pattern = collections.defaultdict(list), [], []
+    for rule, ident, pattern in patterns:
+        if not pattern:
+            continue
+        try:
+            pattern = json.loads(pattern)
+            triples = [triple for group in (pattern.get('body') or [], *(pattern.get('negated') or [])) for triple in group]
+            read_terms = {term for triple in triples for term in triple[:3] if isinstance(term, str) and term[:1] != '?'
+                          and not term.startswith(COMMON_VOCABULARY)}
+        except (ValueError, TypeError, AttributeError):
+            no_pattern.append(ident)
+            continue
+        for term in read_terms:
+            terms[term].append(rule)
+    if no_pattern:
+        unread.append(f'count of rules with an unreadable pattern: {len(no_pattern)} (for example {no_pattern[0]}). The '
+                      'comparison used their words and passages, and no term of their patterns')
+    if without_kind:
+        unread.append(f'count of statements without a recorded kind: {without_kind} (for example {example}). The titles of '
+                      'their documents name no rules, so a rule among these statements is absent here')
+    return dict(terms), unread
+
+
 def general_rules(db):
     """The stored rules and the statements that state a rule, with the places of their words, terms and passages.
 
     A date selects no row: each row shows its dates. missing names a part that the schema of the file does not hold, and
     unread states which stored rows the comparison cannot use."""
-    rows, missing, unread, exceptions = [], [], [], collections.defaultdict(list)
-    no_kind, no_pattern = [], []
+    missing = []
 
-    def read(part, sql):
+    def read(part, sql, values=()):
         try:
-            return db.execute(sql).fetchall()
+            return db.execute(sql, values).fetchall()
         except sqlite3.OperationalError as error:
             if 'no such' not in str(error):
                 raise
             if 'no such table' not in str(error):       # a file without the table stores no such record
                 missing.append(part)
             return []
-    source = """LEFT JOIN document_section s ON s.section_id={0}.section_id LEFT JOIN document_edition e ON e.edition_id=s.edition_id
-        LEFT JOIN source_document d ON d.document_id=e.document_id"""
-    for rule, version, text in read('exceptions of the rules', 'SELECT rule_id,version,description FROM kb_rule_exception '
-                                    'ORDER BY rule_id,version,position'):
-        exceptions[rule, version].append(text)
-    names = ('id', 'version', 'condition', 'action', 'passage_id', 'locator', 'edition_id', 'edition', 'document_id', 'source',
-             'valid_from', 'valid_until', 'pattern')
-    for row in read('text rules', f"""SELECT r.rule_id,r.version,r.condition,r.action,r.passage_id,p.locator,e.edition_id,e.revision,d.document_id,
-            d.title,r.valid_from,r.valid_until,r.body_pattern FROM kb_inference_rule r LEFT JOIN src_source_passage p USING(passage_id)
-            {source.format('p')} WHERE r.kind IN ('case','kb') AND r.status='active' ORDER BY r.rule_id,r.version"""):
-        rows.append(dict(zip(names, row), kind='rule', exceptions=exceptions.get((row[0], row[1]))))
-    names = ('id', 'statement_kind', 'text', 'scope', 'status', 'locator', 'edition_id', 'edition', 'document_id', 'source')
-    for row in read('source statements', f"""SELECT t.statement_id,t.statement_kind,t.statement_text,t.scope,t.status,s.locator,e.edition_id,
-            e.revision,d.document_id,d.title FROM source_statement t {source.format('t')} ORDER BY t.statement_id"""):
-        if row[1] in RULE_KINDS or RULE_TITLE.search(row[9] or ''):
-            rows.append(dict(zip(names, row), kind='statement'))
-        elif not row[1]:
-            no_kind.append(row[0])
+    rows, no_kind = rule_rows(read), []
+    for row in statement_rows(read):
+        if row['statement_kind'] in RULE_KINDS or RULE_TITLE.search(row['source'] or ''):
+            rows.append(row)
+        elif not row['statement_kind']:
+            no_kind.append(row['id'])
     links = read('links of the statements', 'SELECT subject_id,predicate,object_id FROM statement_relationship ORDER BY 1,2,3')
-    pairs, documents, singles, terms, passages, near = (collections.defaultdict(list) for _ in range(6))
+    pairs, documents, singles, passages, near = (collections.defaultdict(list) for _ in range(5))
+    terms, unread = unread_rows([(number, row['id'], row.pop('pattern', None)) for number, row in enumerate(rows)], len(no_kind), no_kind[0] if no_kind else None)
     statements = {row['id']: number for number, row in enumerate(rows) if row['kind'] == 'statement'}
     for number, row in enumerate(rows):
         texts = [row.get(name) or '' for name in ('condition', 'action', 'text', 'locator')] + (row.get('exceptions') or [])
@@ -513,24 +572,6 @@ def general_rules(db):
         documents[row['document_id'], row['source']].append(number)
         if row.get('passage_id'):
             passages[row['passage_id']].append(number)
-        pattern = row.pop('pattern', None)
-        if pattern:
-            try:
-                pattern = json.loads(pattern)
-                triples = [triple for group in (pattern.get('body') or [], *(pattern.get('negated') or [])) for triple in group]
-                read_terms = {term for triple in triples for term in triple[:3] if isinstance(term, str) and term[:1] != '?'
-                              and not term.startswith(COMMON_VOCABULARY)}
-            except (ValueError, TypeError, AttributeError):
-                no_pattern.append(row['id'])
-                continue
-            for term in read_terms:
-                terms[term].append(number)
-    if no_pattern:
-        unread.append(f'count of rules with an unreadable pattern: {len(no_pattern)} (for example {no_pattern[0]}). The '
-                      'comparison used their words and passages, and no term of their patterns')
-    if no_kind:
-        unread.append(f'count of statements without a recorded kind: {len(no_kind)} (for example {no_kind[0]}). The titles of '
-                      'their documents name no rules, so a rule among these statements is absent here')
     name_replaced(db, rows)
     titles = collections.defaultdict(list)
     for key in documents:
@@ -541,7 +582,7 @@ def general_rules(db):
             if rule in statements:
                 near[found].append((statements[rule], predicate))
     return dict(rows=rows, pairs=dict(pairs), titles=dict(titles), documents=dict(documents), singles=dict(singles),
-                terms=dict(terms), passages=dict(passages), links=dict(near), missing=missing, unread=unread)
+                terms=terms, passages=dict(passages), links=dict(near), missing=missing, unread=unread)
 
 
 def _packed(value):
@@ -582,19 +623,30 @@ def store_general_rules(db):
 
 
 def stored_general_rules(db):
-    """The stored result of general_rules, or a new one when the file, the version or the store differs."""
+    """The stored result of general_rules, or a new one when the file, the version or the store differs.
+
+    The result stays for a file with another device number, for example after a restart. Another change time computes it again:
+    a program can change a rule and set the modification time back, and the file check finds only damage, not other rules."""
     stamp = file_stamp(db)
     if stamp is not None:
         try:
             with open(stored_path(stamp[0], '.rules'), 'rb') as file:
-                if file.readline().rstrip(b'\n') == _rules_header(stamp):
+                header = json.loads(file.readline())
+                if header['version'] == GENERAL_RULES_VERSION and same_file(header['stamp'], stamp[1], inode_time=True):
                     return _unpacked(file.read())
         except (OSError, ValueError, KeyError, TypeError, zlib.error):
             pass
     return general_rules(db)
 
 
-def related_rules(db, found, term, shown=(), stopped=lambda: False):
+def subject_of(kind, record, sequences=_subject_words):
+    """The sequences of the subject words of a found record."""
+    forms = (record.get('object_entity') or {}).get('canonical_forms', ()) if kind == 'fact' else ()
+    texts = [str(record.get(name) or '') for name in RECORD_TEXTS.get(kind, ())] + [form['written_form'] for form in forms]
+    return [sequence for text in texts for sequence in sequences(text)]
+
+
+def related_rules(db, found, term, shown=(), stopped=lambda: False, limit=None):
     """The general rules that relate to the found records of one file: (rules, best first, the read state).
 
     found holds (record kind, ID, record). shown holds the (kind, ID) of each record that the reply shows. A relation is a
@@ -620,14 +672,8 @@ def related_rules(db, found, term, shown=(), stopped=lambda: False):
             if number not in best or value[:2] > best[number][0][:2]:
                 best[number] = value, kind, ident
 
-    @functools.lru_cache(maxsize=None)
-    def sequences(text):
-        return _subject_words(text)
-
-    def subject(kind, record):
-        forms = (record.get('object_entity') or {}).get('canonical_forms', ()) if kind == 'fact' else ()
-        texts = [str(record.get(name) or '') for name in RECORD_TEXTS.get(kind, ())] + [form['written_form'] for form in forms]
-        return [sequence for text in texts for sequence in sequences(text)]
+    sequences = functools.lru_cache(maxsize=None)(_subject_words)
+    subject = lambda kind, record: subject_of(kind, record, sequences)
 
     def single_words(found_words, place, total):
         points, shared = collections.Counter(), collections.defaultdict(list)
@@ -694,18 +740,30 @@ def related_rules(db, found, term, shown=(), stopped=lambda: False):
             row['further_rules_of_document'] = further[row['document_id']]
         result.append((-value[0], -value[1], dict(row, relation=value[2], reason=value[3], record=dict(kind=kind, id=ident),
                                                   related_records=count[number])))
-    return result, dict(rules=len(rows), records=len(found), records_read=read if rows else len(found), missing=known['missing'],
+    return result[:limit], dict(rules=len(rows), records=len(found), records_read=read if rows else len(found), missing=known['missing'],
                         unread=known['unread'],
                         relations=collections.Counter(row['relation'] for *_, row in result))
 
 
-def related_reply(parts, args):
-    """The key related_rules of a search reply. parts holds (alias, result of related_rules, or a text with the reason of its absence)."""
+def related_part(args):
+    """(limit, offset) of the related rules that a request asks for. The limit None gives each rule."""
     from settings import count_limit
     limit = count_limit(args.get('related_limit'), RELATED_REFERENCES if args.get('detail') == 'references' else RELATED)
     offset = args.get('related_offset', 0)
     if type(offset) is not int or offset < 0:
         raise ValueError('related_offset must be a nonnegative integer')
+    return limit, offset
+
+
+def related_first(args):
+    """The count of the first rules that the page of a request can hold, or None for each rule."""
+    limit, offset = related_part(args)
+    return None if limit is None else offset + limit
+
+
+def related_reply(parts, args):
+    """The key related_rules of a search reply. parts holds (alias, result of related_rules, or a text with the reason of its absence)."""
+    limit, offset = related_part(args)
     rows, gaps, relations = [], [], collections.Counter()
     for alias, part in parts:
         if isinstance(part, str):
@@ -721,7 +779,7 @@ def related_reply(parts, args):
             gaps.append(dict(kb=alias, reason=f"the time limit ended the comparison after {state['records_read']} of {state['records']} records"))
     rows = [row[-1] for row in sorted(rows, key=lambda row: row[:4])]
     return related_page(rows[offset:None if limit is None else offset + limit], dict(
-        total=len(rows), offset=offset, limit=limit or 0, relations=dict(relations)), gaps)
+        total=sum(relations.values()), offset=offset, limit=limit or 0, relations=dict(relations)), gaps)
 
 
 # The start of the text of a short rule, in characters.
@@ -837,7 +895,6 @@ SHAPES = {'show': {'items': {'type': 'string', 'enum': list(STATES)}}, 'answers'
 # Seconds that a call waits for the first load of the model. After it, the order uses words only.
 MODEL_WAIT = 25
 VECTORS_OFF = 'off: the user can turn vector search on (eng_sk vectors)'
-COPY_VECTORS = 'off: the copy postgresql holds no vectors of the rules; the order uses the words'
 _READ = {}      # file -> (revision, date, model, state of the vector file) and the rules, vectors and groups of the last call
 
 
@@ -856,29 +913,18 @@ class _LoadedModel:
         return np.array(answer['vectors'], dtype=np.float32)
 
 
-INACTIVE = ('Published rules wait for the activation of this project, and they answer no question. kb/publication.py received --kb ALIAS lists them, and '
-            'kb/publication.py activate --kb ALIAS --publication ID --save activates them.')
-
-
-def withheld(db):
-    """The published rules that the project did not activate. A source without a publication gives none."""
-    from publication import withheld as found
-    return found(db)
-
-
 def _prepared(db, file, revision, day, model):
     """The rules, their vectors (or the reason of their absence) and their groups, kept for the next call.
 
     model is a value of choice()."""
-    waiting = str(withheld(db))
-    key = revision, day, model, waiting
+    key = revision, day, model
     if isinstance(model, dict):
         try:
             info = vector_file(file, model['key']).stat()
             state = info.st_ino, info.st_size, info.st_mtime_ns
         except OSError:
             state = None
-        key = revision, day, model['label'], model['digest'], state, waiting
+        key = revision, day, model['label'], model['digest'], state
     if _READ.get(file, (None,))[0] != key:
         rules, vectors = read_rules(db, day), VECTORS_OFF
         if isinstance(model, str):
@@ -903,17 +949,11 @@ def tool_query(db, args, revision):
     if offset < 0:
         raise ValueError('offset must be nonnegative')
     before, file = revision(), db.execute('PRAGMA database_list').fetchone()[2]
-    copy = hasattr(db, 'word_index')        # a working copy of a server collection, which holds no vectors of the rules
-    if before is None or not (file or copy):
+    if before is None:
         raise ValueError('database revision unavailable, repeat the call')
     deterministic = args.get('deterministic', False)
-    model = None if copy or deterministic else choice(file)
-    if copy:
-        from harness import local_models
-        rules, vectors = read_rules(db, day), COPY_VECTORS if not deterministic and local_models.settings()['vectors'] else VECTORS_OFF
-        groups = same_rules(rules, None, None)
-    else:
-        rules, vectors, groups = _prepared(db, file, before, day, model)
+    model = None if deterministic else choice(file) if file else 'PostgreSQL holds no vectors of the rules'
+    rules, vectors, groups = _prepared(db, file, before, day, model)
     options = dict(answers=args.get('answers', ()), show=args.get('show') or STATES, order=args.get('order', 'task'),
                    start=offset + 1, page_size=limit)
     reason = vectors if isinstance(vectors, str) else 'on'
@@ -935,16 +975,15 @@ def tool_query(db, args, revision):
         raise ValueError('missing or stale find_rules snapshot, restart at offset 0 without snapshot')
     if revision() != before:
         raise ValueError('database changed during the call, restart at offset 0 without snapshot')
-    keep = ('rule_id', 'condition', 'action', 'passage_id', 'source', 'locator', 'evidence', 'question', 'valid_from', 'valid_until')
+    keep = ('rule_id', 'condition', 'action', 'passage_id', 'source', 'locator', 'evidence', 'question', 'valid_from', 'valid_until',
+            ERROR_COLUMN, 'information')
     if deterministic:
         keep += ('version', 'condition_id', 'document_id')
     following = result.pop('next_from')
     entries = [dict(position=row['position'], state=row['state'], rules=[
         {key: rule[key] for key in keep if rule.get(key)} for rule in row['rules']]) for row in result['entries']]
     dates = dated_fields([dict(rule, id=rule['rule_id']) for row in entries for rule in row['rules']], day)
-    waiting = sum(kind == 'case' for *_, kind in withheld(db))
-    inactive = dict(inactive_candidates=waiting, inactive_note=INACTIVE) if waiting else {}
-    return dict(as_of=day, **dates, **outside_date(db, rules, day), **inactive, rules=result['rules'], questions=result['questions'], entries=entries, vectors=reason,
+    return dict(as_of=day, **dates, **outside_date(db, rules, day), rules=result['rules'], questions=result['questions'], entries=entries, vectors=reason,
                 page=dict(total=result['total'], offset=offset, limit=limit or 0, has_more=following is not None,
                           next_offset=following and following - 1, snapshot=snapshot))
 
@@ -975,6 +1014,7 @@ def main(argv=None):
         try:
             result = build_vectors(a.db, rules)
         except ValueError as error:
+            record_stop(error)
             parser.exit(1, f'{error}\n')
     elif a.task is None:
         parser.error('a search needs the file of the task')
@@ -996,6 +1036,7 @@ def main(argv=None):
             result = search(rules, Path(a.task).read_text(encoding='utf-8'), answers, vectors, name=model, show=a.show,
                             start=a.start, page_size=a.page_size, conditions=a.conditions, order=a.order)
         except ValueError as error:
+            record_stop(error)
             parser.exit(2, f'{error}\n')
         result['vectors'] = reason
         shown = [dict(rule, id=rule['rule_id']) for row in result.get('entries', ()) for rule in row['rules']]

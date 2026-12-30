@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
+from collection_store import lock_wait
 from resource_store import dbopen,get,verify_common
 
 def compare(db,pins):
@@ -22,6 +23,7 @@ if __name__=='__main__':
     parser.add_argument('--db',required=True,type=Path)
     args=parser.parse_args()
     with dbopen(args.db) as conn:
+        conn.execute(f'PRAGMA busy_timeout={lock_wait()*1000}')
         verify_common(conn)
         pins=json.load(sys.stdin)
         if not isinstance(pins,list) or not pins:parser.error('expected a nonempty array of resource pins')

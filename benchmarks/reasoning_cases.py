@@ -51,9 +51,9 @@ def delivered(claims, disposition=None, **fields):
         dict(claims=claims, disposition=disposition or {}), dict(characteristics=[row]))[0]
 
 
-def weigh(**question):
+def weigh(protocols=None, **question):
     from harness.decisions import weigh as function
-    return function(question)
+    return function(question, protocols=protocols)
 
 
 def says(option, criterion, value, side='for', ident=None, **fields):
@@ -580,13 +580,31 @@ def useless_tests_are_refused():
     return next_test(dict(options=options('leak', 'lock'), tests=TESTS[:1]))['test_id'] is None
 
 
+def reviewed(finding, **predictions):
+    """Weigh the two causes with one reading of a reviewed experiment protocol (docs/experiment-protocols.md)."""
+    pin = dict(id='handles', revision=1, digest='0' * 64)
+    record = dict(protocol=dict(id='handles', revision=1, question_id='q1', test_id='count handles', predictions=predictions),
+                  protocol_digest=pin['digest'], stop=None, review=dict(result=finding),
+                  observations=[dict(status='ADMITTED', finding=finding)])
+    return weigh(id='q1', question_type='cause', options=options('leak', 'lock'), protocols={'count handles': record},
+                 tests=[dict(id='count handles', predictions=predictions, protocol=pin)])
+
+
 @case('diagnosis')
 def observation_excludes_a_cause():
-    """The observed result contradicts the prediction of one cause. That cause is excluded with the test as reason."""
-    result = weigh(question_type='cause', options=options('leak', 'lock'), tests=TESTS,
-                   observations=[dict(test_id='count handles', result='rise', origin='log', evidence_id='log')])
+    """A reviewed reading contradicts the prediction of one cause. That cause is excluded with the test as reason."""
+    result = reviewed('FAIL', leak='FAIL', lock='PASS')
     return (result['excluded'] == [dict(option_id='lock', excluded_by=['count handles'])]
             and 'other' in result['close_options'])
+
+
+@case('diagnosis')
+def supplied_observation_excludes_no_cause():
+    """A supplied observation belongs to no reviewed protocol. Each cause stays open, and the result names the observation."""
+    result = weigh(question_type='cause', options=options('leak', 'lock'), tests=TESTS,
+                   observations=[dict(test_id='count handles', result='rise', origin='log', evidence_id='log')])
+    return (result['excluded'] == [] and {'leak', 'lock', 'other'} == set(result['close_options'])
+            and [row['evidence_id'] for row in result['observation_gaps']] == ['log'])
 
 
 @case('diagnosis')
@@ -610,9 +628,8 @@ def opinion_excludes_no_cause():
 
 @case('diagnosis')
 def all_causes_excluded_leaves_other():
-    """The observation contradicts each named cause. The cause is unknown and no cause is recommended."""
-    result = weigh(question_type='cause', options=options('leak', 'lock'), tests=TESTS,
-                   observations=[dict(test_id='count handles', result='falls', origin='log', evidence_id='log')])
+    """A reviewed reading contradicts each named cause. The cause is unknown and no cause is recommended."""
+    result = reviewed('FAIL', leak='PASS', lock='PASS')
     return result['close_options'] == ['other'] and result['recommendation']['option_id'] is None
 
 

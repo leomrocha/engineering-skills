@@ -1,7 +1,10 @@
 """Owner-controlled, append-only project incident capture."""
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
+import fcntl
 from functools import lru_cache
+import gzip
 import hashlib
 import json
 import os
@@ -10,6 +13,7 @@ import re
 import secrets
 import stat
 import time
+import zlib
 
 from .state import printable, unique_object
 
@@ -17,6 +21,8 @@ from .state import printable, unique_object
 _PREFIX = "ENGSK-INCIDENT v1 "
 _SUFFIX = " END"
 _CONFIG = ".engineering-skills/capture.json"
+PACKAGE = Path(__file__).resolve().parents[1]
+SPLIT_BYTES = 16_000_000        # An event file of this size becomes a part, and the next event starts a new file.
 SIGNAL_LANGUAGES = ("en", "fr")
 FAILURES = {"FAILED", "BLOCKED", "INTERRUPTED", "QUARANTINED", "NO_EFFECT", "UNKNOWN"}
 
@@ -28,7 +34,8 @@ def _project(store):
     return root
 
 
-def _secure_open(root, relative, flags):
+def _secure_folder(root, relative):
+    """Open the folder of a checked relative path. Follow no symbolic link."""
     parts = Path(relative).parts
     directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -36,7 +43,20 @@ def _secure_open(root, relative, flags):
             next_directory = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
             os.close(directory)
             directory = next_directory
-        return os.open(parts[-1], flags | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        return directory
+    except BaseException:
+        os.close(directory)
+        raise
+
+
+def _open_in(folder, name, flags):
+    return os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=folder)
+
+
+def _secure_open(root, relative, flags):
+    directory = _secure_folder(root, relative)
+    try:
+        return _open_in(directory, Path(relative).name, flags)
     finally:
         os.close(directory)
 
@@ -58,8 +78,20 @@ def local_path(value, name="capture path"):
     return path
 
 
+def source_program(root):
+    """True for a program of the source files of a project that has its own installed runtime.
+
+    The installed runtime of the binding and the plugin write the events of a bound project. A test or a script that
+    starts from the source files of the project is no use of the project, so its failures are no events."""
+    if not PACKAGE.is_relative_to(root) or not (root / _CONFIG).with_name("binding.json").is_file():
+        return False
+    return PACKAGE.relative_to(root).parts[:2] != (Path(_CONFIG).parts[0], "runtime")
+
+
 def settings(store, *, validate_destination=True):
-    """Return the checked owner setting: `enabled`, `path`, and the optional `log` and `message_text`."""
+    """Return the checked owner setting: `enabled`, `path`, and the optional `log` and `message_text`.
+
+    `enabled` is False for a program that `source_program` names. The readers keep the paths."""
     root = _project(store)
     fd = _secure_open(root, _CONFIG, os.O_RDONLY)
     try:
@@ -88,7 +120,7 @@ def settings(store, *, validate_destination=True):
             _private_info(os.fstat(fd))
         finally:
             os.close(fd)
-    return dict(enabled=value["enabled"], path=destination, log=log, message_text=value.get("message_text", False))
+    return dict(enabled=value["enabled"] and not source_program(root), path=destination, log=log, message_text=value.get("message_text", False))
 
 
 def _read_config(store, *, validate_destination=True):
@@ -178,6 +210,216 @@ def _safe_fields(fields):
     return result
 
 
+# The event file and its earlier parts. A part keeps the bytes of an event file that reached SPLIT_BYTES:
+# NAME.000001, then NAME.000001.gz after the collector passed its end. The parts and the event file, joined in this order,
+# are one stream, so a stored position keeps its meaning. NAME.lock protects each change of a name: a writer and a reader
+# hold it shared, and a change holds it alone.
+
+@contextmanager
+def _event_folder(root, relative, *, write):
+    """Give the folder, the name of the event file and the lock file. The lock is None when no program can create it."""
+    folder, lock = _secure_folder(root, relative), None
+    name = Path(relative).name
+    try:
+        try:
+            lock = _open_in(folder, name + ".lock", os.O_RDWR | os.O_CREAT if write else os.O_RDONLY)
+        except OSError:
+            pass            # Without a lock file no program changes a name.
+        yield folder, name, lock
+    finally:
+        if lock is not None:
+            os.close(lock)
+        os.close(folder)
+
+
+def _alone(lock):
+    """Take the lock for a change of a name. False: another program reads or writes, and a later event tries again."""
+    if lock is None:
+        return False
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+
+
+def _parts(folder, name):
+    """Return the names of the present files of each part: number -> {"raw": NAME, "gz": NAME}."""
+    found = {}
+    for entry in os.listdir(folder):
+        if match := re.fullmatch(re.escape(name) + r"\.(\d{6,})(\.gz)?", entry):
+            found.setdefault(int(match[1]), {})["gz" if match[2] else "raw"] = entry
+    if absent := sorted(set(range(1, max(found, default=0))) - set(found)):
+        raise ValueError(f"the part {name}.{absent[0]:06} of the event file is absent")
+    return dict(sorted(found.items()))
+
+
+def _present(folder, name):
+    try:
+        return os.stat(name, dir_fd=folder, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+
+
+def _split(folder, name, lock):
+    """Make a part from an event file of SPLIT_BYTES and start an empty one. End the work of a split that stopped."""
+    fresh = name + ".new"
+
+    def due():
+        info = _present(folder, name)
+        return _present(folder, fresh) is not None if info is None else info.st_size >= SPLIT_BYTES
+
+    if not due() or not _alone(lock):
+        return
+    if not due():
+        return              # Another program has done it.
+    if _present(folder, name) is not None:
+        number = max(_parts(folder, name), default=0) + 1
+        if _present(folder, fresh) is not None:
+            os.unlink(fresh, dir_fd=folder)
+        os.close(_open_in(folder, fresh, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        os.rename(name, f"{name}.{number:06}", src_dir_fd=folder, dst_dir_fd=folder)
+    # A stop here leaves no event file. The next event finds the new file and ends the split.
+    os.rename(fresh, name, src_dir_fd=folder, dst_dir_fd=folder)
+    os.fsync(folder)
+
+
+def _append_event(root, relative, store, kind, fields, *, durable=False):
+    """Append one event to the present event file. The shared lock keeps the name of the file during the write."""
+    with _event_folder(root, relative, write=True) as (folder, name, lock):
+        try:
+            _split(folder, name, lock)
+        except (OSError, ValueError):
+            pass            # The event goes into the present file. A later event tries the split again.
+        if lock is not None:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+        fd = _open_in(folder, name, os.O_WRONLY | os.O_APPEND)
+        try:
+            _private_info(os.fstat(fd))
+            result = _append_fd(fd, store, kind, fields)
+            if result and durable:
+                os.fsync(fd)
+            return result
+        finally:
+            os.close(fd)
+
+
+def _bound_store():
+    """Return the store of the bound project of this process when its capture is on, or None."""
+    from .state import Store, project_binding
+
+    try:
+        binding = os.environ.get("ENGINEERING_SKILLS_BINDING") or project_binding(Path.cwd())
+        store = Store(Path(binding).parent.parent) if binding else None
+        return store if store and settings(store, validate_destination=False)["enabled"] else None
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+@contextmanager
+def logged_write(operation, database, inputs=()):
+    """Write one event before a write of a knowledge database and one after it, into the event file of the bound project.
+
+    Both events hold the operation, its ID (`attempt_id`), the database and the digest of the input files. The block receives
+    a dict and puts the counts of written, refused and undecided rows into it. The second event holds these counts, or the
+    error class of a failed write. A stopped process leaves the first event only. Without a bound project with an active
+    capture, the block receives None and runs without an event. A failure of the capture stops no write."""
+    store = _bound_store()
+    if store is None:
+        yield None
+        return
+    counts = {}
+    database = Path(database).resolve()
+    known = dict(operation=operation, attempt_id=secrets.token_hex(16), channel="activity",
+                 database=str(database.relative_to(store.project)) if database.is_relative_to(store.project) else database.name)
+    try:
+        digests = []
+        for path in inputs:
+            with open(path, "rb") as stream:
+                digests.append(hashlib.file_digest(stream, "sha256").hexdigest())
+        if digests:
+            known["input_digest"] = digests[0] if len(digests) == 1 else hashlib.sha256("\n".join(digests).encode()).hexdigest()
+    except OSError:
+        pass                    # The write itself names an unreadable input.
+    started = time.monotonic()
+
+    def log(status, **fields):
+        emit(store, "operation", durable=True, status=status, **known, **fields)
+
+    log("STARTED")
+    try:
+        yield counts
+    except BaseException as error:
+        log("FAILED" if isinstance(error, Exception) else "INTERRUPTED", failure_code=type(error).__name__,
+            elapsed_s=round(time.monotonic() - started, 3))
+        raise
+    log("COMPLETED", elapsed_s=round(time.monotonic() - started, 3), **counts)
+
+
+def _read_in(folder, name):
+    with os.fdopen(_open_in(folder, name, os.O_RDONLY), "rb") as stream:
+        _private_info(os.fstat(stream.fileno()))
+        return stream.read()
+
+
+def _unpacked(name, data):
+    try:
+        return gzip.decompress(data)
+    except (OSError, EOFError, zlib.error) as error:
+        raise ValueError(f"damaged part {name} of the event file: {error}") from error
+
+
+def compress_parts(store, position):
+    """Compress each part that ends at or before `position` in the stream. Remove its raw file after the check of the copy.
+
+    The caller gives the position that the collector has stored. Return the names of the compressed parts."""
+    done, end = [], 0
+    destination = settings(store)["path"]
+    root = _project(store)
+    with _event_folder(root, str(destination.relative_to(root)), write=True) as (folder, name, lock):
+        if lock is None:
+            return done
+        for number, files in _parts(folder, name).items():
+            if "raw" not in files:
+                with os.fdopen(_open_in(folder, files["gz"], os.O_RDONLY), "rb") as stream:
+                    stream.seek(-4, os.SEEK_END)
+                    end += int.from_bytes(stream.read(4), "little")         # gzip stores the size of the original here
+                continue
+            raw_name, packed_name = files["raw"], files["raw"] + ".gz"
+            before = _private_info(_present(folder, raw_name))
+            end += before.st_size
+            if end > position:
+                break
+            raw = _read_in(folder, raw_name)
+            temporary = f"{raw_name}.{secrets.token_hex(8)}.part"
+            try:
+                with os.fdopen(_open_in(folder, temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY), "wb") as stream:
+                    stream.write(gzip.compress(raw, mtime=0))
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                if _unpacked(packed_name, _read_in(folder, temporary)) != raw:
+                    raise ValueError(f"the compressed copy of {raw_name} holds other bytes")
+                if not _alone(lock):
+                    break
+                try:
+                    now = _present(folder, raw_name)
+                    if now is None or (now.st_ino, now.st_size) != (before.st_ino, len(raw)):
+                        break
+                    os.rename(temporary, packed_name, src_dir_fd=folder, dst_dir_fd=folder)
+                    os.fsync(folder)
+                    os.unlink(raw_name, dir_fd=folder)
+                    done.append(packed_name)
+                    for rest in os.listdir(folder):         # the copy of a call that stopped
+                        if rest.startswith(raw_name + ".") and rest.endswith(".part"):
+                            os.unlink(rest, dir_fd=folder)
+                finally:
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+            finally:
+                if _present(folder, temporary) is not None:
+                    os.unlink(temporary, dir_fd=folder)
+    return done
+
+
 def emit(store, kind, *, durable=False, **fields):
     """Append one complete event with one O_APPEND write; return its ID or None."""
     import sys
@@ -187,17 +429,10 @@ def emit(store, kind, *, durable=False, **fields):
         if not active:
             return None
         root = _project(store)
-        fd = _secure_open(root, str(destination.relative_to(root)), os.O_WRONLY | os.O_APPEND)
-        try:
-            _private_info(os.fstat(fd))
-            result = _append_fd(fd, store, kind, fields)
-            if result and durable:
-                os.fsync(fd)
-            if result is None:
-                print("incident capture gap: append failed", file=sys.stderr, flush=True)
-            return result
-        finally:
-            os.close(fd)
+        result = _append_event(root, str(destination.relative_to(root)), store, kind, fields, durable=durable)
+        if result is None:
+            print("incident capture gap: append failed", file=sys.stderr, flush=True)
+        return result
     except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as error:
         if "active" in locals() and active:
             print(f"incident capture gap: append failed ({type(error).__name__})", file=sys.stderr, flush=True)
@@ -205,17 +440,20 @@ def emit(store, kind, *, durable=False, **fields):
 
 
 def read_capture(store):
-    """Return the bytes of the capture file, also while the capture is off."""
+    """Return the bytes of the earlier parts and of the event file in their order, also while the capture is off."""
     destination = settings(store)["path"]
-    fd = _secure_open(_project(store), str(destination.relative_to(store.project)), os.O_RDONLY)
-    try:
-        _private_info(os.fstat(fd))
-        with os.fdopen(fd, "rb") as stream:
-            fd = -1
-            return stream.read()
-    finally:
-        if fd >= 0:
-            os.close(fd)
+    root = _project(store)
+    while True:
+        with _event_folder(root, str(destination.relative_to(root)), write=False) as (folder, name, lock):
+            if lock is not None:
+                fcntl.flock(lock, fcntl.LOCK_SH)
+            # A raw part stays until its checked copy has its name, so the raw file has the first place.
+            raw = [_read_in(folder, files["raw"]) if "raw" in files else _unpacked(files["gz"], _read_in(folder, files["gz"]))
+                   for files in _parts(folder, name).values()]
+            raw.append(_read_in(folder, name))
+            if lock is not None or _present(folder, name + ".lock") is None:
+                return b"".join(raw)
+        # The first writer created the lock during this read. Read again with the lock.
 
 
 def frames(raw):
@@ -560,8 +798,21 @@ _AGREEMENT = re.compile(r"\b(?:thanks?|perfect|great|excellent|well done|exactly
 _NEGATION = re.compile(r"\b(?:not|but|never|no|pas|mais|jamais)\b|n['’]t\b", re.IGNORECASE)
 
 # Text that a client writes into the prompt. The user did not write it.
-_CLIENT_TEXT = (r"<(bash-input|bash-stdout|bash-stderr|system-reminder|task-notification|local-command-stdout)>[\s\S]*?(?:</\1>|\Z)"
+_CLIENT_TEXT = (r"<(bash-input|bash-stdout|bash-stderr|system-reminder|local-command-stdout)(?:\s[^>\n]*)?>[\s\S]*?(?:</\1>|\Z)"
+                # The content of these two comes from another program. A closing tag inside it ends nothing.
+                r"|<(cross-session-message|task-notification)(?:\s[^>\n]*)?>(?:[\s\S]*</\2>|[\s\S]*\Z)"
                 r"|\[Request interrupted by user[^\]\n]*\]?")
+# A block starts a line. A tag name inside a sentence of the user is a word of the user.
+_CLIENT_BLOCK = re.compile(
+    r"(?m)(?:^Another Claude session sent a message[^\n]*:[ \t]*\n)?^[ \t]*(?:"
+    r"<(bash-input|bash-stdout|bash-stderr|system-reminder|local-command-stdout)(?:\s[^>\n]*)?>[\s\S]*?</\1>"
+    r"|<(cross-session-message|task-notification)(?:\s[^>\n]*)?>(?:[\s\S]*</\2>|(?=[^\n]*\n)[\s\S]*\Z))"
+    r"(?:\s*^This came from another Claude session\b[^\n]*)?")
+
+
+def user_text(prompt):
+    """Return the prompt without the blocks that a client adds from another session, a task or a command."""
+    return _CLIENT_BLOCK.sub("", prompt).strip() if _CLIENT_BLOCK.search(prompt) else prompt
 
 
 @lru_cache(maxsize=None)
@@ -635,7 +886,6 @@ def capture_hook(store, event, route, response_size):
         active, destination = setting["enabled"], setting["path"]
         if not active:
             return None
-        log_fd = None
     except FileNotFoundError:
         return None
     except (OSError, ValueError, TypeError):
@@ -672,20 +922,26 @@ def capture_hook(store, event, route, response_size):
                   **dict({"goal_id": None}, **goal_fields))
     signals = signal_matches(event["prompt"])
     words = " ".join("".join(char if char.isprintable() else " " for char in event["prompt"]).split())
+    relative, writable = str(destination.relative_to(root)), False
     try:
-        log_fd = _secure_open(root, str(destination.relative_to(root)), os.O_WRONLY | os.O_APPEND)
-        _private_info(os.fstat(log_fd))
+        fd = _secure_open(root, relative, os.O_WRONLY | os.O_APPEND)
+        try:
+            _private_info(os.fstat(fd))
+            writable = True
+        finally:
+            os.close(fd)
     except (OSError, ValueError, TypeError) as error:
-        if log_fd is not None:
-            os.close(log_fd)
-            log_fd = None
         observe(store, "hook", "UNAVAILABLE", source_event_id=source_event_id,
                 operation="UserPromptSubmit", code=type(error).__name__, host_session=host_session, dispatch=False)
 
     def append(kind, fields):
         ident = _event_id(store, kind, fields)
-        if log_fd is not None and _append_fd(log_fd, store, kind, dict(fields, event_id=ident)):
-            return ident
+        try:
+            # The file can become a part between two events of one submission, so each event opens it again.
+            if writable and _append_event(root, relative, store, kind, dict(fields, event_id=ident)):
+                return ident
+        except (OSError, ValueError, TypeError):
+            pass
         if retain(store, kind, ident, fields):
             print(f"incident capture gap: {ident} pending. Run eng_sk capture collect after restoring the destination.",
                   file=sys.stderr, flush=True)
@@ -728,8 +984,6 @@ def capture_hook(store, event, route, response_size):
             error._engsk_observed = True
         raise
     finally:
-        if log_fd is not None:
-            os.close(log_fd)
         transcript = event.get("transcript_path")
         automatic = False
         if "dreamon" in state or "dreamon_stages" in state:

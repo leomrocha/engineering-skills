@@ -12,6 +12,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import unicodedata
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -467,6 +468,44 @@ class Catalog(unittest.TestCase):
             self.assertEqual((hit['fact_id'],hit['object']),('fact-legacy','legacy'))
             self.assertNotIn('annotations',hit)
 
+    def test_a_row_shows_the_rules_that_it_breaks_and_the_other_rows_stay_equal(self):
+        errors=[{'column':'summary','rule':'row absent','value':None,'reason':'fact f1 names this passage'}]
+        lists=(('statements','statement_source','source_statement','statement_id','S1'),
+               ('passages','passage_source','src_source_passage','passage_id','P1'),
+               ('facts',None,'kb_fact','fact_id','f1'))
+        bare=lambda row:{key:value for key,value in row.items() if key not in ('information','incomplete','incomplete_count')}
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.row_factory=sqlite3.Row
+            db.executescript((KB/'schema.sql').read_text())
+            db.executescript((KB/'ontology.sql').read_text())
+            db.create_function('as_of_date',0,lambda:'2026-12-16',deterministic=True)
+            db.executescript("""
+                INSERT INTO source_statement(statement_id,section_id,statement_text,scope,limits,status,acquisition)
+                VALUES('S1','SEC','one','','','active','fixture'),('S2','SEC','two','','','active','fixture');
+                INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator) VALUES('P1','SEC',1,'p. 1'),('P2','SEC',2,'p. 2');
+                INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id)
+                VALUES('f1','a:x','a:is','one','literal','asserted','P1'),('f2','a:y','a:is','two','literal','asserted','P2');""")
+            before={name:records(db,name,{}) for name,*_ in lists}
+            for name,source,table,key,ident in lists:
+                db.execute(f'ALTER TABLE {table} ADD COLUMN check_errors TEXT')
+                self.assertEqual([bare(row) for row in records(db,name,{})],before[name])
+                db.execute(f'UPDATE {table} SET check_errors=? WHERE {key}=?',(json.dumps(errors),ident))
+                first,second=records(db,name,{})
+                self.assertEqual(first.pop('check_errors'),errors)
+                if name=='facts':       # a fact also names each error of the records that it uses
+                    self.assertEqual((first['information'],[(m['record_table'],m['record_id'],m['missing']) for m in first['incomplete']]),
+                                     ('INCOMPLETE',[('kb_fact','f1','summary'),('src_source_passage','P1','summary')]))
+                self.assertEqual([bare(first),second],before[name])
+                self.assertEqual(records(db,name,{'term':ident})[0]['check_errors'],errors)
+                if source:
+                    self.assertEqual(records(db,source,{'id':ident})['check_errors'],errors)
+            damaged=dict(column='annotations',rule='json_valid',value='{"unit":"mm","producer_note":"internal"',reason='damaged JSON')
+            db.execute("UPDATE kb_fact SET check_errors=? WHERE fact_id='f1'",(json.dumps([damaged]),))
+            del damaged['value']
+            self.assertEqual(records(db,'facts',{})[0]['check_errors'],[{**damaged,'value_withheld':True}])
+            db.execute("UPDATE kb_fact SET check_errors='no list' WHERE fact_id='f1'")
+            self.assertEqual(records(db,'facts',{})[0]['check_errors'],'no list')
+
     def test_statement_search_accepts_exact_alias_without_a_type_axiom(self):
         with closing(sqlite3.connect(':memory:')) as db:
             db.row_factory = sqlite3.Row
@@ -578,7 +617,7 @@ class Catalog(unittest.TestCase):
         for script in KB.glob('*.py'):
             shutil.copy(script, runtime)
         for relative in (
-            'harness/__init__.py', 'harness/commands.py', 'harness/components.py', 'harness/incidents.py',
+            'harness/__init__.py', 'harness/checks.py', 'harness/commands.py', 'harness/components.py', 'harness/incidents.py',
             'harness/local_models.py', 'harness/vector_models.py', 'harness/policy.py', 'harness/state.py', 'contracts/engineering-commands.json',
         ):
             target = runtime.parent / relative
@@ -645,13 +684,22 @@ class Catalog(unittest.TestCase):
         self.assertFalse((self.root/'absent').exists())
 
     def test_invalid_config(self):
-        for data, error in [('{"kb":"first","kb":"second"}', 'duplicate'), ('{"../x":"x"}', 'alias'), ('{"engineering":"other.db"}', 'canonical')]:
+        for data, error in [('{"kb":"first","kb":"second"}', 'duplicate'), ('{"../x":"x"}', 'alias')]:
             self.config.write_text(data)
             with client('mcp', '--config', self.config) as send:
                 self.assertIn('list_kbs', [item['name'] for item in send('tools/list')['tools']])
                 reply = send('tools/call', dict(name='list_kbs', arguments={}))
                 self.assertTrue(reply['isError'])
                 self.assertIn(error, reply['content'][0]['text'])
+
+    def test_an_entry_with_a_name_of_the_package_stays_out_with_a_warning(self):
+        self.config.write_text('{"engineering":"other.db","own":"other.db"}')
+        with client('mcp', '--config', self.config) as send:
+            reply = send('tools/call', dict(name='list_kbs', arguments={}))
+        self.assertFalse(reply['isError'], reply)
+        self.assertIn('own', [row['kb'] for row in reply['structuredContent']['result']])
+        warning, = {text.split(': ', 1)[1] for text in reply['structuredContent']['warnings']}
+        self.assertIn("the package owns the names ['engineering']", warning)
 
     def test_alias_annotation_extension_requires_type_and_visibility(self):
         self.config.write_text(json.dumps({'one': {'path':'one.sqlite3', 'annotation_extensions': {
@@ -693,6 +741,132 @@ TOOL_REQUIRED = {
 }
 
 
+class ListSteps(unittest.TestCase):
+    """The lists of a file read the records of the request, and not each written form."""
+
+    def setUp(self):
+        import search_index
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.path = Path(work.name).resolve() / 'forms.sqlite3'
+        self.count = 400
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.executescript((KB / 'schema.sql').read_text())
+            db.executescript((KB / 'ontology.sql').read_text())
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('doc','Publisher','Guide')")
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) "
+                       "VALUES('ed','doc','3','test','https://example.test/guide')")
+            db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('sec','ed','5.2')")
+            db.executemany("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,acquisition) "
+                           "VALUES(?,'sec','definition',?,'test','','active','fixture')", [(f's-{n}', f'text {n}') for n in range(20)])
+            db.executemany("INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator,summary,statement_id) VALUES(?,'sec',?,?,'text',?)",
+                           [(f'p-{n}', n + 1, f'page {n}', f's-{n}') for n in range(20)])
+            db.execute("INSERT INTO kb_domain(domain_id,label) VALUES('d','joinery')")
+            for n in range(self.count):
+                db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES(?,'concept')", (f'e-{n:04}',))
+                db.execute("INSERT INTO kb_meaning(meaning_id,entity_id,domain_id,definition,authority,passage_id) VALUES(?,?,'d',?,'domain_passage',?)",
+                           (f'm-{n:04}', f'e-{n:04}', f'text {n}', f'p-{n % 20}'))
+                db.execute('INSERT INTO kb_lexical_form(form_id,written_form,language,normalized) VALUES(?,?,?,?)', (f'f-{n:04}', f'Joint {n}', 'en', f'joint {n}'))
+                db.execute("INSERT INTO kb_meaning_form(meaning_id,form_id,form_type,passage_id) VALUES(?,?,'canonical',?)", (f'm-{n:04}', f'f-{n:04}', f'p-{n % 20}'))
+                db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id) VALUES(?,?,'uses',?,'entity','asserted',?)",
+                           (f'x-{n:04}', f'e-{n:04}', f'e-{(n + 1) % self.count:04}', f'p-{n % 20}'))
+        env = patch.dict(os.environ, XDG_CACHE_HOME=str(self.path.parent / 'cache'))
+        env.start()
+        self.addCleanup(env.stop)
+        self.build = lambda: search_index.build_index(self.path)
+
+    def read(self, name, **args):
+        """The records of a call, its SQL statements and the count of its steps."""
+        statements, steps = [], [0]
+        with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            db.set_trace_callback(statements.append)
+            db.set_progress_handler(lambda: steps.__setitem__(0, steps[0] + 1), 1)
+            rows = mcp_catalog.meanings(db, args) if name == 'meanings' else records(db, name, args)
+        return rows, statements, steps[0]
+
+    def test_a_term_reads_its_meanings_and_gives_the_answer_of_the_complete_read(self):
+        asked = [dict(term='joint 7'), dict(term='JOINT  7'), dict(term='m-0007'), dict(term='joint'), dict(term='7'), dict(term='-'),
+                 dict(term='joint 7', language='en'), dict(term='joint 7', language='fr')]
+        complete = [self.read('meanings', **args) for args in asked]
+        self.assertEqual([len(rows) for rows, *_ in complete][:3], [1, len(complete[1][0]), 1])
+        self.assertEqual(complete[0][0][0]['source_title'], 'Guide')
+        self.build()
+        for args, (rows, _, steps) in zip(asked, complete):
+            with self.subTest(args=args):
+                found = self.read('meanings', **args)
+                self.assertEqual(found[0], rows)
+        self.assertLess(self.read('meanings', term='joint 7')[2], complete[0][2] / 2)
+
+    def test_a_term_gives_its_meanings_in_each_form_of_unicode(self):
+        written = ['\u30c7\u30fc\u30bf\u99c6\u52d5\u30c6\u30b9\u30c8', '\uc810\uac80', 'Data \uc6cc\ud06c', '\u30d1\u30a4\u30d7', '\u30d0\u30a4\u30d7', '\ufee1caf\u00e9', '\u0e40\u0e1e\u0e25\u0e32',
+                   '\u8f74\u627f \u8ba1\u7b97']
+        kinds = ('NFC', 'NFD', 'NFKC', 'NFKD')
+        stored = sorted({unicodedata.normalize(kind, text) for text in written for kind in kinds})
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.executemany("INSERT INTO kb_lexical_form(form_id,written_form,language,normalized) VALUES(?,?,'und',?)",
+                           [(f'u-{n}', text, text) for n, text in enumerate(stored)])
+            db.executemany("INSERT INTO kb_meaning_form(meaning_id,form_id,form_type) VALUES(?,?,'canonical')",
+                           [(f'm-{n + 1:04}', f'u-{n}') for n in range(len(stored))])
+        asked = {*stored, *map(mcp_catalog._normalize, stored)}
+        found = lambda term: [row['meaning_id'] for row in self.read('meanings', term=term, limit=100)[0]]
+        complete = {term: found(term) for term in asked}
+        self.build()
+        for term in sorted(asked):
+            with self.subTest(term=ascii(term)):
+                self.assertGreater(len(complete[term]), 0)
+                self.assertEqual(found(term), complete[term])
+                self.assertLess(self.read('meanings', term=term)[2], self.read('meanings', term='-')[2] / 2)
+
+    def test_the_subject_and_the_object_of_a_fact_share_one_read_of_the_written_forms(self):
+        rows, statements, _ = self.read('facts', term='joint 77')
+        self.assertEqual([row['fact_id'] for row in rows], ['x-0076', 'x-0077'])
+        self.assertEqual(sum(text.count('normalized(written_form)') for text in statements), 1)
+
+    def test_the_pages_of_the_facts_of_a_term_read_the_written_forms_one_time(self):
+        whole = self.read('facts', term='joint')[0]
+        self.assertEqual(len(whole), self.count)
+        found, reads = [], 0
+        for offset in range(0, self.count, 50):
+            rows, statements, steps = self.read('facts', term='joint', limit=50, offset=offset)
+            found += rows
+            reads += sum(text.count('normalized(written_form)') for text in statements)
+        self.assertEqual((found, reads), (whole, 0))        # the complete list read them
+        from file_cache import _VALUES
+        _VALUES.clear()
+        self.assertEqual(self.read('facts', term='joint', limit=50, offset=150)[0], whole[150:200])
+
+    def test_a_page_of_the_media_reads_its_own_rows(self):
+        from catalog_ranking import browse
+        from catalog_search import search_media
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.executescript((KB / 'media_reference.sql').read_text())
+            db.executemany("INSERT INTO media_reference(media_reference_id,media_type,title,provider,canonical_uri,record_id,revision,mime_type,observed_at,passage_id) "
+                           "VALUES(?,'image',?,'P','https://example.test/i',?,'1','image/png','2026-01-01','p-1')", [(f'i-{n}', f'Title {n % 7}', f'r-{n}') for n in range(900)])
+        def page(call):
+            steps = [0]
+            with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
+                db.row_factory = sqlite3.Row
+                db.set_progress_handler(lambda: steps.__setitem__(0, steps[0] + 1), 1)
+                return call(db), steps[0]
+        lists = (lambda db, offset: browse(db, 'f', {'media'}, dict(kind='media', offset=offset))['rows'],
+                 lambda db, offset: search_media(db, limit=30, offset=offset), lambda db, offset: search_media(db, 'title', limit=30, offset=offset))
+        for number, call in enumerate(lists):
+            with self.subTest(number=number):
+                pages = [page(lambda db: call(db, offset)) for offset in range(0, 900, 30)]
+                ids = [row.get('id') or row['media_reference_id'] for rows, _ in pages for row in rows]
+                self.assertEqual(ids, sorted((f'i-{n}' for n in range(900)), key=lambda ident: (int(ident[2:]) % 7, 'r' + ident[1:])))
+                self.assertLess(max(steps for _, steps in pages[2:]), pages[0][1] / 3)
+
+    def test_a_page_of_definitions_reads_the_meanings_one_time(self):
+        rows, statements, _ = self.read('statements')
+        self.assertEqual(len(rows), 20)
+        self.assertEqual([[meaning['meaning_id'] for meaning in row['ontology_meanings']] for row in rows],
+                         [['m-' + row['statement_id'][2:].zfill(4)] for row in rows])
+        self.assertEqual(rows[3]['ontology_meanings'][0]['forms'][0]['form_type'], 'canonical')
+        self.assertEqual(sum('m.definition' in text for text in statements), 1)
+
+
 def statement_source(path, statements):
     with closing(sqlite3.connect(path)) as db:
         db.executescript((KB/'schema.sql').read_text())
@@ -713,12 +887,12 @@ def statement_source(path, statements):
 class Exchange:
     """One server process of a package folder, which a test can change while the process runs."""
 
-    def __init__(self, test, package, *args):
-        self.number, folder = 0, test.root
+    def __init__(self, test, folder, *command):
+        self.number = 0
         environment = dict(os.environ, HOME=str(folder), XDG_CACHE_HOME=str(folder / 'cache'), XDG_CONFIG_HOME=str(folder / 'settings'))
         self.errors = open(folder / 'stderr', 'w+')
         test.addCleanup(self.errors.close)
-        self.process = subprocess.Popen([sys.executable, '-B', package / 'kb/resources.py', 'mcp', *args], cwd=folder / 'project', text=True,
+        self.process = subprocess.Popen([sys.executable, '-B', *command], cwd=folder / 'project', text=True,
                                         env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors)
         test.addCleanup(self.close)
         self.ask('initialize', protocolVersion='2025-06-18', capabilities={}, clientInfo=dict(name='package-test', version='1'))
@@ -750,6 +924,57 @@ class Exchange:
         return result['isError'], result['content'][0]['text']
 
 
+class ClientLoading(unittest.TestCase):
+    """The fields that tell a client when to use the server and which tools to load at the start."""
+
+    def replies(self, schemas, enabled=None):
+        messages = [dict(id=1, method='initialize', params=dict(protocolVersion='2025-06-18')),
+                    dict(method='notifications/initialized'), dict(id=2, method='tools/list')]
+        lines = [json.dumps(dict(message, jsonrpc='2.0')) + '\n' for message in messages]
+        out = io.StringIO()
+        resource_mcp.serve(None, None, io.StringIO(''.join(lines)), out, schemas, enabled=enabled)
+        return [json.loads(line)['result'] for line in out.getvalue().splitlines()]
+
+    def test_initialize_gives_short_instructions_for_each_server(self):
+        for schemas, first in ((CATALOG_TOOLS, 'search_kbs'), (resource_mcp.SCHEMAS, 'discover')):
+            text = self.replies(schemas)[0]['instructions']
+            self.assertLessEqual(len(text), 1200)
+            for part in ('engineering decisions', first, 'get', 'gives no permission', 'stays missing', 'disable'):
+                self.assertIn(part, text)
+            # Each tool that the text names is a tool of this server.
+            self.assertLessEqual(set(re.findall(r'\b[a-z]+_[a-z_]+\b', text)), set(schemas))
+
+    def test_three_tools_load_at_the_start_and_the_others_have_no_field(self):
+        for schemas, expected in ((CATALOG_TOOLS, {'search_kbs', 'find_rules', 'get'}), (resource_mcp.SCHEMAS, {'get'})):
+            tools = self.replies(schemas)[1]['tools']
+            marked = {tool['name']: tool['_meta'] for tool in tools if '_meta' in tool}
+            self.assertEqual(marked, {name: {'anthropic/alwaysLoad': True} for name in expected})
+
+    def test_a_disabled_server_gives_instructions_and_no_tool(self):
+        initialize, listing = self.replies(CATALOG_TOOLS, enabled=lambda: False)
+        self.assertIn('disable', initialize['instructions'])
+        self.assertEqual(listing['tools'], [])
+
+    def test_the_native_launcher_answers_both_inventory_and_search(self):
+        # A copy of the package without databases, so the test opens no file of the checkout.
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name).resolve()
+        (root / 'project').mkdir()
+        for pattern in (*resource_mcp.PackageFiles.PATTERNS, 'installers/native/launch.py'):
+            for path in KB.parent.glob(pattern):
+                target = root / 'package' / path.relative_to(KB.parent)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(path, target)
+        server = Exchange(self, root, root / 'package/installers/native/launch.py', 'mcp')
+        for name, arguments in (('list_kbs', dict(detail='references')),
+                                ('search_kbs', dict(term='regression test selection after a change', page_size=8,
+                                                    detail='references'))):
+            failed, text = server.call(name, **arguments)
+            self.assertFalse(failed, text)
+            self.assertTrue(json.loads(text)['aliases'])
+
+
 class ChangedPackage(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -768,7 +993,7 @@ class ChangedPackage(unittest.TestCase):
         (self.package).rename(self.root / 'moved')
 
     def test_a_changed_module_changes_no_running_server(self):
-        server = Exchange(self, self.package)
+        server = Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp')
         # A file of a later version meets the modules in memory: a name is absent, and a module does not compile.
         (self.package / 'kb/settings.py').write_text('later = True\n')
         for name in ('kb/catalog_search.py', 'harness/local_models.py', 'kb/consult.py'):
@@ -779,7 +1004,7 @@ class ChangedPackage(unittest.TestCase):
         self.assertTrue(json.loads(text)['aliases'])
 
     def test_an_absent_package_gives_its_reason_and_the_next_call_answers_again(self):
-        server = Exchange(self, self.package)
+        server = Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp')
         self.absent()
         failed, text = server.call('list_kbs', detail='references')
         self.assertTrue(failed)
@@ -791,7 +1016,7 @@ class ChangedPackage(unittest.TestCase):
         self.assertFalse(server.call('list_kbs', detail='references')[0])
 
     def test_a_changed_data_file_is_named(self):
-        server = Exchange(self, self.package)
+        server = Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp')
         (self.package / 'kb/mcp-catalog.json').write_text('{"engineering": ')
         failed, text = server.call('list_kbs')
         self.assertTrue(failed)
@@ -807,7 +1032,7 @@ class ChangedPackage(unittest.TestCase):
         calls = [('search_kbs', dict(term='secret valve')), ('statement_source', dict(kb='store', id='absent')), ('list_kbs', {})]
 
         def replies():
-            server = Exchange(self, self.package, '--config', config)
+            server = Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp', '--config', config)
             found = [server.ask('tools/call', name=name, arguments=args)['result'] for name, args in calls]
             server.close()
             return [(row['isError'], re.sub(r'"[a-z_]*(?:elapsed|time)[a-z_]*": *[0-9.e-]+', '', row['content'][0]['text'])) for row in found]
@@ -844,7 +1069,7 @@ class ChangedPackage(unittest.TestCase):
             file = self.package / name
             before = file.read_bytes()
             file.write_bytes(content) if content else file.unlink()
-            server = Exchange(self, self.package)
+            server = Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp')
             for detail in ('full', 'references'):
                 with self.subTest(name=name, content=content, detail=detail):
                     self.assertEqual(server.call('list_kbs', detail=detail), (True, f'the package file {name} {tail}. Install the package again, and start the server again.'))
@@ -852,7 +1077,7 @@ class ChangedPackage(unittest.TestCase):
 
     def test_a_catalogue_file_of_the_caller_is_named_without_its_folder(self):
         config = self.root / 'my-catalog.json'
-        server = Exchange(self, self.package, '--config', str(config))
+        server = Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp', '--config', str(config))
         failed, text = server.call('list_kbs')
         self.assertTrue(failed)
         self.assertRegex(text, r'^the catalogue file my-catalog.json is absent\. The option --config .* key catalog of .* MCP_CATALOG of \.env\.local names it$')
@@ -866,11 +1091,11 @@ class ChangedPackage(unittest.TestCase):
         folder = self.root / 'project/.engineering-skills'
         folder.mkdir()
         (folder / 'data.json').write_text('{"inputs": ]')
-        self.assertEqual(Exchange(self, self.package).call('list_kbs'), (True, 'project data.json holds invalid JSON at line 1, column 12'))
+        self.assertEqual(Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp').call('list_kbs'), (True, 'project data.json holds invalid JSON at line 1, column 12'))
 
     def test_a_module_that_does_not_load_refuses_only_its_calls(self):
         (self.package / 'kb/catalog_search.py').write_text('def broken(:\n')
-        server = Exchange(self, self.package)
+        server = Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp')
         failed, text = server.call('search_kbs', term='bearing', sources=['engineering'], detail='references')
         self.assertTrue(failed)
         self.assertIn('The server could not answer search_kbs (SyntaxError: ', text)
@@ -879,7 +1104,7 @@ class ChangedPackage(unittest.TestCase):
         self.assertTrue(server.ask('tools/list')['result']['tools'])
 
     def test_a_deep_request_gets_an_error_and_the_next_request_an_answer(self):
-        server = Exchange(self, self.package)
+        server = Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp')
         server.line('{"jsonrpc":"2.0","id":9,"method":"tools/call","params":' + '[' * 60000 + ']' * 60000 + '}')
         reply = server.reply()
         self.assertEqual((reply['id'], reply['error']['code']), (None, -32700))
@@ -931,7 +1156,7 @@ class ChangedPackage(unittest.TestCase):
             'The server could not answer get (AttributeError: no such part).', 'The server could not answer get (RuntimeError: provider ended).'])
 
     def test_a_text_without_a_utf_8_form_gets_a_reply_and_the_connection_stays_open(self):
-        server = Exchange(self, self.package)
+        server = Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp')
         half = '\ud83d'         # the first half of a surrogate pair
         for args in (dict(term=half, detail='references'), dict(term='a', sources=[half], detail='references'),
                      dict(term=half), dict(term='a', sources=[half])):

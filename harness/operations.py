@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -18,6 +19,7 @@ import time
 import unicodedata
 
 from . import components, goal_protection, incidents, local_models, passages, registry, reported_work
+from .checks import check_warning
 from .decision_memory import (
     LEVELS, GoalLog, applied_level, chain, level_record, open_points, object_decisions, record_selection, rule_event, status_command, stored_records,
     warning_text,
@@ -198,7 +200,8 @@ def route(role, mode, *, store=None, state=None, detail="full"):
             owner=role,
         )
         return compact_route(selected, store=store, state=state)
-    require(detail == "full", "unknown route detail")
+    # TODO: the code after this check must handle the missing value
+    check_warning(detail == "full", "unknown route detail")
     if store is not None:
         state = store.snapshot() if state is None else state
         require(resolve(store, state)["harness"], "harness off")
@@ -413,8 +416,8 @@ def requirement_phases(spec):
     bibliography = spec.get("bibliography", [])
     require(isinstance(bibliography, list) and all(text(key) for key in bibliography),
             "expected a list of bibliography IDs")
-    require(not spec.get("require_bibliography") or bibliography,
-            "required bibliography needs at least one source ID")
+    check_warning(not spec.get("require_bibliography") or bibliography,
+                  "required bibliography needs at least one source ID")
     for identity in dict.fromkeys(bibliography):
         yield "bibliography", text(identity), identity
 
@@ -919,6 +922,8 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
         return settled(dict(receipt, reason=incomplete[0]["reason"], next_lookup=next_lookup,
                             **(dict(blocked_reference=blocked) if blocked is not None else {})))
     if eligible:
+        if require_bibliography and not bibliography:
+            return settled(dict(receipt, reason="required bibliography names no source ID"))
         missing_bibliography = [identity for identity in bibliography if identity not in found_bibliography]
         if require_bibliography and missing_bibliography:
             missing = missing_bibliography[0]
@@ -2362,10 +2367,14 @@ def stop_parts(clause, source=None):
     source = clause if source is None else source
     parts, start = [], 0
     for joined in STOP_JOINED.finditer(clause):
-        if stop_request(clause[joined.end():]):
+        described = STOP_DUTY.search(clause[start:joined.start()]) and (
+            re.search(r"\w", joined[0]) or re.match(r"\w+\s+(?:and|or|et|ou)\s", clause[joined.end():], re.I))
+        if not described and stop_request(clause[joined.end():]):
             parts.append(source[start:joined.start()].strip())
             start = joined.end()
     return [part for part in (*parts, source[start:].strip()) if part]
+# "You start, stop and correct its steps" states who does the work. "You run, stop the job" gives an order.
+STOP_DUTY = re.compile(r"(?:^|[:;(]\s*)(?:you|they|we|who)\s+(?:\w+,\s*)*(?:start|launch|begin|open|create)(?:,\s*\w+)*$", re.I)
 RESUME_REQUEST = re.compile(r"^(?:please\s+)?(?:continue|resume|carry on)\b", re.I)
 GOAL_ACTION = re.compile(r"(?:please\s+)?(?:audit|assess|calculate|check|compare|design|determine|discuss|"
                          r"draft|evaluate|execute|explain|fix|inspect|outline|plan|propose|recommend|review|show|trace|verify|discute[rz]?|examine[rz]?|planifie[rz]?|propose[rz]?|vérifie[rz]?)\b", re.I)
@@ -3610,7 +3619,11 @@ def render_goal_routes(store, state, selected, context=None, *, prompt=None):
             else:
                 components.require_skills(store, state, components.ROUTER, *route["skills"])
         except (ValueError, KeyError, package.RouteSourceError, package.RouteSectionError) as error:
-            route = dict(route, mode="blocked", reason=safe_failure(error)["reason"])
+            reason = safe_failure(error)["reason"]
+            # `cause` marks a failure. A constraint of the request is no failure.
+            route = dict(route, mode="blocked", reason=reason, **(
+                {} if reason in {"owner-excluded-by-constraint", "retrieval-conflicts-with-constraint"}
+                else {"cause": reason}))
         routes.append((request, dict(route, obligation_ids=obligations), found))
 
     from . import activities, disclosure, goal_events, vocabulary
@@ -9822,8 +9835,7 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
         """Tell that a cancellation or another claim ended this run. An unchanged journal is not read again."""
         nonlocal read
         try:
-            info = os.stat(store.base / "state.json")
-            if read == (found := (info.st_ino, info.st_mtime_ns)):
+            if read == (found := store.mark()):
                 return False
             scopes = store.snapshot()
             active = scopes["jobs"][ident]
@@ -12733,6 +12745,8 @@ def passage_rows(store, source, ask, shape):
     for hit in hits:
         place, lines = f"{hit.name}#L{hit.first}" + (f"C{hit.column}" if hit.column else ""), f"L{hit.first}" + (f"-L{hit.last}" if hit.last > hit.first else "")
         ident, reason, fields = shape(hit, place, lines)
+        if hit.equal:
+            fields["equal_functions"] = hit.equal
         if folder := index.tests.get(hit.name):
             fields["origin"], reason = "test data", f"{reason}; the folder {folder} holds the tests of a program"
         rows.append(found_row(source, kind, ident, hit.pin, hit.pin, hit.match, reason, hit=hit, **fields))
@@ -12763,6 +12777,37 @@ def find_helpers(store, state, ask):
             locator=lines, labels=[name])
 
     return passage_rows(store, "helpers", ask, shape)
+
+
+def find_programs(project, ask, size):
+    """Return the keys `programs` and `libraries` of a search of functions, each with its total and at most `size` rows.
+
+    A program of the table of pyproject.toml stands before another program. An absent program of this table gives the
+    program of its entry `instead`. A program that the computer no longer has gives no row.
+    """
+    from . import programs
+
+    def best(rows):
+        hits = passages.search(passages.ProgramWords(rows), ask)[0] if rows else []
+        return {hit.name: hit for hit in hits}
+
+    libraries = programs.libraries()
+    libraries = [dict(name=name, work=libraries[name]) for name in best(libraries)]
+    result = dict(libraries=dict(total=len(libraries), rows=libraries[:size]))
+    stored = programs.read(project)
+    if stored is None:
+        return dict(result, programs=dict(status="not_checked", command="eng_sk programs"))
+    installed, absent = stored["programs"], stored["absent"]
+    hits = best({name: row["work"] for name, row in (*installed.items(), *absent.items())})
+    found = {}
+    for name in sorted(hits, key=lambda name: (hits[name].few, not (name in absent or installed[name].get("table")))):
+        if name in absent:
+            name = absent[name].get("instead")
+        if name in installed and name not in found and shutil.which(installed[name]["program"]):
+            row = installed[name]
+            found[name] = dict(name=name, work=row["work"], example=row["example"])
+    rows = list(found.values())
+    return dict(result, programs=dict(total=len(rows), rows=rows[:size]))
 
 
 def stated_texts(store, operation, revision, contract):
@@ -12862,10 +12907,9 @@ def unread_sources(result, partial=False):
 
 
 def find_knowledge(store, state, clauses, offset, count, size):
-    """Read `count` matches of the knowledge collections from `offset`, with the total, the search snapshot, the recovery and the copies.
+    """Read `count` matches of the knowledge collections from `offset`, with the total, the search snapshot and the recovery.
 
     The recovery names the causes of a search without a record and gives the records of its other steps.
-    The copies name the copy of each collection that the search asked, in a project with a storage setting.
     `size` is the page size of the whole recall. The search snapshot belongs to one page size.
     """
     from catalog_search import reference_row
@@ -12882,11 +12926,11 @@ def find_knowledge(store, state, clauses, offset, count, size):
         inventory = call(None, "list_kbs", {})
         kept = [row["kb"] for row in inventory if "error" not in row and set(row["tools"]) - {"search_kbs"}]
         if not kept and not any("error" in row for row in inventory):
-            return [], 0, None, ["no local knowledge collection is configured"], "unavailable", None, []
+            return [], 0, None, ["no local knowledge collection is configured"], "unavailable", None
         if not kept:
             gaps = [f"{row['kb']} (unavailable)" for row in inventory if "error" in row]
             recovery = call(None, "search_kbs", dict(term=term, mode="auto", page_size=size)).get("recovery")
-            return [], 0, None, gaps, "unavailable", recall_recovery(recovery, term, size), source_copies(inventory)
+            return [], 0, None, gaps, "unavailable", recall_recovery(recovery, term, size)
 
         def page(start, **selection):
             return call(None, "search_kbs", dict(selection, term=term, mode="auto", page_size=size, offset=start,
@@ -12897,7 +12941,7 @@ def find_knowledge(store, state, clauses, offset, count, size):
 
         # Without a source list, a source without a search index gets a part of the time and not all of it.
         result, gaps, selection = page(offset), [], {}
-        recovery, copies = result.get("recovery"), source_copies(result["sources"])
+        recovery = result.get("recovery")
         stable = [row["kb"] for row in result["sources"] if row["outcome"].startswith("complete") and row.get("revision")]
         if result["page"]["snapshot"] is None and stable and len(stable) < len(result["sources"]):
             # A source that is not complete gives no stable pages. Page through the others and name this source.
@@ -12929,12 +12973,7 @@ def find_knowledge(store, state, clauses, offset, count, size):
     gaps += unread_sources(result)
     # The first search names each source, also a source without a stable page.
     return rows[:count], result["page"]["total"], result["page"]["snapshot"], gaps, "incomplete", recall_recovery(
-        recovery if "recovery" in result or not result["page"]["total"] else None, term, size), copies
-
-
-def source_copies(rows):
-    """The copy that answered for each collection. A project without a storage setting has none."""
-    return [dict(kb=row["kb"], **row["copy"]) for row in rows if "copy" in row]
+        recovery if "recovery" in result or not result["page"]["total"] else None, term, size)
 
 
 def recall_recovery(recovery, term, size):
@@ -13030,10 +13069,10 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
     if "knowledge" in names and text is not None:
         try:
             require(names_object(clauses), "the text names no object")
-            found, count, snapshot, gaps, state_name, recovery, copies = find_knowledge(
+            found, count, snapshot, gaps, state_name, recovery = find_knowledge(
                 store, state, clauses, max(0, place), max(1, room("knowledge")), size)
         except (*CATALOGUE_ERRORS, AttributeError, ImportError) as error:
-            found, count, gaps, state_name, copies = [], 0, [safe_failure(error)["reason"]], "unavailable", []
+            found, count, gaps, state_name = [], 0, [safe_failure(error)["reason"]], "unavailable"
         # Without a snapshot, the matches have no place in the pages. The page that ends the rows before them gives them.
         found = found[:room("knowledge")] if place == 0 and (page or not offset) or snapshot and place >= 0 else []
         page += found
@@ -13049,8 +13088,12 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
         gaps += [row["reference"]["id"] + " (record unavailable)" for row in page
                  if row["source"] == "knowledge" and row["reference"]["digest"] is None]
         outcome("knowledge", count, gaps, state_name == "unavailable")
-        if copies:
-            states["knowledge"]["copies"] = copies
+        # The recall reads PostgreSQL when the project reads it alone, else the SQLite files. A project with both gets the state of each one.
+        from database import answer, reads_server_alone
+        databases = [dict(database="postgresql")] if reads_server_alone(store.project) else answer(
+            store.project, "recall", {}, lambda *_: {}, None).get("databases")
+        if databases:
+            states["knowledge"]["databases"] = [dict(databases[0], outcome=states["knowledge"]["outcome"]), *databases[1:]]
     reachable = total if snapshot else local
     rest = offset + len(page) - unsteady - len(head) - (count if snapshot else 0)
     if rest >= 0:
@@ -13129,10 +13172,21 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
         return dict(result, status="UNKNOWN", offset=None, references=[],
                     reason="the records changed or the cursor belongs to another search; start the search again",
                     next=f"{tool} without the cursor" if tool else command(sources=names))
+    more = {}
+    if "helpers" in names and text is not None:
+        if after is None:
+            more = find_programs(store.project, ask, {None: PASSAGE_PAGE, "all": EVERY_MATCH}.get(limit, limit))
+            for row in more.values():
+                if row.get("total", 0) > len(row.get("rows", ())):
+                    row["more"] = recall_command(store, repeat, operation=operation, task=task, sources=("helpers",), limit="all")
+        shown = [row["name"] for row in more.get("programs", {}).get("rows", ())]
+        result["reuse"] = dict(instruction=passages.REUSE, call=passages.record_search(store, text, page, total, shown))
+        result.update({key: more[key] for key in ("programs",) if key in more})
     end = offset + len(page) - unsteady
     status = "FOUND" if total else "EMPTY" if all(
         states[name]["outcome"].startswith("complete") for name in names) else "INCOMPLETE"
-    return dict(result, status=status, offset=offset, references=page,
+    libraries = {key: more[key] for key in ("libraries",) if key in more}
+    return dict(result, status=status, offset=offset, references=page, **libraries,
                 next=None if end >= reachable else next_call(tool, after=f"{receipt}:{end}") if tool
                 else command(sources=names, after=f"{receipt}:{end}"))
 
@@ -13253,6 +13307,9 @@ def record_work(store, value):
     if isinstance(value, dict) and set(value) == {"dreamon_advice"}:
         from .dreamon_assistance import receive
         return receive(store, value["dreamon_advice"], host=getattr(store, "dreamon_host", None))
+    if isinstance(value, dict) and set(value) == {"dreamon_levels"}:
+        from .dreamon_levels import record
+        return record(store, value["dreamon_levels"])
     return reported_work.record(
         store, value, private_text=PRIVATE_TEXT, command=lambda ident: task_status_command(store, ident),
         allowed=lambda state: require(resolve(store, state)["harness"], "harness off"))

@@ -69,11 +69,11 @@ class CommandCatalogue(unittest.TestCase):
     def test_dreamon_prompt_hook_refuses_repeat_and_previews_writes(self):
         event = dict(hook_event_name="UserPromptSubmit")
         with patch("harness.dreamon_run.command", create=True) as launch:
-            for prompt in ("/eng_sk_dreamon", "/eng_sk_dreamon on", "/eng_sk_dreamon implement"):
+            for prompt in ("/eng_sk_dreamon on", "/eng_sk_dreamon implement", "/eng_sk_dreamon on automatic-full"):
                 with self.subTest(prompt=prompt):
                     result = prompt_hook(self.store, dict(event, prompt=prompt))
                     self.assertEqual(json.loads(result["reason"])["status"], "PREVIEW")
-            for prompt in ("/eng_sk_dreamon run --iterations 3", "/eng_sk_dreamon run --until-idle", "/eng_sk_dreamon status"):
+            for prompt in ("/eng_sk_dreamon run --iterations 3", "/eng_sk_dreamon run --until-idle", "/eng_sk_dreamon review"):
                 with self.subTest(prompt=prompt):
                     result = prompt_hook(self.store, dict(event, prompt=prompt))
                     self.assertEqual(json.loads(result["reason"])["status"], "BLOCKED")
@@ -117,7 +117,7 @@ class CommandCatalogue(unittest.TestCase):
             self.assertEqual(menu(self.store), 0)
         self.assertEqual(confirm.call_count, 3)
         self.assertEqual([(call.args[1], call.kwargs["manual"]) for call in launch.call_args_list],
-                         [(["status"], False), (["on"], False), (["run", "--until-idle"], True)])
+                         [(["status"], False), (["on"], False), (["run", "--helpers", "0", "--until-idle"], True)])
 
     def test_dreamon_cli_rejects_declined_confirmation(self):
         with patch("harness.cli.Store", return_value=self.store), \
@@ -350,9 +350,10 @@ class CommandCatalogue(unittest.TestCase):
                     patch.dict("os.environ", XDG_CONFIG_HOME=str(self.root), XDG_CACHE_HOME=str(self.root)), \
                     patch.object(local_models, "ROOT", self.root), \
                     patch("importlib.util.find_spec", return_value=None):
+                before = local_models.settings()
                 with self.assertRaisesRegex(ValueError, library + ".* absent"):
                     control(self.store, f"/eng_sk_{family} on")
-                self.assertFalse(local_models.settings()[family])
+                self.assertEqual(local_models.settings(), before)
                 self.assertFalse(local_models.settings_path().exists())
         text = commands.FAMILIES["classifier"]["routes"][0]["summary"]
         self.assertIn("Without this file, the command names the library and changes no setting.", text)

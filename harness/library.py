@@ -28,8 +28,10 @@ import zlib
 
 from . import flags, procedure, registry
 from .capabilities import EXPECTED_ERRORS, IDENTIFIER
+from .checks import check_warning
 from .registry import boolean, distinct, line, lines, ordinals, quoted, reference_revision
 from .state import ACCESS_VALUE, digest, require, unique_object
+from kb.database import open_database
 
 FORMAT = 1
 MANIFEST = "engineering-library.json"  # The manifest in the root of an archive.
@@ -572,11 +574,12 @@ WEB_ADDRESS = re.compile(r'https?://[^\s"<>]+', re.I)
 HOME_PATH = re.compile(
     r"(?<![\w.}])/(?:(?:(?:Volumes|mnt|media|net|nfs|export|srv|var|usr|run|cygdrive|System)\\?/(?:[^\s/\"'<>]+/){0,8})?"
     r"(?:Users|home)\\?/[^\s/\"'<>]|[A-Za-z]\\?/Users\\?/[^\s/\"'<>]|root/|private/)|\bfile:/"
-    r"|(?<=\w)://[^\s\"'<>]*?/(?:Users|home)/[^\s/\"'<>]", re.ASCII)
+    r"|(?<=\w)://[^\s\"'<>]*?/(?:Users|home)/[^\s/\"'<>]|(?<![\w.}])/(?:mnt|var\\?/log)\\?/[^\s/\"'<>]", re.ASCII)
 DRIVE_PATH = re.compile(r"(?<!\w)(?:[A-Z]:(?:\\[^\s\"']|/\w)|(?i:[a-z]:\\{1,2}users\\)|[a-z]:\\{1,2}\w{2,}[\w.-]*(?:\\|\.\w))")
-# A share of a server with a home folder: \\server\Users\name, and the same text with escape sequences.
-SHARE_PATH = re.compile(r"(?<![\w\\])(?:\\{2}[\w.$-]+\\(?:[\w.$-]+\\)*?(?i:users|home)\\[^\s\\\"']"
-                        r"|\\{4}[\w.$-]+\\{2}(?:[\w.$-]+\\{2})*?(?i:users|home)\\{2}[^\s\\\"'])")
+# A share of a server: \\server\share, and the same text with escape sequences. \\u00e9\\u00e9 is an escaped letter.
+SHARE_PATH = re.compile(r"(?<![\w\\])(?:\\{2}(?!u[0-9a-fA-F]{4})[\w$-][\w.$-]+\\[\w$][\w.$-]+"
+                        r"|\\{4}(?!u[0-9a-fA-F]{4})[\w$-][\w.$-]+\\{2}[\w$][\w.$-]+)")
+CLOUD_KEY = re.compile(r"(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])")
 ADDRESS_PASSWORD = re.compile(r"://[\w.%+${}-]*:([^\s/\"'<>@?#]+)@[\w\[${]")
 LOCAL = "the path of a home folder or of this computer"
 OWN = "the path of this project or of your home folder"
@@ -687,7 +690,7 @@ def private_findings(path, raw, own_paths, *, licence=False):
             add(number, OWN)
         elif HOME_PATH.search(plain) or SHARE_PATH.search(plain) or drive_path(plain, number, parts):
             add(number, LOCAL)
-        if (KEY_FILE.search(row) or any(access_value(match, row, number, parts) for match in ACCESS_VALUE.finditer(row))
+        if (KEY_FILE.search(row) or CLOUD_KEY.search(row) or any(access_value(match, row, number, parts) for match in ACCESS_VALUE.finditer(row))
                 or any(not VARIABLE.fullmatch(match[1]) for match in ADDRESS_PASSWORD.finditer(row))):
             add(number, "an access value")
         if not licence and EMAIL.search(plain):
@@ -721,8 +724,8 @@ def catalogue(store, package_root, subject=None, *, limit=None, after=None):
     subjects = sorted({name for row in rows for name in row["subjects"] or ()})
     if subject is not None:
         words = set(subject_words(subject))
-        require(words, "--subject: expected a word")
-        rows = [row for row in rows if any(words <= set(subject_words(name)) for name in row["subjects"] or ())]
+        if check_warning(words, "--subject: expected a word"):
+            rows = [row for row in rows if any(words <= set(subject_words(name)) for name in row["subjects"] or ())]
     revision = digest([rows, unreadable])
     command = ["scripts/package.py", "library", "catalogue", *(["--subject", subject] if subject is not None else [])]
     start, end, following = procedure.page(len(rows), revision, command, limit, after)
@@ -770,7 +773,7 @@ def rights_table(folder, name):
     if not path:
         return False
     try:
-        with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as connection:
+        with closing(open_database(path, 'ro')) as connection:
             return any(row[1] == "rights_json" for row in connection.execute("PRAGMA table_info(src_edition_evidence)"))
     except sqlite3.Error:
         return False
@@ -1525,7 +1528,9 @@ def selected(row, wanted):
     library, folder, members, names = row["library"], row["folder"], [], set()
     known = {member["id"] for member in library["members"] if not member["invalid"]}
     unknown = [name for name in dict.fromkeys(wanted) if name not in known]
-    require(not unknown, f"no valid member has the ID {', '.join(map(quoted, unknown))}")
+    absent = f"no valid member has the ID {', '.join(map(quoted, unknown))}"
+    require(known.intersection(wanted), absent)
+    check_warning(not unknown, absent)
     chosen = [not member["invalid"] and member["id"] in wanted for member in library["members"]]
     for keep, stated, (_, files, licence, _) in zip(chosen, library["stated"]["members"], needed(library, folder)):
         if keep:

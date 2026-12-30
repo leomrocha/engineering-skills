@@ -451,7 +451,7 @@ class DreamOnReportTests(unittest.TestCase):
             from test_dreamon_usage import attempt, event, goal
 
         def snapshot(prefix, cost, end, fault=None):
-            store=SimpleNamespace(key="project",session="session",actor="actor")
+            store=SimpleNamespace(key="project",session="session",actor="actor",project=Path("."))
             state=dict(decision_goals={"g":goal(status="COMPLETED",completed=end)}, attempts={})
             scope=dict(goal_id="g",goal_revision=1)
             rows=[event(prefix+"start","submission",received_at=1,**scope),

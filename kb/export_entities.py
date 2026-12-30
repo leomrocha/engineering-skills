@@ -14,6 +14,9 @@ from pathlib import Path
 import sqlite3
 import sys
 
+from checks import record_stop
+from database import open_database
+
 
 def entity_lines(db):
     """The lines of entities.jsonl from an open connection."""
@@ -36,11 +39,13 @@ def write_lines(path, lines):
 
 
 def main(argv=None):
+    from collection_store import lock_wait
+
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--db', type=Path, required=True, help='knowledge base, opened read-only')
     parser.add_argument('--out', type=Path, required=True, help='JSON Lines file')
     args = parser.parse_args(argv)
-    with closing(sqlite3.connect(args.db.resolve().as_uri() + '?mode=ro', uri=True, timeout=120)) as db:
+    with closing(open_database(args.db.resolve(), 'ro', wait=lock_wait())) as db:
         lines = entity_lines(db)
     write_lines(args.out, lines)
     print(json.dumps(dict(entities=len(lines), out=str(args.out))))
@@ -51,5 +56,6 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (OSError, ValueError, sqlite3.Error) as error:
+        record_stop(error)
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)

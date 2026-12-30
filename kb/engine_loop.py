@@ -34,6 +34,7 @@ import time
 
 import improve
 import loop_custody
+from checks import record_stop
 
 PACKAGE = Path(__file__).resolve().parents[1]
 LOGBOOK = PACKAGE / 'skills/verified-improvement/logbook.py'
@@ -856,10 +857,13 @@ def main(argv=None):
         with improve.child_context(sandbox=not getattr(a, 'no_sandbox', False)):
             code, reply = COMMANDS[a.command](root, out, a)
     except Stopped as stopped:
+        record_stop(stopped)
         code, reply = 1, dict(REFUSED.get(a.command, {}), status='refused', cause=str(stopped))
     except improve.Refusal as refusal:
+        record_stop(refusal)
         code, reply = 2, dict(REFUSED.get(a.command, {}), status='refused', cause='; '.join(refusal.messages))
     except (OSError, ValueError, KeyError, TypeError) as error:
+        record_stop(error)
         code, reply = 2, dict(status='refused', cause=f'{type(error).__name__}: {error}')
     print(improve.paths.dumps(reply, ensure_ascii=False))
     return code

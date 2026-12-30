@@ -1,6 +1,8 @@
 """Verify the native package layout and execute its shared MCP registration."""
 import json
+import shlex
 import shutil
+import signal
 import sqlite3
 import time
 import os
@@ -190,6 +192,219 @@ class LocalCodexInstall(unittest.TestCase):
             run.assert_not_called()
 
 
+class ClaudeInstallWithoutHost(unittest.TestCase):
+    """Run install-claude with a `claude` program that records nothing. The test writes the profile records."""
+
+    selector = "engineering-skills@engineering-local-branch"
+
+    def setUp(self):
+        from installers.native import build
+        self.build = build
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.profile = self.root / "profile"
+        self.source = self.market("registered", "first")
+        self.plugin = self.source / "plugins/engineering-skills"
+        self.recovery = self.source / ".engineering-skills-recovery"
+        self.build.json_file(self.profile / "plugins/known_marketplaces.json", {
+            "engineering-local-branch": {"source": {"source": "directory", "path": str(self.source)}}})
+        (self.root / "bin").mkdir()
+        self.enterContext(patch.dict(os.environ, HOME=str(self.root), CLAUDE_CONFIG_DIR=str(self.profile),
+                                     PATH=str(self.root / "bin") + os.pathsep + os.environ["PATH"]))
+
+    def market(self, name, marker):
+        return LocalClaudeInstall.market(self, name, "0.6.023", marker)
+
+    def host(self, script):
+        program = self.root / "bin/claude"
+        program.write_text("#!/bin/sh\n" + script)
+        program.chmod(0o755)
+
+    def command(self, *args):
+        return [sys.executable, "-B", str(BUILD), "install-claude", str(self.source), *map(str, args)]
+
+    def marker(self, root):
+        return (Path(root) / "marker.txt").read_text()
+
+    def test_a_second_run_of_one_staged_package_keeps_the_prior_source(self):
+        staged = self.market("staged", "second")
+        with patch.object(self.build, "install_claude", return_value={"status": "INSTALLED"}):
+            first = self.build.replace_claude(self.source, staged)
+            second = self.build.replace_claude(self.source, staged)
+            self.assertEqual(second["prior_source"], first["prior_source"])
+            self.assertEqual(self.marker(second["prior_source"]), "first")
+            self.build.replace_claude(self.source)
+        self.assertEqual(self.marker(self.plugin), "first")
+
+    def test_a_termination_signal_returns_the_prior_source(self):
+        started = self.root / "started"
+        self.host(f'[ -e "{started}" ] && exit 0\n: > "{started}"\nexec sleep 60\n')
+        process = subprocess.Popen(self.command("--staged-marketplace", self.market("staged", "second")),
+                                   cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(process.kill)
+        deadline = time.monotonic() + 60
+        while not started.exists() and process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        process.terminate()
+        _, error = process.communicate(timeout=60)
+        self.assertEqual(process.returncode, 128 + signal.SIGTERM, error)
+        self.assertIn("stopped by SIGTERM", error)
+        self.assertEqual(self.marker(self.plugin), "first")
+        self.assertEqual(list(self.recovery.iterdir()), [])
+
+    def test_an_unfinished_replacement_stops_the_next_run_and_names_the_folder(self):
+        self.host("exit 0\n")
+        kept = self.recovery / "update-killed/previous"
+        shutil.copytree(self.plugin, kept)
+        for args in (("--staged-marketplace", self.market("staged", "second")), ("--restore",)):
+            with self.subTest(args[0]):
+                result = subprocess.run(self.command(*args), cwd=self.root, capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(str(kept), result.stderr)
+        self.assertEqual(self.marker(self.plugin), "first")
+
+    def test_the_reply_names_profile_skills_that_stay_in_the_model_context(self):
+        hidden = "disable-model-invocation: true\n"
+        for name, extra in (("eng_sk_status", ""), ("eng_sk_vpn", hidden)):
+            for root in (self.plugin, self.profile):
+                skill = root / "skills" / name / "SKILL.md"
+                skill.parent.mkdir(parents=True)
+                skill.write_text(f"---\n{extra if root == self.profile else ''}name: {name}\n---\n")
+        host = self.build.ClaudeHost(self.source, self.profile, self.root)
+        self.assertEqual(host.loaded_skill_copies(self.plugin), [str(self.profile / "skills/eng_sk_status")])
+
+
+@unittest.skipUnless(shutil.which("claude"), "local Claude Code unavailable")
+class LocalClaudeInstall(unittest.TestCase):
+    """Run the real `claude plugin` commands in a disposable profile and HOME."""
+
+    selector = "engineering-skills@engineering-local-branch"
+
+    def setUp(self):
+        from installers.native import build
+        self.build = build
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.profile, home = self.root / "profile", self.root / "home"
+        self.profile.mkdir()
+        home.mkdir()
+        self.enterContext(patch.dict(os.environ, HOME=str(home), CLAUDE_CONFIG_DIR=str(self.profile)))
+        self.source = self.market("registered", "0.6.023", "first")
+        self.plugin = self.source / "plugins/engineering-skills"
+        self.claude("marketplace", "add", str(self.source))
+
+    def market(self, name, version, marker, market="engineering-local-branch"):
+        root = self.root / name
+        self.build.json_file(root / ".claude-plugin/marketplace.json", {
+            "name": market, "owner": {"name": "engineering-skills"},
+            "plugins": [{"name": "engineering-skills", "source": "./plugins/engineering-skills"}],
+        })
+        plugin = root / "plugins/engineering-skills"
+        self.build.json_file(plugin / ".claude-plugin/plugin.json", {
+            "name": "engineering-skills", "version": version, "description": "fixture"})
+        self.build.json_file(plugin / ".mcp.json", {"mcpServers": {}})
+        (plugin / "marker.txt").write_text(marker)
+        return root
+
+    def claude(self, *args, cwd=None):
+        return subprocess.run(("claude", "plugin", *args), cwd=cwd or self.root, check=True,
+                              capture_output=True, text=True, timeout=300).stdout
+
+    def installed(self):
+        rows = json.loads(self.claude("list", "--json"))
+        return [(row["version"], row["enabled"], (Path(row["installPath"]) / "marker.txt").read_text())
+                for row in rows if row["id"] == self.selector]
+
+    def test_install_update_rebuild_and_restore(self):
+        other = self.market("other", "1.0.0", "other", market="other-market")
+        self.claude("marketplace", "add", str(other))
+        self.claude("install", "engineering-skills@other-market")
+        other_row = lambda: next(row for row in json.loads(self.claude("list", "--json"))
+                                 if row["id"] == "engineering-skills@other-market")
+        kept = other_row()
+
+        first = self.build.install_claude(self.source, self.profile)
+        self.assertEqual((first["status"], first["old_version"]), ("INSTALLED", None))
+        self.assertEqual(self.build.install_claude(self.source, self.profile)["status"], "UNCHANGED")
+        self.claude("disable", self.selector)
+
+        newer = self.market("newer", "0.6.024", "second")
+        command = subprocess.run(
+            [sys.executable, "-B", str(BUILD), "install-claude", str(self.source),
+             "--staged-marketplace", str(newer), "--claude-home", str(self.profile)],
+            cwd=self.root, capture_output=True, text=True, timeout=300)
+        self.assertEqual(command.returncode, 0, command.stderr)
+        result = json.loads(command.stdout)
+        self.assertEqual((result["old_version"], result["version"]), ("0.6.023", "0.6.024"))
+        self.assertEqual(self.build.plugin_version(Path(result["prior_source"]), ".claude-plugin"), "0.6.023")
+        self.assertIn("--restore", result["recovery"])
+        self.assertEqual(self.installed(), [("0.6.024", False, "second")])
+
+        rebuilt = self.market("rebuilt", "0.6.024", "rebuilt")
+        self.build.replace_claude(self.source, rebuilt, self.profile)
+        self.assertEqual(self.installed(), [("0.6.024", False, "rebuilt")])
+
+        with self.assertRaisesRegex(ValueError, "would downgrade"):
+            self.build.replace_claude(self.source, self.market("older", "0.6.022", "older"), self.profile)
+        self.assertEqual((self.plugin / "marker.txt").read_text(), "rebuilt")
+
+        self.build.replace_claude(self.source, None, self.profile)
+        self.assertEqual(self.installed(), [("0.6.024", False, "second")])
+        self.assertEqual(other_row(), kept)
+
+    def test_project_scope_is_updated_in_its_project(self):
+        project = self.root / "project"
+        project.mkdir()
+        self.claude("install", self.selector, "--scope", "project", cwd=project)
+        result = self.build.replace_claude(self.source, self.market("newer", "0.6.024", "second"), self.profile)
+        row, = result["installations"]
+        self.assertEqual((row["scope"], row["projectPath"], row["old_version"]), ("project", str(project), "0.6.023"))
+        self.assertEqual((Path(row["installedPath"]) / "marker.txt").read_text(), "second")
+
+    def test_a_record_of_a_deleted_project_folder_is_skipped(self):
+        project = self.root / "project"
+        project.mkdir()
+        self.claude("install", self.selector)
+        self.claude("install", self.selector, "--scope", "local", cwd=project)
+        shutil.rmtree(project)
+        for label, staged in (("new version", self.market("newer", "0.6.024", "second")),
+                              ("same version", self.market("rebuilt", "0.6.024", "rebuilt"))):
+            with self.subTest(label):
+                result = self.build.replace_claude(self.source, staged, self.profile)
+                self.assertEqual([row["scope"] for row in result["installations"]], ["user"])
+                self.assertEqual([(row["scope"], row["projectPath"]) for row in result["skipped"]],
+                                 [("local", str(project))])
+                marker = (staged / "plugins/engineering-skills/marker.txt").read_text()
+                self.assertEqual((Path(result["installations"][0]["installedPath"]) / "marker.txt").read_text(), marker)
+
+    def test_failure_restores_source_and_installed_bytes(self):
+        self.build.install_claude(self.source, self.profile)
+        run = self.build.ClaudeHost.run
+        for label, staged in (("new version", self.market("newer", "0.6.024", "second")),
+                              ("same version", self.market("rebuilt", "0.6.023", "rebuilt"))):
+            failed = []
+
+            def fail_after(host, *args, **kwargs):
+                output = run(host, *args, **kwargs)
+                if args[0] in ("update", "uninstall") and not failed:
+                    failed.append(args[0])
+                    raise ValueError("host stopped")
+                return output
+
+            with self.subTest(label), patch.object(self.build.ClaudeHost, "run", fail_after):
+                with self.assertRaisesRegex(ValueError, "host stopped"):
+                    self.build.replace_claude(self.source, staged, self.profile)
+            self.assertEqual((self.plugin / "marker.txt").read_text(), "first")
+            self.assertEqual(self.installed(), [("0.6.023", True, "first")])
+
+    def test_preflight_rejects_another_registration(self):
+        staged = self.market("unregistered", "0.6.024", "second")
+        with self.assertRaisesRegex(ValueError, "different registered source"):
+            self.build.install_claude(staged, self.profile)
+        self.build.json_file(staged / "plugins/engineering-skills/.mcp.json", {"mcpServers": {"extra": {}}})
+        with self.assertRaisesRegex(ValueError, "changes MCP registration"):
+            self.build.replace_claude(self.source, staged, self.profile)
+        self.assertEqual(self.installed(), [])
+
+
 class NativeMarketplace(unittest.TestCase):
     def run_packaged_assessor(self, skill_dir, record, rules):
         with tempfile.TemporaryDirectory() as folder:
@@ -237,12 +452,85 @@ class NativeMarketplace(unittest.TestCase):
                         self.assertEqual((plugin / relative).read_bytes(), data)
         self.assertEqual(len(commands.FAMILIES), len(manifest['command_skills']))
 
+    def test_claude_build_adds_hooks_program_commands_and_agents(self):
+        from installers.native import activate_local
+
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder).resolve()
+            for name, flags in (("default", []), ("quiet", ["--no-prompt-hook"])):
+                subprocess.run([sys.executable, "-B", BUILD, "claude", work / name, *flags], check=True,
+                               capture_output=True)
+            plugin = work / "default/plugins/engineering-skills"
+            hooks = json.loads((plugin / "hooks/hooks.json").read_bytes())["hooks"]
+            self.assertEqual(set(hooks), {"SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure",
+                                          "Stop", "SubagentStart", "PreToolUse"})
+            check, = hooks.pop("PreToolUse")
+            self.assertEqual((check["matcher"], check["hooks"][0]["timeout"]), ("Bash", 5))
+            self.assert_command_hook(plugin, check["hooks"][0]["command"], work)
+            handlers = {name: hooks[name][0]["hooks"][0] for name in hooks}
+            self.assertEqual({handler["timeout"] for handler in handlers.values()}, {2147483})
+            self.assertEqual({handler["command"] for name, handler in handlers.items() if name != "SessionStart"},
+                             {shlex.join([*activate_local.launcher(), "hook"]) + " || exit 1"})
+            quiet = json.loads((work / "quiet/plugins/engineering-skills/hooks/hooks.json").read_bytes())["hooks"]
+            self.assertEqual(list(quiet), ["SessionStart"])
+            self.assertFalse((work / "quiet/plugins/engineering-skills/hooks/command_hook.py").exists())
+
+            program = plugin / "bin/eng_sk"
+            self.assertTrue(os.access(program, os.X_OK))
+            self.assertEqual(program.read_bytes(), activate_local.launcher_change(work)[1])
+
+            manifest = json.loads((ROOT / "engineering-package.json").read_bytes())
+            for skill in manifest["command_skills"]:
+                lines = (plugin / "skills" / skill / "SKILL.md").read_text().split("\n")
+                source = (ROOT / "skills" / skill / "SKILL.md").read_text().split("\n")
+                self.assertEqual(lines, [source[0], "disable-model-invocation: true", *source[1:]])
+            self.assertNotIn("disable-model-invocation",
+                             (plugin / "skills/engineering-router/SKILL.md").read_text())
+
+            agents = sorted((plugin / "agents").glob("*.md"))
+            self.assertEqual([path.stem for path in agents],
+                             ["dreamon-helper", "engineering-review", "knowledge-search", "software-engineering"])
+            helper = (plugin / "agents/dreamon-helper.md").read_text()
+            for part in ("tools: Read, Grep, Glob, Bash, Write, Edit, mcp__plugin_engineering-skills_engineering-knowledge\n",
+                         "eng_sk /eng_sk_dreamon review --assignment ID", "eng_sk record"):
+                self.assertIn(part, helper)
+            self.assertIn("plugin agent `engineering-skills:dreamon-helper`",
+                          (plugin / "skills/eng_sk_dreamon/SKILL.md").read_text())
+            for path in agents:
+                _, front, body = path.read_text().split("---\n", 2)
+                self.assertIn(f"name: {path.stem}\n", front)
+                self.assertNotIn("model:", front)
+                # The helper of DreamOn writes a correction in its own folder.
+                self.assertIn("Make no commit" if path == plugin / "agents/dreamon-helper.md" else "gives no permission", body)
+
+    def assert_command_hook(self, plugin, command, work):
+        """Run the command string of hooks.json in a shell, as the client does, for the commands of an agent."""
+        def run(text, **fields):
+            event = dict(session_id="s", cwd=str(ROOT), permission_mode="default", tool_name="Bash",
+                         tool_input=dict(command=text), **fields)
+            done = subprocess.run(command, shell=True, input=json.dumps(event) + "\n", text=True, capture_output=True, env={
+                **{key: value for key, value in os.environ.items() if not key.startswith("CLAUDE")},
+                "CLAUDE_PLUGIN_ROOT": str(plugin), "ENGINEERING_SKILLS_STATE": str(work / "command-state")})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return json.loads(done.stdout)["hookSpecificOutput"] if done.stdout else {}
+
+        self.assertEqual(run("ls"), {})
+        self.assertIn("rule `discard`", run("git stash")["additionalContext"])
+        self.assertEqual([run("git push").get("permissionDecision") for _ in range(2)], ["deny", "ask"])
+        self.assertIn("Go on with the other work", run("git push", agent_id="a")["permissionDecisionReason"])
+        for name in ("command_hook.py", "command_hook.sh"):
+            program = plugin / "hooks" / name
+            program.rename(program.with_suffix(".absent"))
+            self.assertEqual(run("git push"), {})
+            program.with_suffix(".absent").rename(program)
+
     def test_prompt_opt_in_packages_only_the_selected_hosts_lifecycle_callbacks(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             expected = {
                 "codex": {"UserPromptSubmit", "PostToolUse", "Stop"},
-                "claude": {"SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop"},
+                "claude": {"SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop",
+                           "SubagentStart", "PreToolUse"},
             }
             for host, names in expected.items():
                 with self.subTest(host=host):
@@ -251,9 +539,10 @@ class NativeMarketplace(unittest.TestCase):
                                    capture_output=True)
                     hooks = json.loads((dest / "plugins/engineering-skills/hooks/hooks.json").read_bytes())["hooks"]
                     self.assertEqual(set(hooks), names)
-                    for name in names - {"SessionStart"}:
+                    for name in names - {"SessionStart", "PreToolUse"}:
                         handler, = hooks[name][0]["hooks"]
-                        self.assertTrue(handler["command"].endswith(" harness hook"))
+                        suffix = " harness hook || exit 1" if host == "claude" else " harness hook"
+                        self.assertTrue(handler["command"].endswith(suffix))
 
     def assert_catalog(self, rows, expected):
         self.assertCountEqual([row['kb'] for row in rows], expected)
@@ -342,6 +631,8 @@ class NativeMarketplace(unittest.TestCase):
                     # The shell runs the command string of hooks.json, as Claude Code does.
                     output = subprocess.run(['/bin/sh', '-c', command], check=True, capture_output=True, text=True,
                                             env=dict(os.environ, CLAUDE_PLUGIN_ROOT=str(plugin),
+                                                     # A project without a log. The log of this project adds a line.
+                                                     CLAUDE_PROJECT_DIR=str(work),
                                                      XDG_STATE_HOME=str(work / 'empty-state'))).stdout
                     context = json.loads(output)['hookSpecificOutput']
                     self.assertEqual(context['hookEventName'], 'SessionStart')
@@ -437,3 +728,56 @@ class NativeMarketplace(unittest.TestCase):
                 json.dumps({'data_root':str(ROOT),'catalog':'extra.json'}))
             for cwd in (project, project_subdir):
                 self.assertEqual(verify(cwd, canonical | {'fixture'}), default_citation)
+
+
+class PostgresqlDriver(unittest.TestCase):
+    """The reply names the driver of the registered interpreter. No test starts an installation."""
+
+    def run_main(self, *options, fault=None):
+        import contextlib
+        import io
+        from unittest.mock import patch
+        from harness import local_models
+        from installers.native import build
+        self.asked = []
+        out, err, installed = io.StringIO(), io.StringIO(), []
+
+        def install(**options):
+            installed.append(options)
+            if fault:
+                raise ValueError(fault)
+
+        state = dict(driver=None if fault else '3.3.0', interpreter='/env/python', install='uv sync --extra postgresql')
+        with patch.object(build, 'build', return_value=dict(version='1')), patch.object(local_models, 'install_driver', install), \
+                patch.object(local_models, 'driver_state', lambda **options: self.asked.append(options) or state), patch.object(sys, 'argv', ['build.py', 'claude', '/new', *options]), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                build.main()
+                code = 0
+            except SystemExit as stop:
+                code = stop.code
+        self.assertEqual(json.loads(out.getvalue()), dict(version='1', postgresql=state))
+        return code, installed, err.getvalue()
+
+    def test_the_reply_names_the_driver_and_installs_it_on_request_only(self):
+        self.assertEqual(self.run_main(), (0, [], ''))
+        self.assertEqual(self.asked, [dict(root=ROOT)])
+        self.assertEqual(self.run_main('--postgresql'), (0, [dict(root=ROOT)], ''))
+        checkout = dict(root=Path('/checkout'), seconds=0)
+        self.assertEqual(self.run_main('--checkout', '/checkout', '--postgresql', '--postgresql-seconds', '0'), (0, [checkout], ''))
+        self.assertEqual(self.asked, [checkout])
+
+    def test_an_installed_plugin_names_its_checkout(self):
+        from installers.native import build
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder)
+            self.assertEqual(build.registered_checkout(source), ROOT)
+            file = source / 'plugins' / build.PACKAGE / '.mcp.json'
+            file.parent.mkdir(parents=True)
+            file.write_text(json.dumps(dict(mcpServers={'engineering-knowledge': dict(args=['run', '--project', '/checkout', 'python'])})))
+            self.assertEqual(build.registered_checkout(source), Path('/checkout'))
+
+    def test_a_failed_installation_of_the_driver_keeps_the_result_of_the_plugin(self):
+        code, installed, text = self.run_main('--postgresql', fault='no network')
+        self.assertEqual((code, installed), (2, [dict(root=ROOT)]))
+        self.assertIn('claude is complete, and the PostgreSQL driver is not installed: no network', text)

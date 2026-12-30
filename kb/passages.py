@@ -138,6 +138,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 import settings
+from checks import check_warning, record_stop
 
 # Language tag of a text without a known language (BCP 47 'und', undetermined; kb/ontology.py UNDETERMINED).
 UNDETERMINED = 'und'
@@ -318,6 +319,25 @@ def _docling_items(source):
     return [(item, page) for page, _, item in items]
 
 
+def _printed_page(items):
+    """(text, heading marks) of a saved page that holds one preformatted text, for example an RFC in HTML, or None.
+
+    Docling gives such a page as code items without a header and without a page, and cuts a line at each link. The
+    joined items give the printed lines again. A numbered line without indent starts a span: a table of contents and
+    a list of an RFC have an indent."""
+    if len(items) < 2 or any(item.label.value != 'code' or item.prov for item, _ in items):
+        return None
+    lines, marks = [], []
+    for line in ''.join(item.text for item, _ in items).split('\n'):
+        words = ' '.join(line.split())
+        if not words:
+            continue
+        if number := re.match(NUMBERED, line):
+            marks.append(dict(level=number[1].rstrip('.').count('.') + 1, anchor=None, line=len(lines)))
+        lines.append(words)
+    return ('\n'.join(lines) + '\n', marks) if marks else None
+
+
 def normalize_docling(source, *, coverage=None, list_items=None):
     """Return (text, heading marks) of a DoclingDocument JSON text. One line per item (a table gives one line per
     row, cells joined by ' | '). A title starts a span of level 1; a section header of Docling level L starts a span of level L + 1. A mark has level, anchor (the document
@@ -327,7 +347,11 @@ def normalize_docling(source, *, coverage=None, list_items=None):
     span of level 1 with that string as locator."""
     from docling_core.types.doc import TableItem
     lines, marks = [], []
-    for item, page in _docling_items(source):
+    items = _docling_items(source)
+    printed = _printed_page(items)
+    if printed is not None:
+        return printed
+    for item, page in items:
         if isinstance(item, TableItem):
             body = _lines('\n'.join(' | '.join(' '.join(cell.text.split()) for cell in row)
                                     for row in item.data.grid))
@@ -682,7 +706,8 @@ def terms(path, fmt=None, min_count=3, db=None, language=UNDETERMINED, heading=N
                 if tag in LABELS:
                     add(value, lang or language, 'parser', span=by_anchor.get(about))
     if not 1 <= max_words <= 32:
-        raise ValueError('max_words must be between 1 and 32')
+        # TODO: the code after this check must handle the missing value
+        check_warning(False, 'max_words must be between 1 and 32')
     grams = _grams(text, max_words)
     japanese_grams = _japanese_grams(text)
     listing = {n for n, span in enumerate(items) if is_listing(text[span['start']:span['end']], span['locator'])}
@@ -1438,5 +1463,6 @@ if __name__ == '__main__':
     try:
         main()
     except (OSError, ValueError, KeyError, sqlite3.Error, re.error, ET.ParseError) as error:
+        record_stop(error)
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)

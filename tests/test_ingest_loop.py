@@ -685,7 +685,8 @@ class Correction(LoopCase):
         self.load(self.data(value='60', action='stop'))
         with closing(sqlite3.connect(self.db_path)) as db, db:
             columns = [row[1:4] for row in db.execute('PRAGMA table_info(kb_reasoning_run)')]
-            needed = {name: 0 if kind == 'INTEGER' else 'run' for name, kind, required in columns if required or name == 'run_id'}
+            needed = {name: 0 if kind == 'INTEGER' else 'run' for name, kind, required in columns
+                      if required or name in ('run_id', 'as_of', 'rule_digest')}
             db.execute(f"INSERT INTO kb_reasoning_run({','.join(needed)}) VALUES({','.join('?' * len(needed))})", list(needed.values()))
             (fact,), = db.execute('SELECT fact_id FROM kb_fact').fetchall()
             db.execute("INSERT INTO kb_fact_trace(fact_id,rule_id,version,run_id,round) VALUES(?,'r',1,'run',1)", (fact,))

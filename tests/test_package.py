@@ -115,12 +115,40 @@ class PackageDocumentTests(unittest.TestCase):
         self.assertEqual(numeric_version(result['display_version']), numeric_version(result['lock_version']))
         self.assertNotEqual(numeric_version('0.6.023'), numeric_version('0.6.24'))
 
+    def test_route_sections_read_a_root_behind_a_link_and_refuse_a_linked_source(self):
+        package = runpy.run_path(str(ROOT / 'scripts/package.py'))
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary).resolve()
+            real, linked = work / 'real', work / 'linked'
+            real.mkdir()
+            linked.symlink_to(real, target_is_directory=True)
+            (real / 'SKILL.md').write_text('# Fixture\n')
+            for root in (real, linked):
+                self.assertEqual(package['route_path'](root, 'SKILL.md', {'SKILL.md'}).read_text(), '# Fixture\n')
+            (real / 'alias.md').symlink_to(real / 'SKILL.md')
+            (work / 'outside.md').write_text('# Outside\n')
+            (real / 'escape.md').symlink_to(work / 'outside.md')
+            for name in ('alias.md', 'escape.md', '../outside.md'):
+                with self.assertRaises(ValueError):
+                    package['route_path'](linked, name, {name})
+
     def test_release_gate_checks_notes_lock_routes_links_and_optional_binding(self):
+        self.check_release_gate(linked=False)
+
+    def test_release_gate_accepts_a_root_behind_a_link(self):
+        self.check_release_gate(linked=True)
+
+    def check_release_gate(self, *, linked):
         from installers.multiclient.adapter.bind_runtime import HELPER, bind
 
         package = runpy.run_path(str(ROOT / 'scripts/package.py'))
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve() / 'project'
+            root.mkdir()
+            if linked:
+                link = root.with_name('linked')
+                link.symlink_to(root, target_is_directory=True)
+                root = link
             version = '0.6.023'
             project = root / 'pyproject.toml'
             project.write_text('[project]\nname = "engineering-skills"\nversion = "0.6.023"\n')
@@ -160,6 +188,18 @@ class PackageDocumentTests(unittest.TestCase):
             routes.write_bytes(package['route_index_bytes'](package['generate_route_sections'](manifest, root)))
             manifest['route_sections'] = dict(path=section_path, sha256=hashlib.sha256(routes.read_bytes()).hexdigest())
             generated = routes.read_bytes()
+            # One command renews the sections and their digest after a change of a skill.
+            package_file = root / 'engineering-package.json'
+            package_file.write_text(json.dumps(manifest))
+            self.assertEqual(package['write_route_sections'](root)['status'], 'UNCHANGED')
+            skill = root / components[-1]['path']
+            earlier = skill.read_text()
+            skill.write_text(earlier + '\n## Added section\n\nText.\n')
+            self.assertEqual(package['write_route_sections'](root)['status'], 'CHANGED')
+            package['verify_route_sections'](json.loads(package_file.read_bytes()), root=root)
+            skill.write_text(earlier)
+            self.assertEqual(package['write_route_sections'](root)['status'], 'CHANGED')
+            self.assertEqual(routes.read_bytes(), generated)
 
             def candidate(notes, *, heading=version, more=''):
                 (root / 'CHANGELOG.md').write_text(f'# Changelog\n\n## Unreleased\n\n## {heading}\n\n{notes}\n{more}')
@@ -188,8 +228,7 @@ class PackageDocumentTests(unittest.TestCase):
             self.assertEqual(check(manifest, version, docs_only, root=root)['status'], 'PASS')
             private = '- Add an internal release note at tmp/owner-release.md.'
             candidate(private)
-            with self.assertRaisesRegex(ValueError, 'disclosure'):
-                check(manifest, version, private, root=root)
+            self.assertRegex(' '.join(check(manifest, version, private, root=root)['warnings']), 'disclosure')
             candidate(ordinary, more='\n## 0.6.23\n\n- Duplicate.\n')
             with self.assertRaisesRegex(ValueError, 'repeats a release version'):
                 check(manifest, version, ordinary, root=root)

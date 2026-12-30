@@ -414,7 +414,7 @@ class AutomaticTest(Project):
         self.assertEqual(self.eng("capture", "collect", "--compact")["compaction"], dict(state="compacted", read=1, damaged=[]))
         self.assertIn("--compact belongs to", self.eng("capture", "status", "--compact", code=2)["reason"])
 
-    def test_the_session_hook_starts_the_steps_only_with_the_automatic_mode(self):
+    def test_the_session_hook_collects_always_and_compacts_only_with_the_automatic_mode(self):
         import test_codex_session_start as session
         from harness import capture, session_start
         from harness.state import Store
@@ -427,7 +427,7 @@ class AutomaticTest(Project):
         here = Path.cwd()
         self.addCleanup(os.chdir, here)
         os.chdir(nested)
-        for automatic, starts in ((False, []), (True, [dict(compact=True)])):
+        for automatic, starts in ((False, [dict(compact=False)]), (True, [dict(compact=True)])):
             with self.subTest(automatic=automatic):
                 with Store(project).transaction() as state:
                     state["dreamon"] = dict(memory=dict(on=True, **(dict(auto=True) if automatic else {})))
@@ -547,7 +547,8 @@ class ShareTest(unittest.TestCase):
         shutil.rmtree(case.out)
         record = dict(package=str(case.work / "base.zip"), patch="../change.patch", review=str(case.work / "review.json"),
                       text=str(case.work / "text.md"), out=str(case.out))
-        self.assertNotEqual(self.share("patch", record)["status"], "BLOCKED")
+        # An unknown field gives a warning on the error output, and the command uses the other fields.
+        self.assertNotEqual(self.share("patch", dict(record, push=True))["status"], "BLOCKED")
         self.assertTrue((case.out / "improvement.patch").is_file())
         case.repository()
         request = dict(out=str(case.out), repository="sample-org/sample-tools", base="main", head="state-units", clone=str(case.clone))
@@ -560,7 +561,6 @@ class ShareTest(unittest.TestCase):
 
     def test_a_wrong_record_and_a_private_name_stop(self):
         self.assertIn("absent fields", self.share("pr", dict(out="x"), code=2)["reason"])
-        self.assertIn("unknown fields: push", self.share("patch", dict(push=True), code=2)["reason"])
         self.assertIn("needs a list of texts", self.share("patch", dict.fromkeys(("package", "patch", "review", "text", "out"), "x")
                                                          | dict(accept="a"), code=2)["reason"])
         case = self.case

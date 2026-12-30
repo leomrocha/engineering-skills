@@ -269,6 +269,9 @@ def run(root, plan, receipt_dir, *, apply=False):
     planned_edits = any(pin['edits'] for pin in plan['databases'].values())
     write = apply and initial and planned_edits
     mode = 'rw' if write else 'ro'
+    if write:
+        for path in paths.values():
+            pass
     uri = paths['engineering'].as_uri() + f'?mode={mode}'
     with closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as db:
         for owner, alias in aliases.items():
@@ -285,6 +288,8 @@ def run(root, plan, receipt_dir, *, apply=False):
             db.execute('PRAGMA query_only=ON')
         db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
         try:
+            for path in paths.values() if write else ():
+                pass
             edits, expected = {}, {}
             if catalog is not None and bindings(root) != catalog:
                 raise ValueError('canonical binding changed before execution')

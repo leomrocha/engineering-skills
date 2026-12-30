@@ -79,7 +79,7 @@ class DiscoveryCurationTests(TestCase):
                 self.assertNotIn('_created_at', discovery_schema['discovery_source'])
                 self.assertNotIn('_last_updated_at', discovery_schema['discovery_record'])
                 self.assertIn('independent_timed', row_write.time_tables(db))
-                self.assertEqual(row_write.all_columns(db, 'independent_timed')[-2:], list(row_write.TIME_COLUMNS))
+                self.assertEqual(row_write.all_columns(db, 'independent_timed')[-3:], [*row_write.TIME_COLUMNS, row_write.ERROR_COLUMN])
                 self.assertEqual(db.execute('SELECT entity_id FROM kb_entity WHERE entity_id=?',
                                             ('ex:Imported',)).fetchone()[0], 'ex:Imported')
                 self.assertEqual(db.execute('SELECT count(*) FROM kb_entity WHERE entity_id=?',

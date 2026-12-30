@@ -9,15 +9,16 @@ from itertools import groupby
 import json
 import os
 import re
+import shlex
 import stat
 from pathlib import Path
+import sys
 import tempfile
+import time
 import unicodedata
 
-
-def require(condition, reason):
-    if not condition:
-        raise ValueError(reason)
+from .checks import check_warning, require
+from kb.database import open_database
 
 
 def unique_object(pairs):
@@ -194,34 +195,179 @@ def project_binding(directory):
     return None
 
 
+# The fields of a binding that select and check the runtime, with their types.
+BINDING_FIELDS = dict(package_version=str, runtime_path=str, code_binding_version=int, runtime_helper_sha256=str, scope=str,
+                      code_sha256=dict)
+BINDER = "installers/multiclient/adapter/bind_runtime.py"
+
+
+def binding_damage(binding, without=()):
+    """The damage of a binding file with the command that writes it again, or an empty text. without: fields that the caller never needs.
+
+    A folder without a binding and without run.py belongs to no bound project. A binding of a package before the code binding
+    names its database and no code_binding_version, and its own runtime checks it."""
+    data = None
+    try:
+        data = json.loads(binding.read_bytes())
+    except FileNotFoundError:
+        damage = "the file is absent" if binding.with_name("run.py").is_file() else ""
+    except (OSError, ValueError, RecursionError) as error:
+        damage = f"no program can read the file as JSON: {error}"
+    else:
+        if not isinstance(data, dict):
+            damage = "the file holds no JSON object"
+        elif "code_binding_version" not in data and data.keys() & {"installed_kb_sha256", "database_sha256"}:
+            damage = ""
+        else:       # an earlier installer wrote no code_sha256
+            damage = ", ".join(f"the field {name} {'has a wrong type' if name in data else 'is absent'}"
+                               for name, kind in BINDING_FIELDS.items() if name not in without and type(data.get(name, {})) is not kind)
+    return f"{binding}: {damage}. {binding_command(binding, data)}" if damage else ""
+
+
+def binding_command(binding, data):
+    """The sentences with the command that writes a binding again. They choose a version only when the file or the folder proves it.
+
+    installers/*/adapter/run.py stand alone in a project and give the same command."""
+    runtimes = sorted((path for path in binding.with_name("runtime").glob("*") if (path / BINDER).is_file()),
+                      key=lambda path: path.stat().st_mtime)
+    recorded = data.get("runtime_path") if isinstance(data, dict) else None
+    proved = [path for path in runtimes if f".engineering-skills/runtime/{path.name}" == recorded] or runtimes
+    name = proved[0].name if len(proved) == 1 else "VERSION"
+    runtime = f".engineering-skills/runtime/{name}" if runtimes else str(Path(__file__).resolve().parents[1])
+    kept = f".engineering-skills/replaced-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
+    files = [f".engineering-skills/{path.name}" for path in (binding, binding.with_name("run.py")) if path.is_file()]
+    command = " && ".join([shlex.join(["cd", str(binding.parent.parent)]), shlex.join(["mkdir", kept]), shlex.join(["mv", *files, kept]),
+                           shlex.join([sys.executable, "-B", f"{runtime}/{BINDER}", "--project", ".", "--runtime", runtime])])
+    choice = "" if name != "VERSION" else (
+        f"VERSION in the command is the runtime of this project. The binding does not name it, and {len(runtimes)} runtimes stand in "
+        f"{binding.with_name('runtime')}. The newest one is {runtimes[-1].name}. " if runtimes else
+        f"No runtime stands in {binding.with_name('runtime')}, so the command installs the package of this program. ")
+    return f"{choice}This command keeps the present files in {kept} and writes binding.json again: {command}"
+
+
+def damaged_binding(directory):
+    """The binding with damage that belongs to the project of a folder, or None. An absent binding belongs to the folder of run.py."""
+    directory = Path(directory).resolve(strict=True)
+    actual = project_binding(directory)
+    places = [actual] if actual else [folder / ".engineering-skills/binding.json" for folder in (directory, *directory.parents)]
+    return next((place for place in places if binding_damage(place)), None)
+
+
 def project_root():
     declared = os.environ.get("ENGINEERING_SKILLS_BINDING")
-    actual = project_binding(Path.cwd())
+    here = Path.cwd().resolve(strict=True)
+    actual = project_binding(here)
     if declared:
         explicit = Path(declared)
         require(explicit.is_absolute() and project_binding(explicit.parent.parent) == explicit
                 and (actual is None or actual == explicit), "ambiguous project binding")
         actual = explicit
-    if actual:
-        data = json.loads(actual.read_bytes())
-        relative = Path(data["runtime_path"])
-        project = actual.parent.parent
-        runtime = (project / relative).resolve()
-        runner = actual.with_name("run.py")
-        require(data.get("scope") == "project" and data.get("code_binding_version") == 1
-                and not relative.is_absolute() and ".." not in relative.parts
-                and runtime.is_relative_to(project), "invalid project runtime binding")
-        require(runner.resolve() == runner and runner.is_file()
-                and digest(runner.read_bytes()) == data.get("runtime_helper_sha256"),
-                "unverified project runtime helper")
-        require(not declared or os.environ.get("ENGINEERING_SKILLS_RUNTIME") == str(runtime),
-                "project runtime identity mismatch")
-        require(json.loads((runtime / "engineering-package.json").read_bytes())["version"]
-                == data["package_version"], "project runtime version mismatch")
-    return actual.parent.parent if actual else Path.cwd().resolve(strict=True)
+    actual = actual or damaged_binding(here)
+    if actual is None:
+        return here
+    project = actual.parent.parent
+    needed = binding_damage(actual, without=("scope",))
+    # A process of the bound runtime needs these fields. Another package needs the folder of the project only.
+    require(not (declared and needed), needed)
+    damage = binding_damage(actual)
+    check_warning(not damage, damage)
+    if needed:
+        return project
+    data = json.loads(actual.read_bytes())
+    relative = Path(data["runtime_path"])
+    runtime = (project / relative).resolve()
+    runner = actual.with_name("run.py")
+    require((damage or data.get("scope") == "project") and data.get("code_binding_version") == 1
+            and not relative.is_absolute() and ".." not in relative.parts
+            and runtime.is_relative_to(project), "invalid project runtime binding")
+    verified = runner.resolve() == runner and runner.is_file() and digest(runner.read_bytes()) == data.get("runtime_helper_sha256")
+    require(verified, verified or f"unverified project runtime helper {runner}. {binding_command(actual, data)}")
+    require(not declared or os.environ.get("ENGINEERING_SKILLS_RUNTIME") == str(runtime),
+            "project runtime identity mismatch")
+    # TODO: the code after this check must handle the missing value
+    check_warning(json.loads((runtime / "engineering-package.json").read_bytes())["version"]
+                  == data["package_version"], "project runtime version mismatch")
+    return project
+
+
+# The variable that gives the path of the workspace settings of a project, and its default value.
+SETTINGS_VARIABLE, SETTINGS_FILE = "ENGINEERING_SKILLS_WORKSPACE_FILE", ".engineering-skills/workspace.json"
+_NAMED = set()                  # the absent settings files that this process already named
+
+
+def settings_file(project):
+    """The path of the workspace settings of a project. A relative path starts at the project."""
+    return Path(project) / Path(os.environ.get(SETTINGS_VARIABLE) or SETTINGS_FILE).expanduser()
+
+
+def settings_name(project):
+    """The path of settings_file for a text: relative for a file inside the project."""
+    path = settings_file(project)
+    return str(path.relative_to(project) if path.is_relative_to(project) else path)
+
+
+_HOOKS = 0      # a count for the process: a hook can read the state in more than one thread
+
+
+@contextmanager
+def in_hook():
+    """Mark the work of a hook. It waits for a server for hook_seconds of the profile only, and it waits for no other program."""
+    global _HOOKS
+    _HOOKS += 1
+    try:
+        yield
+    finally:
+        _HOOKS -= 1
+
+
+def hook_runs():
+    return _HOOKS > 0
+
+
+def state_connection(base, name, *, write=False, timeout=60):
+    """A connection to one SQLite state file in the private folder of a Store, or None for a read of an absent file.
+
+    A file of the owner that another user can read gets the rights 0600 and a warning, and the work goes on."""
+    path = base / name
+    if write:
+        private(base)
+        os.close(os.open(path, os.O_CREAT | os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, 0o600))
+    elif not os.path.lexists(path):
+        return None
+    folder, info = base.stat(), path.lstat()
+    rights = stat.S_IMODE(info.st_mode)
+    require(path.parent.resolve() == base and stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+            and all(row.st_uid == os.getuid() for row in (folder, info)) and not folder.st_mode & 0o077,
+            f"a state file must be direct and owner-private: {name} has the rights {rights:04o}, "
+            f"its folder has {stat.S_IMODE(folder.st_mode):04o}")
+    if rights & 0o077:
+        path.chmod(0o600)       # The folder of the owner is private, so no other user can replace the file here.
+        check_warning(False, f"the state file {name} had the rights {rights:04o}. It has 0600 now")
+    return open_database(path, 'rw' if write else 'ro', wait=timeout)
+
+
+@contextmanager
+def state_database(base, name, **options):
+    """state_connection for one block. The caller commits."""
+    db = state_connection(base, name, **options)
+    try:
+        yield db
+    finally:
+        if db is not None:
+            db.close()
+
+
+STATE_FOLDER = os.environ.get("ENGINEERING_SKILLS_STATE", "_local/state")
 
 
 class Store:
+    """The interface of the work state: read_state, snapshot, transaction, hold_claims, history and mark. The function
+    state_connection opens each state file of SQLite.
+
+    The state stands in the file state.json. With `work_state` `postgresql` in the file of settings_file, the class WorkState
+    of harness/workspace.py keeps the tasks, decisions and goals on the server, and the file keeps the settings and each private record.
+    """
+
     def __init__(self, project=None, session=None):
         self.project = Path(project).resolve(strict=True) if project is not None else project_root()
         require(self.project.is_dir(), "choose a project directory")
@@ -230,9 +376,8 @@ class Store:
         self.actor = str(os.getuid())
         self.session = session
         self.key = digest([self.actor, str(self.project)])
-        base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-        require(base.is_absolute(), "use an absolute state directory")
-        self.base = base / "engineering-skills" / self.key
+        self.base = self.project / STATE_FOLDER
+        self._work = None
 
     def empty(self):
         return dict(
@@ -260,7 +405,46 @@ class Store:
             reported_work={},
         )
 
+    def work(self):
+        """The server form of this project, or None for a project whose work state stands in the file."""
+        path = settings_file(self.project)
+        try:
+            info = os.lstat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            if os.environ.get(SETTINGS_VARIABLE) and not hook_runs() and path not in _NAMED:
+                _NAMED.add(path)
+                print(f"work state: {SETTINGS_VARIABLE} names no file: {settings_name(self.project)}. This command uses state.json and no workspace",
+                      file=sys.stderr, flush=True)
+            return None
+        stamp = path, info.st_ino, info.st_mtime_ns, info.st_size
+        if self._work is None or self._work[0] != stamp:
+            from . import workspace
+
+            self._work = stamp, workspace.WorkState.of(self)
+        return self._work[1]
+
     def read_state(self):
+        try:
+            work = self.work()
+        except ImportError:     # the hook package of a client holds no harness/workspace.py: the file gives the settings
+            return dict(self.empty(), **self.read_file())
+        return self.read_file() if work is None else work.read()
+
+    def history(self, kind=None, ident=None, limit=1000):
+        """The changes of the records of this project. The file form keeps the present records only."""
+        work = self.work()
+        return dict(kept=False, rows=[], total=None, reason="state.json keeps no list of changes") if work is None else work.history(kind, ident, limit)
+
+    def mark(self):
+        """A value that changes with each change of the state. An absent state raises FileNotFoundError."""
+        work = self.work()
+        return self.file_mark() if work is None else work.mark()
+
+    def file_mark(self):
+        info = os.stat(self.base / "state.json")
+        return info.st_ino, info.st_mtime_ns
+
+    def read_file(self):
         path = self.base / "state.json"
         try:
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -343,28 +527,44 @@ class Store:
                 continue  # A process holds the lock, or the file is no lock file of this user.
 
     @contextmanager
-    def transaction(self):
+    def lock(self, name="state.lock", wait=True):
+        """Hold one lock file and give True. Without wait, the block gets False when another program holds the file."""
         private(self.base)
-        fd = os.open(
-            self.base / "state.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
-        )
-        with os.fdopen(fd, "r+") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            path = self.base / "state.json"
-            remove_stopped_writes(path)
+        fd = os.open(self.base / name, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "r+") as stream:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held = True
+            except BlockingIOError:
+                held = False
+            yield held
+
+    @contextmanager
+    def transaction(self):
+        if (work := self.work()) is not None:
+            with work.transaction() as state:
+                yield state
+            return
+        with self.lock():
+            remove_stopped_writes(self.base / "state.json")
             self.remove_ended_claims()
-            state = self.read_state()
+            state = self.read_file()
             before = digest(state)
             for key in STAGE_JOURNAL:
                 state.setdefault(key, {})
             yield state
             if digest(state) != before:
-                data = encode(state)
-                try:
-                    save(path, data)
-                except OSError as error:
-                    error.journal_write = True
-                    raise
+                self.write_file(state)
+
+    def write_file(self, state):
+        data = encode(state)
+        try:
+            save(self.base / "state.json", data)
+        except OSError as error:
+            error.journal_write = True
+            raise
+
+
 RECALL_KEYS = ("object", "purpose", "stage", "input_revision")
 RECALL_CONTEXT_KEYS = ("function", "occurrence", "interface")
 

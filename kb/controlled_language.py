@@ -3,6 +3,7 @@
 import contextlib
 import datetime
 import fcntl
+from functools import partial
 import hashlib
 import json
 import os
@@ -14,6 +15,8 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from resource_store import end_stopped_write  # noqa: E402
+from harness.checks import record_stop, require  # noqa: E402
+from database import open_database  # noqa: E402
 
 # The one database file of the project for every snapshot. An earlier program wrote one file DIGEST.sqlite3 for each snapshot, and
 # these files stay readable.
@@ -25,14 +28,16 @@ COLUMNS = {
     "term": "label id",
 }
 
+# A unit, its senses and their governed forms. CROSS JOIN starts each search with the units that the walk found.
+UNIT_TREE = """WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL SELECT u.id FROM tree CROSS JOIN unit u ON u.parent=tree.id)
+    SELECT u.id,kind,locator,parent,payload,source_page FROM tree CROSS JOIN unit u ON u.id=tree.id ORDER BY u.id"""
+
 
 class Failure(ValueError):
     """Stable diagnostic safe to return without exposing corpus contents."""
 
 
-def require(condition, diagnostic):
-    if not condition:
-        raise Failure(diagnostic)
+require = partial(require, error=Failure)
 
 
 def canonical(value):
@@ -277,7 +282,7 @@ def write_selection(root, value):
 
 
 def connect(path):
-    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+    return open_database(path.resolve(), 'ro', flags='&immutable=1')
 
 
 def snapshot(root, pin, name=None):
@@ -313,18 +318,20 @@ def open_snapshot(root, pin, name=None):
         return
     path = trusted(root / FILE)
     end_stopped_write(path)
-    uri = path.resolve().as_uri() + "?mode=ro"
-    with contextlib.closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as db:
+    with contextlib.closing(open_database(path.resolve(), 'ro', isolation_level=None)) as db:
         try:
             db.execute("BEGIN")
             found = db.execute("SELECT number FROM snapshot WHERE snapshot=?", (pin,)).fetchone()
             require(found, "snapshot_absent")
+            rows = {}
             for table, names in COLUMNS.items():
-                db.execute(
-                    f"CREATE TEMP VIEW {table} AS SELECT {','.join('s.' + n for n in names.split())} FROM stored_{table} s "
-                    f"JOIN snapshot_row r ON r.row_id=s.row_id AND r.table_name='{table}' AND r.number={found[0]}"
-                )
-            rows = {table: db.execute("SELECT * FROM " + table) for table in COLUMNS}
+                # CROSS JOIN keeps the order of the search. A view finds a row by its own index and then tests the snapshot.
+                # The digest reads the complete snapshot, so its search starts with the rows of the snapshot.
+                values = ",".join("s." + n for n in names.split())
+                stored, member = f"stored_{table} s", "snapshot_row r"
+                match = f"ON r.row_id=s.row_id AND r.table_name='{table}' AND r.number={found[0]}"
+                db.execute(f"CREATE TEMP VIEW {table} AS SELECT {values} FROM {stored} CROSS JOIN {member} {match}")
+                rows[table] = db.execute(f"SELECT {values} FROM {member} CROSS JOIN {stored} {match}")
             require(rows_digest(rows) == pin, "snapshot_corrupt")
         except sqlite3.DatabaseError as error:
             raise Failure("snapshot_corrupt") from error
@@ -425,7 +432,7 @@ def build(root, req):
             os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
         trusted(path)
         try:
-            with contextlib.closing(sqlite3.connect(path, isolation_level=None, timeout=60)) as db:
+            with contextlib.closing(open_database(path, isolation_level=None, wait=60)) as db:
                 db.execute("BEGIN IMMEDIATE")
                 for statement in Path(__file__).with_suffix(".sql").read_text().split(";"):
                     db.execute(statement)
@@ -595,12 +602,7 @@ def lookup(root, req, cache=None, *, candidate=False):
                     if not parent:
                         break
                     top = parent
-                rows = db.execute(
-                    """WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL
-                        SELECT u.id FROM unit u JOIN tree ON u.parent=tree.id)
-                        SELECT id,kind,locator,parent,payload,source_page FROM unit JOIN tree USING(id) ORDER BY id""",
-                    (top,),
-                )
+                rows = db.execute(UNIT_TREE, (top,))
                 for key, kind, locator, parent, payload, source_page in rows:
                     data = json.loads(payload)
                     if kind == "technical_term" and data["domain"] != item["domain"]:
@@ -668,6 +670,7 @@ def main():
         IndexError,
         sqlite3.Error,
     ) as exc:
+        record_stop(exc)
         print(
             canonical(
                 {

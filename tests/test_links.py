@@ -282,9 +282,10 @@ class LoadLinks(loops.LoopCase):
             file.write('{broken' + 'x' * 900 + '\n')
         self.run_loop()
         self.assertIn('{broken' + 'x' * 900, [x['record'] for x in self.error_lines()])
-        self.assertEqual(self.loaded('S0')['links']['refused'], 4)
-        self.assertEqual({x['record_id'] for x in self.error_lines()}, {'a', 'b', 'c', 'd', None})
-        self.assertEqual(self.rows('SELECT count(*) FROM src_passage_link'), [(6,)])
+        self.assertEqual(self.loaded('S0')['links']['refused'], 3)
+        self.assertEqual({(x['record_id'], x['status']) for x in self.error_lines()},
+                         {('a', 'refused'), ('b', 'incomplete'), ('c', 'refused'), ('d', 'refused'), (None, 'refused')})
+        self.assertEqual(self.rows('SELECT count(*) FROM src_passage_link'), [(7,)])
         self.assertEqual(self.rows("SELECT status,reason FROM src_passage_link WHERE link_id='e'"), [('resolved', None)])
 
     def test_parent_that_does_not_load(self):

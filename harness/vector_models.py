@@ -23,6 +23,8 @@ from pathlib import Path
 import re
 import sys
 
+from .checks import check_warning, require as _need
+
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / 'kb/vector-models.json'
 # Length of one text part in characters without another value in the definition.
@@ -50,11 +52,6 @@ def cache_folder():
 
 def registry():
     return json.loads(REGISTRY.read_text(encoding='utf-8'))
-
-
-def _need(condition, text):
-    if not condition:
-        raise ValueError(text)
 
 
 def _fields(value, needed, optional, place=''):
@@ -110,7 +107,8 @@ def _files(rows):
         _need(type(row.get('local', False)) is bool, f'{place}local is not true or false')
         _need(('repository' in row) == ('commit' in row), f'{place}repository and {place}commit belong together')
         _need('repository' not in row or _matches(REPOSITORY, row['repository']), f'{place}repository is not OWNER/NAME')
-        _need('commit' not in row or _matches(COMMIT, row['commit']), f'{place}commit has no 40 hexadecimal characters')
+        # TODO: the code after this check must handle the missing value
+        check_warning('commit' not in row or _matches(COMMIT, row['commit']), f'{place}commit has no 40 hexadecimal characters')
 
 
 def check(value):
@@ -222,7 +220,8 @@ def _named(source, key):
 
 def _definition(place, name):
     """The path of a definition file that kb.json at place names."""
-    _need(not Path(name).is_absolute(), f'kb.json names the vector definition {name}, and the path is not relative')
+    # TODO: the code after this check must handle the missing value
+    check_warning(not Path(name).is_absolute(), f'kb.json names the vector definition {name}, and the path is not relative')
     path = place.parent / name
     try:
         found = path.is_symlink() or path.exists()

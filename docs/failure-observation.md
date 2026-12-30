@@ -5,7 +5,7 @@ Use `eng_sk capture on` to enable the project recorder. The owner-private captur
 | Producer | Evidence |
 | --- | --- |
 | Session start and prompt submission | The active hook records actual route delivery. The prompt hook records recognized complaint signals and route failures. |
-| Host tool and stop callbacks | Codex registers `PostToolUse` and `Stop`. The Claude plugin adds `PostToolUseFailure`. The host must deliver the callback for the receiver to observe it. [Native hook registration](../installers/native/README.md) |
+| Host tool and stop callbacks | Codex registers `PostToolUse` and `Stop`. The Claude plugin with the prompt hook adds `PostToolUseFailure`. The host must deliver the callback for the receiver to observe it. A failure of the hook command ends with exit code `0` and blocks no prompt, tool or stop. [Claude Code hook events](harness.md#claude-code-hook-events) · [Native hook registration](../installers/native/README.md) |
 | CLI, MCP, internal tool and worker adapters | A typed outcome records the operation, source identity, outcome code, available thread and goal revisions. |
 | Effect adapters | A producer that checks the effect can record its observed status and a same-scope verified retry. |
 | Reply check | Deterministic rules find wording signals. The optional local English spaCy parser adds passive constructions. The check masks quoted examples and reports detector coverage. |

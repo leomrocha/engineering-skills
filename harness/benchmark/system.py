@@ -16,6 +16,7 @@ import sys
 from . import instruments
 from .model import digest
 from .suite import ROOT
+from kb.database import open_database
 
 LIBRARIES = ('numpy', 'scipy', 'rdflib', 'owlrl', 'pypdfium2', 'openpyxl', 'pyarrow', 'docling', 'spacy',
              'en-core-web-md', 'fr-core-news-md', 'torch', 'transformers', 'onnxruntime', 'mcp')
@@ -142,7 +143,7 @@ def revision():
 
 
 def software():
-    with sqlite3.connect(':memory:') as db:
+    with open_database(':memory:') as db:
         options = sorted(row[0] for row in db.execute('PRAGMA compile_options'))
     db.close()
     lock = ROOT / 'uv.lock'

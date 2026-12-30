@@ -17,6 +17,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
 
+import checks
 import kb_stats
 import kb_stats_readers as readers
 import search_index
@@ -544,6 +545,12 @@ class Scope(Case):
         self.assertEqual((result['overlap']['sum_of_store_counts'], result['overlap']['distinct_originals'],
                           result['overlap']['originals_in_several_stores']), (2, 1, 1))
 
+    def test_an_unknown_alias_beside_a_complete_one_gives_an_incomplete_result(self):
+        project, _ = self.project()
+        for names, code in ((['first'], kb_stats.OK), (['first', 'other'], kb_stats.INCOMPLETE)):
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(kb_stats.main(['--project', str(project), '--no-save', *(part for name in names for part in ('--db', name))]), code)
+
     def test_private_store_needs_the_project_permission(self):
         project, _ = self.project()
         path = project / 'kb' / 'private.sqlite3'
@@ -563,9 +570,9 @@ class Scope(Case):
         project, _ = self.project(providers={'wikipedia': dict(
             path='dump.xml.bz2', edition='1', source_url='https://example.org', attribution='A')})
         (project / 'dump.xml.bz2').write_bytes(b'x')
-        with self.assertRaisesRegex(ValueError, 'unknown alias: other'):
-            kb_stats.collect(project=project, db=['other'])
-        result = kb_stats.collect(project=project, db=['wikipedia'], as_of=DAY)
+        with checks.collected_warnings() as warnings:
+            result = kb_stats.collect(project=project, db=['other', 'wikipedia'], as_of=DAY)
+        self.assertIn('unknown alias: other', warnings[0])
         self.assertEqual([(row['group'], row['reason']) for row in result['collections']], [('external', 'adapter')])
 
 

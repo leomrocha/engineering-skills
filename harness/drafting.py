@@ -3,6 +3,7 @@
 import hashlib
 import json
 
+from .checks import check_warning
 from .state import printable
 
 
@@ -70,11 +71,13 @@ def draft_sections(rows, *, writer=None, cache=None, terminology=None):
         # Deliberately project only the permitted selected explanation fields.
         reason = row.get("reason", "")
         consequence = row.get("consequence", "")
-        if not (printable(reason) and printable(consequence)):
-            raise ValueError("reason and consequence must be printable text")
         observation = row.get("deviation") or row.get("observation") or ""
+        if not all(value is None or type(value) is str for value in (reason, consequence, observation)):
+            raise ValueError("reason, consequence and observation must be text")
+        if not (printable(reason) and printable(consequence)):
+            check_warning(False, "reason and consequence must be printable text")
         if not printable(observation):
-            raise ValueError("observation must be printable text")
+            check_warning(False, "observation must be printable text")
         clauses = [value for value in (reason, consequence) if value]
         if not clauses:
             continue

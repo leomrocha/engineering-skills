@@ -60,6 +60,16 @@ python -B .engineering-skills/run.py scripts/eng_sk.py inspect
 
 Select the project knowledge data root separately when the project needs database retrieval. See [project catalog configuration](../kb/RESOURCES.md#query-several-knowledge-bases-through-one-mcp-server).
 
+### Find the programs of the computer
+
+The function search (`eng_sk recall --source helpers`) also gives the programs that the computer has and the libraries of the package. The table `tool.engineering-skills.programs` of [pyproject.toml](../pyproject.toml) names the recommended programs. The index of `man -k .` gives the other programs. The check stores its result in `.engineering-skills/programs.json` of the project.
+
+Project setup lists each absent program of the table with its installation command in the key `programs` of the plan. Ask the user to install them. The setup installs none. After an installation, repeat the check:
+
+```sh
+python -B .engineering-skills/run.py scripts/eng_sk.py programs
+```
+
 ### Register a native Codex or Claude Code plugin
 
 Run one marketplace build command from the Engineering Skills checkout. Set `HOST` to `codex` or `claude` for the selected client. Give the build a new marketplace directory outside the checkout:
@@ -85,9 +95,13 @@ claude plugin marketplace add /path/to/claude-marketplace
 claude plugin install engineering-skills@engineering-local --scope project
 ```
 
+To replace an installed Claude Code plugin with a new build, use [`install-claude`](../installers/native/README.md#install-or-replace-the-local-claude-code-plugin).
+
 Use each host's plugin controls to review and trust the plugin, select the installation scope, enable it and reload the client. The build creates plugin files and MCP registration. It does not install the plugin into a client. Keep the Engineering Skills checkout accessible because the MCP launcher runs its source files through the existing `uv` environment.
 
 The Claude Code build includes a `SessionStart` hook. Claude Code runs `hooks/session_start.py` at session start, and that script adds the router text to session context. When the project has a recorded task, the script also adds the [recorded work of the project](../docs/harness.md#recover-the-work-of-an-earlier-session): open tasks, causes of failures and counterexamples. This list gives no permission. `/eng_sk_hook session off` removes the list and keeps the router text. Codex builds omit `SessionStart` by default. Use `--session-hook` for a plugin-owned SessionStart hook or `--no-session-hook` with the project-owned handler. Select one owner per event. The builder can add an optional prompt hook to either host with `--prompt-hook`. The hook needs the Engineering Skills checkout and its `uv` environment to remain accessible. The local terminal control route needs the project helper that full project setup installs. From the project root, run `python -B .engineering-skills/run.py scripts/eng_sk.py menu` in a trusted terminal to preview and confirm local control actions.
+
+A Claude Code build registers `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop` and `SubagentStart` by default; `--no-prompt-hook` leaves them out. It holds the program `bin/eng_sk`, the `eng_sk_*` command skills for the user and the agents `knowledge-search`, `engineering-review` and `software-engineering`. See the [native plugin guide](../installers/native/README.md).
 
 The Codex builder can also add command skills with `--command-skills`. Use that option only when the project does not already install the same command entries under `.agents/skills/`. The project installer can add those entries separately. Do not enable both layouts for the same project because they expose duplicate commands. Both native builds can add the optional action server with `--actions`.
 

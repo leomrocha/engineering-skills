@@ -381,15 +381,16 @@ def unique_stored_proposition(db, fact):
 def add_attestations(db, records, alias, pins=None):
     """Add the direct citations, the passages of the stored proof, its trace and the violations to each fact record.
 
-    A fact with a trace gets derivation. origin and the validity dates still describe the stored assertion.
+    A fact with a trace gets derivation. origin and the validity dates still describe the stored assertion. A fact that uses
+    a row with an error (reasoning.record_errors) gets information INCOMPLETE, and incomplete names each error.
     """
     if not records:
         return records
-    from reasoning import ProofReader
+    from reasoning import ProofReader, error_fields
 
     proof = ProofReader(db)
     schema = dict(db.execute("SELECT name,type FROM sqlite_schema WHERE name IN "
-                             "('kb_namespace','kb_entity','src_extraction_record','fact_source_passage')"))
+                             "('kb_namespace','kb_entity','src_extraction_record')"))
     use_reviewed = pins is None
     scoped_pins = tuple(pin for pin in ((*REVIEWED_SOURCES, *RDF_DECLARATION_PINS) if use_reviewed else pins) if pin.alias == alias)
     ready = bool(scoped_pins) and all(schema.get(table) == 'table'
@@ -401,10 +402,11 @@ def add_attestations(db, records, alias, pins=None):
         derivation = proof.derivation(fact['fact_id'])
         if derivation:
             fact['derivation'] = derivation
+        fact.update(error_fields(proof.errors(fact['fact_id'])))
         conflicts = proof.conflicts(fact['fact_id'])
         if conflicts:
             fact.update(conflicts=conflicts, conflict_count=len(conflicts))
-        if (derivation or fact['origin'] == 'derived') and proof.available and schema.get('fact_source_passage') == 'view':
+        if (derivation or fact['origin'] == 'derived') and proof.available:
             inferred.extend(dict(row) for row in db.execute(CITATION + """
                 WHERE p.passage_id IN (SELECT value FROM json_each(?))
                 ORDER BY p.passage_id
@@ -413,7 +415,7 @@ def add_attestations(db, records, alias, pins=None):
             continue
         asserted = fact['origin'] == 'asserted' and fact['run_id'] is None
         derived = fact['origin'] == 'derived' and fact['run_id'] is not None
-        if not (asserted or derived):
+        if not (asserted or derived) or None in (fact['subject'], fact['predicate'], fact['object']):
             continue
         triple = (('iri', expand(fact['subject'])), ('iri', expand(fact['predicate'])),
                   object_term(fact['object'], fact['object_kind'], fact['datatype'], fact['language'], expand))

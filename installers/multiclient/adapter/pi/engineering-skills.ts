@@ -126,6 +126,20 @@ function promptHook(prompt: string, cwd: string, runtime: Runtime | null, sessio
   });
 }
 
+/** Ask the command hook for its answer on one shell command. Without an answer in 5 seconds and after a fault, the command runs. */
+function commandHook(command: string, cwd: string, session: string | null, hasUI: boolean) {
+  return new Promise<{ decision: string; text: string } | null>((done) => {
+    const python = process.env.ENGINEERING_SKILLS_PYTHON ?? join(PACKAGE, ".venv/bin/python3");
+    const child = spawn(python, ["-I", "-S", join(PACKAGE, "harness/command_hook.py"), "pi", PACKAGE], { cwd, stdio: ["pipe", "pipe", "ignore"], timeout: 5_000 });
+    let out = "";
+    child.on("error", () => done(null));
+    child.stdin.on("error", () => {});
+    child.stdout.setEncoding("utf8").on("data", (text) => (out += text));
+    child.on("close", () => { try { done(JSON.parse(out)); } catch { done(null); } });
+    child.stdin.end(JSON.stringify({ session_id: session, cwd, has_ui: hasUI, tool_input: { command } }));
+  });
+}
+
 /** One process of the action service. It reads one line at a time, so each call waits for the earlier one. */
 class Service {
   waiting = new Map<number, any>();
@@ -360,6 +374,25 @@ export default function (pi: any) {
   // The value that `execute` returns keeps the details. A thrown error loses them.
   pi.on("tool_result", (event: any) => ["refused", "interrupted"].includes(event.details?.outcome) && names.has(event.toolName)
     ? { isError: true } : undefined);
+
+  // Pi has no field for a warning before a command, so the text of the hook goes into the result of the command.
+  const warnings = new Map<string, string>();
+  pi.on("tool_call", async (event: any, ctx: any) => {
+    if (event.toolName !== "bash") return undefined;
+    try {
+      const found = await commandHook(event.input.command, ctx.cwd, sessionOf(ctx), Boolean(ctx.hasUI));
+      if (found?.decision === "warn") warnings.set(event.toolCallId, found.text);
+      else if (found?.decision === "stop") return { block: true, reason: found.text };
+      else if (found?.decision === "ask" && !(await ctx.ui.confirm("Engineering Skills", `${found.text}\n\n${event.input.command}`)))
+        return { block: true, reason: "The owner refused this command. Go on with the other work, and name this command in your report." };
+    } catch { /* Pi stops a command after an error of this function. A fault of the hook lets the command run. */ }
+    return undefined;
+  });
+  pi.on("tool_result", (event: any) => {
+    const text = warnings.get(event.toolCallId);
+    warnings.delete(event.toolCallId);
+    return text ? { content: [...event.content, { type: "text", text }] } : undefined;
+  });
 
   pi.on("input", async (event: any, ctx: any) => {
     const prompt = measure(event.text);

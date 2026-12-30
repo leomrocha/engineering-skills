@@ -2,6 +2,7 @@
 import importlib
 import sys
 
+from harness.checks import record_stop
 from .model import RUN_FILES
 from .suite import ROOT
 
@@ -19,6 +20,7 @@ def main(argv):
     try:
         return module().main(argv)
     except (ImportError, ValueError) as error:
+        record_stop(error)
         print(f'eng_sk kb-stats: {error}', file=sys.stderr)
         return 2
 

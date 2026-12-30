@@ -2,6 +2,7 @@
 
 import argparse
 from .boundary import Boundary, read_input
+from contextlib import ExitStack
 from contextvars import ContextVar
 from copy import deepcopy
 import json
@@ -10,11 +11,16 @@ from pathlib import Path
 import re
 import secrets
 import shlex
+import shutil
+import sqlite3
 import subprocess
 import sys
+import time
 from . import (action_mcp, commands as catalogue, components, dispatch, dreamon, interface, local_models, operations, policy,
                providers)
-from .state import Store, digest, require, text, unique_object
+from kb.database import storage_warning
+from .checks import record_stop
+from .state import Store, digest, in_hook, project_binding, require, session_option, text, unique_object
 
 
 _PROMPT_REFRESH_STOP = ContextVar("prompt_refresh_stop", default=None)
@@ -95,6 +101,7 @@ def system_status(store, state):
         active_readers=state["active"],
         service_observations=service_observations,
         conflict_notices=conflicts,
+        **({"warning": warning} if (warning := storage_warning(store.project)) else {}),
     )
 
 
@@ -136,19 +143,105 @@ def apply_command(store, state, command, record):
     raise ValueError("missing command handler")
 
 
-def dreamon_command(store, command, *, manual=False, deliver=None, host=None):
-    """Dispatch project DreamOn controls without changing the legacy area controls."""
+DREAMON_AGENT = "engineering-skills:dreamon-helper"
+
+
+def helper_limit(command):
+    """The number of helpers that work at one time in one run."""
+    from .dreamon_run import HELPERS
+
+    args = command.dreamon_args
+    return int(args[args.index("--helpers") + 1]) if "--helpers" in args else HELPERS
+
+
+def dreamon_prompt_run(store, command):
+    """Start a typed DreamOn run as its own process. Return its ID and its commands at once."""
+    from contextlib import closing
+    from . import dreamon_assistance, dreamon_run
+
+    # A bound project has its own entry. The program `eng_sk` is absent from the shell of many clients.
+    binding = project_binding(store.project)
+    entry = (["uv", "run", "python", "-B", str(binding.with_name("run.py")), "scripts/eng_sk.py"]
+             if binding and not shutil.which("eng_sk") else ["eng_sk"])
+    program = shlex.join([*entry, *session_option(store.session)])
+    reader, stop = f"{program} {catalogue.DREAMON_SLASH} status", f"{program} {catalogue.DREAMON_SLASH} stop"
+    try:
+        ident, new = (dreamon.running(store) or {}).get("run"), False
+        if not ident:
+            ident, new = dreamon_run.start(store, command.dreamon_args)
+        state = store.snapshot()
+        with closing(dreamon_run.database(store, False)) as db:
+            named = dreamon_run.own_assignments(store, db, state)
+            groups = dreamon_run.by_group(store, db, named)
+    except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as exc:
+        return hook_reply(dict(status="BLOCKED", reason=str(exc)))
+    first = (f"The DreamOn run {ident} works already. This prompt started no second run." if not new else
+             f"The DreamOn run {ident} started as its own process.")
+    first += " It ends when no eligible finding is left, when the user stops it or at a limit of the caller."
+    limit = helper_limit(command)
+    if not limit or all(value["mode"] == "off" for area in catalogue.AREAS
+                        for value in dreamon_assistance.settings(state, area).values()):
+        return hook_reply(dict(status="RUNNING", run=ident, text=first, status_command=reader, stop_command=stop))
+    resume = shlex.join([catalogue.DREAMON_SLASH, *command.dreamon_args])
+    lines = [first, f"Tell the user the run ID, the status command `{reader}` and the stop command `{stop}`.",
+             "The run saves helper assignments while it works. The field `helper_assignments` of the status names the "
+             f"assignments of this session. This run permits {limit} helpers at one time. It takes each answer and saves the "
+             "next assignment. Read the status again after each answer.",
+             "Do the complete process. The field `helper_groups` of the status names the assignments of each group "
+             "and its reason: the same message, function, file or report. For each group, "
+             f"start one `{DREAMON_AGENT}` agent. "
+             "Use a subagent when the client has no such agent. When you can start no subagent, do this work yourself. "
+             "Give it the IDs of its group and the two commands. It takes one assignment after the other. Each assignment gets its "
+             "own answer and its own test. Give a free agent the next assignments of its group or the next group. After a "
+             "correction with many turns, start a new agent.",
+             "The start of this run permits its helpers, corrections, tests and local commits in this project. A helper writes "
+             "a correction only as the patch file that the packet names. DreamOn tests it and commits it.",
+             f"Read one packet: `{program} {catalogue.DREAMON_SLASH} review --assignment ID`.",
+             f"Return its typed answer: `{program} record` with the `dreamon_advice` JSON envelope on standard input.",
+             "When the field `levels` of the status counts bugs `without` a level, start one more helper before the others. It "
+             f"reads `{program} {catalogue.DREAMON_SLASH} level` and returns the levels with `{program} record` and the "
+             "`dreamon_levels` JSON envelope on standard input. The run takes the highest level first.",
+             f"When an answer comes after the end of the run, resume: `{program} {resume}`."]
+    if named:
+        lines.append("Assignment IDs without an answer now: " + "; ".join(map(" ".join, groups.values()))
+                     + ". A semicolon stands between two groups.")
+    return operations.hook_context("\n".join(lines))
+
+
+def terminal_helpers(store, command, value):
+    """A terminal starts no helper. Say so and keep the saved assignments."""
+    if command.action != "run" or not isinstance(value, dict):
+        return value
+    count = len(catalogue.waiting_helpers(store))
+    if not count:
+        return value
+    return dict(value, helpers=f"Helpers are unavailable in this terminal. {count} assignments stay saved. "
+                               f"Type `{catalogue.DREAMON_SLASH} run` in an interactive client to start the helpers.")
+
+
+def dreamon_command(store, command, *, manual=False, deliver=None, host=None, stop=None, helpers=True):
+    """Dispatch project DreamOn controls without changing the legacy area controls. Without `helpers` the caller can
+    start none, so the run binds no assignment to its session."""
     from . import dreamon_run
 
-    options = {}
+    words = list(command.dreamon_args)
+    if command.action == "run" and not helpers and "--helpers" not in words:
+        words[1:1] = ["--helpers", "0"]
+    options = {} if stop is None else dict(stop=stop)
     if host is not None and command.action in ("run", "propose", "implement", "fix") and not dreamon_loop(command):
         options["host"] = host
-    if command.action in ("authorize", "memory-decision") and sys.stdin.isatty() and sys.stderr.isatty():
+    if ((command.action in ("authorize", "memory-decision") or automatic_full_command(command))
+            and sys.stdin.isatty() and sys.stderr.isatty()):
         def review(grant):
             print(json.dumps(grant, indent=2, ensure_ascii=False), file=sys.stderr)
             return confirm_dreamon(command, file=sys.stderr)
         options["confirm"] = review
-    return dreamon_run.command(store, list(command.dreamon_args), manual=manual, deliver=deliver, **options)
+    return dreamon_run.command(store, words, manual=manual, deliver=deliver, **options)
+
+
+def automatic_full_command(command):
+    """True for a change of automatic full mode. The run module asks the owner to confirm it."""
+    return command.dreamon_args[1:] == (catalogue.AUTOMATIC_FULL,)
 
 
 def dreamon_loop(command):
@@ -197,7 +290,10 @@ def control(store, command, record=None, *, preview_revision=None):
         key = None if command.action == "list" else components.preference_key(command)
         result = components.describe(store, store.snapshot(), command.family, key)
         if command.family == "hook" and result["entries"]:
-            from installers.native.component_controls import observed_hook, observed_session_hook
+            from installers.native.component_controls import observed_claude_hooks, observed_hook, observed_session_hook
+
+            result["entries"][0]["claude_code"] = observed_claude_hooks(
+                store, "SessionStart" if key == components.SESSION_HOOK else "UserPromptSubmit")
 
             if key == components.SESSION_HOOK:
                 result["entries"][0].update(observed_session_hook(store))
@@ -444,13 +540,14 @@ def menu(store):
                 line = line.removeprefix("eng_sk ")
             command = catalogue.parse(line)
             if command.dreamon_args is not None:
-                if command.effect == "write" and command.action not in ("authorize", "memory-decision") and not confirm_dreamon(command, file=sys.stdout):
+                if (command.effect == "write" and command.action not in ("authorize", "memory-decision")
+                        and not automatic_full_command(command) and not confirm_dreamon(command, file=sys.stdout)):
                     print(json.dumps(dict(status="CANCELLED")))
                     continue
                 manual = dreamon_loop(command)
-                value = dreamon_command(store, command, manual=manual,
+                value = dreamon_command(store, command, manual=manual, helpers=False,
                                         deliver=deliver_dreamon_iteration if manual else None)
-                print(json.dumps(value, ensure_ascii=False, allow_nan=False))
+                print(json.dumps(terminal_helpers(store, command, value), ensure_ascii=False, allow_nan=False))
                 continue
             if command.host:
                 from installers.native import component_controls as host
@@ -647,13 +744,52 @@ def vpn_prompt(store, prompt):
     return " ".join(filter(None, (unread, sentence))), record
 
 
+# A block with one of these reasons comes from a package or a component that fails. It blocks the route, not the prompt.
+ROUTE_FAILURES = {"compact-source-unverified", "compact-index-unavailable", "compact-byte-limit",
+                  "required-component-unavailable"}
+
+
+def unblocked(reply):
+    """Give a blocked route of a failure as context. Every other block stays."""
+    if reply.get("decision") != "block":
+        return reply
+    try:
+        value = json.loads(reply["reason"])
+        route = dict(value["route"])
+        if route["reason"] not in ROUTE_FAILURES and "cause" not in route:
+            return reply
+    except (ValueError, KeyError, TypeError):
+        return reply
+    if value["reason"] != route["reason"]:
+        route["cause"] = value["reason"]
+    if "vpn" in value:
+        route["vpn"] = value["vpn"]
+    operations.refresh_route_digest(route)
+    context = operations.hook_context("Routing decision: " + operations.encode(route).decode())
+    if operations.hook_size(context) <= operations.delivery_limits()[0]:
+        return context
+    return operations.hook_context(f"Engineering Skills gives no route for this prompt: {value['reason']}.")
+
+
 def prompt_hook(store, event):
     """Answer one prompt of the live discussion. A VPN setting takes effect here, because the user gives it before a launch."""
     require(event["hook_event_name"] == "UserPromptSubmit", "expected direct prompt hook")
     prompt = event["prompt"]
     require(isinstance(prompt, str), "expected prompt text")
+    # Text of another session or of a client notification gives no order, no setting and no goal of the user.
+    from .incidents import user_text
+
+    typed = user_text(prompt)
+    if typed != prompt:
+        if not typed:
+            return {}
+        event, prompt = dict(event, prompt=typed), typed
+    # A command skill of a Claude Code plugin reaches the hook as /engineering-skills:eng_sk_NAME.
+    named = re.sub(r"\A/(?:engineering-skills:)?eng[-_]sk[-_]", "/eng_sk_", prompt)
+    if named != prompt:
+        event, prompt = dict(event, prompt=named), named
     if any(event.get(flag) is True for flag in ("replay", "inspection", "simulation")):
-        return prompt_reply(store, event)
+        return unblocked(prompt_reply(store, event))
     if (prompt.startswith("/eng_sk_") or catalogue.recognized_family(prompt)
             or catalogue.malformed_natural_family(prompt) or catalogue.similar_control(prompt)):
         return prompt_reply(store, event)
@@ -667,7 +803,7 @@ def prompt_hook(store, event):
         return operations.with_correction(store, prompt, lambda: prompt_reply(store, event))
 
     if not sentence:
-        return answer()
+        return unblocked(answer())
     with operations.hook_lead(sentence):
         reply = answer() or operations.hook_context("")
     if reply.get("decision") == "block":
@@ -677,13 +813,13 @@ def prompt_hook(store, event):
             return plain
         reply = hook_reply(dict(json.loads(plain["reason"]), vpn=sentence))
         if operations.hook_size(reply) > operations.delivery_limits()[0]:
-            return plain
+            return unblocked(plain)
     if record:
         try:
             record()
         except (ValueError, OSError):
             pass  # The next prompt names the order again.
-    return reply
+    return unblocked(reply)
 
 
 def prompt_reply(store, event):
@@ -722,6 +858,7 @@ def prompt_reply(store, event):
     except ValueError:
         if prompt.startswith("/eng_sk_") or catalogue.recognized_family(prompt) or catalogue.malformed_natural_family(prompt):
             return dict(decision="block", reason=f"unknown control or invalid arguments. {catalogue.recovery(prompt)}")
+        selected = None
         try:
             context = event.get("task_context")
             selected = operations.classify_prompt(prompt, context)
@@ -738,12 +875,33 @@ def prompt_reply(store, event):
             selected = operations.apply_hook_goal_stops(store, selected, event)
             if selected.get("stopped_goals"):
                 state = store.snapshot()
+            # The owner turned routing off. The stop of a goal above still applies.
+            if not components.effective(store, state, "skills", components.ROUTER):
+                return {}
             return operations.prompt_route(store, prompt, context, state=state, _selection=selected)
         except (ValueError, KeyError, TypeError, OSError) as exc:
-            return hook_reply(dict(status="BLOCKED", reason=str(exc)))
+            # A failure blocks no prompt. Ordinary chat gets no text.
+            if selected is None:
+                return {}
+            return operations.hook_context(f"Engineering Skills gives no route for this prompt: {exc}. "
+                                           "Resolve this before an action that depends on the route.")
     if command.dreamon_args is not None:
         if dreamon_loop(command):
             return hook_reply(dict(status="BLOCKED", reason="Confirm a DreamOn loop in the trusted local terminal."))
+        live = not any(event.get(flag) is True for flag in ("replay", "inspection", "simulation"))
+        if live and command.action == "run":
+            return dreamon_prompt_run(store, command)
+        if live and command.action == "stop":
+            try:
+                return hook_reply(dreamon_command(store, command))
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                return hook_reply(dict(status="BLOCKED", reason=str(exc)))
+        if command.action == "status":
+            try:
+                # The user reads the sentences of the status. The terminal shows each field.
+                return dict(decision="block", reason=dreamon_command(store, command)["text"])
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                return hook_reply(dict(status="BLOCKED", reason=str(exc)))
         if command.effect == "read":
             return hook_reply(dict(status="BLOCKED", reason="Run this DreamOn reader in the local terminal."))
     if (command.family == "vpn" and command.effect == "write"
@@ -823,7 +981,8 @@ def _hook_session(store, event):
 
     session = event.get("session_id")
     if (store.session is not None or not _identifier(session)
-            or event.get("hook_event_name") not in ("UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop")
+            or event.get("hook_event_name") not in (
+                "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop", "SubagentStart")
             or any(event.get(flag) is True for flag in ("replay", "inspection", "simulation"))):
         return store
     try:
@@ -842,6 +1001,10 @@ def invoke(store, args):
         event = args.hook_event if hasattr(args, "hook_event") else read()
         from . import disclosure, incidents
 
+        if isinstance(event, dict) and event.get("hook_event_name") == "SubagentStart":
+            from .session_start import subagent_context
+
+            return subagent_context(event)
         if incidents.capture_host_result(store, event):
             return {}
         valid_prompt = (isinstance(event, dict) and event.get("hook_event_name") == "UserPromptSubmit"
@@ -982,6 +1145,17 @@ def command_parser():
     return parser
 
 
+def _hook_event(args):
+    event = getattr(args, "hook_event", None)
+    return event if isinstance(event, dict) else {}
+
+
+def hook_failure(args, reason):
+    """Reply to a failed hook. The user sees a notice for a prompt. No other event gets a reply."""
+    if _hook_event(args).get("hook_event_name") == "UserPromptSubmit":
+        print(json.dumps(dict(systemMessage=f"Engineering Skills hook unavailable: {reason}"), ensure_ascii=False))
+
+
 def main(argv=None, *, dreamon_host=None):
     process_entry = argv is None
     tool_use_id = os.environ.pop("ENGINEERING_SKILLS_TOOL_USE_ID", None) if process_entry else None
@@ -995,6 +1169,7 @@ def main(argv=None, *, dreamon_host=None):
             receiver = raw_args[1] if first else None
             receipt = command(Store(session=receiver), raw_args[first + 3:], host=dreamon_host)
         except (OSError, ValueError, TypeError, KeyError) as error:
+            record_stop(error)
             print(json.dumps(dict(status="BLOCKED", reason=str(error))))
             return 1
         print(json.dumps(receipt, ensure_ascii=False))
@@ -1011,7 +1186,10 @@ def main(argv=None, *, dreamon_host=None):
     args = command_parser().parse_args(argv)
     span = token = wire = store = None
     failed = observed = False
+    contexts = ExitStack()
     try:
+        if args.action == "hook":       # a hook waits for a server for hook_seconds only
+            contexts.enter_context(in_hook())
         # The contract belongs to the package. It needs no project and no journal.
         store = None if args.action == "contract" else Store(session=args.session)
         if args.action == "record" and dreamon_host is not None:
@@ -1050,8 +1228,11 @@ def main(argv=None, *, dreamon_host=None):
                     print(json.dumps(dict(status="CANCELLED")))
                     return 1
                 manual = True
-            value = dreamon_command(store, command, manual=manual, host=dreamon_host,
+            terminal = dreamon_host is None and process_entry and sys.stdin.isatty() and sys.stdout.isatty()
+            value = dreamon_command(store, command, manual=manual, host=dreamon_host, helpers=not terminal,
                                     deliver=deliver_dreamon_iteration if manual else None)
+            if terminal:
+                value = terminal_helpers(store, command, value)
         else:
             value = invoke(store, args)
         value = operations.expose_conflict_notice(value)
@@ -1066,9 +1247,12 @@ def main(argv=None, *, dreamon_host=None):
             for child in value.get("conflict_notices", []):
                 print(child.get("notice", "Conflict " + str(child.get("id", "unknown"))), file=sys.stderr, flush=True)
         wire = json.dumps(value, ensure_ascii=False, allow_nan=False) + "\n"
+        if value == {} and _hook_event(args).get("hook_event_name") == "SubagentStart":
+            wire = ""
         print(wire, end="")
         failed = exit_code(args.action, value)
-        return failed
+        # A host reads exit code 2 of a hook as a block of the prompt or as an order to continue after Stop.
+        return 0 if args.action == "hook" else failed
     except (
         ValueError,
         KeyError,
@@ -1077,6 +1261,7 @@ def main(argv=None, *, dreamon_host=None):
         ImportError,
         subprocess.SubprocessError,
     ) as exc:
+        record_stop(exc)
         diagnostic = operations.safe_failure(
             exc,
             operation=getattr(args, "operation", None) if args.action in {"prepare", "execute"} else None,
@@ -1092,11 +1277,22 @@ def main(argv=None, *, dreamon_host=None):
         observed = getattr(exc, "_engsk_observed", False)
         wire = json.dumps(diagnostic) + "\n"
         print(wire, file=sys.stderr, end="")
-        return 2
+        if args.action != "hook":
+            return 2
+        hook_failure(args, diagnostic.get("reason"))
+        return 0
+    except Exception as exc:
+        if args.action != "hook":
+            raise
+        failed = True
+        print(f"engineering hook: {type(exc).__name__}", file=sys.stderr)
+        hook_failure(args, type(exc).__name__)
+        return 0
     finally:
         if span is not None:
             span.finish(wire, failed or sys.exc_info()[0] is not None, token=token,
                         observed=observed, request_id=getattr(args, "request_id", None))
+        contexts.close()
 
 
 if __name__ == "__main__":

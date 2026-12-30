@@ -8,6 +8,7 @@ The fixed cases of tests/engineering/test_knowledge.py run with the rule version
 or with the first version of each rule when the selection holds no snapshot (KB_TEST_RULE_VERSIONS). changed_rules of the reply names each rule whose latest version gives another result for
 kb/example.json, with its new inputs. A changed rule does not stop the selection."""
 from catalog import TABLES
+from collection_store import lock_wait
 import one_database
 from knowledge import infer
 from relational import records
@@ -19,10 +20,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import sqlite3
 import tempfile
 import subprocess
 import sys
+from database import open_database
 
 root = Path(__file__).resolve().parents[1]
 
@@ -86,27 +87,27 @@ if args.selection.exists():
     if not in_place and receipt(old) != previous:
         sys.exit('previous snapshot changed')
 if previous is not None and in_place:
-    with contextlib.closing(sqlite3.connect(candidate.as_uri()+'?mode=ro',uri=True)) as db:
+    with contextlib.closing(open_database(candidate, 'ro', wait=lock_wait())) as db:
         for table, saved in selected['records'].items():
             if set(saved['columns']) - set(content_columns(db, table)) or Counter(saved['rows']) - Counter(row_digests(db, table, saved['columns'])):
                 sys.exit('candidate loses or replaces existing records')
     versions = selected['rule_versions']
 elif previous is not None:
-    with sqlite3.connect(candidate.as_uri()+'?mode=ro',uri=True) as db:
+    with open_database(candidate, 'ro', wait=lock_wait()) as db:
         db.execute('ATTACH DATABASE ? AS prior',(old.as_uri()+'?mode=ro',))
         for table in TABLES:
             # The check compares the content columns: the row time columns stay out.
             columns = ','.join(content_columns(db, f'prior.{table}'))
             if db.execute(f'SELECT {columns} FROM prior.{table} EXCEPT SELECT {columns} FROM main.{table}').fetchone():
                 sys.exit('candidate loses or replaces existing records')
-    with sqlite3.connect(old.as_uri()+'?mode=ro',uri=True) as db:
+    with open_database(old, 'ro', wait=lock_wait()) as db:
         versions = rule_versions(db)
 else:
-    with sqlite3.connect(candidate.as_uri()+'?mode=ro',uri=True) as db:
+    with open_database(candidate, 'ro', wait=lock_wait()) as db:
         versions = rule_versions(db, first=True)
 subprocess.run([sys.executable,'-B','-m','unittest','discover','-s',str(root/'tests'),'-p','test_knowledge.py'],
                env=dict(os.environ,KB_TEST_DB=str(candidate),KB_TEST_RULE_VERSIONS=json.dumps(versions)),check=True)
-with sqlite3.connect(candidate.as_uri()+'?mode=ro',uri=True) as db:
+with open_database(candidate, 'ro', wait=lock_wait()) as db:
     changes = changed_rules(db, versions)
     content = dict(records=saved_records(db), rule_versions=rule_versions(db))
 if receipt(candidate)!=new:

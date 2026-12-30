@@ -1,11 +1,14 @@
 """Owner setting of the event capture, and the step that turns events into entries of the project log."""
 
-from contextlib import closing, contextmanager
+import ast
+from collections import Counter
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import sqlite3
 import stat
@@ -14,6 +17,7 @@ import sys
 
 from . import incidents
 from .reply_check import CAUSES, RULE, reply_findings
+from .state import digest, state_database
 
 PACKAGE = Path(__file__).resolve().parents[1]
 LOGBOOK = PACKAGE / "skills/verified-improvement/logbook.py"
@@ -21,17 +25,30 @@ EVENTS, LOG = "_local/workflow-evidence.md", "_local/project-log"
 SETTLE_SECONDS = 60     # A submission without its route event can still get a signal during this time.
 _SIGNAL_KINDS = (("correction", incidents.CORRECTION_SIGNALS),
                  ("repetition", {"repeat_order"}), ("frustration", {"frustration", "rage", "insult"}))
+CHECK_KINDS = {"check.stop": ("stops the work", "Stops"), "check.warning": ("gives a warning", "Processes with this warning")}
+FOUR_CASES = (" Read the place first. A stop is right in four cases: a write that damages data, a missing permission of the owner or a "
+              "function that is off, an input that the program cannot read, a real external error. When this stop is one of them, change no "
+              "program and append a log entry with the `case` `{0}` and the `outcome` `obsolete`. After a correction, the `outcome` is `fixed`.")
+REASONS = 100           # Different reasons in the text of one place. The text states the total, and `evidence` names each event.
 
 
-def logbook():
-    """Return the program of the project log. The harness writes entries through its append only."""
-    name = "engineering_skills_logbook"
+def _program(name, path):
     if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, LOGBOOK)
+        spec = importlib.util.spec_from_file_location(name, path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         sys.modules[name] = module
     return sys.modules[name]
+
+
+def logbook():
+    """Return the program of the project log. The harness writes entries through its append only."""
+    return _program("engineering_skills_logbook", LOGBOOK)
+
+
+def private_warnings(value, project, suspects=()):
+    """Return the field, the line and the reason of each place that can hold a private value. The value stays complete."""
+    return _program("engineering_skills_share", LOGBOOK.with_name("share.py")).private_warnings(value, project, suspects)
 
 
 def _file(path, data):
@@ -134,36 +151,27 @@ _FAULTS = (OSError, sqlite3.Error, TypeError, KeyError, ValueError, RuntimeError
 @contextmanager
 def _receipts(store, write=False):
     """Keep local collection metadata out of the evidence stream that it measures."""
-    from .state import private, require
+    with state_database(store.base, "collector.sqlite3", write=write, timeout=.1) as db:
+        if db is None:
+            yield None
+            return
+        with db:
+            _prepare_receipts(db, write)
+            yield db
 
-    path = store.base / "collector.sqlite3"
-    require(path.resolve() == path, "invalid collection receipt path")
-    if not write and not path.exists():
-        yield None
-        return
+
+def _prepare_receipts(db, write):
     if write:
-        private(store.base)
-        try:
-            _file(path, b"")
-        except FileExistsError:
-            pass
-    owner = store.base.stat()
-    require(owner.st_uid == os.getuid() and not owner.st_mode & 0o077, "collector state must be owner-private")
-    incidents._private_info(path.lstat())
-    with closing(sqlite3.connect(path.as_uri() + ("?mode=rw" if write else "?mode=ro"),
-                                 uri=True, timeout=.1)) as db, db:
-        if write:
-            db.execute("BEGIN IMMEDIATE")
-            db.execute("""CREATE TABLE IF NOT EXISTS receipts (
-                id TEXT PRIMARY KEY, project TEXT, trigger TEXT, submission TEXT,
-                requested TEXT, finished TEXT, state TEXT, reply TEXT,
-                collected INTEGER, waiting INTEGER, truncated INTEGER, error TEXT, linguistic_detector TEXT)""")
-            if "linguistic_detector" not in {row[1] for row in db.execute("PRAGMA table_info(receipts)")}:
-                db.execute("ALTER TABLE receipts ADD COLUMN linguistic_detector TEXT")
-            if "detector_checks" not in {row[1] for row in db.execute("PRAGMA table_info(receipts)")}:
-                db.execute("ALTER TABLE receipts ADD COLUMN detector_checks TEXT")
-        db.row_factory = sqlite3.Row
-        yield db
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS receipts (
+            id TEXT PRIMARY KEY, project TEXT, trigger TEXT, submission TEXT,
+            requested TEXT, finished TEXT, state TEXT, reply TEXT,
+            collected INTEGER, waiting INTEGER, truncated INTEGER, error TEXT, linguistic_detector TEXT)""")
+        if "linguistic_detector" not in {row[1] for row in db.execute("PRAGMA table_info(receipts)")}:
+            db.execute("ALTER TABLE receipts ADD COLUMN linguistic_detector TEXT")
+        if "detector_checks" not in {row[1] for row in db.execute("PRAGMA table_info(receipts)")}:
+            db.execute("ALTER TABLE receipts ADD COLUMN detector_checks TEXT")
+    db.row_factory = sqlite3.Row
 
 
 def collector_status(store):
@@ -397,6 +405,8 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
     setting = incidents.settings(store)
     if not setting["log"]:
         raise ValueError("the capture setting names no project log. eng_sk capture on --log FOLDER sets it")
+    if incidents.source_program(Path(store.project)):
+        raise ValueError("a program of the source files writes no entry into the project log of this project")
     from .failure_observation import recover
 
     recovery = recover(store)
@@ -413,7 +423,7 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
 
     start, start_slot = position(_log_state(setting))
     added, conflicts, reached, due = {}, [], len(raw), False
-    delivered = []
+    delivered, warnings = [], []
 
     def open_log(work):
         with book.directory(setting["log"]) as fd:
@@ -438,20 +448,21 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
 
         def add(log):
             if position(log.state) >= (end, slot):
-                return None, False      # Another call has added it.
+                return {}, False      # Another call has added it.
             log.finish_boundary()
             receipt = log.append(entry, book.tokenizer(log.state["reader"]), dict(path=place, bytes=end, slot=slot))
-            return receipt["ref"], book.compaction_due(log)
+            return receipt, book.compaction_due(log)
 
         try:
-            ref, due_now = open_log(add)
+            receipt, due_now = open_log(add)
         except ValueError as error:
             if str(error) != "retry event differs":
                 raise
             conflicts.append(entry["event_id"])
             continue
         due = due or due_now
-        if ref:
+        if ref := receipt.get("ref"):
+            warnings.extend(dict(ref=ref, **row) for row in receipt.get("warnings", ()))
             if accounting is not None:
                 delivered.append((ref, entry))
             added[entry["kind"]] = added.get(entry["kind"], 0) + 1
@@ -460,12 +471,20 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
         if _position(log.state, setting, len(raw)) < reached:
             log.state["collected"] = dict(path=place, bytes=reached)
             log.save()
+        return _position(log.state, setting, len(raw))
 
-    open_log(store_position)
+    passed = open_log(store_position)
     result = dict(collected=sum(added.values()), kinds=added, log=str(setting["log"].relative_to(store.project)),
                   waiting=sum(end > reached for _, end in rows))
+    try:
+        if parts := incidents.compress_parts(store, passed):
+            result["compressed_parts"] = parts
+    except (OSError, ValueError) as error:      # The raw part stays, and the next collection tries again.
+        print(f"incident capture gap: compress an event part ({error})", file=sys.stderr, flush=True)
     if conflicts:
         result["conflicts"] = conflicts
+    if warnings:
+        result["warnings"] = warnings
     if recovery["delivered"] or recovery["pending"]:
         result["failure_recovery"] = recovery
     if accounting is not None:
@@ -483,6 +502,109 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
             before_write()
         result["compaction"] = book.dispatch(setting["log"], "compact")
     return result
+
+
+def _functions(path):
+    """Return the first line, the last line and the name of each function and class of a program. An inner one follows its outer one."""
+    found = []
+
+    def visit(node, names):
+        for child in ast.iter_child_nodes(node):
+            inner = names
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                inner = (*names, child.name)
+                found.append((child.lineno, child.end_lineno, ".".join(inner)))
+            visit(child, inner)
+
+    try:
+        visit(ast.parse(path.read_bytes()), ())
+    except (OSError, SyntaxError, ValueError, RecursionError):
+        return []           # The place keeps its line.
+    return found
+
+
+def _form(reason):
+    """The reason without its quoted texts, numbers and paths, so equal refusals of different inputs have one form."""
+    return re.sub(r"""(?<!\w)'[^']*'(?!\w)|"[^"]*"|\S*[\d/\\]\S*""", "#", reason)
+
+
+def _time(text):
+    try:
+        found = datetime.fromisoformat(text)
+        return found if found.tzinfo else found.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def check_ends(store):
+    """Return the time and the outcome of each log entry that ends a finding of `check_findings`. Its `case` is the ID."""
+    from . import dreamon
+
+    if not (dreamon.log_folder(store) / "state.json").is_file():
+        return {}
+    ends = {}
+    with dreamon.open_log(store) as (book, log):
+        for _, row in log.after(None):
+            if str(row.get("case")).startswith("check:") and (state := book.defect_state(row)) in book.ENDED:
+                ends.setdefault(row["case"], []).append((_time(row["date"]), state))
+    return ends
+
+
+def _open_events(found, ends):
+    """Split the events after the last end of a finding into open ones and permitted ones.
+
+    An `obsolete` entry says that the stop is right. A later event with a reason of the same form is permitted too."""
+    forms, start = set(), None
+    for end, state in ends:
+        if state == "obsolete":
+            forms |= {_form(str(event.get("reason"))) for event in found
+                      if (at := _time(event.get("captured_at"))) and at <= end and (start is None or at > start)}
+        start = end
+    later = [event for event in found if start is None or not (at := _time(event.get("captured_at"))) or at > start]
+    split = [], []
+    for event in later:
+        split[event.get("permitted") is True or _form(str(event.get("reason"))) in forms].append(event)
+    return split
+
+
+def check_findings(events, ends=None):
+    """Return one finding for each function whose check stopped or warned, with the count of its events. The highest count comes first.
+
+    An event holds the function. An earlier event holds the line only, and the present program gives the function of the line.
+    `ends` holds the log entries of `check_ends`. The permitted stops of a function are a finding of their own that no run takes."""
+    programs, places = {}, {}
+    for event in events:
+        if event.get("kind") not in CHECK_KINDS:
+            continue
+        place, name = str(event.get("place") or "unknown place"), event.get("function")
+        file, _, line = place.rpartition(":")
+        if name is None and file and line.isdecimal():
+            if file not in programs:
+                programs[file] = _functions(PACKAGE / file)
+            name = next((name for first, last, name in reversed(programs[file]) if first <= int(line) <= last), None)
+        if file and name is not None:
+            place = f"{name} in {file}" if name else file
+        places.setdefault((event["kind"], file or place, place), {}).setdefault(event["event_id"], event)
+    rows = []
+    for (kind, file, place), found in places.items():
+        ident = "check:" + digest([kind, place])
+        verb, counted = CHECK_KINDS[kind]
+        for permitted, group in zip((False, True), _open_events(list(found.values()), (ends or {}).get(ident, ()))):
+            if not group:
+                continue
+            reasons = Counter(str(event.get("reason")) for event in group)
+            text = f"{counted}: {len(group)}. Reasons: " + "; ".join(
+                f"{reason} ({count})" for reason, count in reasons.most_common(REASONS)) + "."
+            if len(reasons) > REASONS:
+                text += f" The text shows {REASONS} of {len(reasons)} reasons. The events of `evidence` hold each one."
+            if kind == "check.stop" and not permitted:
+                text += FOUR_CASES.format(ident)
+            # A warning lets the work go on, so its priority puts it after each stop.
+            key = ident + ":permitted" if permitted else ident
+            rows.append(dict(id=key, item=key, check=kind, kb=None, kind="failure", component=file, cause=f"{place} {verb}.",
+                             text=text, occurrences=len(group), priority=-1 if kind == "check.warning" else 0, refs=[],
+                             evidence=[event["event_id"] for event in group], **({"permitted": True} if permitted else {})))
+    return sorted(rows, key=lambda row: ("permitted" in row, -row["priority"], -row["occurrences"]))
 
 
 def orders(setting):
@@ -656,6 +778,16 @@ def last_reply(path, before=None, *, diagnostics=None):
 _DIRECT_REPLY = "ENGINEERING_SKILLS_DIRECT_REPLY"
 
 
+def detach(store, words, *, stdin=subprocess.DEVNULL, output=subprocess.DEVNULL, env=None, held=()):
+    """Start one eng_sk command of this session as its own process. The caller waits for no result.
+
+    The process holds the open locks of `held` until its end."""
+    session = ["--session", str(store.session)] if store.session else []
+    return subprocess.Popen([sys.executable, "-B", str(PACKAGE / "scripts/eng_sk.py"), *session, *words], cwd=store.project,
+                            stdin=stdin, stdout=output, stderr=output, close_fds=True, start_new_session=True,
+                            pass_fds=held, env={**os.environ, **(env or {})})
+
+
 def start_collect(store, transcript=None, before=None, compact=False, *, submission=None, trigger=None, direct=None):
     """Start the collection as a detached process. The hook waits for no result."""
     if not incidents.enabled(store):
@@ -666,10 +798,7 @@ def start_collect(store, transcript=None, before=None, compact=False, *, submiss
         from .dreamon_run import worker_ticket as ticket
 
         worker_ticket = json.dumps(ticket(store)) if store.snapshot().get("dreamon_stages", {}).get("enabled") else ""
-    command = [sys.executable, "-B", str(PACKAGE / "scripts/eng_sk.py")]
-    if store.session:
-        command += ["--session", str(store.session)]
-    command += ["capture", "collect"]
+    command = ["capture", "collect"]
     if transcript:
         command += ["--transcript", transcript]
         if before:
@@ -677,11 +806,8 @@ def start_collect(store, transcript=None, before=None, compact=False, *, submiss
     if compact:
         command.append("--compact")
     try:
-        worker = subprocess.Popen(command, cwd=store.project, stdin=subprocess.PIPE if direct else subprocess.DEVNULL,
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                  close_fds=True, start_new_session=True,
-                                  env={**os.environ, _REQUEST: token or "", _WORKER_TICKET: worker_ticket,
-                                       _DIRECT_REPLY: "1" if direct else ""})
+        worker = detach(store, command, stdin=subprocess.PIPE if direct else subprocess.DEVNULL,
+                        env={_REQUEST: token or "", _WORKER_TICKET: worker_ticket, _DIRECT_REPLY: "1" if direct else ""})
         if direct:
             # Close the private pipe before the detached collector starts checking the text.
             with worker.stdin as stream:
@@ -754,6 +880,11 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
     return result
 
 
+def _compact(store, **options):
+    done = logbook().compact(incidents.settings(store)["log"], **options)
+    return dict(state=done["state"], read=done["read"], damaged=done.get("damaged", []))
+
+
 def _collect_reply(store, transcript, before, compact, *, worker_ticket=None, launched=None, direct=None):
     if worker_ticket:
         from . import dreamon_run
@@ -808,15 +939,23 @@ def _collect_reply(store, transcript, before, compact, *, worker_ticket=None, la
 
         result = dict(status="PARTIAL", reason="capture unavailable")
         try:
-            with dreamon_run.dreamon.only_run(store, "project"):
-                verify_capture()
-                result, measurement = dreamon_run.collect_once(store, before_write=verify_capture)
-            result["dreamon"] = dreamon_run.background(store, measurement, ticket=ticket)
+            # The project log has its own lock. The capture never waits for a DreamOn run or for another DreamOn tool.
+            verify_capture()
+            result, measurement = dreamon_run.collect_once(store, before_write=verify_capture)
+            result["dreamon"] = dreamon_run.after_event(store, measurement, ticket=ticket)
         except dreamon_run.FAULTS as exc:
-            result["dreamon"] = dict(status="PARTIAL", reason=type(exc).__name__)
+            if current := dreamon_run.dreamon.running(store):
+                # Another tool holds the project lock. DreamOn compact works now, and the next event consolidates.
+                result["dreamon"] = dict(status="SKIPPED", reason="another run holds the project lock", current=current)
+                try:
+                    verify_capture()
+                    result["compaction"] = _compact(store, before_write=verify_capture)
+                except dreamon_run.FAULTS as error:
+                    result["compaction"] = dict(state="failed", reason=str(error))
+            else:
+                result["dreamon"] = dict(status="PARTIAL", reason=type(exc).__name__)
         return result if transcript is None and not direct else dict(result, reply_findings=checked, **diagnostics)
     result = collect(store, dispatch=not compact)
     if compact and incidents.enabled(store):
-        done = logbook().compact(incidents.settings(store)["log"])
-        result["compaction"] = dict(state=done["state"], read=done["read"], damaged=done.get("damaged", []))
+        result["compaction"] = _compact(store)
     return result if transcript is None and not direct else dict(result, reply_findings=checked, **diagnostics)

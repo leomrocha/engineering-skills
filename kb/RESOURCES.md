@@ -68,261 +68,123 @@ The scope-specific records retain the ESAC source edition, exact locator and PDF
 
 The sum operation accepts distinct numeric observations in one declared unit. Each input and the output must use that same unit. A conflicting, missing, or incompatible observation prevents a numeric result.
 
-## Choose the storage of a project
+## Prepare a PostgreSQL server
 
-A project reads its collections from SQLite files. A project without `.engineering-skills/storage.json` keeps this behavior: the server loads no driver and opens no connection. The file gives a collection another storage:
+Each knowledge base is one SQLite file, and a project can [keep it in PostgreSQL](#keep-a-knowledge-base-in-postgresql). The [workspace of a team](../docs/workspace.md) uses a PostgreSQL database. The user file `~/.config/engineering-skills/postgresql.json` (or the folder `XDG_CONFIG_HOME`) gives the address in a profile.
+
+1. Write one password file for each new role, with the mode 600. Then write the profiles. `database` of the profile `admin` is a present database of the server. The profiles `team` and `readers` name the new database and the new roles. The server refuses the name of a role that starts with `pg_`.
 
 ```json
-{"version": 1,
- "collections": {"software-engineering": {"route": "postgresql-or-offline-copy", "profile": "team", "offline_copy": "copies/software.sqlite3"}}}
+{"version": 1, "profiles": {
+  "admin": {"host": "127.0.0.1", "port": 5432, "sslmode": "disable", "database": "postgres", "user": "postgres", "password": {"file": "admin.password"}},
+  "team": {"host": "127.0.0.1", "port": 5432, "sslmode": "disable", "database": "team_knowledge", "user": "team_writer", "password": {"file": "team.password"}},
+  "readers": {"host": "127.0.0.1", "port": 5432, "sslmode": "disable", "database": "team_knowledge", "user": "team_reader", "password": {"file": "readers.password"}}}}
 ```
 
+A relative path starts at the folder of `postgresql.json`. `sslmode` `disable` is for a server on this computer only. For another computer, leave `sslmode` out and name `sslrootcert`.
 
-1. **Select the route.**
+2. Read the SQL, then run it. The first command changes nothing. `--save` runs the same statements.
 
-   `sqlite` reads the complete file, or the sample file `mini-*` when the complete file is absent. `postgresql` reads the server, and no file answers in its place. `postgresql-or-offline-copy` reads the offline copy during an outage of the server only.
+```sh
+uv run --extra postgresql python -B kb/server_admin.py setup --profile admin --kind knowledge --writer team --reader readers
+uv run --extra postgresql python -B kb/server_admin.py setup --profile admin --kind knowledge --writer team --reader readers --save
+```
 
-   `file` belongs to the route `sqlite`: this file answers in the place of the file of the catalogue. The value is an absolute path or a path in the project.
+`setup` makes the absent roles, the database, the extensions `fuzzystrmatch` and `vector` when the server has them, the schema of the profile and the table `kb_database`. It removes the right `CONNECT` of `PUBLIC` on this database and gives it to the named roles. The role of `--writer` owns the tables and gets `CREATE` on the database. `statements` names each absent part only, so a repeated call continues an interrupted one. `password_of_profile` names the profile whose password the new role gets, and the reply shows no password. A present role keeps its password. One `setup --save` runs at a time on a server, and another call waits up to `lock_seconds` of its profile. On a present database, a role that connected with the right of `PUBLIC` only loses this right: name its profile with `--reader`. The administrator needs the rights to create roles and databases. Both extensions are optional: `extensions_not_available` names an extension that the server does not have, and `extensions_without_right` one that a superuser must install (`CREATE EXTENSION vector` in the new database).
 
-   `profile` names the server settings. `collection` gives the ID on the server; the default is the alias. `default` holds one entry for the canonical aliases and the aliases of the project catalogue. An entry of `collections` stands above it. `all_from` lists profiles, and each collection that the profile can read becomes an alias. A full stop replaces each character that an alias cannot hold: `team/units` gives `team.units`.
+`--kind work` makes a database for operational data (tasks, messages, queues). Give it its own database and its own roles.
 
-   `permitted_age_hours` of an entry gives the age that an offline copy can have, in hours. The default is 168. An object gives one number for each use: `{"search": 24, "record": 168, "reasoning": 8}`. An older copy answers too, and its reply names it `older`. `--permitted-age-hours` of `set` takes one number.
+A server that accepts a connection and sends no answer delays the first call by `connect_seconds` of the profile, 10 seconds by default. For `test_most_seconds` after it, 60 seconds by default, each call of the same process waits `test_first_seconds`, 1 second by default. A server that answers again serves the next call. `connect_seconds` also limits the wait for the name server. A hook of the [team workspace](../docs/workspace.md) waits at most `hook_seconds`, 1 second by default.
 
-   The commands show, test and change the choice. `show` opens no connection. `set` and `unset` write with `--save` only.
+## Keep a knowledge base in PostgreSQL
 
-   ```sh
-   uv run python -B kb/resources.py storage show
-   uv run python -B kb/resources.py storage check --kb software-engineering
-   uv run python -B kb/resources.py storage set --kb software-engineering --route postgresql --profile team
-   ```
-
-
-2. **Write the profile of the user.**
-
-   The file `~/.config/engineering-skills/postgresql.json` (or the folder `XDG_CONFIG_HOME`) holds the address. The project file never holds it.
-
-   ```json
-   {"version": 1, "profiles": {"team": {"host": "db.example", "database": "knowledge", "user": "reader",
-     "sslrootcert": "/absolute/path/ca.pem", "password": {"file": "/absolute/path/password"}}}}
-   ```
-
-   `password` names a file or a variable (`{"env": "NAME"}`). The password file needs the mode 600. Defaults: `port` 5432, `schema` `engineering_skills`, `sslmode` `verify-full`, `connect_seconds` 10, `statement_seconds` 30. The value 0 sets no limit. `test_first_seconds` 1 and `test_most_seconds` 60 give the waits between two tests of a server without an answer. With `test_first_seconds` 0 each call tests the server.
-
-   `connect_seconds` limits the address test and the login, about this time together. The server stops a statement after `statement_seconds`, or earlier at the time limit of a search. The client waits `connect_seconds` longer (10 when the value is 0). Then it ends the line, and the cause is `outage`. With `statement_seconds` 0 the client waits without a limit on a line that stays open.
-
-   `sslmode` `disable`, `allow` and `prefer` are valid for a socket path and a loopback address only. The variables `PG*` of the environment have no effect.
-
-   The Python environment of the server needs the package `psycopg[binary]>=3.3,<4`.
+The package gives each knowledge base as one SQLite file. The user chooses SQLite, PostgreSQL or both. In a project without `.engineering-skills/storage.json`, SQLite alone answers.
 
 
-3. **Read the copy of a reply.**
+1. **Write the settings file.**
 
-   With a storage file, each source row and each reply of a tool with `kb` holds `copy`: `name` (`complete_file`, `sample_file`, `postgresql`, `offline_copy` or null), `collection`, `revision`, `reason` and `cause`. A null `name` means that no copy answered. `list_kbs` and the storage commands add `passed_over`, the copies that did not answer.
-
-   Causes: `absent`, `sample`, `receipt`, `outage`, `driver`, `profile`, `authentication`, `certificate`, `permission`, `schema`, `server`, `writer`, `identity`, `revision`, `operation` and `release`. `outage` permits an offline copy. `identity` (another server or database answers) and `revision` (the server holds an earlier revision than the last known one or than the offline copy) permit it too. After a refused login or a denied access, no offline copy answers until the server accepts this identity again. The answer to a command of `kb/collection_load.py` counts as the answer to a read. An identity that can read and has no right to write or to keep a copy keeps its offline copy. An identity without the right to read the table `kb_search_text` uses the exact tools of the server, and no offline copy answers it. `permission` has one text for an absent collection and for a collection without a right.
-
-   A change of the file has effect at the next call. A page snapshot of the earlier choice is refused. A call that finds no answer tries the profile once, and the other collections of this profile get the same cause. The time to the next test grows from `test_first_seconds` to `test_most_seconds`, with a random part. `storage check` tests at once. After a statement without an answer, the call also tests the address, for `connect_seconds` at most.
-
-   A line that ends during a call starts the call again, at one revision of one copy. After a second lost line the offline copy gives the complete reply. A page snapshot of another copy is refused, so one list never joins two copies.
-
-   With the name `offline_copy`, `copy` also holds `refreshed_at`, `age_hours`, `use`, `permitted_age_hours`, `age_state` (`within`, `older` or `unknown`), `verified`, `absent_operations`, `last_server_revision`, `pending_writes` and `outage` with its start, the count of failures and the time of the next test.
-
-
-4. **Give an offline copy its receipt.**
-
-   The receipt `FILE.copy.json` stands beside the file. `bytes` equals the file size, and `collection` equals the ID on the server. A sample file is never an offline copy, with or without a receipt.
+   Put `.engineering-skills/storage.json` into the project:
 
    ```json
-   {"format": "engineering-skills-offline-copy", "version": 1, "collection": "software-engineering", "revision": "r1",
-    "refreshed_at": "2026-01-02T03:04:05+00:00", "coverage": "complete", "bytes": 1048576}
+   {"main": "postgresql", "read": ["postgresql"], "profile": "team"}
    ```
 
-   `kb/collection_load.py` writes this receipt for the file of a `switch`, of an `export` and of a `refresh`, with `sha256`. A reader compares the content with this digest: a changed file does not answer, and the cause is `receipt`. A receipt without `sha256` gets a test of the size, and `verified` names the test. During a refresh the receipt holds `write_mark`: the change counter and the application ID of the SQLite header after the write. The key `earlier` describes the content before the write.
-
-   The receipt of an export also holds `scope` (tables and refused records), `operations` (supported and absent) and `contents`. `earlier` describes the file before a replacement that did not end.
+   `main` names the database that gets each write of `kb/database.py`: `sqlite` or `postgresql`. `read` names one or both databases for the knowledge server. `profile` names an entry of the user file `postgresql.json` ([Prepare a PostgreSQL server](#prepare-a-postgresql-server)).
 
 
-5. **Prepare the server.**
-
-   `kb/collection_load.py` loads the server. Another program can load it with the same tables. The schema of the profile holds `kb_collection(collection_id text PRIMARY KEY, schema_name text NOT NULL, revision text NOT NULL, title text)`. One schema holds one collection, with the tables `source_document`, `document_edition`, `document_section`, `source_statement`, `src_source_passage`, `kb_fact` and `term_alias` of the SQLite form. The table `kb_search_text(kind, id, field, text)` holds the normalized text of each searchable column, with the texts of the word index of a file. Without it exact reads work and a search is `incomplete`.
-
-   - `statement`: the fields `statement_id`, `statement_text`, `statement_kind`, `scope`, `limits`, `alias` (each label of `term_alias`) and `subject` (each name of its subjects).
-   - `passage`: the fields `passage_id`, `summary` and `locator`. A search also reads `statement_id`, `alias` and `subject` of its statement.
-   - `fact`: the fields `fact_id`, `subject`, `predicate`, `object`, `alias` (each written form of its entities) and `annotations` (the public values, in the order of their names).
-
-   A search takes its candidates from this table. The records, the order, the counts and the word corrections come from the tables of the records, so a text of a hidden record changes no reply. The server cannot report an absent row of this table: a search then misses the record when no other text holds a word of the request. A writer changes `revision` in the transaction of its change.
-
-   A reader role needs `SELECT` on `kb_collection`, and `USAGE` and `SELECT` on the schema of each collection. A writer role needs `CREATE` on the database, and it owns the schema of the profile with its tables. A call sends the words of its search to this server.
-
-   Row rules of the server (row-level security) hide single records. A hidden record gives no match, count, suggestion or rank. A row of a link table and a proof step that point to it are absent, and the proof of a derived fact then holds `incomplete` without the ID. A stored column of a visible record stays as it is, for example `passage_id` of a fact. The key `links` of a search then names this ID with the outcome `unavailable` and the reason `unknown source ID`, and gives no content of the hidden record. Hide the visible record to hide the column. The reply names the freshness of a derived fact `unknown` for such a role.
-
-
-6. **Check the limits.**
-
-   A server collection gives `statements`, `statement_source`, `passages`, `passage_source`, `facts`, `fact_record`, `meanings`, `impact`, `find_rules`, `answer_goal`, `consult_case`, `search_kbs` and `search_autocomplete`, with the replies of its file. A tool needs its tables: a collection without rules gives no `find_rules`. The tools of resources, page records, media records and private notes refuse and name the tools that work. A search names the kinds of the collection that it does not read in `kinds_not_supported`.
-
-   The knowledge server holds the visible records of a collection in its memory, and it writes none to the disk. A table arrives at its first use. The records stay for the next calls. The next call after a change of the revision or of a right frees them and reads the tables again, so one process holds one revision of each collection, identity and catalogue path, for 20 of them at most. 300,000 records needed 400 MiB, also after 8 revisions. With a row rule, each call compares the visible rows on the server first, and reads the tables again after a change. The first search counts the words of each visible record: 8 to 22 s for 300,000 records on one computer with different loads, and 0.4 s for the next search. In a search of several sources without `time_limit`, this first read does not take the 6 seconds of its source. When the time ends during the count, the source gives each match with the index state `word-count-incomplete`: the outcome is `incomplete`, the order can differ, and no word gets a correction. When the time ends before the tables are there, the source gives no match and the state `deadline-exceeded`. The same process keeps the finished part, and the same call continues it. A new process starts again. `time_limit` 0 sets no limit.
-
-   Search by meaning is off by default, as for a file (`eng_sk vectors on`). It needs the extension `vector` in the database, the vectors of `kb/collection_load.py vectors`, and the model of the knowledge base on this computer. The server compares each stored vector (`method`: `exact`). Without one of them the source names the cause, and the word search answers. The rules of `find_rules` have no vectors on a server, so their order uses the words.
-
-   `python -B benchmarks/server_search.py` compares a file and a server with invented records. [Storage parity](../docs/storage-parity.md) lists each reader and writer.
-
-   A runtime of an earlier version does not read `storage.json`. It answers from the files.
-
-
-7. **Load a file into the server and change the writer.**
-
-   One backend takes the changes of a collection. `stage` copies the file in batches, and a repeated call writes changed batches only. `compare` compares each record and a set of searches. `switch` repeats both, then makes the server the writer. `stage`, `switch`, `create` and `vectors` show the plan, and write with `--save` only.
+2. **Copy a knowledge base into PostgreSQL.**
 
    ```sh
-   uv run --extra postgresql python -B kb/collection_load.py stage --kb software-engineering --profile team
-   uv run --extra postgresql python -B kb/collection_load.py stage --kb software-engineering --profile team --save
-   uv run --extra postgresql python -B kb/collection_load.py switch --kb software-engineering --profile team --to postgresql --grant reader --save
-   uv run --extra postgresql python -B kb/collection_load.py status --kb software-engineering
+   uv run --extra postgresql python -B kb/database.py migrate --kb controlled-language
    ```
 
-   Exit code 0: complete. Exit code 1: complete, with refused, waiting or different records. Exit code 2: a fault, with `error` and `cause` on stderr.
-
-   A record that the server cannot hold stands in `kb_refused` with its cause (`nul`, `encoding`, `type`, `check` or `key`). `--error-log FILE` writes each refused record of a new batch as one JSON line. The other records load, and the change of the writer continues. A record without the target of a reference loads, and `broken_references` counts it.
-
-   `not_copied` names each object without a server form. An entry of the kind `table` keeps the file as the writer. Its reasons are a generated column, a column with the name `rowid`, a column name that the server uses itself, and two names with the same first 63 bytes. The rows of an entry of the kind `virtual table` stay in the original file only. A column with a declared type such as `DECIMAL` or `DATE` gets the type of its stored values: whole numbers, fractions or texts.
-
-   `attachments` counts the files that records name, and `without_file` names each record without its file. `--media-root DIR` gives the folder for the paths of `media_reference`. Without it these paths count as `not_tested`. The command moves no file.
-
-   `--grant ROLE` gives a role the right to read the records. It gives no right on `kb_refused`, `kb_origin`, `kb_batch` and `kb_change`. `--grant-offline ROLE` adds the rights that an offline copy needs: `SELECT` on `kb_copy`, `kb_origin` and `kb_refused`. A repeated `switch` with a right and without `--route` leaves the route of the project. `readers` names each profile of the user file whose role has this right, and `other_readers` counts the further login roles. No reply names a role.
-
-   After the change, the file loses its write permission. The marker `FILE.writer.json` names the writer and its generation. Each command that writes this file refuses with the cause `writer`. The server refuses each write of an earlier generation with SQLSTATE `ES001`, also a statement in plain SQL. An interrupted `switch` continues at its next call. Until then `change_of_writer` of `status` has the value `switching`. `status` reads the writer from the server then, and `writer` is null without a server profile.
+   `migrate` copies each table of the SQLite file into the schema `kb_ALIAS`. The SQLite file stays as it is. The schema also gets the views of the file and one table with the search words of each record. `warnings` names each view without a form in PostgreSQL. A second call adds the rows whose key PostgreSQL does not have. It gives an equal row its absent reason in `check_errors`. No program compares the two databases later.
 
 
-8. **Load records into the present writer.**
-
-   `load`, `withdraw`, `correct-literal` and `sources` write into the present writer, a file or the server. The rules are those of `kb/ontology.py` and `kb/load_sources.py`. `copy` names the store, and `revision` has the form `GENERATION.NUMBER`. `create` makes an empty collection on the server, so no SQLite file is necessary.
+3. **Write rows.**
 
    ```sh
-   uv run --extra postgresql python -B kb/collection_load.py create --kb new-notes --profile team --save
-   uv run --extra postgresql python -B kb/collection_load.py sources --kb new-notes --out work/out --source-list work/sources.jsonl --domain notes --domain-label Notes
-   uv run --extra postgresql python -B kb/collection_load.py load --kb new-notes records.json --error-log work/errors.jsonl
-   uv run --extra postgresql python -B kb/ingest_loop.py --kb new-notes --work work --source-list work/sources.jsonl --error-log work/errors.jsonl --once
+   uv run --extra postgresql python -B kb/database.py write --kb ALIAS --table NAME FILE.json
    ```
 
-   `sources` reads the stored output of `kb/extract.py` in `--out` and extracts nothing. `vectors --index FILE` takes the vectors of a file of `kb/vector_index.py`. A vector belongs to a text by the digest of the text, and no model runs. `absent` counts the texts without a vector. `search_kbs` compares these vectors in the modes `semantic` and `hybrid`.
+   `FILE.json` has one JSON object, or a list with one object for each row. A row whose key exists stays as it is, and `kept` counts these rows. PostgreSQL takes an incomplete row, and `warnings` names each absent value. The program removes a NUL character and gives a warning. It tests the rules of the table. The first write into a copy of an earlier program version also gives this copy the present search words and views. A row that breaks a rule goes in, and its column `check_errors` names the column, the rule, the value and the reason. A SQLite file takes such a row only when its table has the column `check_errors`. `refused` names each row that the file does not take, with its key and the reason: a rule without this column, a reference to an absent record, or a value that the file permits one time. Each other load program, for example `kb/ontology.py load`, writes into the SQLite file. It gives a warning when `main` is `postgresql`.
 
-   The server stores no new conclusion. The stored derived facts are those of the last run on a file. `answer_goal` and `consult_case` run the rules again for one call.
 
-   Each of these commands has an operation ID in its reply: `--operation-id ID`, or a new one. The server stores the ID with the change. When the answer of the server is lost, the command reads this receipt and gives `settled`. Without a connection it ends with the exit code 2 and `state`: `open` means that the result is unknown, and `not_started` means that the command wrote nothing. A command keeps no input for a later write.
+4. **Read one database or both.**
 
-   Repeat an open command with the same input: it takes the same ID, and no change happens twice. `settle` reads the receipts of all open writes of the project.
+   These tools ask each database of `read`, one after the other:
+
+   - Search and list: `search_kbs`, `list_kbs`, `statements`, `passages`, `facts`, `meanings`, `discover`.
+   - One record: `statement_source`, `passage_source`, `fact_record`, `media_record`, `discovery_record`, `get`, `source`.
+   - Methods and rules: `select`, `evaluate`, `find_rules`, `impact`.
+
+   Each row names its `database`. A record of both databases stands in the reply two times. `page_size` and `limit` count the rows of one database, and `page.total` counts the rows of both. `databases` gives the count of each database, or the reason for no result. `answer_goal`, `consult_case` and `search_autocomplete` read SQLite only, and `databases` in their replies says so.
+
+   A search in PostgreSQL finds statements, passages, facts, resources, media records and page texts. It finds a statement also by its alias, subject, scope, limits and kind. PostgreSQL ranks the matches, so their order can differ from SQLite. The search takes the filter `language`. It uses no vectors. For another filter or the kind `rule`, `reason` in `databases` names the filter or the kind. A `source_revision` belongs to one database, and the other database gives no result for it. A `snapshot` of a reply with both databases gives the next page of both.
+
+   With `read` set to `postgresql` alone, `eng_sk recall`, the searches of the harness and the local browser page read PostgreSQL through the same tools. With both databases, these three read SQLite, and `databases` in the reply of `eng_sk recall` says so.
+
+   With two active databases, the start of a session and `/eng_sk_status` show `WARNING: 2 databases active. Expect duplicates. Migrate to one.`
+
+
+5. **Write a SQLite file from PostgreSQL.**
 
    ```sh
-   uv run --extra postgresql python -B kb/collection_load.py settle --kb new-notes
+   uv run --extra postgresql python -B kb/database.py export --kb ALIAS --to FILE
    ```
 
-   Its states are `committed`, `not_committed`, `partial` (some transactions of `sources`; repeat the command) and `open`. The exit code 1 names a remaining open write. A write with an unreadable local record needs `--operation-id ID`: a receipt on the server closes it, and without a receipt it stays open until the command runs again with this ID. A file keeps no receipt of an operation.
+   `export` writes a new SQLite file with the tables, indexes, views and triggers of the first file. It writes over no file. When a row has a reason in `check_errors`, the file gets this column and the rules that accept a reason. `refused` names each row that the file does not take, for example two entities with one IRI (Internationalized Resource Identifier).
 
+## Give a SQLite file the column check_errors
 
-9. **Return to a file.**
+A knowledge base record can break a rule of its table: a value is absent, or a word stands outside the permitted list. The column `check_errors` names each broken rule of the record, and the table then takes the record. A new knowledge base file has this column in each table. A file of an earlier version gets it with one command:
 
-   `export` writes the complete present state into one file: records, refused records, views, triggers and word indexes. It writes in one transaction and compares the content with the server before the commit. A repeated export to the same file writes the changed rows only. When the project has an exported offline copy at another place, `export` writes no byte and names this copy: `refresh` writes into it, and `switch --to sqlite --file` takes it. `switch --to sqlite` makes this file the writer when the server took no change after the export.
+```sh
+uv run python -B kb/table_rules.py --db FILE add-error-column
+```
 
-   ```sh
-   uv run --extra postgresql python -B kb/collection_load.py export --kb software-engineering --to copies/software.sqlite3
-   uv run --extra postgresql python -B kb/collection_load.py switch --kb software-engineering --to sqlite --file copies/software.sqlite3 --save
-   ```
+The command changes the file itself, in one transaction. It writes no copy. It changes no value of a record. Before the end of the transaction, it compares the rows of each table, the result of `quick_check` and the references with the state before the change. After a failed check, the file has its earlier content.
 
-   An export writes `kb.json`, `checks.json` and `sources.jsonl` beside the file. A file of this name with another content stays, and `kept_files` names it. An interrupted export runs again with the same command.
+- `changed_tables` names each table that got the column or a new rule text. A second call names no table.
+- `written` is true after the change. The exit code is 0.
+- `error` gives the reason when the command writes nothing. The exit code is 2.
 
-   The original file keeps its earlier state and stays without a write permission. `storage.json` names the new file. The schema of the collection stays on the server with the state `retired`.
+A record without a reason still needs a correct value. The rules for JSON (JavaScript Object Notation) text stay as they are: the program leaves a damaged JSON value empty and writes its text into the reason.
 
+The command refuses a file with the table `snapshot_export_seal`, for example `kb/engineering/engineering.sqlite3`. The seal contains a digest of the columns, and an earlier program version stops at a file with a further column.
 
-10. **Refresh the offline copy, and return after an outage.**
+Install the present programs before this change. An earlier program version reads the changed file. Its command `load` stops at a file whose table `kb_entity` has the rule of an even earlier version, for example `kb/controlled-language/ontology.sqlite3`, with `unsupported kb_entity kind constraint`.
 
-   `refresh` brings the offline copy to the present state of the server. It writes the changed rows into this file in one transaction and compares them with the server before the commit. The earlier content answers until the commit. After a stopped refresh, the next reader gets the earlier content back from the journal of SQLite, and this reader needs the right to write the file. Changed pages above 1 GiB go into the file before the commit, and a reader then waits for the end of the refresh. `--to FILE` names the first place and changes `offline_copy`. For another place, move the file with `FILE.copy.json` and `FILE.writer.json` first. The original file of a `switch` is no target. No program of this package starts a refresh by itself.
+## Read a result that uses a record with an error
 
-   ```sh
-   uv run --extra postgresql python -B kb/collection_load.py refresh --kb software-engineering --to copies/software.sqlite3 --save
-   uv run --extra postgresql python -B kb/collection_load.py refresh --kb software-engineering --save
-   uv run --extra postgresql python -B kb/resources.py storage check --kb software-engineering
-   ```
+A result can use a record with a reason in `check_errors`. The result then stays in the reply with two more keys:
 
-   The status `unchanged` means that the server holds the revision of the file: the receipt gets the new time only. When the content of the local file differs from its receipt, `changed_file` names a record `NAME.changed-SHA12.jsonl`: the digests, the time, the revision of the server, and one line for each row that differs between the local content and the new one. The refresh writes no second database file. A local file that the program cannot read stops the refresh and stays in its place. A server with row rules for the role gives no copy, and the cause is `permission`.
+- `information` has the value `INCOMPLETE`.
+- `incomplete` has one entry for each broken rule. `record_table` and `record_id` name the record, `missing` names the column, and `reason` gives the cause. An entry of a proof also names its `fact_id`, or its `rule_id` and `version`. It never shows the wrong value, because this value can be private.
 
-   After an outage, the first reply of the server holds `returned` with the start and the end of the outage, `pending_writes` and `settlement` (`complete` or `open`). The return of the service does not end the settlement: run `settle` for that. Before the return, the call compares the server, the database, the rights, the tables and the revision with the known state. `state` of `storage show` holds these values.
+A result without such a record has none of the two keys. The error counts at each place of the proof: in a fact, in a rule, and in the passage that a fact or a rule names.
 
-   A server with another identity, or with an earlier revision than the last known one or than the offline copy, does not replace the offline copy. Look for the cause first. `storage accept` takes the present server as the known one:
-
-   ```sh
-   uv run --extra postgresql python -B kb/resources.py storage accept --kb software-engineering
-   uv run --extra postgresql python -B kb/resources.py storage accept --kb software-engineering --save
-   ```
-
-   The state stands in the folder `engineering-skills/storage` of `XDG_STATE_HOME` (default `~/.local/state`), with the mode 600. It holds no address and no role. A runtime of an earlier version refuses a `storage.json` with `permitted_age_hours` and a profile with `test_first_seconds` or `test_most_seconds`: remove these keys before a return to it.
-
-
-11. **Publish selected records to a shared collection.**
-
-   `kb/publication.py publish` shows one release of a private project, and writes exactly the release that you approved. The selection names the records:
-
-   ```json
-   {"publish": {"rules": ["RULE_ID"], "facts": ["FACT_ID"]}, "library": {"name": "LIBRARY", "members": ["MEMBER_ID"]}}
-   ```
-
-   `publish` also takes `meanings`, `entities`, `domains`, `passages` and `statements`. `--audience PROFILE` names a reader: a profile of the user file. `--grant ROLE` names a role without a profile. A new `--collection` starts empty, and `storage.json` keeps its bytes.
-
-   ```sh
-   uv run --extra postgresql python -B kb/publication.py publish selection.json --kb software-engineering --profile team --collection team --audience readers
-   uv run --extra postgresql python -B kb/publication.py publish selection.json --kb software-engineering --profile team --collection team --audience readers --release TOKEN --save
-   ```
-
-   Read the reply of the first call, then give the value of its key `release` as `TOKEN`. A file with this reply is permitted too.
-
-   - `members`: the action (`addition`, `revision`, `withdrawal`, `reference` or `derived`), the content, the present record, the source with its rights, and the effects. `reference` means that the collection holds an equal record. A derived fact goes as its rule and its premises, and each reader computes it.
-   - `prerequisites`: each thing that a member needs and the release does not hold. The command adds none of them. A private premise below a selected fact holds this fact. A required library that your project holds, and that neither the package nor the collection holds, has the state `not_selected` and holds nothing: publish it too, or the receiver gets a library without it.
-   - `private_text`: the place of a private path, address or key. The member is held, and the reply shows no text.
-   - `withheld`: a text that stays in the project. The text of a passage goes out when the selection names the passage, and the text of a statement when it names the statement and the passage.
-   - A restricted source: the text of a passage or a statement is held when `rights` states a restriction. Examples: `"redistribution": false`, `"status": "restricted"` or the words `internal use only`. A fact, a rule or a meaning of this source names the restriction in `effects`. The command judges no other licence text: read `rights`.
-   - `sets`: the members that a separate selection can publish. The command never makes a release smaller.
-   - `audience`: the check with the identity of each reader. A profile without a connection gives `UNKNOWN`, and a role without a profile `UNDETERMINED`. The check runs again after the write. A reader that cannot read a member gives `FAIL` with `not_visible`, and `flags` then gives `FAIL` too. The publication is complete, and the exit code is 0.
-
-   The right to read belongs to a complete collection. An audience with fewer readers than the collection has is held: use another collection.
-
-   `--save` checks the rights, the release and the collection again, and writes all records, the rights and the receipt in one transaction. A changed record of the release gives the status `changed` with `target_changes`, and no write. After a lost answer, repeat the same call: `settled` is true, and `publication_id` names the one publication. Exit code 1 means that the reply names a held, changed or competing item.
-
-   To correct a record, publish it again. To withdraw it, select `{"withdraw": {"facts": ["FACT_ID"]}, "valid_until": "2026-03-01"}`. Without a date, a rule gets the status `withdrawn`, and a fact leaves the collection: the publication keeps its content for the publisher. An earlier version of the rule keeps its end date in each project that used the withdrawn version, and `effects` names it. `{"withdraw": {"publication": "PUBLICATION_ID"}}` ends each member of one publication and gives each revised record its earlier content. An earlier rule version then has no end date again. A member that a later write changed is held. To give a withdrawn library again, publish it again.
-
-   `received` gives the publisher the receipt: `checks`, and `audience` with the result of each reader. The reading after the write enters the receipt directly after the transaction. A command that stops between them leaves `UNDETERMINED` for the check `recipient`. Another reader gets no result of the readers, because this result tells that a hidden record exists.
-
-
-12. **Receive a publication.**
-
-   ```sh
-   uv run --extra postgresql python -B kb/publication.py received --kb software-engineering
-   uv run --extra postgresql python -B kb/publication.py activate --kb software-engineering --publication PUBLICATION_ID --save
-   ```
-
-   A published rule is an inactive candidate in each project, and it answers no question. `find_rules` then gives the count `inactive_candidates`. `activate` lets the rules of one publication answer in this project. `.engineering-skills/activations.json` keeps the choice with the SHA-256 of each rule: another text or version is a new candidate. A rule version ends in this project with the first later version that the project uses. An activation gives no right on the server. A rule of `switch`, `stage` or `load` needs no activation. `received --save` writes the shared members of a subject library below `engineering-libraries/imported/`. `collection_load.py export` and `switch --to sqlite` name the rules without an activation in `inactive_candidates`: the file holds them, and they answer in a project that uses the file without its receipt, or after the switch. A runtime of an earlier version shows a published rule as active.
-
-   `received` shows the records that your role can read. The server cannot check the right to a removed record, so the list leaves its withdrawal out.
-
-
-13. **Refresh a local variant of a shared collection.**
-
-   ```sh
-   uv run --extra postgresql python -B kb/publication.py refresh --kb software-engineering --profile readers --collection team
-   uv run --extra postgresql python -B kb/publication.py refresh --kb software-engineering --profile readers --collection team --save
-   ```
-
-   This command writes into the file of the project, and the file stays the writer. `kb/collection_load.py refresh` of point 10 writes an offline copy. The table `kb_shared_base` of the file holds the original shared records.
-
-   - `applied`: the shared record changed and the local one did not, or the record is new.
-   - `kept_local`: only the local record changed.
-   - `competing`: both changed. The local record stays, and the reply holds `original`, `shared` and `local`. Without a stored original, `original_state` is `unknown`.
-   - `contradictions`: facts with one subject and predicate and different objects. Each fact stays.
-   - `not_visible`: a record that left the collection or that your role cannot read any more. The local record stays.
-   - `inactive_candidates`: published rules without an activation. The file gets none of them.
-   - `held`: a record whose needed record your role cannot read.
-   - `affected_decisions`: the decisions of the project that name one of these records.
-
-   `--shared-revision REVISION` compares with this revision only. After a later write the status is `changed`, and the file keeps its bytes.
+`find_rules` shows a rule with an error together with its `check_errors`. No program evaluates this rule. `reason` names it in `excluded_rules`, and the other rules run.
 
 ## Query several knowledge bases through one MCP server
 
@@ -330,6 +192,13 @@ A project reads its collections from SQLite files. A project without `.engineeri
 1. **Start the stdio server.**
 
    From the runtime root, launch `uv run python -B kb/resources.py mcp`. A client sends `initialize`, then `notifications/initialized`, then `tools/list`. Call `list_kbs` with `{}` to read the name, schema layers and tools of each KB. Each subsequent call takes a `kb` name. Two calls can select different KBs in the same process. The reply contains the selected name and the query result in `structuredContent.result`. The text content carries the same JSON.
+
+
+   The `initialize` reply holds `instructions` of at most 1200 characters. They state when to use the server, which tool to call first, that a reply gives no permission and that a missing source stays missing. They name no KB alias, so they hold for a project catalog. A disabled server gives the same text and an empty `tools/list`. The server of one resource file gives its own text, which starts with `discover` or `select`.
+
+   `tools/list` gives `"_meta": {"anthropic/alwaysLoad": true}` on `search_kbs`, `find_rules` and `get`, and no `_meta` on the other tools. A client that reads the field loads these three tools at the start. The server of one resource file marks `get` only.
+
+   The server loads the modules of its calls before the first request. After a change of the package files under a running server, a failed call names the changed files. Start the server again, or connect the client again. A server process that started from a package without this preload can close the connection at the first call after an update. The client then reports `Connection closed`, and a new connection corrects it.
 
 
 2. **Select the database files at launch.**
@@ -355,7 +224,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
      -c 'mcp_servers.engineering_kb.args=["run","python","-B","/absolute/path/to/project/.engineering-skills/run.py","kb/resources.py","mcp"]'
    ```
 
-   Direct checkout launch uses the code checkout as the data root by default. Use `mcp --data-root CHECKOUT` to designate another checkout. The optional `--config FILE` takes precedence over the direct runtime's `MCP_CATALOG` setting in `.env`; both add project aliases only. Bound launch reads the project's `data.json`. Missing data leaves writing and routing available. Close the stdio session before replacing data or when a writer needs the read transaction to end.
+   Direct checkout launch uses the code checkout as the data root by default. Use `mcp --data-root CHECKOUT` to designate another checkout. The optional `--config FILE` takes precedence over the direct runtime's `MCP_CATALOG` setting in `.env`; both add project aliases only. An entry with a name of the package, for example `engineering`, stays out with a warning, and the other entries stay. An unknown field of `data.json` gives a warning too. Bound launch reads the project's `data.json`. Missing data leaves writing and routing available. Close the stdio session before replacing data or when a writer needs the read transaction to end.
 
 
 3. **Query statements and ontology facts.**
@@ -396,7 +265,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    Call `answer_goal` and `consult_case` when `list_kbs` names them for the KB. A KB without rule tables never offers them. Both tools run the rules again and read no stored conclusion. With `as_of`, an assertion or a rule outside its validity dates is no evidence at this date. Without `as_of`, `as_of` of the reply is null and each stored record counts. `dated` then lists the used records with a start or an end date, and `note` says that the question names no date. The tools write nothing, and the owner decides.
 
-   `answer_goal` says why one statement holds, is `contested` or does not hold: `{"kb":"software-engineering","triple":["my:outage","rdf:type","se:Incident"],"observations":[{"id":"o1","triple":["my:outage","rdf:type","se:Outage"],"origin":"log","evidence_id":"log-1"}]}`. `consult_case` takes `observations` without `triple` and returns every conclusion of the task. `unread_observations` names each observation that no active rule reads, with the reason: an empty list of conclusions says nothing about it. [The ontology guide](ONTOLOGY.md#answers-for-one-goal) defines each key.
+   `answer_goal` says why one statement holds, is `contested` or does not hold: `{"kb":"software-engineering","triple":["my:outage","rdf:type","se:Incident"],"observations":[{"id":"o1","triple":["my:outage","rdf:type","se:Outage"],"origin":"log","evidence_id":"log-1"}]}`. `consult_case` takes `observations` without `triple` and returns every conclusion of the task. `unread_observations` names each observation that no active rule reads, with the reason: an empty list of conclusions says nothing about it. An observation with a missing or wrong field stays out, and the call goes on: `information` is then `INCOMPLETE`, and `missing` names the observation with the reason. A call stops when two observations have one `id`, and `consult_case` stops when no observation is usable. [The ontology guide](ONTOLOGY.md#answers-for-one-goal) defines each key.
 
    A page holds `limit` rows (default 1000, no upper limit) of the long lists: `why`, `why_not`, `facts` and `sources`, or `conclusions`, `questions` and `withdrawn`. `totals` counts the rows of each list. Every page holds all other keys in full, for example `status`, `claims`, `contradictions`, `checks`, `dated`, `note`, `ended`, `outside_dates` and `inactive_rules`. While `page.has_more` is true, repeat the call with `offset` from `page.next_offset` and `snapshot` from `page.snapshot`. A premise in `why` can name a fact of a later page, and a `passage_id` can name a row of `sources` of a later page. Each page runs the rules again, so a larger `limit` saves time. A `limit` of `page.total` gives every row in one page.
 

@@ -221,6 +221,12 @@ closed(owner,len) AS (SELECT owner,ifnull(max(pos)+1,0) FROM member GROUP BY own
 """
 
 
+# 1 when each node of the list ?1 has a next node: the walk returned to an earlier node.
+LIST_CYCLE = """WITH RECURSIVE step(node) AS (SELECT ? UNION SELECT r.object FROM step CROSS JOIN active_fact r
+    ON r.subject=step.node AND r.predicate='rdf:rest') SELECT count(*)=(SELECT count(*) FROM step s
+    CROSS JOIN active_fact r ON r.subject=s.node AND r.predicate='rdf:rest') FROM step"""
+
+
 def open_lists(db):
     """The lists of the active facts that do not show all their members: subject, list predicate, owner, members, reason.
 
@@ -242,10 +248,7 @@ def open_lists(db):
                     AND e.object='rdf:nil')) FROM walk w WHERE w.owner=l.owner),1)
                 FROM lists l WHERE l.owner NOT IN (SELECT owner FROM closed) OR {int(ordered)} AND l.owner LIKE 'direct:%'
                 ORDER BY 1,2""").fetchall():
-            cycle = not ends and db.execute(
-                """WITH RECURSIVE step(node) AS (SELECT ? UNION SELECT r.object FROM step JOIN active_fact r
-                   ON r.subject=step.node AND r.predicate='rdf:rest') SELECT count(*)=(SELECT count(*) FROM step s
-                   JOIN active_fact r ON r.subject=s.node AND r.predicate='rdf:rest') FROM step""", (node,)).fetchone()[0]
+            cycle = not ends and db.execute(LIST_CYCLE, (node,)).fetchone()[0]
             reason = ('member outside its dates' if gap else 'no order' if no_order else 'cycle' if cycle else
                       'no end' if not ends else 'position without a member')
             rows.append(dict(subject=subject, predicate=predicate, list=None if no_order else node, members=members, reason=reason))

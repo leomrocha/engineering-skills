@@ -5,6 +5,7 @@ from collections import OrderedDict, deque
 from contextlib import closing, contextmanager, nullcontext
 from decimal import Decimal
 from fractions import Fraction
+from functools import partial
 from heapq import heappop, heappush
 from itertools import islice
 import json
@@ -23,12 +24,15 @@ import unicodedata
 from catalog_ranking import (UNSPACED_SCRIPT, annotation_texts, asked, explain, joined_points, rank, unit_spellings)
 import excerpts
 from external_sources import PROVIDERS, query_edition
-from file_cache import file_value
+from file_cache import file_value, ordered_rows
 from reasoning import DERIVED_MARKS, ProofReader
 from resource_store import RELATIONS
+from row_write import ERROR_COLUMN, shown_row
 from search_index import LANGUAGE_TAG, WORD, _cache_path, _normalize, language_condition, register_normalized
+import search_index
 import search_recovery
 from settings import count_limit
+from database import open_database
 
 ERRORS = (OSError, ValueError, KeyError, sqlite3.Error)
 TOOLS = {'statements':'statement','passages':'passage','facts':'fact','discover':'resource','private_records':'private'}
@@ -152,9 +156,9 @@ def file_token(path, expected=None):
 
 
 def catalog_revision(db, info, *, cache=False):
-    """Fingerprint file metadata and the WAL, without opening a persistent read transaction. A server collection has the token of its revision."""
-    if hasattr(db, 'token'):
-        return db.token, None
+    """Fingerprint file metadata and the WAL, without opening a persistent read transaction. A server reader has its own revision."""
+    if hasattr(db, 'revision'):
+        return db.revision, None
     try:
         filename = db.execute('PRAGMA database_list').fetchone()[2]
         if not filename:
@@ -202,7 +206,7 @@ def _page_receipt(result, databases, catalog, args, before):
             stable = False
         version = (alias, revision, state['cache_identity'], state.get('indexes'), state.get('index_cause'),
                    *([state['corrected'].get('searched')] if state.get('corrected') else []),
-                   *([info['_copy'].identity()] if info.get('_copy') else []))
+                   *([['common words', *(row['word'] for row in state['common_words'])]] if state.get('common_words') else []))
         semantic = state.get('semantic')
         # A page of the joined search continues only with the same vectors.
         used = [semantic, *state.get('further_vectors', ())] if semantic is not None else []
@@ -252,8 +256,8 @@ REFERENCE_FIELDS = (
 SOURCE_STATE_FIELDS = (
     'kb', 'outcome', 'availability', 'access', 'attempted', 'queried', 'match_count', 'count',
     'has_more', 'index', 'indexes', 'index_cause', 'changed_records', 'revision', 'cache_identity', 'action',
-    'words', 'subject_words_omitted', 'language_unknown', 'rules', 'vectors', 'reason', 'fallback_reason', 'corrected',
-    'filters_not_applied', 'kinds_not_supported', 'absent_fields', 'copy', 'subset',
+    'words', 'subject_words_omitted', 'common_words', 'count_is_minimum', 'language_unknown', 'rules', 'vectors', 'reason', 'fallback_reason', 'corrected',
+    'filters_not_applied', 'kinds_not_supported', 'absent_fields', 'copy', 'subset', 'cause',
 )
 ALIAS = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
 
@@ -371,7 +375,7 @@ def reference_row(hit, versions=None):
         reference['metadata'] = metadata
     if versions is not None:
         reference['source_revision'] = versions.get(hit['kb'])
-    for name in ('record_sha256', 'record_state', 'bm25', 'rank_score', 'match_explanation', 'depth', 'path', 'incomplete',
+    for name in ('store', 'result', 'columns', 'versions', 'source_passages', 'record_sha256', 'record_state', 'bm25', 'rank_score', 'match_explanation', 'depth', 'path', 'incomplete',
                  'path_incomplete', 'valid_until_passed', 'valid_from', 'valid_until'):
         if name in hit:
             reference[name] = hit[name]
@@ -598,7 +602,8 @@ def count_rules(db):
     try:
         if not db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='kb_inference_rule'").fetchone():
             return 0
-        return db.execute("SELECT count(*) FROM kb_inference_rule WHERE kind='case' AND status='active'").fetchone()[0]
+        from rule_search import shown_rules
+        return db.execute(f'SELECT count(*) FROM kb_inference_rule r WHERE {shown_rules(db)}').fetchone()[0]
     except sqlite3.Error:
         return None
 
@@ -616,7 +621,7 @@ def ordered_rules(db, term, revision):
     if not settings['vectors'] or not revision or not file or not term.strip():
         rules = rule_search.read_rules(db)
         return [rules[number] for number in rule_search.reading_order(rules, term)], (
-            'vector search is OFF' if not settings['vectors'] else rule_search.COPY_VECTORS if hasattr(db, 'word_index') else 'the request or the source gives no vector order')
+            'vector search is OFF' if not settings['vectors'] else 'the request or the source gives no vector order')
     name = rule_search.choice(file)
     rules, vectors, _ = rule_search._prepared(db, file, revision, None, name)
     reason = vectors if isinstance(vectors, str) else 'on'
@@ -685,7 +690,7 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
     notes = [explain(dict(kind='rule'), wanted, [rule['condition'], rule['action']])[1] for _, _, rule in ranked[offset:offset + size]]
     matches = [dict(shaped((alias, 'rule', rule['rule_id'], rule['version']),
                            {key: rule[key] for key in ('condition', 'action', 'passage_id', 'locator', 'source',
-                                                    'valid_from', 'valid_until') if key in rule}),
+                                                    'valid_from', 'valid_until', ERROR_COLUMN, 'information') if key in rule}),
                     record_sha256=record_digest(databases[alias], 'rule', rule['rule_id'], rule['version']),
                     rank_score=1.0 / (RANK_BASE + place),
                     match_explanation=dict(mode='auto', matched_fields=['condition', 'action'],
@@ -805,9 +810,9 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
                                                   'aliases; sources names a provider') for name in providers if name not in catalog]
     if result.get('absent_words'):
         result['absent_words'] = [absent_word(row, asked, result['matches']) for row in result['absent_words']]
-    from mcp_catalog import published_copy
+    from mcp_catalog import subset_of
     for state in result['sources']:
-        state.update(published_copy(catalog.get(state['kb']), databases))
+        state.update(subset_of(catalog.get(state['kb'])))
     result = _page_receipt(result, databases, catalog, args, before)
     if not compact:
         return result
@@ -1057,19 +1062,18 @@ def search_media(db,term='',media_types=None,language=None,limit=None,offset=0):
           'WHERE s.media_reference_id=m.media_reference_id AND instr(normalized(s.text),?)>0))')
         params.extend([_normalize(term)]*(len(fields)+1))
     where=' WHERE '+' AND '.join(filters) if filters else ''
-    params.extend([-1 if limit is None else limit,offset])
-    return [dict(row) for row in db.execute('SELECT m.* FROM media_reference m'+where+
-            ' ORDER BY m.title COLLATE NOCASE,m.provider,m.record_id,m.revision,m.media_reference_id LIMIT ? OFFSET ?',params)]
+    return [shown_row(row) for row in ordered_rows(db,'m.*','media_reference m',('m.media_reference_id',),
+            'm.title COLLATE NOCASE,m.provider,m.record_id,m.revision,m.media_reference_id',where,params,-1 if limit is None else limit,offset)]
 
 
 def media_record(db,identifier):
     row=db.execute('SELECT * FROM media_reference WHERE media_reference_id=?',(identifier,)).fetchone()
     if row is None:
         raise ValueError('unknown media reference ID')
-    record=dict(row)
+    record=shown_row(row)
     record['locator']=json.loads(record.pop('locator_json'))
     record['metadata']=json.loads(record.pop('metadata_json'))
-    record['segments']=[dict(segment) for segment in db.execute(
+    record['segments']=[shown_row(segment) for segment in db.execute(
         'SELECT * FROM media_segment WHERE media_reference_id=? ORDER BY COALESCE(page_number,0),COALESCE(start_ms,0),segment_id',
         (identifier,))]
     for segment in record['segments']:
@@ -1086,10 +1090,7 @@ INDEX_ACTIONS = {
                            'the end of the check. kb/search_index.py build --db "$KB_PATH" stores the passed check for each '
                            'later server process.'),
     'exact-order-incomplete': 'Repeat the query with one alias in sources and with one record kind in kinds.',
-    'postgresql': None,                 # reason names the cause and the value that a server collection does not support
     'deadline-exceeded': None,          # search_bounded names the found matches and the query without a time limit
-    'word-count-incomplete': ('Repeat the same query: the server process continues the count. The same query with time_limit 0 waits for '
-                              'its end. A new process starts the count again.'),
     'discovery-unavailable': 'Select a source with discovery records from list_kbs.',
     'semantic-unavailable': 'Repeat the query with mode auto, exact, phrase, prefix, substring, wildcard or typo.',
     'semantic-off': 'The operator runs "eng_sk /eng_sk_vectors on". Until then, repeat the query with mode auto.',
@@ -1118,12 +1119,10 @@ INDEX_ACTIONS = {
 def index_action(state):
     """Return the next step for a source state whose index differs from ready, or None."""
     index = state.get('index')
-    if index is None or index == 'ready' or index == 'postgresql' and not state.get('reason'):
+    if index is None or index == 'ready':
         return None
     if index == 'stale-with-changes':
         return ('No step is necessary for this query. The offline build makes the index current: ' + INDEX_BUILD)
-    if 'word-count-incomplete' in state.get('indexes', []):
-        return INDEX_ACTIONS['word-count-incomplete']
     causes = state.get('index_causes') or ([state['index_cause']] if state.get('index_cause') else [])
     unbuilt = {'missing', 'unavailable'} if 'stale-with-changes' in state.get('indexes', []) else {
         'missing', 'stale', 'unavailable'}
@@ -1131,9 +1130,9 @@ def index_action(state):
         return ('Build the search index file offline after authorization, then repeat the query: ' + INDEX_BUILD +
                 ' with $KB_PATH set to the SQLite file of the alias ' + str(state.get('kb')) +
                 '. The MCP server builds no file.')
-    for value in [index, *state.get('indexes', [])]:
-        if value in INDEX_ACTIONS:
-            return INDEX_ACTIONS[value]
+    known = [INDEX_ACTIONS[value] for value in [index, *state.get('indexes', [])] if value in INDEX_ACTIONS]
+    if known:
+        return next(filter(None, known), None)
     return 'Read reason, correct the cause that reason names, and repeat the query.'
 
 
@@ -1161,8 +1160,8 @@ def option_settings():
 
 
 def source_path(db):
-    """The path of a source, which can have a kb.json beside it: its file, or the place of a server collection in the catalogue."""
-    return str(db.place or '') if hasattr(db, 'place') else db.execute('PRAGMA database_list').fetchone()[2]
+    """The path of a source, which can have a kb.json beside it: its file."""
+    return db.execute('PRAGMA database_list').fetchone()[2]
 
 
 def default_mode(db, term, further=False):
@@ -1196,7 +1195,7 @@ def _vector_records(db):
 def _file_kinds(path, kinds):
     """The kinds of a list that have a row in a vector file. One read for each kind, because the table can be large."""
     try:
-        with closing(sqlite3.connect(Path(path).as_uri() + '?mode=ro', uri=True, timeout=1)) as index:
+        with closing(open_database(Path(path), 'ro', wait=1)) as index:
             return {kind for kind in kinds if index.execute('SELECT 1 FROM record_part WHERE kind=? LIMIT 1', (kind,)).fetchone()}
     except (sqlite3.Error, ValueError):
         return set()
@@ -1215,9 +1214,6 @@ def further_models(db, names):
     """The rows of local_models.further_models for one source, or None with vector search OFF or without a file."""
     local_models = option_settings()
     settings, filename = local_models.settings(), source_path(db)
-    if settings['vectors'] and hasattr(db, 'nearest'):
-        return [dict(model=name, index='semantic-missing', reason='the copy postgresql takes the vectors of one model, the model of the knowledge base')
-                for name in dict.fromkeys(names)]
     return local_models.further_models(settings, filename, names) if settings['vectors'] and filename else None
 
 
@@ -1225,7 +1221,7 @@ def ready_further_models(db, kinds):
     """The names of the further models that can answer for one of the kinds, when kb.json names at least one of them."""
     local_models = option_settings()
     filename = source_path(db)
-    if not kinds or not filename or hasattr(db, 'nearest') or not local_models.settings()['vectors'] or not local_models.further(filename):
+    if not kinds or not filename or not local_models.settings()['vectors'] or not local_models.further(filename):
         return []
     ready = lambda rows: [row['model'] for row in rows if 'digest' in row and local_models.vectors_ready(row)
                           and _file_kinds(row['index'], kinds)]
@@ -1245,16 +1241,16 @@ def vector_search(db, text, kinds, limit=VECTOR_ROWS, seconds=math.inf, time_lim
     """
     local_models = option_settings()
     from file_cache import file_value
-    from search_index import _source_token
+    from search_index import _source_token, same_source
 
     settings = local_models.settings()
     if not settings['vectors']:
         return [], dict(index='semantic-off', outcome='incomplete', reason='vector search is OFF')
-    filename, server = source_path(db), hasattr(db, 'nearest')
-    if not filename and not server:
+    filename = source_path(db)
+    if not filename:
         return [], dict(index='semantic-missing', outcome='incomplete', reason='the source has no file')
     try:
-        record = model or local_models.vector_model(settings, filename or 'collection.sqlite3')
+        record = model or local_models.vector_model(settings, filename)
     except ValueError as error:
         return [], dict(index='semantic-definition', outcome='incomplete', reason=f'{error}.')
     path, full_size = Path(record['index']), record['full_size']
@@ -1266,15 +1262,6 @@ def vector_search(db, text, kinds, limit=VECTOR_ROWS, seconds=math.inf, time_lim
         return [], dict(state, index='semantic-files', outcome='incomplete', reason=(
             f"the model {record['name']} has no local file {', '.join(absent)}. Download it: "
             f'kb/vector_index.py get-model {wanted}.'))
-    if server:
-        try:
-            found, more = db.nearest(record, text, kinds, limit, max(0, min(COMPARE_SECONDS, seconds)))
-        except ValueError as error:
-            cause = getattr(error, 'cause', None)
-            if cause == 'outage':
-                raise
-            return [], dict(state, index=cause if str(cause).startswith('semantic-') else 'semantic-unavailable', outcome='incomplete', reason=str(error))
-        return found, dict(state, index='ready', outcome='complete', **more)
     if not path.is_file():
         return [], dict(state, index='semantic-missing', outcome='incomplete',
                         reason=command('the source has no vector index'))
@@ -1286,7 +1273,7 @@ def vector_search(db, text, kinds, limit=VECTOR_ROWS, seconds=math.inf, time_lim
         if answer is not None and answer.get('state') == 'missing':
             return [], dict(state, index='semantic-missing', outcome='incomplete', reason=command(answer['reason']))
         if answer is not None:
-            with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=1)) as index:
+            with closing(open_database(path, 'ro', wait=1)) as index:
                 names = file_value(index, 'vector_records', _vector_records)
             if len(names) != answer['known']:
                 answer = None       # a build replaced the vectors between the two reads
@@ -1308,7 +1295,7 @@ def vector_search(db, text, kinds, limit=VECTOR_ROWS, seconds=math.inf, time_lim
                  full_size=answer['full_size'])
     if full_size and not answer['full_size']:
         state['full_size_loading'] = full_size
-    if answer['source'] != _source_token(db):
+    if not same_source(answer['source'], _source_token(db)):
         state['behind'] = 'the source changed after the vector build; records without a vector come from the word search'
     return [(*names[number], similarity) for number, similarity in zip(numbers, similarities)], state
 
@@ -1400,10 +1387,12 @@ def exact_matches(db, term, exact, lexical, match, vectors):
     from search_index import _documents
     wanted, marked = exact
     query = quantity_match(wanted, term)
-    found = search_recovery.word_index(db).records_with(db, query) if query else None
+    found = search_index.records_with(db, query) if query else None
     found = found and {record_key(*key) for key in found}
     keys = {key for key, _, _ in lexical if marked or found is None or key in found}
-    if found:
+    if found and isinstance(vectors, set):         # the kinds of a server, whose vector order holds each record
+        keys |= {key for key in found if key[0] in vectors}
+    elif found:
         keys |= {key for kind, ident, revision, _ in vectors or () if (key := record_key(kind, ident, revision)) in found}
     result, only = {}, {}
     for kind, ident, _ in keys:
@@ -1436,6 +1425,7 @@ def exact_matches(db, term, exact, lexical, match, vectors):
 
 # The rank of a match gives 1/(RANK_BASE+rank) points, so lists with values of different scales join.
 RANK_BASE = 60
+FIRST_MATCHES = 1_000     # a list of word matches first reads the identity of this number of them, or of all matches of a longer page
 # States of a source that repeat for the same query and the same files.
 REPEATABLE = {'kind-unsupported', 'unsupported-mode', 'discovery-unavailable', 'discovery-filter-unsupported', 'annotation-filter-unsupported',
               'media-annotation-filter-unsupported', 'private-annotation-filter-unsupported', 'private-filter-unsupported',
@@ -1475,6 +1465,7 @@ class Ranking:
         self.position, self.later, self.final, self.roles = 0, [], [], {}
         self.words, self.similarity, self.hits, self.match, self.index = {}, {}, None, None, None
         self.word_rules = {}        # key -> the word rule of the match
+        self.beyond = 0             # the word matches after the last one of the order. Another search reads them for a later page
         self.corrected = ()         # the keys of the matches of the corrected text
         # A search with further models: (label, similarity by key in the order of the model) of each answering model, and
         # the place of each word match in its list.
@@ -1483,7 +1474,11 @@ class Ranking:
         self.lock = threading.Lock()
 
     def __len__(self):
-        return len(self.order)
+        return len(self.order) + self.beyond
+
+    def reaches(self, count):
+        """True when the order holds each of the first count places."""
+        return not self.beyond or count <= len(self.order)
 
     def movable(self, row):
         return row[1] == 'discovery' and self.pages[row[4][1]][1] != 1.0
@@ -1587,11 +1582,10 @@ def named_records(db, term, stopped=lambda: False):
     another name of a fact, and the title of a figure. The names come from the search index, and the texts from the source.
     """
     from discovery import form_entities
+    from search_index import named_keys
     text = _normalize(term.replace('\0', ' ').strip().strip('"'))
     words = WORD.findall(text)
-    if words and hasattr(db, 'hold'):
-        db.hold(words)
-    index, _, changes = search_recovery.word_index(db)._open_layers(db) if words else (None, None, None)
+    index, _, changes = search_index._open_layers(db) if words else (None, None, None)
     if index is None:
         return {}
     # The phrase of one frequent word stands in many texts, so a text with one word has to begin with it.
@@ -1604,8 +1598,7 @@ def named_records(db, term, stopped=lambda: False):
                 if layer is None:
                     raise sqlite3.OperationalError('interrupted')
                 gone = changes.gone if changes is not None and not number else ()
-                named.update(row for row in map(tuple, layer.execute(
-                    'SELECT DISTINCT kind,ident,revision FROM search_alias WHERE normalized=?', (text,))) if row not in gone)
+                named.update(row for row in named_keys(layer, db, text) if row not in gone)
                 for row in layer.execute('SELECT m.kind,m.ident,m.revision FROM search_fts JOIN search_meta m ON m.rowid=search_fts.rowid '
                                          'WHERE search_fts MATCH ?', (phrase,)):
                     if tuple(row) not in gone:
@@ -1721,7 +1714,7 @@ def word_coverage(term, matches, texts):
 
 def word_weights(db, words):
     """The inverse document frequency of each word in the word index. A word that the index lacks has the greatest weight."""
-    index, _, _ = search_recovery.word_index(db)._open_layers(db)
+    index, _, _ = search_index._open_layers(db)
     if index is None:
         return dict.fromkeys(words, 1.0)
     try:
@@ -1850,6 +1843,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             count_limit(args['role_text'])
         except ValueError:
             raise ValueError('role_text must be 0 for no limit or a positive integer') from None
+    if 'common_documents' in args and (type(args['common_documents']) is not int or args['common_documents']<0):
+        raise ValueError('common_documents must be 0 for every match or a positive integer')
     media_types=args.get('media_types') or []
     checked_media_types(media_types)
     requested=args.get('_requested',list(args.get('sources') or []))
@@ -1879,7 +1874,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         # A question has words that no record holds together. The joined search takes any subject word at once; the mode
         # auto takes any subject word when no earlier word rule finds a record.
         if question: local_args={**local_args,'mode':'question'}
-        hits,state=search_recovery.word_index(db).match_keys(db,alias,local_args,source_deadline[0],changes=True)
+        hits,state=search_index.match_keys(db,alias,local_args,source_deadline[0],changes=True)
         if state.get('index') not in {'ready','stale-with-changes','cancelled','deadline-exceeded'}:
             cause=state.get('index','unavailable')
             if local_args.get('annotation_filters'):
@@ -1894,8 +1889,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             return ([(record_key(row['kind'],row['id'],row.get('revision')),row['score'],row['matches']) for row in rows],
                     None,fallback,word_rules)
         if language and language.casefold()!='und' and state.get('index') in {'ready','stale-with-changes'}:
-            unknown,_=search_recovery.word_index(db).match_keys(db,alias,{**local_args,'language':'und'},source_deadline[0],changes=True)
-            if unknown.rows: state['language_unknown']=len(unknown.rows)
+            unknown,_=search_index.match_keys(db,alias,{**local_args,'language':'und','_counted':None},source_deadline[0],changes=True)
+            if unknown.total: state['language_unknown']=unknown.total
         return ([(record_key(*row[2:5]),row[5],row) for row in hits.rows],hits,state,
                 {record_key(*key):rule for key,rule in hits.rules.items()})
 
@@ -1920,7 +1915,6 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             if 'private_records' in info.get('tools',[]):
                 return bool(dispatch(databases,'private_candidates',{'term':word,'kb':other,'limit':1})['result'])
             held=search_recovery.holds_word(databases[other],word,late)
-        if held is False and getattr(databases[other],'partial',None): held=None        # this call counted a part of its words
         if held is None and not late():
             kinds=sorted(search_recovery.supported_kinds(info)-{'discovery','private'})
             rows,state=bounded_fallback(databases[other],other,dict(ask,kinds=kinds),step_end) if kinds else ([],dict(outcome='complete'))
@@ -1936,8 +1930,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         return [*([other,args.get('_versions',{}).get(other)] for other in selected if other!=alias),
                 *([other,_file_revision(index) if (index:=_cache_path(path)).is_file() else None] for other,path in files.items())]
 
-    def search_source(db,alias,info):
-        """Return the ranking and the state of one source."""
+    def search_source(db,alias,info,earlier=None,window=None):
+        """Return the ranking and the state of one source. A list of word matches alone can hold its first ones only. earlier is
+        the ranking of these first matches: its Hits.counted then gives the next ones without a new read of the matches."""
         supported={kind for op,kind in TOOLS.items() if op in info.get('tools',[]) and kind in {'statement','passage','fact','resource'}}
         if 'media_record' in info.get('tools',[]):supported.add('media')
         pages_known='discovery_record' in info.get('tools',[])
@@ -1951,10 +1946,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         def skip(index,reason):
             parts.append((index,'incomplete'));reasons[index]=reason
         unsupported=sorted(set(requested_kinds or ())-search_recovery.supported_kinds(info))
-        if unsupported and '_server' in info:
-            skip('kind-unsupported','the copy postgresql gives no records of the kinds '+', '.join(unsupported)+
-                 '. The route sqlite and an offline copy search them')
-        elif unsupported and set(unsupported)==set(requested_kinds):
+        if unsupported and set(unsupported)==set(requested_kinds):
             # A source without page records has its own state for the kind discovery.
             if unsupported!=['discovery']: skip('kind-unsupported','the source holds no records of the kinds '+', '.join(unsupported))
         else: unsupported=[]
@@ -2016,7 +2008,6 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         def correct():
             """Search the nearest stored words for the words of the request that the source does not hold."""
             nonlocal corrected,fixed
-            if getattr(db,'partial',None): return           # an unfinished count proves no absent word
             if '"' in term or not term.strip() or args.get('_typed') or whole(word_rules) or match and whole(match['rules']):
                 return
             now=time.monotonic();step_end=now+max(0,source_deadline[0]-now)/4
@@ -2128,7 +2119,12 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             return {**dict.fromkeys(held,0),**dict.fromkeys(keys,1)}
         if mode=='typo': correct()
         if word_kinds and mode!='semantic':
-            word_args={**local_args,'mode':'auto' if mode=='hybrid' else mode}
+            word_args={**local_args,'mode':'auto' if mode=='hybrid' else mode,'_page':offset+count}
+            if mode=='auto' and offset+count<2**62 and not args.get('_identities') and not exact_first(term) and not (match and match['rows']):
+                # No other list joins the word matches, so their order is the order of the reply.
+                # Each longer list holds two times the matches of the list before it, so a walk through all pages stays short.
+                word_args['_window']=max(FIRST_MATCHES,offset+count,2*len(earlier.order) if earlier else 0)
+                if earlier and earlier.hits is not None: word_args['_counted']=getattr(earlier.hits,'counted',None)
             lexical,hits,lexical_state,word_rules=word_matches(db,alias,word_args,mode=='hybrid' and len(term.split())>=3)
             if lexical_state.get('index_cause'):
                 causes.append(lexical_state['index_cause'])
@@ -2136,14 +2132,37 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     fallback_reasons.append(lexical_state['fallback_reason'])
             parts.append((lexical_state.get('index','unavailable'),
                           'complete' if lexical_state.get('outcome','complete')=='complete' else 'incomplete'))
-        if getattr(db,'partial',None) and lexical_state.get('index')=='ready':
-            counted,visible=db.partial
-            skip('word-count-incomplete',f'the time limit ended the first count of the words after {counted} of {visible} records. The matches '
-                 'are complete for the typed words. bm25 uses the mean text length of the counted records, so the order can differ from the '
-                 'order of a complete count, and no word gets a correction')
         if mode in {'auto','hybrid'} and (not word_kinds or lexical_state.get('index') in {'ready','stale-with-changes'}): correct()
         first=join() if fixed else {}
         vectors=semantic_state=further=None;answers=[];vector_kinds=[]
+        def first_records(near):
+            """The matches with an exact quantity, and those that the request names. They come first."""
+            exact=named=None
+            if exact_first(term) and (lexical or near or match and match['rows']):
+                # The order without the source text stays when this step reaches its part of the time.
+                step_end=time.monotonic()+max(0,source_deadline[0]-time.monotonic())/2
+                db.set_progress_handler(lambda:int(source_stopped() or time.monotonic()>=step_end),1000)
+                try:
+                    exact=exact_matches(db,term,exact_first(term),lexical,match,near)
+                except sqlite3.OperationalError as error:
+                    if not interrupted(error):
+                        raise
+                    skip('exact-order-incomplete','the time limit ended the comparison of the quantities with the source text')
+                db.set_progress_handler(lambda:int(source_stopped()),1000)
+            if earlier and earlier.beyond:
+                named=earlier.named         # the same request on the same files
+            elif term.strip() and not first and (lexical or near):
+                step_end=time.monotonic()+max(0,source_deadline[0]-time.monotonic())/2
+                late=lambda:source_stopped() or time.monotonic()>=step_end
+                db.set_progress_handler(lambda:int(late()),1000)
+                try:
+                    named=named_records(db,term,late)
+                except sqlite3.OperationalError as error:
+                    if not interrupted(error):
+                        raise
+                    skip('name-order-incomplete','the time limit ended the comparison of the request with the names and the texts of the records')
+                db.set_progress_handler(lambda:int(source_stopped()),1000)
+            return exact,named
         if mode in {'semantic','hybrid'}:
             if language or args.get('subject') or annotation_filters:
                 semantic_state=dict(index='semantic-filter-unsupported',outcome='incomplete',
@@ -2197,31 +2216,22 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 # A query that names no mode gets the word search. The state semantic keeps the reason.
                 skip(semantic_state['index'],semantic_state['reason'])
         with limited([db],source_stopped):
-            exact=None
-            near=[row for *_,rows in answers for row in rows] if answers else vectors
-            if exact_first(term) and (lexical or near or match and match['rows']):
-                # The order without the source text stays when this step reaches its part of the time.
-                step_end=time.monotonic()+max(0,source_deadline[0]-time.monotonic())/2
-                db.set_progress_handler(lambda:int(source_stopped() or time.monotonic()>=step_end),1000)
-                try:
-                    exact=exact_matches(db,term,exact_first(term),lexical,match,near)
-                except sqlite3.OperationalError as error:
-                    if not interrupted(error):
-                        raise
-                    skip('exact-order-incomplete','the time limit ended the comparison of the quantities with the source text')
-                db.set_progress_handler(lambda:int(source_stopped()),1000)
-            named=None
-            if term.strip() and not first and (lexical or near):
-                step_end=time.monotonic()+max(0,source_deadline[0]-time.monotonic())/2
-                late=lambda:source_stopped() or time.monotonic()>=step_end
-                db.set_progress_handler(lambda:int(late()),1000)
-                try:
-                    named=named_records(db,term,late)
-                except sqlite3.OperationalError as error:
-                    if not interrupted(error):
-                        raise
-                    skip('name-order-incomplete','the time limit ended the comparison of the request with the names and the texts of the records')
-                db.set_progress_handler(lambda:int(source_stopped()),1000)
+            exact,named=first_records([row for *_,rows in answers for row in rows] if answers else vectors)
+            if hits is not None and hits.total>len(hits.rows) and named:
+                # The record that the request names comes first, and it can stand after the first matches.
+                shown={row[0] for row in lexical}
+                for level in sorted({level for level,_ in named.values()},reverse=True):
+                    keys={key for key,(own,_) in named.items() if own==level}
+                    if keys&shown: break
+                    found,state=search_index.match_keys(db,alias,{
+                        **word_args,'_window':None,'_counted':getattr(hits,'counted',None),'_any':bool({ANY,ANY_BEGINNING}&set(hits.rules.values())),'_records':[[kind,str(ident)] for kind,ident,_ in keys]},source_deadline[0],changes=True)
+                    if state.get('index')!='ready': raise sqlite3.OperationalError('interrupted')
+                    row=next((row for row in found.rows if record_key(*row[2:5]) in keys),None)
+                    if row:
+                        key=record_key(*row[2:5])
+                        lexical.append((key,row[5],row));hits.rows.append(row)
+                        hits.rules[row[2:5]]=word_rules[key]=found.rules[row[2:5]]
+                        break
             ranking=rank_source(db,lexical,match,vectors,filters,private,weight if mode in {'semantic','hybrid'} else 1,
                                 exact,answers,first,named,request_share(term))
         if not vector_models and args.get('mode') in {None,'','hybrid'} and re.search(r'[^\W_]',term) and not (
@@ -2242,13 +2252,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 reason=f"None of the first {len(nearest)} records of {semantic_state.get('model')} holds a word of the query."
             if reason:
                 ranking.little=reason,vector_kinds or word_kinds+(['discovery'] if pages_known and wants('discovery') else [])
+        if hits is not None: ranking.beyond=hits.total-len(hits.rows)
         ranking.hits,ranking.match=hits,match or dict(rows=[],groups=[],question=[],query=term.strip(),rules={})
         if 'role_text' in args:ranking.match['role_text']=args['role_text']
         ranking.word_rules=word_rules
         ranking.index='hybrid-lexical-fallback' if semantic_state is not None and vectors is None and not answers else lexical_state.get('index')
-        if hasattr(db,'word_index'):
-            parts=[('postgresql' if name=='ready' else name,outcome) for name,outcome in parts]
-            if ranking.index=='ready': ranking.index='postgresql'
         names=[name for name,_ in parts]
         state=dict(kb=alias,index=names[0] if len(set(names))==1 else 'mixed' if names else 'ready',indexes=names)
         if unsupported:
@@ -2270,7 +2278,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if 'cancelled' in names:
             state['reason']='search cancelled'
         if 'deadline-exceeded' in names:
-            state['reason']='search deadline reached'
+            state['reason']=reasons.get('deadline-exceeded') or 'search deadline reached'
         # The cause of an incomplete part stands before the text on the index.
         cause='' if complete or not state.get('reason') else state['reason']+'; '
         if 'stale-with-changes' in names:
@@ -2286,22 +2294,16 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                     *lexical_state.get('subject_words_omitted',())]))
         if omitted:
             state['subject_words_omitted']=omitted
+        if lexical_state.get('common_words'):
+            state.update(common_words=lexical_state['common_words'],count_is_minimum=True)
         word_counts={}
         for part in (lexical_state,discovery_state or {}):
-            for rule,count in part.get('words',{}).items(): word_counts[rule]=word_counts.get(rule,0)+count
+            for rule,held in part.get('words',{}).items(): word_counts[rule]=word_counts.get(rule,0)+held
         if word_counts:
             state['words']=word_counts
         unknown=sum(part.get('language_unknown',0) for part in (lexical_state,discovery_state or {}))
         if unknown:
             state['language_unknown']=unknown
-        unread=sorted(kind for kind in info['_server'].unread_kinds if wants(kind)) if '_server' in info and not unsupported else []
-        if unread:
-            # The collection holds records that no tool of the server reads.
-            pages='discovery' in unread and sorted(filters.keys()-{'language'})
-            if pages or not len(ranking): complete=False
-            state.update(kinds_not_supported=unread,reason='; '.join(filter(None,(state.get('reason'),
-                'the copy postgresql gives no records of the kinds '+', '.join(unread)+(', so '+', '.join(pages)+' selects no record' if pages else '')+
-                '. The route sqlite and an offline copy search them'))))
         rules=count_rules(db)
         if rules!=0:
             state['rules']=rules
@@ -2314,7 +2316,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         state.update(access='local',attempted=True,queried=True,match_count=len(ranking),
                      outcome='incomplete' if not complete else 'complete_with_results' if len(ranking) else 'complete_no_match',
                      _compared=compared,
-                     _used_sidecar=lexical_state.get('index') in {'ready','stale-with-changes'} and not hasattr(db,'word_index'),
+                     _used_sidecar=lexical_state.get('index') in {'ready','stale-with-changes'},
                      _repeatable=not late_words and all(outcome=='complete' or name in REPEATABLE for name,outcome in parts))
         return ranking,state
 
@@ -2358,24 +2360,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             share=source_deadline[0]-time.monotonic()
             read_changes(db)
             source_deadline[0]=min(deadline,time.monotonic()+share)
-        server=info.get('_server')
         try:
-            if server is not None:
-                if term.strip(): server.searchable()
-                if len(selected)>1 and source_deadline[0]<math.inf and db.statistics is None and mode!='semantic' and not server.denied:
-                    # The first read of a collection does not take the time of its source. Each later source keeps its time.
-                    share=source_deadline[0]-time.monotonic();until=deadline-share*(len(selected)-place)
-                    source_deadline[0]=max(source_deadline[0],until+share)
-                    server.session.within(source_deadline[0]-time.monotonic())
-                    if until>time.monotonic(): db.first_read(until,cancelled)
-                    source_deadline[0]=min(deadline,time.monotonic()+share)
-                if source_deadline[0]<math.inf: server.session.within(source_deadline[0]-time.monotonic())
             key=stamp=None
             private_source='private_records' in info.get('tools',[])
             revision,_=catalog_revision(db,info)
-            # A row rule can change without a new revision, and the vectors of a server can change too.
-            passing=server is not None and (not db.keep or mode in {'semantic','hybrid'})
-            if revision is not None and not private_source and not passing:     # each read of a private record checks its access again
+            if revision is not None and not private_source:     # each read of a private record checks its access again
                 _,sidecar=catalog_revision(db,info,cache=True)
                 stamp=_vector_stamp(db,vector_models) if mode in {'semantic','hybrid'} else None
                 key=_token([alias,revision,sorted(info.get('tools',[])),mode,sidecar,stamp,*(['typed words'] if args.get('_typed') else []),
@@ -2383,7 +2372,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                              ('page_size','offset','link_offset','snapshot','detail','sources','time_limit','reply_bytes','excerpt_size',
                               'related_limit','related_offset','recovery_limit','recovery_offset')}])
             joined=key and _token([key,other_versions(alias)])
-            ranking,state=_known_ranking(key) or _known_ranking(joined) or search_source(db,alias,info)
+            known_order=_known_ranking(key) or _known_ranking(joined)
+            ranking,state=(known_order if known_order and known_order[0].reaches(offset+count) else
+                           search_source(db,alias,info,known_order and known_order[0]))
             if not args.get('_identities'):
                 with limited([db],source_stopped):
                     ranking.advance(db,min(len(ranking),offset+count))
@@ -2394,13 +2385,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 kept[joined if state['_compared'] else key]=ranking,state
             rankings[alias]=ranking;states.append({name:value for name,value in state.items() if name!='_compared'})
         except (OSError,ValueError,KeyError,sqlite3.Error) as exc:
-            cause=getattr(exc,'cause',None)
-            late=interrupted(exc) or cause=='server' and source_stopped()
-            index=('cancelled' if cancelled() else 'deadline-exceeded') if late else 'unavailable' if server is None else 'postgresql'
+            late=interrupted(exc)
+            index=('cancelled' if cancelled() else 'deadline-exceeded') if late else 'unavailable'
             states.append(dict(kb=alias,access='local',attempted=True,queried=True,match_count=0,outcome='incomplete',index=index,
-                               **({'indexes':[index]} if server is not None else {}),
-                               reason=('search cancelled' if cancelled() else 'search deadline reached') if late else str(exc),
-                               **({'cause':cause} if cause else {})))
+                               reason=('search cancelled' if cancelled() else 'search deadline reached') if late else str(exc)))
         report('Catalog outcome',states[-1])
     _keep_rankings(kept)
     if args.get('_identities'):         # search_recovery needs no record: it opens the records of its own page
@@ -2522,7 +2510,6 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                                      'lexical fallback; semantic unavailable' if ranking.index=='hybrid-lexical-fallback' else
                                                      'exact identifier or alias' if mode=='exact' else
                                                      'SQLite FTS5 BM25' if ranking.index in {'ready','stale-with-changes'} else
-                                                     'candidates of PostgreSQL, SQLite FTS5 BM25' if ranking.index=='postgresql' else
                                                      'bounded read-only fallback'),
                                            'source_rank':local_rank}
                 if ranking.models:
@@ -2573,7 +2560,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         linked,links,link_page=expand(databases,dispatch,records,resource_sources,known,observe,start=link_offset,
                                       limit=link_count,deadline=deadline,cancel_event=cancel_event)
     related=[]
-    from rule_search import related_reply,related_rules
+    from rule_search import related_first,related_reply,related_rules
     for alias in rankings:
         found=[(key[1],key[2],record) for key,record in known.items() if key[0]==alias and key[1]!='private']
         if found:
@@ -2582,7 +2569,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 seen_here+=[(row['kind'],row['id']) for row in linked if row['kb']==alias]
             try:
                 with limited([databases[alias]],stopped):
-                    related.append((alias,related_rules(databases[alias],found,term,seen_here,stopped)))
+                    related.append((alias,related_rules(databases[alias],found,term,seen_here,stopped,related_first(args))))
             except ERRORS as error:
                 related.append((alias,'the time limit ended the read of the rules' if interrupted(error) else str(error)))
     interrupted_page=stopped() and bool(hydrate_gaps)
@@ -2605,6 +2592,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if state.get('subject_words_omitted'):
             action=' '.join(filter(None,(action,'Records that hold only some of the subject words are outside this result. '
                                                 'A call for each word of subject_words_omitted finds them.')))
+        if state.get('common_words'):
+            action=' '.join(filter(None,(action,'The count is a minimum. A record that holds of the subject words only '+' or '.join(
+                f"{row['word']} (in {row['documents']} records)" for row in state['common_words'])+' is outside this result, because '
+                'these words stand in very many records. The same query with "common_documents": 0 gives every match.')))
         semantic=state.get('semantic') or {}
         if semantic.get('count',0)<semantic.get('total',0):
             action=' '.join(filter(None,(action,f"The vectors give the {semantic['count']} nearest of {semantic['total']} records. "
@@ -2628,7 +2619,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     result=dict(**({'absent_words':absent} if absent else {}),**({'word_coverage':coverage} if coverage else {}),requested=requested,selected=selected,sources=states,matches=matches,linked=linked,links=links,
                 link_page=link_page,skipped=[],outcome='complete' if complete else 'incomplete',
                 page=dict(offset=offset,page_size=page_size,total=total,has_more=has_more,
-                          next_offset=offset+shown if has_more else None))
+                          next_offset=offset+shown if has_more else None,))
     if hydrate_gaps: result['gaps']=hydrate_gaps
     if hydrate_gaps and args.get('detail')=='references':
         match_offsets.extend(range(offset+len(page),offset+shown))
@@ -2673,7 +2664,8 @@ def expand(databases,dispatch,records,resource_sources,known,observe,*,start=0,l
             if key[1]=='private':
                 edges = private_targets(key,record,resource_sources,databases)
             else:
-                edges = ((relation,target,None) for relation,target in targets(databases.get(key[0]),key,record))
+                edges = ((relation,target,None) for relation,target in
+                         targets(databases.get(key[0]),key,record))
             for relation,target,error in edges:
                 if end is not None and len(links)>=end:
                     return result(True)
@@ -2876,11 +2868,12 @@ def _facts_of_proofs(tables):
     """The SQL for each fact whose stored proof can name one passage: through a fact, a rule or a premise.
 
     It reads tables only. The view fact_source_passage calls the function as_of_date(), and SQLite refuses a function of the
-    connection in a view while trusted_schema is OFF. ProofReader.support decides for each fact of the result."""
+    connection in a view while trusted_schema is OFF. ProofReader.support decides for each fact of the result. CROSS JOIN keeps the
+    order of the recursion without planner statistics: from each fact to the facts that use it."""
     rules = ('' if 'kb_inference_rule' not in tables else
              'UNION SELECT t.fact_id FROM kb_inference_rule r JOIN kb_fact_trace t USING(rule_id,version) WHERE r.passage_id=?1 ')
     return ('WITH RECURSIVE uses(fact_id) AS (SELECT fact_id FROM kb_fact WHERE passage_id=?1 ' + rules +
-            'UNION SELECT p.fact_id FROM uses JOIN kb_fact_premise p ON p.premise_fact_id=uses.fact_id) '
+            'UNION SELECT p.fact_id FROM uses CROSS JOIN kb_fact_premise p ON p.premise_fact_id=uses.fact_id) '
             'SELECT fact_id FROM uses ORDER BY fact_id')
 
 
@@ -3097,6 +3090,7 @@ class _Reader:
                            case_id=r[4]) for r in (
                 self.db.execute(DERIVED_MARKS, (ident, self.today)) if self.today else
                 self.db.execute(EVERY_DERIVED_MARK, (ident,)))]
+            marks += self.proof.errors(ident)
         return marks
 
 

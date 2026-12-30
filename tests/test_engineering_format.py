@@ -10,8 +10,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills/engineering-format"
-ENGLISH = "| Wave | Name | Tasks executed here | Model | Status |\n"
-FRENCH = "| Vague | Nom | Tâches exécutées ici | Modèle | Statut |\n"
+ENGLISH = "| Wave | Name | What it is | Tasks executed here | Plan | Model | Status |\n"
+FRENCH = "| Vague | Nom | Définition | Tâches exécutées ici | Plan | Modèle | Statut |\n"
 
 
 class RenderTests(unittest.TestCase):
@@ -21,7 +21,7 @@ class RenderTests(unittest.TestCase):
         self.work = Path(temp.name).resolve()
         self.record = dict(result="The gauge check is complete.", component="Fixture gauge", detail="Reading",
                            classification="observed fact", conditions="8 kPa", claim="8 kPa", issuer="Fixture log",
-                           locator="row 2", wave="1", action="Read gauge", model="Fixture model", state="DONE")
+                           locator="row 2", wave="1.1", what="Reading of one gauge", action="Read gauge", plan="COMPLETE", model="Fixture model", state="DONE")
 
     def run_render(self, *args, script=SKILL / "render.py", cwd=None):
         env = dict(os.environ, HOME=str(self.work / "home"), PYTHONIOENCODING="utf-8")
@@ -39,7 +39,7 @@ class RenderTests(unittest.TestCase):
         return {key: value for key, value in self.record.items() if key not in names}
 
     def test_complete_record_gives_the_template_text_only(self):
-        fields = self.without("wave", "action", "model", "state")
+        fields = self.without("wave", "what", "action", "plan", "model", "state")
         run = self.render("decision", fields)
         self.assertEqual((run.returncode, run.stderr), (0, ""))
         self.assertEqual(run.stdout, "# Decision\n\nThe gauge check is complete.\n\n"
@@ -104,8 +104,8 @@ class RenderTests(unittest.TestCase):
                 self.assertIn(header, run.stdout)
                 self.assertEqual("template exists for the language" in run.stdout, note)
         run = self.render("execution-status", self.record)
-        self.assertTrue(run.stdout.endswith(ENGLISH + "|---|---|---|---|---|\n"
-                                            "| 1 | Fixture gauge | Read gauge | Fixture model | DONE |\n"))
+        self.assertTrue(run.stdout.endswith(ENGLISH + "|---|---|---|---|---|---|---|\n"
+                                            "| 1.1 | Fixture gauge | Reading of one gauge | Read gauge | COMPLETE | Fixture model | DONE |\n"))
 
     def test_report_of_an_installed_copy_runs_through_the_bound_runtime(self):
         project = self.work / "project"

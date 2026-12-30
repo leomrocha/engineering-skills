@@ -9,10 +9,11 @@ import subprocess
 import time
 
 from . import components, policy
-from .state import digest
+from .state import binding_damage, digest
 
 MAX_REQUEST = 128 * 1024
 MAX_REPLY = 4 * 1024 * 1024
+STOP_CHECK_SECONDS = 0.5
 READS = frozenset({
     "list_kbs", "search_kbs", "get", "source", "fact_record", "passage_source",
     "statement_source", "media_record", "discovery_record", "private_record_exact",
@@ -44,9 +45,10 @@ class ProjectMCP:
     def _ready(self, pipe, operation):
         with selectors.DefaultSelector() as selector:
             selector.register(pipe, operation)
-            remaining = self.deadline() - time.monotonic()
-            if remaining <= 0 or not selector.select(remaining):
-                raise TransportUnavailable("local MCP time budget exhausted")
+            while (remaining := self.deadline() - time.monotonic()) > 0:
+                if selector.select(min(remaining, STOP_CHECK_SECONDS)):    # A stop order moves the deadline.
+                    return
+            raise TransportUnavailable("local MCP time budget exhausted")
 
     def exchange(self, method, params=None, *, notification=False):
         self.turn += 1
@@ -121,7 +123,9 @@ def project_mcp(store, remaining):
     opened = None
     reason = "project has no verified installed MCP binding"
     try:
-        if binding.is_file() and binding.resolve() == binding:
+        if damage := binding_damage(binding):
+            reason = damage
+        elif binding.is_file() and binding.resolve() == binding:
             if not components.effective(store, store.snapshot(), "mcp", components.KNOWLEDGE):
                 reason = "project MCP disabled by current controls"
             elif remaining() > 0:

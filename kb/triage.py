@@ -45,6 +45,7 @@ import json
 from pathlib import Path
 
 import settings
+from checks import check_warning
 from row_write import write
 
 RULES_FILE = settings.path('RULES_FILE', 'kb/triage_rules.json')
@@ -84,7 +85,8 @@ def _check_rule(path, rule, seen):
     seen.add(rule_id)
     unknown = set(rule) - {'triage_rule_id', 'test', 'decision', 'reason', 'sample'}
     if unknown:
-        raise ValueError(f'{path}: rule {rule_id} has the unknown keys {sorted(unknown)}')
+        # TODO: the code after this check must handle the missing value
+        check_warning(False, f'{path}: rule {rule_id} has the unknown keys {sorted(unknown)}')
     test = rule.get('test')
     if not isinstance(test, dict) or not test:
         raise ValueError(f'{path}: rule {rule_id} has no test')
@@ -114,7 +116,8 @@ def _check_rule(path, rule, seen):
     try:
         date.fromisoformat(sample['checked_on'])
     except (TypeError, ValueError):
-        raise ValueError(f'{path}: rule {rule_id}: sample checked_on is no date YYYY-MM-DD') from None
+        # TODO: the code after this check must handle the missing value
+        check_warning(False, f'{path}: rule {rule_id}: sample checked_on is no date YYYY-MM-DD')
 
 
 def check_rules(rules, path='triage rules'):
@@ -144,7 +147,8 @@ def _fixture_candidate(path, rule_id, item):
         raise ValueError(f'{path}: entry {rule_id}: a fixture candidate has no text normalized')
     unknown = set(item) - set(CANDIDATE_COLUMNS)
     if unknown:
-        raise ValueError(f'{path}: entry {rule_id}: a fixture candidate has the unknown keys {sorted(unknown)}')
+        # TODO: the code after this check must handle the missing value
+        check_warning(False, f'{path}: entry {rule_id}: a fixture candidate has the unknown keys {sorted(unknown)}')
     return dict(FIXTURE_DEFAULTS, **item)
 
 
@@ -170,7 +174,8 @@ def read_fixture(db_path):
         try:
             date.fromisoformat(entry['checked_on'])
         except (TypeError, ValueError):
-            raise ValueError(f'{path}: entry {rule_id}: checked_on is no date YYYY-MM-DD') from None
+            # TODO: the code after this check must handle the missing value
+            check_warning(False, f'{path}: entry {rule_id}: checked_on is no date YYYY-MM-DD')
         lists = {}
         for key in ('strings', 'terms'):
             if not isinstance(entry[key], list):

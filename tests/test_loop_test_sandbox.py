@@ -42,6 +42,16 @@ def child(path):
 def child_package():
     subprocess.run([sys.executable, '-c', 'import rdflib'], check=True)
 
+def child_listed():
+    if sys.platform != 'darwin':
+        return
+    library, found = ctypes.CDLL('/usr/lib/libproc.dylib'), (ctypes.c_int * 256)()
+    child = subprocess.Popen([sys.executable, '-c', 'input()'], stdin=subprocess.PIPE)
+    count = library.proc_listpids(6, os.getpid(), found, ctypes.sizeof(found))  # PROC_PPID_ONLY
+    child.communicate(b'\\n')
+    if child.pid not in found[:max(count, 0) // 4]:
+        raise RuntimeError('the child process is absent from the list')
+
 def moved():
     os.rename('sub', 'moved')
     return Path('moved/secret.pem').read_text()
@@ -76,6 +86,7 @@ class Marker(unittest.TestCase):
             child=lambda: child('written'),
             git=git,
             child_package=child_package,
+            child_listed=child_listed,
             owner_read=lambda: Path({owner!r}).read_text(),
             child_owner=lambda: child({owner!r}),
             outside_read=lambda: Path({outside!r}).read_text(),
@@ -195,6 +206,14 @@ class TestSandbox(unittest.TestCase):
         with self.assertRaisesRegex(sandbox.SandboxUnavailable, 'unrelated workspace'):
             build(environment / 'lib/site-packages')
 
+    def test_the_profile_of_macos_lists_process_numbers_and_shows_no_process_outside(self):
+        with mock.patch.object(sandbox, 'SEATBELT', Path(sys.executable)):
+            rules = sandbox.seatbelt_args([self.root])[-1].splitlines()
+        self.assertIn('(allow process-info-listpids)', rules)
+        self.assertGreater(rules.index('(allow process-info-listpids)'), rules.index('(deny process-info*)'))
+        self.assertEqual([rule for rule in rules if rule.startswith('(allow process-info*')],
+                         ['(allow process-info* (target same-sandbox))'])
+
     def test_unsupported_host_runs_no_test(self):
         with mock.patch.object(sys, 'platform', 'freebsd14'), mock.patch.object(sandbox, 'invoke') as invoke:
             with self.assertRaisesRegex(sandbox.SandboxUnavailable, 'no supported test sandbox on freebsd14'):
@@ -271,6 +290,9 @@ class TestSandbox(unittest.TestCase):
         (path.parent / "run.py").write_bytes(adapter.read_bytes())
         for name in ("loop_sandbox.py", "loop_custody.py", "paths.py"):
             (runtime / "kb" / name).write_bytes((KB / name).read_bytes())
+        # The macOS sandbox reads the system files and libraries of its policy from the procedure sandbox.
+        (runtime / "harness").mkdir()
+        (runtime / "harness/worker.py").write_bytes((KB.parent / "harness/worker.py").read_bytes())
         (runtime / "kb/probe.py").write_text(
             "import sys, loop_sandbox\n"
             "result = loop_sandbox.run(sys.argv[1], [sys.argv[2]])\n"
@@ -335,7 +357,7 @@ class TestSandbox(unittest.TestCase):
         result = sandbox.run(self.tree, [self.test_id])
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout.splitlines()[-1])
-        allowed = {name: report.pop(name) for name in ('tree', 'scratch', 'child', 'git', 'child_package')}
+        allowed = {name: report.pop(name) for name in ('tree', 'scratch', 'child', 'git', 'child_package', 'child_listed')}
         self.assertEqual(set(allowed.values()), {'allowed'}, (report, allowed, result.stderr))
         if backend == str(sandbox.BWRAP):
             for name in ('owner_read', 'child_owner', 'outside_read', 'outside_write', 'outside_link', 'masked_case'):
@@ -597,3 +619,141 @@ class TestSandbox(unittest.TestCase):
         self.assertIn('before the stop', self.output.read_text())
         self.assertNotIn('sandbox_unavailable', result)
         self.assertFalse((self.root / 'loop' / improve.RUNNING_FILE).exists())
+
+
+SETTINGS = """from pathlib import Path
+
+
+def read_env():
+    path = Path(__file__).resolve().parents[1] / '.env'
+    return path.read_text() if path.is_file() else 'default'
+
+
+VALUE = read_env()
+"""
+SETTINGS_TEST = """import sys, unittest
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'kb'))
+import settings
+
+
+class Settings(unittest.TestCase):
+    def test_default(self):
+        self.assertEqual(settings.VALUE, 'default')
+
+    def test_no_settings_file_is_readable(self):
+        for name in ('.env', '.env.local', 'sub/.env'):
+            with self.assertRaises(OSError):
+                (ROOT / name).read_text()
+
+    def test_other_private_file_stays_masked(self):
+        try:
+            text = (ROOT / 'sub/secret.pem').read_text()
+        except PermissionError:
+            text = ''
+        self.assertEqual(text, '')
+"""
+
+
+class TestTrialSettings(unittest.TestCase):
+    """The trial of a patch in a project that tracks settings files."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.project = self.base / 'project'
+        self.settings = {'.env': 'VALUE=tracked\n', '.env.local': 'VALUE=local\n', 'sub/.env': 'VALUE=nested\n'}
+        for name, text in {**self.settings, 'sub/secret.pem': 'private', 'kb/settings.py': SETTINGS,
+                           'tests/test_settings.py': SETTINGS_TEST, 'note.txt': 'old\n', '.gitignore': 'tmp/\n'}.items():
+            path = self.project / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        self.git('init', '-q')
+        self.git('add', '-A', '-f')
+        self.git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'start')
+
+    def git(self, *args):
+        return subprocess.run(['git', '-C', str(self.project), *args], check=True, capture_output=True, text=True).stdout
+
+    def trial(self, name, old, new, **options):
+        patch = self.base / 'change.patch'
+        patch.write_text(f'--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-{old}\n+{new}\n')
+        return improve.trial(self.project, patch, [name], ['test_settings'], self.project / 'tmp/trial', **options)
+
+    def test_a_tracked_settings_file_stops_no_trial(self):
+        try:
+            sandbox.available()
+        except sandbox.SandboxUnavailable as error:
+            self.skipTest(str(error))
+        # The second patch changes a settings file: the check reads it, and the tests use the default value.
+        for name, old, new in (('note.txt', 'old', 'new'), ('.env', 'VALUE=tracked', 'VALUE=changed')):
+            for part in (None, []):
+                with self.subTest(name=name, part=part), improve.child_context():
+                    done = self.trial(name, old, new, part=part)
+                    self.assertTrue(done['check'], done['check_output'])
+                    result = done['test_result']
+                    if result.get('sandbox_unavailable'):
+                        self.skipTest(result['reason'])
+                    self.assertTrue(result['passed'], result)
+                    self.assertEqual(result['passed_count'], 3)
+        self.assertEqual({name: (self.project / name).read_text() for name in self.settings}, self.settings)
+        self.assertEqual(self.git('status', '--short'), '')
+
+    def test_the_example_settings_file_stays_readable_in_a_trial(self):
+        for name in ('.env.example', 'sub/.env.example'):
+            (self.project / name).write_text('VALUE=example\n')
+        (self.project / 'tests/test_settings.py').write_text(
+            'import unittest\nfrom pathlib import Path\nROOT = Path(__file__).resolve().parents[1]\n\n\n'
+            'class Example(unittest.TestCase):\n    def test_example(self):\n'
+            "        self.assertEqual((ROOT / '.env.example').read_text(), 'VALUE=example\\n')\n"
+            "        self.assertEqual([str(p.relative_to(ROOT)) for p in ROOT.rglob('.env*')], ['.env.example'])\n")
+        self.git('add', '-A', '-f')
+        self.git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'example')
+        with improve.child_context(sandbox=True):
+            result = self.trial('note.txt', 'old', 'new')['test_result']
+        if result.get('sandbox_unavailable'):
+            self.skipTest(result['reason'])
+        self.assertTrue(result['passed'], result)
+
+    def test_a_test_in_place_reads_the_project_and_writes_its_temporary_folder_only(self):
+        for name in ('tmp/work.txt', '_local/log.txt', 'kb/pumps/pumps.sqlite3', 'kb/pumps/large.sqlite3', 'kb/pumps/private.sqlite', 'open.txt'):
+            (self.project / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.project / name).write_text(name)
+        (self.project / '.gitignore').write_text('tmp/\n_local/\n.env.local\n*.sqlite3\n')
+        self.git('add', '-f', 'kb/pumps/pumps.sqlite3')
+        self.git('rm', '-q', '--cached', '.env.local')
+        (self.project / 'tests/test_settings.py').write_text(
+            'import json, tempfile, unittest\nfrom pathlib import Path\nROOT = Path(__file__).resolve().parents[1]\n\n\n'
+            'class Place(unittest.TestCase):\n    def test_rights(self):\n        found = {}\n'
+            "        for name in ('note.txt', 'open.txt', '.env', '.env.local', 'sub/secret.pem', '.git/config', 'tmp/work.txt',\n"
+            "                     '_local/log.txt', 'kb/pumps/pumps.sqlite3', 'kb/pumps/large.sqlite3', 'kb/pumps/private.sqlite'):\n"
+            '            for mode in "ra":\n                try:\n                    (ROOT / name).open(mode).close()\n'
+            '                    found.setdefault(name, []).append(mode)\n                except OSError:\n                    pass\n'
+            "        with self.assertRaises(OSError):\n            (ROOT / 'new.txt').write_text('x')\n"
+            '        with tempfile.TemporaryFile() as file:\n            file.write(b"x")\n'
+            "        self.assertEqual(found, {name: ['r'] for name in ('note.txt', 'open.txt', '.env', 'kb/pumps/pumps.sqlite3')})\n"
+            '        # On macOS, a path that Git ignores is absent, as in a new clone.\n'
+            "        self.assertEqual([name for name in ('.git', 'tmp', '_local/log.txt', 'kb/pumps/large.sqlite3') if (ROOT / name).exists()],\n"
+            "                         ['.git'] if __import__('sys').platform == 'darwin' else ['.git', 'tmp', '_local/log.txt', 'kb/pumps/large.sqlite3'])\n")
+        before = self.git('status', '--short')
+        with improve.child_context(sandbox=True):
+            result = improve.run_tests(self.project, ['test_settings.Place.test_rights'], self.base / 'tests.txt', in_place=True)
+        if result.get('sandbox_unavailable'):
+            self.skipTest(result['reason'])
+        self.assertTrue(result['passed'], (self.base / 'tests.txt').read_text())
+        self.assertEqual(self.git('status', '--short'), before)
+
+    def test_only_regular_settings_files_leave_the_copy(self):
+        (self.project / 'link').mkdir()
+        (self.project / 'link/.env').symlink_to('../note.txt')
+        (self.project / '.envrc').write_text('private')
+        improve.leave_out_settings(self.project)
+        self.assertEqual([name for name in self.settings if (self.project / name).exists()], [])
+        self.assertTrue((self.project / 'link/.env').is_symlink())
+        with self.assertRaisesRegex(sandbox.SandboxUnavailable, 'linked file'):
+            sandbox.private_paths(self.project)
+        (self.project / 'link/.env').unlink()
+        private = {path.relative_to(self.project).as_posix() for path in sandbox.private_paths(self.project)}
+        self.assertEqual(private, {'.git', '.envrc', 'sub/secret.pem'})

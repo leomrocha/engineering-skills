@@ -35,6 +35,7 @@ class LauncherFixtureTest(unittest.TestCase):
         self.env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1',
                         GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
                         UV_OFFLINE='1', UV_PYTHON_DOWNLOADS='never', UV_CACHE_DIR=str(self.repo / '_local/uv-cache'))
+        self.env.pop('PYTHONPATH', None)     # The copy reads its own programs only.
         if sys.prefix != sys.base_prefix:
             self.env['VIRTUAL_ENV'] = sys.prefix
         self.git('init', '-q', '-b', 'master')
@@ -47,7 +48,8 @@ class LauncherFixtureTest(unittest.TestCase):
             if path.is_file() and path.suffix in {'.py', '.sql', '.json', '.md'}:
                 shutil.copyfile(path, self.repo / 'kb' / path.name)
         (self.repo / 'harness').mkdir()
-        shutil.copyfile(ROOT / 'harness/worker.py', self.repo / 'harness/worker.py')
+        for name in ('worker.py', 'commit_service.py'):     # The test sandbox and the commits of the loop use these two.
+            shutil.copyfile(ROOT / 'harness' / name, self.repo / 'harness' / name)
         for name in ('AGENTS.md', 'CLAUDE.md'):
             shutil.copyfile(ROOT / name, self.repo / name)
         skill = Path('skills/knowledge-curation/SKILL.md')
@@ -68,8 +70,10 @@ class LauncherFixtureTest(unittest.TestCase):
             original.write_text('Synthetic source for the launcher integration test.\n')
             write_json(folder / 'sources.jsonl', {'id': 'F-1', 'path': original.name})
             db = folder / 'ontology.sqlite3'
-            subprocess.run([sys.executable, '-B', 'kb/ontology.py', '--db', str(db), 'init'],
-                           cwd=self.repo, env=self.env, capture_output=True, check=True)
+            made = subprocess.run([sys.executable, '-B', 'kb/ontology.py', '--db', str(db), 'init'],
+                                  cwd=self.repo, env=self.env, capture_output=True, text=True)
+            self.assertEqual(made.returncode, 0, made.stderr)
+            self.assertIn('WARNING: the write ontology.init leaves no event', made.stderr)
             with closing(sqlite3.connect(db)) as connection:
                 connection.execute('insert into kb_domain(domain_id, label) values (?, ?)',
                                    (name, name.capitalize()))
@@ -94,7 +98,7 @@ class LauncherFixtureTest(unittest.TestCase):
         command = [sys.executable, '-B', str(self.repo / LAUNCHER), *args]
         result = subprocess.run(command, cwd=directory or self.repo, env=self.env, capture_output=True,
                                 text=True, input=json.dumps(payload) if payload is not None else None,
-                                timeout=60)
+                                timeout=300)     # One call of a round took more than 60 s on a computer with a high load.
         self.assertEqual(result.returncode, code, (command, result.stdout, result.stderr))
         return result.stdout.strip()
 

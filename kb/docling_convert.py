@@ -56,7 +56,7 @@ PDF_SUFFIXES = ('.pdf',)
 IMAGE_SUFFIXES = ('.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp', '.webp')
 OFFICE_SUFFIXES = ('.docx', '.pptx')
 MARKUP_SUFFIXES = ('.html', '.htm', '.md')
-TEXT_SUFFIXES = ('.txt',)
+TEXT_SUFFIXES = ('.txt', '.rst', '.rmd', '.asc', '.org')  # kb/extract.py TEXT_SUFFIXES
 SUFFIXES = PDF_SUFFIXES + IMAGE_SUFFIXES + OFFICE_SUFFIXES + MARKUP_SUFFIXES + TEXT_SUFFIXES
 PACKAGES = ('docling', 'docling-core', 'docling-parse', 'docling-ibm-models', 'torch', 'transformers', 'pypdfium2')
 
@@ -444,6 +444,10 @@ def convert_file(path, source_id, out, language=None, registered=None, device='a
     path, suffix, started = str(Path(path).resolve()), Path(path).suffix.lower(), time.monotonic()
     if suffix not in SUFFIXES:
         raise ConversionError(f'no reader for the suffix {suffix or "none"}')
+    if suffix in TEXT_SUFFIXES:
+        import extract
+        if extract.is_pgp_file(path):
+            raise ConversionError(extract.PGP_REASON)
     if Path(source_id).name != source_id or source_id in ('', '.', '..'):
         raise ConversionError('the source ID is no file name')
     digest = file_sha256(path)

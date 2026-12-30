@@ -4,6 +4,7 @@ import os
 import json
 from pathlib import Path
 import random
+import re
 import sqlite3
 import sys
 import tempfile
@@ -13,6 +14,8 @@ from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'kb'))
+import catalog_search
+import search_index
 from catalog_search import search_kbs
 from mcp_catalog import catalog_dispatch, capabilities, records
 from mcp_catalog import CATALOG_TOOLS
@@ -65,6 +68,208 @@ def make_source(path):
     db.execute("INSERT INTO media_segment(segment_id,media_reference_id,segment_type,language,text) "
                "VALUES('MS-URI','M-URI','caption','en','Figure URI caption')")
     db.commit();db.close()
+
+
+def steps_of(db, call):
+    """The result of a call and the count of the steps of SQLite on one connection."""
+    steps=[0]
+    db.set_progress_handler(lambda:steps.__setitem__(0,steps[0]+1),1)
+    try: return call(),steps[0]
+    finally: db.set_progress_handler(None,0)
+
+
+class ManyMatches(unittest.TestCase):
+    """The first matches, the count and the later pages of words that very many records hold."""
+
+    def setUp(self):
+        work=tempfile.TemporaryDirectory();self.addCleanup(work.cleanup)
+        root=Path(work.name);path=root/'source.sqlite3'
+        make_source(path)
+        with closing(sqlite3.connect(path)) as db,db:
+            db.executemany("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,acquisition) "
+                           "VALUES(?,'section','definition',?,'test','','active','fixture')",
+                           [(f'T-{number:03}','type '*(number%4+1)+f'of part number {number}'+(' insulin' if number%40==0 else '')) for number in range(200)])
+            db.execute("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,acquisition) "
+                       "VALUES('Z-NAME','section','definition','type','test','','active','fixture')")
+            db.executemany("INSERT INTO kb_fact VALUES(?,'urn:part:seal','urn:hasLabel',?,?)",
+                           [(f'F-{number:03}',f'type of value {number}','fr' if number%2 else None) for number in range(60)])
+        env=patch.dict(os.environ,XDG_CACHE_HOME=str(root/'cache'),PYTHONDONTWRITEBYTECODE='1')
+        env.start();self.addCleanup(env.stop)
+        build_index(path)
+        self.db=sqlite3.connect(path.as_uri()+'?mode=ro',uri=True);self.addCleanup(self.db.close)
+        self.db.row_factory=sqlite3.Row
+
+    def ask(self,**args):
+        catalog={'fixture':{'tools':['statements','statement_source','facts']}}
+        reply=search_kbs({'fixture':self.db},catalog,{'mode':'auto','page_size':10,**args},
+                         catalog_dispatch(catalog,lambda db,name,args:{'result':[]}),records)
+        return [row['id'] for row in reply['matches']],reply
+
+    def test_a_page_of_the_word_search_reads_its_own_rows_and_keeps_the_count(self):
+        complete,_=search_index.match_keys(self.db,'fixture',{'term':'type'})
+        self.assertEqual(len(complete.rows),261)
+        for offset in (0,30,255):
+            with self.subTest(offset=offset),patch.object(search_index,'Hits',wraps=search_index.Hits) as hits:
+                rows,state=search(self.db,'fixture',{'term':'type','page_size':10,'offset':offset})
+                self.assertEqual([(row['kind'],row['id']) for row in rows],[row[2:4] for row in complete.rows[offset:offset+10]])
+                self.assertEqual((state['total'],state['has_more']),(261,offset<251))
+                self.assertLessEqual(max(len(call.args[0]) for call in hits.call_args_list),offset+10 if offset<251 else 261)
+
+    def test_each_page_and_the_count_stay_with_a_part_of_the_matches(self):
+        for asked in ({'term':'type'},{'term':'type','kinds':['fact']},{'term':'type of part'},{'term':'type','language':'fr'},{'term':'part number'}):
+            with patch.object(catalog_search,'FIRST_MATCHES',10_000):
+                expected=[self.ask(**asked,offset=offset) for offset in range(0,280,10)]
+            catalog_search.RANKINGS.clear()
+            with patch.object(catalog_search,'FIRST_MATCHES',5):
+                for offset in (0,10,200,20,250,270):
+                    with self.subTest(asked=asked,offset=offset):
+                        found,reply=self.ask(**asked,offset=offset)
+                        before,complete=expected[offset//10]
+                        self.assertEqual(found,before)
+                        self.assertEqual(reply['page']['total'],complete['page']['total'])
+                        self.assertEqual(reply['sources'][0].get('language_unknown'),complete['sources'][0].get('language_unknown'))
+            catalog_search.RANKINGS.clear()
+
+    def test_the_record_that_the_request_names_comes_first_from_outside_the_first_matches(self):
+        with patch.object(catalog_search,'FIRST_MATCHES',3):
+            found,reply=self.ask(term='type',page_size=3,kinds=['statement'])
+        self.assertEqual(found[0],'Z-NAME')
+        self.assertEqual(reply['page']['total'],201)
+
+    def test_a_common_word_selects_no_record_alone_and_the_reply_says_so(self):
+        question={'term':'insulin type','mode':'question'}
+        complete,state=search_index.match_keys(self.db,'fixture',question)
+        self.assertNotIn('common_words',state)
+        self.assertEqual(len(complete.rows),261)
+        with patch.object(search_index,'COMMON_DOCUMENTS',50):
+            part,state=search_index.match_keys(self.db,'fixture',question)
+        rare={'T-000','T-040','T-080','T-120','T-160'}
+        self.assertEqual({row[3] for row in part.rows},rare)
+        self.assertEqual([row[3] for row in part.rows],[row[3] for row in complete.rows if row[3] in rare])
+        scores={row[3]:row[5] for row in complete.rows}
+        for row in part.rows: self.assertAlmostEqual(row[5],scores[row[3]],places=9)
+        self.assertEqual((state['common_words'],state['count_is_minimum']),([{'word':'type','documents':261}],True))
+
+    def test_a_caller_sets_the_count_of_a_common_word_and_asks_for_every_match(self):
+        question={'term':'insulin type absentword','page_size':20,'kinds':['statement']}
+        complete,whole=self.ask(**question)
+        self.assertEqual((whole['page']['total'],whole['sources'][0].get('common_words')),(201,None))
+        catalog_search.RANKINGS.clear()
+        part,reply=self.ask(**question,common_documents=50)
+        self.assertEqual((len(part),reply['page']['total'],reply['sources'][0]['count_is_minimum']),(5,5,True))
+        self.assertIn('"common_documents": 0',reply['sources'][0]['action'])
+        with patch.object(search_index,'COMMON_DOCUMENTS',50):
+            self.assertEqual(self.ask(**question)[0],part)
+            found,offset=[],0
+            while offset is not None:       # the kept ranking of the call without the argument does not serve these pages
+                ids,reply=self.ask(**question,common_documents=0,offset=offset)
+                found+=ids;offset=reply['page']['next_offset']
+                self.assertEqual((reply['page']['total'],reply['query']['common_documents']),(201,0))
+            self.assertEqual(found[:20],complete)
+        self.assertEqual(found,[row[3] for row in search_index.match_keys(self.db,'fixture',{'term':question['term'],'kinds':['statement']})[0].rows])
+        for value in (-1,True,'50'):
+            with self.assertRaisesRegex(ValueError,'common_documents'): self.ask(**question,common_documents=value)
+
+    def steps(self,call):
+        """The steps of the word index in a call."""
+        done,real=[0],search_index._open_index
+        class Counting(sqlite3.Connection):
+            def set_progress_handler(self,handler,count): super().set_progress_handler(lambda:done.__setitem__(0,done[0]+1),1)
+        def opened(source,stale=False):
+            index,state=real(source,stale)
+            path=index.execute('PRAGMA database_list').fetchone()[2];index.close()
+            return sqlite3.connect(Path(path).as_uri()+'?mode=ro',uri=True,factory=Counting),state
+        with patch.object(search_index,'_open_index',opened): result=call()
+        return done[0],result
+
+    def test_a_walk_through_all_pages_reads_the_matches_one_time(self):
+        for asked in ({'term':'type'},{'term':'part type'}):
+            asked={**asked,'kinds':['statement']}
+            with self.subTest(asked=asked):
+                catalog_search.RANKINGS.clear()
+                with patch.object(catalog_search,'FIRST_MATCHES',10_000):
+                    once,(_,reply)=self.steps(lambda:self.ask(**asked))
+                catalog_search.RANKINGS.clear()
+                total=reply['page']['total'];found=[]
+                with patch.object(catalog_search,'FIRST_MATCHES',100):
+                    for offset in range(0,total,10):
+                        steps,(ids,_)=self.steps(lambda:self.ask(**asked,offset=offset))
+                        found+=[(steps,ids)]
+                self.assertEqual(len({ident for _,ids in found for ident in ids}),total)
+                self.assertLess(sum(steps for steps,_ in found),2*once,[steps for steps,_ in found])
+
+    def test_a_question_reads_the_identity_of_its_first_matches_only(self):
+        for mode in ('auto','question'):
+            question={'term':'insulin type absentword','mode':mode}
+            whole,(complete,state)=self.steps(lambda:search_index.match_keys(self.db,'fixture',question))
+            part,(first,again)=self.steps(lambda:search_index.match_keys(self.db,'fixture',{**question,'_window':10}))
+            self.assertEqual((len(first.rows),first.total),(10,261))
+            self.assertEqual(first.rows,[tuple(row) for row in complete.rows[:10]])
+            self.assertEqual(again['words'],state['words'])
+            self.assertLess(part,whole)
+            more,(longer,_)=self.steps(lambda:search_index.match_keys(self.db,'fixture',{**question,'_window':30,'_counted':first.counted}))
+            self.assertEqual(longer.rows,[tuple(row) for row in complete.rows[:30]])
+            self.assertLess(3*more,part)
+
+    def test_words_that_are_all_common_select_their_records(self):
+        with patch.object(search_index,'COMMON_DOCUMENTS',50):
+            for term,count in (('type',261),('type of part',263)):
+                hits,state=search_index.match_keys(self.db,'fixture',{'term':term,'mode':'question'})
+                self.assertEqual((len(hits.rows),state.get('common_words')),(count,None))
+
+    def test_a_common_word_selects_its_records_when_the_filters_leave_out_the_rarer_word(self):
+        for mode in ('auto','question'):
+            asked={'term':'insulin type','mode':mode,'kinds':['fact']}
+            whole,_=search_index.match_keys(self.db,'fixture',{**asked,'common_documents':0})
+            self.assertGreater(len(whole.rows),0)
+            for more in ({},{'_window':1000}):
+                with self.subTest(mode=mode,more=more):
+                    part,state=search_index.match_keys(self.db,'fixture',{**asked,**more,'common_documents':50})
+                    self.assertEqual([tuple(row) for row in part.rows],[tuple(row) for row in whole.rows])
+                    self.assertEqual((state['count'],state.get('common_words'),state.get('count_is_minimum')),(len(whole.rows),None,None))
+            # The chosen records are no filter: a record with the common word only is no match of the complete search.
+            chosen,_=search_index.match_keys(self.db,'fixture',{'term':'insulin type','mode':mode,'common_documents':50,'_any':True,'_records':{('statement','T-001')}})
+            self.assertEqual(chosen.rows,[])
+        catalog_search.RANKINGS.clear()
+        _,reply=self.ask(term='insulin type',kinds=['fact'],common_documents=50)
+        self.assertEqual((reply['sources'][0]['outcome'],reply['page']['total']),('complete_with_results',len(whole.rows)))
+
+    def test_a_repeated_word_counts_again_in_each_way_to_read_the_matches(self):
+        catalog={'term':'type part type type'}
+        plain,_=search_index.match_keys(self.db,'fixture',catalog)
+        self.assertGreater(len(plain.rows),1)
+        single,_=search_index.match_keys(self.db,'fixture',{'term':'type part'})
+        self.assertNotEqual([row[5] for row in plain.rows],[row[5] for row in single.rows])
+        first,_=search_index.match_keys(self.db,'fixture',{**catalog,'_window':1000})
+        self.assertEqual([tuple(row) for row in first.rows],[tuple(row) for row in plain.rows])
+        ident=plain.rows[0][2:4]
+        chosen,_=search_index.match_keys(self.db,'fixture',{**catalog,'_records':{ident}})
+        self.assertEqual([tuple(row) for row in chosen.rows],[tuple(plain.rows[0])])
+        # The same index beside a changed source.
+        empty=search_index.Changes(sqlite3.connect(':memory:'),frozenset(),0,True)
+        search_index._schema(empty.memory)
+        index=lambda source:(search_index._open_index(source)[0],'stale',empty)
+        with patch.object(search_index,'_open_layers',index):
+            stale,state=search_index.match_keys(self.db,'fixture',{**catalog,'_window':1000},changes=True)
+        self.assertEqual(state['index'],'stale-with-changes')
+        self.assertEqual([tuple(row) for row in stale.rows],[tuple(row) for row in plain.rows])
+
+    def test_the_reply_names_the_common_words_and_the_call_that_finds_their_records(self):
+        with patch.object(search_index,'COMMON_DOCUMENTS',50):
+            _,reply=self.ask(term='insulin type absentword')
+        source=reply['sources'][0]
+        self.assertEqual((source['common_words'],source['count_is_minimum']),([{'word':'type','documents':261}],True))
+        self.assertIn('type (in 261 records)',source['action'])
+
+    def test_the_names_of_the_entities_of_the_facts_are_read_one_time(self):
+        plan=[]
+        class Read:
+            def execute(_,sql,values=()):
+                if 'FROM kb_fact f' in sql: plan.extend(row[3] for row in self.db.execute('EXPLAIN QUERY PLAN '+sql,values))
+                return self.db.execute(sql,values)
+        texts={row[1]:row for row in search_index._documents(Read(),kinds=('fact',))}
+        self.assertIn('渡りあご工法',str(texts['F-JA']))
+        self.assertEqual(len(re.findall(r'(?:SCAN|SEARCH) (?:kb_lexical_form|lf|f2|l)\b',' ; '.join(plan))),1,plan)
 
 
 class SearchIndexTests(unittest.TestCase):
@@ -589,6 +794,29 @@ class SearchIndexTests(unittest.TestCase):
         self.assertEqual(search(self.db,'fixture',{'term':'steel','page_size':10})[1]['index'],'stale')
         build_index(self.db_path)
         self.assertNotIn('S-3',[row['id'] for row in search(self.db,'fixture',{'term':'steel','page_size':10})[0]])
+
+    def test_another_device_number_keeps_the_index_and_a_change_does_not(self):
+        import search_index
+        path=search_index._cache_path(self.db_path)
+        with closing(sqlite3.connect(path)) as index, index:
+            saved=dict(index.execute("SELECT key,value FROM search_state WHERE key IN ('source','names')"))
+            for key,value in saved.items():
+                index.execute('UPDATE search_state SET value=? WHERE key=?',('987654321:'+value.split(':',1)[1],key))
+        before=path.read_bytes()
+        self.assertEqual(search(self.db,'fixture',{'term':'steel','page_size':10})[1]['index'],'ready')
+        self.assertIsNotNone(search_index.name_rows(self.db,'form_meanings',[]))
+        result=build_index(self.db_path)
+        self.assertEqual((result['status'],result['changed_documents']),('current',0))
+        self.assertEqual(path.read_bytes(),before)
+        first=search_index._source_token(self.db)
+        for part in range(1,len(first.split(':'))):
+            other=first.split(':'); other[part]+='1'
+            self.assertFalse(search_index.same_source(':'.join(other),first),part)
+        self.assertFalse(search_index.same_source('stale:'+first,first))
+        self.assertFalse(search_index.same_source(None,first))
+        with closing(sqlite3.connect(self.db_path)) as writer, writer:
+            writer.execute("DELETE FROM source_statement WHERE statement_id='S-3'")
+        self.assertEqual(search(self.db,'fixture',{'term':'steel','page_size':10})[1]['index'],'stale')
 
     def test_missing_index_uses_visible_bounded_read_only_fallback(self):
         from search_index import _cache_path

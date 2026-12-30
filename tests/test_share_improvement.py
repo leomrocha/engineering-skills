@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from harness.commit_service import ACTOR, identity
@@ -123,6 +124,50 @@ class ShareTests(unittest.TestCase):
         self.git('fetch', '-q', self.clone, 'state-units:state-units', folder=self.remote)
 
     # The patch file.
+
+    def test_the_project_log_keeps_the_complete_entry_and_gives_warnings(self):
+        (Path(self.env['HOME']) / '.gitconfig').write_text('[user]\n\tname = Marga Quillfeather\n')
+        logbook, address = SKILL / 'logbook.py', 'marga' + '@plant-otter.org'
+        self.call(self.project / 'log', 'init', program=logbook)
+        text = '\n'.join(('The pump stops at 40 bar.', 'pass' + 'word = "test123"', '-----BEGIN ' + 'PRIVATE KEY-----', '', f'Write to {address}.',
+                          'Marga Quillfeather saw it.', 'The token is stale.', f"The file {self.env['HOME']}/pump.py:12 holds the limit."))
+        event = dict(author='tester', kind='failure', scope='PROJECT', text=text, cause='The limit is absent', event_id=address, case=address,
+                     outcome='not fixed', refs=dict(request='pass' + 'word=hunter27', action=['kb/load.py:3']))
+        for _ in range(2):      # A repeated event stays one entry.
+            reply = self.call(self.project / 'log', 'append', program=logbook, data=json.dumps(event))
+            self.assertEqual({(row['field'], row['line']) for row in reply['warnings']},
+                             {('text', 2), ('text', 3), ('text', 5), ('text', 6), ('event_id', 1), ('case', 1), ('refs.request', 1)})
+            self.assertTrue(all(row['reason'] for row in reply['warnings']))
+        row = json.loads((self.project / 'log' / 'segment-00000001.jsonl').read_text())
+        self.assertEqual({key: row[key] for key in event}, event)
+        reply = self.call(self.project / 'log', 'append', program=logbook, data=json.dumps(dict(author='tester', kind='failure', text='The token is stale.')))
+        self.assertNotIn('warnings', reply)
+
+    def test_a_sentence_that_names_a_secret_gives_no_warning(self):
+        for text in ('The token is stale after a refresh, so the test fails.', 'The secret is absent in the settings.',
+                     'The access key was renamed.', 'The tokens are read-only.', 'The password is expired.', 'The password was not in the file.',
+                     'The password is case-sensitive, as before.', 'The token is absent in harness/checks2.py:12 of the project.'):
+            with self.subTest(text=text):
+                self.assertEqual(share.private_warnings(text, self.project), [])
+
+    def test_each_form_of_a_value_gives_a_warning_with_its_line(self):
+        word, value = 'pass' + 'word', 'hunter27'
+        for line in (f'The {word} is {value}, and the pump stops.', f'The {word} is ZEBRA today.', f'The {word} is: {value}',
+                     f'The {word} is "swordfish".', f'{{"auth": {{"{word}": {{"value": "{value}"}}}}}}', f'The call used {word}={value} here.',
+                     f'Run it with --{word} {value} again.', f'{word}: correct horse {value}', f'{word}:', f'Write to {value}@plant-otter.org now.',
+                     f'postgresql://user:{value}@host/db is down.', '-----BEGIN ' + 'PRIVATE KEY-----'):
+            with self.subTest(line=line):
+                given = dict(rows=[dict(text=f'Start\n{line}\nEnd')])
+                row, = share.private_warnings(given, self.project)
+                self.assertEqual((row['field'], row['line']), ('rows[0].text', 2))
+                self.assertNotIn(value, json.dumps(row))
+
+    def test_one_long_word_holds_no_entry(self):
+        for part in ('a', 'ab-', 'a1.', '/a', 'pass' + 'word is a '):
+            with self.subTest(part=part):
+                started = time.monotonic()
+                share.private_warnings(part * (200000 // len(part)), self.project)
+                self.assertLess(time.monotonic() - started, 10)
 
     def test_a_reviewed_change_gives_a_patch_a_text_and_a_private_receipt(self):
         reply = self.write()

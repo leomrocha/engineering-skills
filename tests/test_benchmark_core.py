@@ -311,6 +311,24 @@ class Runs(unittest.TestCase):
     def executions(self):
         return (self.suites / 'executions.log').read_text().split()
 
+    def test_a_missing_suite_case_or_record_makes_no_complete_run(self):
+        folder = self.base / 'cases'
+        folder.mkdir()
+        good = example_case(id='ok', timeout_s=5.0, profiles=['quick']).to_json()
+        (folder / 'a.json').write_text(json.dumps([good, dict(good, id='other', wrong_field=1)]), encoding='utf-8')
+        self.probe('ok')
+        path = self.suites / 'probe.py'
+        text = path.read_text(encoding='utf-8').replace('import Suite\n', 'import Suite, load_cases\n')
+        code, value, _ = self.run_probe('--case', 'ok', '--case', 'absent', '--suite', 'none')
+        self.assertEqual((code, value['state'], sorted(value['problems'])), (3, 'complete', ['cases', 'none']))
+        self.assertIn('absent', value['problems']['cases'])
+        begin, end = text.index('        return [Case('), text.index('    def variants_of')
+        path.write_text(text[:begin] + f'        return load_cases("probe", {str(folder)!r})\n\n' + text[end:], encoding='utf-8')
+        for arguments in ((), ('--list',)):
+            code, value, _ = self.command('--suite', 'probe', *arguments)
+            self.assertEqual((code, list(value['problems'])), (3, ['probe']))
+            self.assertIn('wrong_field', value['problems']['probe'])
+
     def test_each_failure_stays_in_its_attempt(self):
         names = ('ok', 'wrong', 'crash', 'exit', 'timeout', 'network', 'unknown-metric', 'unsupported', 'excluded',
                  'prepare-error', 'scorer-error')
@@ -342,6 +360,17 @@ class Runs(unittest.TestCase):
                 text = path.read_text(encoding='utf-8')
                 self.assertNotIn(str(self.base), text, path.name)
                 self.assertNotIn(str(Path.home()) + '/', text, path.name)
+
+    def test_the_limit_of_a_case_leaves_out_the_process_start(self):
+        self.probe('ok', 'timeout')
+        path = self.suites / 'probe.py'
+        path.write_text(path.read_text(encoding='utf-8') + "if sys.argv[0].endswith('worker.py'):\n    time.sleep(1.5)\n",
+                        encoding='utf-8')
+        value = self.run_probe()[1]
+        rows = {(row['case_id'], row['variant']): row for row in self.read(value, 'attempts')}
+        self.assertEqual({key: row['status'] for key, row in rows.items()},
+                         {('ok', 'old'): 'successful', ('ok', 'new'): 'successful', ('timeout', 'new'): 'timeout'})
+        self.assertEqual(rows['timeout', 'new']['reason'], 'the phase run passed the time limit of 1 s')
 
     def test_success_paths_give_exit_code_0_and_counterbalanced_pairs(self):
         self.probe('ok-1', 'ok-2', 'ok-3', 'ok-4', 'ok-5')
@@ -393,6 +422,9 @@ class Runs(unittest.TestCase):
 
     def test_interruption_gives_130_and_resume_completes(self):
         self.probe(*[f'slow-{index}' for index in range(8)])
+        # A shell starts a background command with SIGINT ignored, and a child inherits that.
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
         child = subprocess.Popen([sys.executable, '-B', str(ROOT / 'scripts/eng_sk.py'), 'benchmark', '--profile', 'quick',
                                   '--suite', 'probe', '--kb-stats', 'none', '--json', '--output', str(self.out),
                                   '--extension', str(self.suites)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)

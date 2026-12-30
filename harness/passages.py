@@ -16,6 +16,7 @@ import posixpath
 import re
 import stat
 import subprocess
+import textwrap
 import time
 from urllib.parse import unquote
 
@@ -24,9 +25,15 @@ from .state import (
     digest, object_terms, private, require, save,
 )
 
-VERSIONS = {"documents": 4, "helpers": 5}  # Raise the number of a source when its stored words or passages change.
+VERSIONS = {"documents": 4, "helpers": 7}  # Raise the number of a source when its stored words or passages change.
 LANGUAGES = {**dict.fromkeys((".ts", ".tsx", ".mts", ".cts"), "TypeScript"), **dict.fromkeys((".js", ".jsx", ".mjs", ".cjs"), "JavaScript")}
-SUFFIXES = {"documents": (".md",), "helpers": (".py", *LANGUAGES)}
+SUFFIXES = {"documents": (".md",), "helpers": (".py", ".sh", *LANGUAGES)}
+TOOLS = Path("_local/tools")  # Programs that agents share. The Git of the project ignores them.
+REUSE = """A program of the results does it: use it.
+It fits: use it.
+It almost fits, and it stands in _local/tools/ or in a file of your order: change it, keep its callers working and commit it. The project Git does not track _local/tools/, so each agent can improve these functions.
+It almost fits, and its file is outside your order: leave it unchanged. Write a new function in _local/tools/, name the similar one in your report, and continue.
+Nothing fits: write a new function in _local/tools/. Request an absent program or library in one entry of the project log with the component pyproject.toml. The user answers it."""
 EXCERPT = 600
 UNREAD_NAMES = 100  # The paths without a reader that one reply names for each suffix.
 PAGE = 40  # The hits of the first page of a reply. A reader looks at the first 3 to 5 references of a search by words.
@@ -42,6 +49,11 @@ KIND_WORDS = GENERIC_WORDS | frozenset("class document documents function functi
 TEST_WORDS = frozenset("test tests testing testdata fixture fixtures benchmark benchmarks".split())
 PROGRAMS = frozenset(
     ".c .cc .cjs .cpp .cs .cts .go .java .jl .js .jsx .kt .lua .m .mjs .mts .php .pl .py .r .rb .rs .scala .sh .swift .ts .tsx".split())
+# The label of a function that `opens_for_write` finds, and the words of a request for such functions.
+WRITER = "Writer: it opens a database file to write it, or states no read-only mode."
+WRITERS = frozenset(("writer", "writers"))
+WRITING = WRITERS | frozenset(("write", "writes", "writing"))
+DATABASE_WORDS = frozenset("base bases database databases db sqlite".split())
 LINK = re.compile(r"\]\(\s*<?([^)\s>#?]+)|^\s{0,3}\[[^\]]+\]:\s*<?([^\s>#?]+)", re.M)
 CAPITAL = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 SENTENCE = re.compile(r"(?<=[.!?])\s+|\n")
@@ -120,14 +132,48 @@ def document_passages(name, content):
     return found
 
 
-def function_row(first, last, body, name, description, context, signature):
-    """Return one function, method or class. Its name and its description weigh more than its body."""
+def function_row(first, last, body, name, description, context, signature, label=""):
+    """Return one function, method or class. Its name, its description and its label weigh more than its body.
+
+    The last value is the digest of the code. Equal code has the same digest.
+    """
     weights = Counter({word: 0.15 * min(count, 6) for word, count in Counter(text_words(body)).items()})
-    for words, weight in ((text_words(description), 2), (text_words(name), 4)):
+    for words, weight in ((text_words(description), 2), (text_words(label), 2), (text_words(name), 4)):
         for word in words:
             weights[word] += weight
     return [first, last, {word: round(weight, 2) for word, weight in weights.items()}, list(dict.fromkeys(context)), name,
-            " ".join([signature, *SENTENCE.split(description.replace("\n", " "), 1)[0].split()])]
+            " ".join([signature, *SENTENCE.split(description.replace("\n", " "), 1)[0].split(), *label.split()]),
+            digest(textwrap.dedent(body).strip().encode())[:20]]
+
+
+def opens_for_write(node):
+    """True when a function calls `connect` of SQLite and the call states no read-only mode, or a function such as `open_writer`.
+
+    A mode that a variable gives is no stated mode. A function inside the function keeps its own calls. A function that
+    receives an open connection stays without a label.
+    """
+    waiting = list(ast.iter_child_nodes(node))
+    while waiting:
+        child = waiting.pop()
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        waiting.extend(ast.iter_child_nodes(child))
+        if not isinstance(child, ast.Call):
+            continue
+        called = child.func.attr if isinstance(child.func, ast.Attribute) else getattr(child.func, "id", "")
+        if called == "connect" and "sqlite" in ast.unparse(child.func).lower():
+            texts = [part.value for row in child.args for part in ast.walk(row) if isinstance(part, ast.Constant) and isinstance(part.value, str)]
+            if not any(re.search(r"mode=(?:ro|memory)\b|immutable=1|^:memory:$|^$", text) for text in texts):
+                return True
+        words = set(text_words(called))
+        if "open" in words and words & WRITING:
+            return True
+    return False
+
+
+def program_row(name, source, description):
+    """Return one row for a complete program without a function."""
+    return function_row(1, len(LINES.split(source)), source, Path(name).stem, description, text_words(name), Path(name).name)
 
 
 def python_passages(name, source):
@@ -145,12 +191,15 @@ def python_passages(name, source):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 found.append(function_row(
                     child.lineno, child.end_lineno, "\n".join(lines[child.lineno - 1:child.end_lineno]), child.name,
-                    ast.get_docstring(child) or "", text_words(" ".join(parents)) + place, signature(child)))
+                    ast.get_docstring(child) or "", text_words(" ".join(parents)) + place, signature(child),
+                    WRITER if not isinstance(child, ast.ClassDef) and opens_for_write(child) else ""))
                 walk(child, [*parents, child.name])
             elif isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)):
                 walk(child, parents)
 
     walk(tree, [])
+    if not found and tree.body:
+        found.append(program_row(name, source, ast.get_docstring(tree) or ""))
     labels = [Path(name).stem, *(node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))),
               *(key.value for node in tree.body if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict)
                 for key in node.value.keys if isinstance(key, ast.Constant) and isinstance(key.value, str))]
@@ -370,6 +419,10 @@ def read_file(project, source, name):
     require(path.is_file(), "no regular file")
     before, raw = file_stamp(path), path.read_bytes()
     entry = dict(stamp=before if file_stamp(path) == before else None, sha256=digest(raw))
+    if source == "helpers" and Path(name).suffix.lower() == ".sh":
+        content = raw.decode("utf-8-sig")
+        about = next((line[1:].strip() for line in LINES.split(content) if re.match(r"#[^!]", line)), "")
+        return dict(entry, passages=[program_row(name, content, about)], labels=[Path(name).stem])
     if source == "helpers" and Path(name).suffix.lower() not in LANGUAGES:
         found, labels = python_passages(name, importlib.util.decode_source(raw))
         return dict(entry, passages=found, labels=labels)
@@ -404,6 +457,12 @@ class Passages:
             for path in (store.project / "scripts").glob("*.py"):
                 if (name := path.relative_to(store.project).as_posix()) + " (file unavailable)" not in self.unread:
                     names.setdefault(name, os.path.islink(path))
+            if (store.project / TOOLS).is_dir():
+                more, gaps, places, rest = project_files(store.project, SUFFIXES[source], store.project / TOOLS)
+                names.update(more)
+                self.unread.extend(gaps)
+                programs.update(places)
+                others.extend(rest)
         cache = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
         target = Path(cache).resolve() / "engineering-skills" / "recall" / f"{store.key}-{source}.json"
         head = f'{{"version":{VERSIONS[source]},"project":"{store.key}","sha256":"'
@@ -423,7 +482,7 @@ class Passages:
                 others.append(name)
                 continue
             except (OSError, RuntimeError, ValueError, SyntaxError, RecursionError):
-                language = LANGUAGES.get(path.suffix.lower(), "Python" if source == "helpers" else "UTF-8")
+                language = {**LANGUAGES, ".sh": "Shell"}.get(path.suffix.lower(), "Python" if source == "helpers" else "UTF-8")
                 self.unread.append(f"{name} (not a readable {language} file)")
                 continue
             if entry.get("damaged"):
@@ -444,7 +503,7 @@ class Passages:
         self.vocabulary = set().union(*(row[2] for entry in self.files.values() for row in entry["passages"]),
                                       *(text_words(" ".join(entry["labels"])) for entry in self.files.values() if "labels" in entry))
         self.reading = dict(files_read=new, files_stored=len(self.files) - new, seconds=round(time.perf_counter() - start, 2))
-        self.languages = sorted({LANGUAGES.get(Path(name).suffix.lower(), "Python") for name in self.files}) if source == "helpers" else None
+        self.languages = sorted({{**LANGUAGES, ".sh": "Shell"}.get(Path(name).suffix.lower(), "Python") for name in self.files}) if source == "helpers" else None
 
     @staticmethod
     def stored(target, head):
@@ -524,22 +583,33 @@ class Passages:
 FEW_WORDS = "it holds few words of the request"
 
 
+class ProgramWords(Passages):
+    """The names and the descriptions of programs or libraries, for `search`. It reads no file and keeps no cache."""
+
+    def __init__(self, rows):
+        self.source, self.agreements, self.names, self.tests = "helpers", {}, {}, {}
+        self.files = {name: dict(sha256="", passages=[function_row(1, 1, "", name, text, [], name)[:6]]) for name, text in rows.items()}
+        self.vocabulary = set().union(*(entry["passages"][0][2] for entry in self.files.values()))
+
+
 class Hit:
     """One passage that agrees with a request."""
 
     def __init__(self, index, name, first, last, match, *, score=0.0, named=False, text=None, row=None, weights=None, few=False,
-                 held, identifier=False):
+                 held, identifier=False, writer=False):
         self.index, self.name, self.first, self.last, self.match, self.score = index, name, first, last, match, score
         self.named, self.text, self.row, self.weights = named, text, row, weights or {}
         self.pin, self.exclusion, self.few = index.files[name]["sha256"], None, few
-        self.column = row[6] if row and len(row) > 6 else 0
+        self.column = row[7] if row and len(row) > 7 else 0
+        self.equal = 0  # The number of the other functions with the same code.
         self.identifier = named or identifier  # True when the passage names an identifier of the request.
+        self.writer = writer  # True when the request asks for the writers of a database and the function has this label.
         self.words = held[2].keys() | set(held[3])  # The words of the passage and of its context.
 
     def order(self):
         # "stable 2" is similar to "table 2": a line that agrees by spelling only stands after the exact names.
         rank = self.match["rank"] + 3 * ("similar spelling only" in self.match["reason"]) if self.named else 0
-        return not self.named, self.few, self.name in self.index.tests, rank, -self.score, self.name, self.first, self.column
+        return not self.named, not self.writer, self.few, self.name in self.index.tests, rank, -self.score, self.name, self.first, self.column
 
     def passage(self):
         """Return the text of the passage from its file."""
@@ -570,6 +640,7 @@ def search(index, ask):
     A line or a function that names an identifier of the request comes first, by the comparison of the recorded objects.
     With equal names, the other words of the request give the order. An identifier in more hits than the first page shows (`PAGE`) separates
     nothing when more passages hold its words than hold the rarest other subject word: its passages then come by their words.
+    Then come the writers of a database, when the request holds a word of `WRITING` and a word for a database, outside the test folders.
     Then come the passages by their words. First stands a passage that holds two words of the request with one third of the
     weight of all its words that the files hold, or one word with this weight when the files hold no rarer word of the request.
     Each other passage with a word of the request comes after these, and its reason names the few words.
@@ -660,6 +731,7 @@ def search(index, ask):
     def separates(match):
         return match["rank"] < 2 or match["rank"] == 2 and not common.issuperset(match["terms"])
 
+    asks_writers = index.source == "helpers" and WRITING & set(words) and DATABASE_WORDS & set(words)
     # A range such as "bays 1 to 5" names bay 3 and does not hold the word 3. The reason of its hit gives this number.
     stated = {word for hit in named for word in text_words(hit.match["reason"])}
     hits, spread = [hit for hit in named if separates(hit.match)], set()
@@ -694,14 +766,15 @@ def search(index, ask):
         if not subjects & held.keys():
             continue
         few = weight * 3 < present or len(both) == 1 and weight < rarest
+        writer = asks_writers and name not in index.tests and row[5].endswith(WRITER)
         terms = [word for word in words if word in both]
         reason = "the passage holds " + ", ".join(terms)
         if close := [f"{word} ({', '.join(sorted(agreed[word][0]))})" for word in terms if agreed[word][1]]:
             reason += "; similar spelling only: " + ", ".join(close)
-        if few:
+        if few and not writer:
             reason += "; " + FEW_WORDS
-        hit = Hit(index, name, row[0], row[1], dict(rank=3, reason=reason, terms=terms), score=score, row=row, few=few,
-                  weights={other: weights[word] for other, names in wanted.items() for word in names}, held=row, identifier=bool(same))
+        hit = Hit(index, name, row[0], row[1], dict(rank=3, reason=reason, terms=terms), score=score, row=row, few=few and not writer,
+                  weights={other: weights[word] for other, names in wanted.items() for word in names}, held=row, identifier=bool(same), writer=writer)
         if request.identifiers and other_number(request, row[5] if len(row) > 4 else hit.passage()):
             continue
         hits.append(hit)
@@ -713,8 +786,58 @@ def search(index, ask):
                 hit.named = False
                 hits.append(hit)
     hits.sort(key=Hit.order)
+    if index.source == "helpers":
+        hits = one_of_equal(index, hits)
+        # A script of `scripts` that its names give stands there for the complete program too.
+        given = {hit.name for hit in hits if hit.row is not None and len(hit.row) > 4 and hit.row[4] is None}
+        hits = [hit for hit in hits if not (hit.name in given and hit.row is not None and len(hit.row) > 6
+                                            and hit.row[5].startswith(Path(hit.name).name))]
     absent = [word for word in words if (not agreed[word][0] or agreed[word][1]) and word not in stated]
     return hits, dict(absent=absent, near={word: index.near(word) for word in absent}, main=main_words(hits, agreed, weights, passages))
+
+
+def one_of_equal(index, hits):
+    """Return the hits with each equal code one time, at the place of its first hit.
+
+    The shown function is in a file of the project, or else in the file of `TOOLS` with the newest date.
+    """
+    same = {}
+    for name, entry in index.files.items():
+        for row in entry["passages"]:
+            if len(row) > 6:
+                same.setdefault(row[6], []).append((name, row))
+
+    def rank(place):
+        name, row = place
+        return Path(name).is_relative_to(TOOLS), -(index.files[name]["stamp"] or [0] * 5)[3], name, row[0]
+
+    found, shown = [], set()
+    for hit in hits:
+        key = hit.row[6] if hit.row is not None and len(hit.row) > 6 else None
+        if key is None or len(same.get(key, ())) < 2:
+            found.append(hit)
+            continue
+        if key in shown:
+            continue
+        shown.add(key)
+        name, row = min(same[key], key=rank)
+        hit.name, hit.row, hit.first, hit.last, hit.pin = name, row, row[0], row[1], index.files[name]["sha256"]
+        hit.column, hit.equal, hit.text = row[7] if len(row) > 7 else 0, len(same[key]) - 1, None
+        found.append(hit)
+    return found
+
+
+def record_search(store, text, page, total, programs=()):
+    """Append one search to `searches.jsonl` of `TOOLS`. Return its call ID, or None when the file takes no line."""
+    call = f"search-{time.time_ns() // 1000000}"
+    row = dict(call=call, at=time.strftime("%Y-%m-%dT%H:%M:%S"), session=store.session, question=text,
+               functions=[row["reference"]["id"] for row in page if row["source"] == "helpers"], programs=list(programs), total=total)
+    try:
+        with (store.project / TOOLS / "searches.jsonl").open("a", encoding="utf-8") as file:
+            file.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError:
+        return None
+    return call
 
 
 def main_words(hits, agreed, weights, passages):

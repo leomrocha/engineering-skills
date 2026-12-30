@@ -386,11 +386,13 @@ class TaskTests(PiTests):
                 # The session file holds the reply one time.
                 self.assertEqual(self.host.files()[-1].read_text().count(json.dumps(call["text"])), 1)
                 tool, = self.host_receipts("tool_completed")
-                settled, = self.host_receipts("agent_settled")
-                self.assertEqual((tool["toolName"], tool["parentToolCallId"], tool["isError"], settled["aborted"]),
-                                 ("eng_sk_execute", None, False, False))
+                self.assertEqual((tool["toolName"], tool["parentToolCallId"], tool["isError"]), ("eng_sk_execute", None, False))
                 self.assertIsInstance(tool["toolCallId"], str)
-                self.assertIsInstance(tool["durationMs"], int)
+                self.assertIsInstance(tool["durationMs"], int if pi_host.declares("durationMs") else type(None))
+                # An earlier version of Pi has no event agent_settled (COMPATIBILITY.md).
+                settles = pi_host.declares("agent_settled")
+                self.assertEqual([row["aborted"] for row in self.host_receipts("agent_settled")], [False] if settles else [])
+                self.assertEqual((run["settled"], run["settled_aborted"]), (True, False) if settles else (None, None))
 
     def test_an_inspection_changes_no_journal(self):
         self.host.install(*WORK[0][:2])
@@ -441,6 +443,35 @@ class TaskTests(PiTests):
         receipts = self.host_receipts("tool_completed")
         self.assertEqual({row["toolName"] for row in receipts}, {"eng_sk_execute", "eng_sk_status", "eng_sk_recall", "eng_sk_stage"})
         self.assertTrue(all(row["isError"] for row in receipts))
+
+    def test_the_command_hook_warns_stops_and_asks(self):
+        # The package stands in the disposable project, so the rules of the command hook apply there.
+        for name in (pi_host.EXTENSION, *(f"harness/{name}" for name in ("command_hook.py", "command_check.py", "command_rules.json"))):
+            (self.host.project / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / name, self.host.project / name)
+        self.host.source = self.host.project
+
+        def push(ident):
+            return say("", ("bash", dict(command=f"git push; echo ran-{ident}")))
+
+        self.model.answers = [say("", ("bash", dict(command="git stash; echo ran-0"))), push(1), say("ok")]
+        warned, stopped = self.host.pi("go")["calls"]
+        self.assertIn("ran-0", warned["text"])
+        self.assertIn("WARNING of the command hook, rule `discard`", warned["text"])
+        self.assertTrue(stopped["error"])
+        self.assertIn("Name this command in your report", stopped["text"])
+        for confirm in (True, False):
+            with self.subTest(confirm):
+                self.model.answers = [push(1), push(2), say("ok")]
+                session = self.host.rpc(confirm=confirm)
+                session.send(type="prompt", message="go")
+                session.wait("agent_end")
+                session.close()
+                first, second = pi_host.results(session.events)
+                self.assertIn("run it once more", first["text"])
+                self.assertEqual((first["error"], len(session.asked)), (True, 1))
+                self.assertIn("ran-2" if confirm else "The owner refused this command", second["text"])
+                self.assertEqual("ran-2" in second["text"], confirm)
 
     def test_the_context_depends_on_the_prompt(self):
         done = self.host.pi("hello")
@@ -515,7 +546,7 @@ class TrustTests(PiTests):
         shutil.copytree(ROOT / "harness", runtime / "harness", ignore=shutil.ignore_patterns("__pycache__", "benchmark"))
         self.host.source = runtime
         ordinary = {
-            "eng_sk_inspect", "eng_sk_execute", "eng_sk_status", "eng_sk_recall",
+            "eng_sk_inspect", "eng_sk_execute", "eng_sk_status", "eng_sk_recall", "eng_sk_workspace",
             "eng_sk_cancel", "eng_sk_resume", "eng_sk_summary", "eng_sk_procedure_find",
         }
         governed = {
@@ -601,7 +632,7 @@ class TrustTests(PiTests):
                 module.write_text("changed = True\n")
             session.send(type="new_session")
             session.wait("response", number, command="new_session")
-        self.assertEqual(seen, [(8, 0), (8, 0), (0, 1)])
+        self.assertEqual(seen, [(9, 0), (9, 0), (0, 1)])
         # Two sessions ran the code: one service and one prompt hook each.
         self.assertEqual(mark.read_text().count("run"), 4)
 

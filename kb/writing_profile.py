@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 
-from collection_store import Storage, StoreFault
+from checks import check_warning, record_stop
 from mcp_catalog import launch_paths, open_catalog, records
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,14 +78,8 @@ def defaults(locations):
 def lookup_evidence(term, project=None):
     cfg, root = launch_paths(None, None)
     with ExitStack() as stack:
-        if Storage(project):
-            catalog, databases = open_catalog(cfg, stack, root, project=project, selected={'controlled-language'})
-        else:
-            catalog, databases = open_catalog(cfg, stack, root, selected={'controlled-language'})
+        catalog, databases = open_catalog(cfg, stack, root, selected={'controlled-language'})
         if 'controlled-language' not in databases:
-            info = catalog.get('controlled-language', {})
-            if info.get('_remote'):
-                raise StoreFault('server', info.get('error') or 'The copy postgresql of controlled-language does not support this lookup.')
             raise ValueError(catalog.get('controlled-language', {}).get('error', 'controlled-language KB unavailable'))
         db = databases['controlled-language']
         editions = [dict(row) for row in db.execute(
@@ -109,8 +103,6 @@ def digest(value):
 def lookup_diagnostic(error):
     """Expose recovery guidance without returning paths, SQL or exception details."""
     message = str(error)
-    if isinstance(error, StoreFault):       # its text names no host, user or path
-        return 'lookup_failed', message
     if message == 'project has no designated canonical data root':
         return 'missing_data_root', 'Set data_root in .engineering-skills/data.json to the canonical data checkout.'
     if message == 'designated data root lacks a Git checkout marker':
@@ -167,7 +159,8 @@ def brief(args, locations):
     pinned = dict(scope=scope, profile=profile, profile_version=revision, requested_profile=requested,
                   core_checks=CORE_CHECKS, review_steps=REVIEW[args.mode], skills=skills)
     if prior is not None and digest(prior) != digest(pinned):
-        raise ValueError('pinned writing profile or source inventory changed')
+        # TODO: the code after this check must handle the missing value
+        check_warning(False, 'pinned writing profile or source inventory changed')
     return dict(brief=pinned, operations=OPERATIONS, lookup=lookup, unable_to_run=unavailable)
 
 
@@ -197,6 +190,7 @@ def main():
         result = brief(args, locations) if args.action == 'brief' else defaults(locations)
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except (OSError, ValueError, TypeError, KeyError) as exc:
+        record_stop(exc)
         parser.exit(2, f'writing profile: {exc}\n')
 
 

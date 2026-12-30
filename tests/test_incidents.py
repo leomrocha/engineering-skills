@@ -18,7 +18,7 @@ class IncidentTests(unittest.TestCase):
         self.config = self.root / ".engineering-skills/capture.json"
         self.log = self.root / "_local/incidents.md"
         self.log.touch(mode=0o600)
-        self.store = SimpleNamespace(project=self.root, session="session-a", key="project-a")
+        self.store = SimpleNamespace(project=self.root, session="session-a", key="project-a", base=self.root / "base")
         self.configure(True)
 
     def tearDown(self):
@@ -184,7 +184,8 @@ class IncidentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "secret reason"):
             incidents.observed(self.store, "get", refuse, {"id": "rule-1"})
         incidents.observed(self.store, "list_kbs", lambda: {})
-        rows = incidents.events(self.store)[0]
+        # The refusal also gives an observation for the failure list.
+        rows = [row for row in incidents.events(self.store)[0] if row["kind"] == "use"]
         self.assertEqual([(row["family"], row["outcome"], row["total"], row["refs"], row["input_refs"]) for row in rows],
                          [("rule", "found", 1, ["rule-1"], []), ("inference", "incomplete", 0, [], []), ("record", "refused", None, [], ["rule-1"])])
         self.assertNotIn("secret", self.log.read_text())
@@ -235,10 +236,13 @@ class IncidentTests(unittest.TestCase):
         from harness.state import digest
 
         self.store.actor = "actor-a"
-        job = dict(request_id="request-a", project=self.store.key, session=self.store.session)
+        job = dict(request_id="request-a", project=self.store.key, session=self.store.session,
+                   operation="find", input_digest="input-a", request=dict(input={}))
         active = dict(goal_id="goal-a", revision=3, status="ACTIVE", project=self.store.key,
                       session=self.store.session, actor=self.store.actor,
-                      request_refs=[dict(request_id="request-a")])
+                      permitted_operations=["find"], request_refs=[dict(
+                          request_id="request-a", operation="find", input_digest="input-a",
+                          request_digest=digest(job["request"]))])
         state = dict(jobs={"request-a": job}, decision_goals={"goal-a": active})
         self.store.snapshot = lambda: state
         current = dict(request_id="request-a", project=self.store.key, receipt_digest=digest(job))
@@ -254,9 +258,11 @@ class IncidentTests(unittest.TestCase):
         self.assertEqual([(row["kind"], row["goal_revision"]) for row in rows],
                          [("submission", 3), ("interaction.signal", 3), ("route", 3)])
         submission_time = datetime.fromisoformat(rows[0]["received_at"]).timestamp()
-        active.update(status="COMPLETED", completed=submission_time + 9)
+        proof = dict(checks_expected=1, checks_passed=1, value_checks=1, check_digest="a" * 64)
+        active.update(status="COMPLETED", completed=submission_time + 9, owner_instruction_ref="host-owned-goal",
+                      completion_checks=[{}], verification=proof)
         self.assertIsNotNone(incidents.emit(self.store, "goal", goal_id="goal-a", goal_revision=3,
-                                           request_id="request-a", status="complete", remaining_count=0))
+                                           request_id="request-a", status="complete", remaining_count=0, **proof))
         records = dreamon_usage.observations(self.store, {"goal_id": "goal-a"})
         outcome = next(row for row in records if row["kind"] == "goal_outcome")
         self.assertEqual(outcome["verified_at"] - outcome["requested_at"], 9)
@@ -267,10 +273,13 @@ class IncidentTests(unittest.TestCase):
         from harness.state import digest
 
         self.store.actor = "actor-a"
-        job = dict(request_id="request-a", project=self.store.key, session=self.store.session)
+        job = dict(request_id="request-a", project=self.store.key, session=self.store.session,
+                   operation="find", input_digest="input-a", request=dict(input={}))
         active = dict(goal_id="goal-a", revision=3, status="ACTIVE", project=self.store.key,
                       session=self.store.session, actor="another-actor",
-                      request_refs=[dict(request_id="request-a")])
+                      permitted_operations=["find"], request_refs=[dict(
+                          request_id="request-a", operation="find", input_digest="input-a",
+                          request_digest=digest(job["request"]))])
         self.store.snapshot = lambda: dict(jobs={"request-a": job}, decision_goals={"goal-a": active})
         for owner, receipt in (("another-actor", digest(job)), ("actor-a", "stale-digest")):
             active["actor"] = owner
@@ -396,6 +405,76 @@ class IncidentTests(unittest.TestCase):
                 self.assertEqual(outside.read_bytes(), b"")
                 self.configure(True)
                 self.assertIsNotNone(incidents.emit(self.store, "operation", request_id="inspect"))
+
+    def part(self, number, packed=False):
+        return self.log.with_name(f"{self.log.name}.{number:06}" + (".gz" if packed else ""))
+
+    def names(self):
+        return sorted(path.name for path in self.log.parent.iterdir())
+
+    def test_a_full_event_file_becomes_a_part_and_the_stream_keeps_its_bytes(self):
+        with patch.object(incidents, "SPLIT_BYTES", 600):
+            sent = [incidents.emit(self.store, "operation", operation=f"step-{index}") for index in range(9)]
+        self.assertEqual(self.names(), [self.log.name, self.part(1).name, self.part(2).name, self.log.name + ".lock"])
+        self.assertEqual(self.log.stat().st_mode & 0o777, 0o600)
+        raw = incidents.read_capture(self.store)
+        self.assertEqual(raw, b"".join(path.read_bytes() for path in (self.part(1), self.part(2), self.log)))
+        first, second = (self.part(number).stat().st_size for number in (1, 2))
+        self.assertEqual(incidents.compress_parts(self.store, first - 1), [])
+        self.assertEqual(incidents.compress_parts(self.store, first), [self.part(1, True).name])
+        self.assertTrue(self.part(2).is_file())
+        self.assertEqual(incidents.compress_parts(self.store, first + second), [self.part(2, True).name])
+        self.assertFalse(self.part(1).exists() or self.part(2).exists())
+        self.assertEqual(incidents.read_capture(self.store), raw)
+        rows, diagnostics = incidents.events(self.store)
+        self.assertEqual(([row["event_id"] for row in rows], diagnostics), (sent, []))
+        self.assertEqual(incidents.compress_parts(self.store, len(raw)), [])
+
+    def test_a_split_that_stopped_ends_at_the_next_event(self):
+        kept = incidents.emit(self.store, "operation", operation="first")
+        rename, calls = os.rename, []
+
+        def stop(*arguments, **options):
+            calls.append(arguments)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            return rename(*arguments, **options)
+
+        with patch.object(incidents, "SPLIT_BYTES", 10), patch.object(incidents.os, "rename", side_effect=stop), \
+                self.assertRaises(KeyboardInterrupt):
+            incidents.emit(self.store, "operation", operation="second")
+        self.assertFalse(self.log.exists())
+        later = incidents.emit(self.store, "operation", operation="third")
+        self.assertEqual([row["event_id"] for row in incidents.events(self.store)[0]], [kept, later])
+        self.assertNotIn(self.log.name + ".new", self.names())
+
+    def test_a_reader_delays_the_split_and_loses_no_event(self):
+        first = incidents.emit(self.store, "operation", operation="first")
+        with incidents._event_folder(self.root, "_local/incidents.md", write=False) as (_, _, lock), \
+                patch.object(incidents, "SPLIT_BYTES", 10):
+            incidents.fcntl.flock(lock, incidents.fcntl.LOCK_SH)
+            second = incidents.emit(self.store, "operation", operation="second")
+            self.assertFalse(self.part(1).exists())
+        with patch.object(incidents, "SPLIT_BYTES", 10):
+            third = incidents.emit(self.store, "operation", operation="third")
+        self.assertTrue(self.part(1).is_file())
+        self.assertEqual([row["event_id"] for row in incidents.events(self.store)[0]], [first, second, third])
+
+    def test_a_damaged_or_absent_part_gives_a_diagnostic_and_the_writer_continues(self):
+        with patch.object(incidents, "SPLIT_BYTES", 10):
+            for name in "abc":
+                incidents.emit(self.store, "operation", operation=name)
+        incidents.compress_parts(self.store, 10 ** 9)
+        packed = self.part(1, True)
+        whole = packed.read_bytes()
+        packed.write_bytes(whole[:-12])
+        self.assertIn("damaged part", incidents.events(self.store)[1][0])
+        self.assertIsNotNone(incidents.emit(self.store, "operation", operation="d"))
+        packed.unlink()
+        self.assertIn("is absent", incidents.events(self.store)[1][0])
+        packed.write_bytes(whole)
+        packed.chmod(0o600)
+        self.assertEqual(len(incidents.events(self.store)[0]), 4)
 
 
 if __name__ == "__main__":

@@ -7,8 +7,10 @@ Commands (JSON output). load and reason end with a full check of the file and ke
                              file. An existing file without --overwrite is an error, and a second knowledge base
                              file in the folder of a knowledge base is an error too
   load FILE [--per-record --error-log LOG]
-                             import ontology records from a JSON file. --per-record: a wrong record writes nothing and
-                             gives one line of LOG; the other records load
+                             import ontology records from a JSON file. A record that breaks a rule of its table goes in
+                             with the reason in the column check_errors, and the reply names it (key incomplete).
+                             --per-record: a record that no table can take writes nothing and gives one line of LOG; the
+                             other records load
   correct-literal FILE       correct one exact asserted literal of one passage. The fact keeps its ID, except when another
                              passage states the earlier value: that value keeps the ID (reply key kept_fact_id)
   load-owl2rl [--valid-from DATE]  import the OWL 2 RL rules (needs the passages of kb/owl2rl.py)
@@ -86,7 +88,8 @@ Commands (JSON output). load and reason end with a full check of the file and ke
                              run the fixed check list of kb/checks.json and the checks.json of the KB folder and
                              write DIR/gate.json with the sections
                              source, open_work and derived. Each option value comes from checks.json; the input
-                             paths come from the parameters. class_without_superclass is open work: it fails no check.
+                             paths come from the parameters. class_without_superclass and class_outside_upper are
+                             open work: they fail no check.
                              Section source also holds one check per group of the checks of kind sql (gate_sql)
 
 Every command needs --db FILE. open_db opens the file. A write command inserts new rows and keeps the values of the
@@ -122,8 +125,9 @@ of the key 'review' of structure get the names 'review.NAME'. A check without a 
 with a start or an end date, which are no defects.
 """
 import argparse
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from datetime import date, datetime, timezone
+import fcntl
 import hashlib
 import json
 from pathlib import Path
@@ -134,14 +138,17 @@ import sys
 import one_database
 import passages
 import paths
-from collection_store import require_writer
+from checks import check_warning, record_stop
+from collection_store import lock_option, lock_wait
 from passages import NO_DATE, check_options, spans as cut_spans, valid_as_of
 from relational import allow_empty_kinds, identity, insert as insert_legacy
 import reasoning
 from resource_store import ONTOLOGY_TABLES, canonical, public_only
-from row_write import add_time_columns, all_columns, content_columns, has_times, utc_now, write
+from row_write import ERROR_COLUMN, add_time_columns, all_columns, content_columns, digest_columns, has_times, utc_now, value_columns, write
 import marks
+from table_rules import column_of, cover_new_tables, entries_of, error_text, open_columns
 import triage
+from database import open_database, warn_sqlite_write
 
 ROOT = Path(__file__).resolve().parent
 NAMESPACES = {
@@ -162,59 +169,27 @@ KIND_CLASS = {'class': 'owl:Class', 'individual': 'owl:NamedIndividual', 'object
 MODES = ('init', 'load', 'update', 'overwrite', 'read')
 
 
-CHANGES = re.compile(r'\s*(?:BEGIN\s+IMMEDIATE|INSERT|UPDATE|DELETE|REPLACE|WITH|CREATE|DROP|ALTER)\b', re.I)
-
-
 class OntologyConnection(one_database.OneConnection):
     """Connection of open_db. write_mode: 'load', 'update' or None (read). skipped: table name to the count of rows
     that a load skipped because a row with the same key exists. closed_statements: the stored statements with an end that
     a record without an end repeated. skipped_dates: the records whose dates a stored statement did not take, with both
-    dates. replaced_rows: after end_whole of mode
-    'overwrite', the count of the rows in hist_replaced_row for each table, else None."""
+    dates. row_errors: the reasons of each row that a load wrote with one (table_rules.tell). replaced_rows: after
+    end_whole of mode 'overwrite', the count of the rows in hist_replaced_row for each table, else None."""
     write_mode = None
     skipped = None
     closed_statements = None
     skipped_dates = None
+    row_errors = None
     replaced_rows = None
-    writer_path = None
-    writer_known = False
-
-    def execute(self, sql, *values):
-        return self._write(super().execute, sql, *values)
-
-    def executemany(self, sql, *values):
-        return self._write(super().executemany, sql, *values)
-
-    def _write(self, run, sql, *values):
-        """Look at the writer of the collection after the first change of a transaction. The lock is held then, and the
-        collection can have another writer since the file was opened: the write permission of the file does not stop an open
-        connection."""
-        if self.writer_path is None:
-            return run(sql, *values)
-        if not self.in_transaction:
-            self.writer_known = False
-        cursor = run(sql, *values)
-        if not self.writer_known and self.in_transaction and CHANGES.match(sql):
-            try:
-                require_writer(self.writer_path)
-            except BaseException:
-                self.rollback()
-                raise
-            self.writer_known = True
-        return cursor
 
 
 def own_connection(db):
-    """True for a connection of open_db and for the connection of a server collection (postgres_writer.ServerConnection)."""
-    return isinstance(db, OntologyConnection) or getattr(db, 'server', False)
+    """True for a connection of open_db."""
+    return isinstance(db, OntologyConnection)
 
 
 # The key archive of the reply of an overwrite.
 REPLACED_ROWS = 'no program wrote a copy: the table hist_replaced_row of the same file holds the replaced rows'
-
-
-# A writer waits this time in seconds for the lock of another writer or of a long reader.
-LOCK_WAIT = 120
 
 
 def file_digest(path):
@@ -222,13 +197,15 @@ def file_digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def _create_file(path):
+def _create_file(path, lock_seconds=None):
     """Create the database file at path from kb/schema.sql, and the ontology layer."""
     one_database.require_only(path, command='kb/ontology.py --db {found} load FILE')
     path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(str(path), factory=OntologyConnection)
+    db = open_database(str(path), factory=OntologyConnection, wait=lock_wait(lock_seconds))
+    db.writes = True
     try:
         db.executescript((ROOT / 'schema.sql').read_text())
+        cover_new_tables(db, new=True)
         create(db)
     except BaseException:
         db.close()
@@ -242,6 +219,7 @@ def _replace_content(db, path):
     db.begin_whole()
     first = one_database.replace_content(db, one_database.file_sha256(db, path))
     db.executescript((ROOT / 'schema.sql').read_text())
+    cover_new_tables(db, new=True)
     create(db)
 
     def settle():
@@ -251,7 +229,7 @@ def _replace_content(db, path):
     db.before_end = settle
 
 
-def open_db(path, mode='load', archive=None):
+def open_db(path, mode='load', archive=None, lock_seconds=None):
     """Open the ontology database file at path and return a sqlite3.Connection with foreign_keys ON.
 
     mode 'init': create the file (kb/schema.sql, the ontology layer); ValueError when the file exists.
@@ -262,7 +240,8 @@ def open_db(path, mode='load', archive=None):
     each earlier row that the new content does not hold. archive: accepted without an effect, no program writes a copy.
     mode 'read': open an existing file with SQLite URI mode=ro. Persistent database writes are rejected by SQLite;
     connection-local temporary tables and views remain available. MCP and HTTP server readers additionally set
-    PRAGMA query_only=ON in their server-specific openers."""
+    PRAGMA query_only=ON in their server-specific openers.
+    lock_seconds: the time that a call waits for the lock of another program (collection_store.lock_wait)."""
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}: use one of {", ".join(MODES)}')
     path = Path(path)
@@ -271,19 +250,18 @@ def open_db(path, mode='load', archive=None):
     if mode == 'init':
         if path.exists():
             raise ValueError(f'{path}: the file exists; init creates a new file (--overwrite replaces it)')
-        db = _create_file(path)
+        db = _create_file(path, lock_seconds)
         db.execute('PRAGMA foreign_keys=ON')
         db.write_mode = 'load'
         return db
     if not path.is_file():
         raise ValueError(f'{path}: no such file')
     if mode != 'read':
-        require_writer(path)
-    uri = path.resolve().as_uri() + ('?mode=ro' if mode == 'read' else '?mode=rw')
-    db = sqlite3.connect(uri, uri=True, factory=OntologyConnection, timeout=LOCK_WAIT)
+        warn_sqlite_write(path)
+    db = open_database(path.resolve(), 'ro' if mode == 'read' else 'rw', factory=OntologyConnection, wait=lock_wait(lock_seconds))
     db.execute('PRAGMA foreign_keys=ON')
     db.write_mode = None if mode == 'read' else 'load' if mode == 'overwrite' else mode
-    db.writer_path = None if mode == 'read' else path
+    db.writes = mode != 'read'
     if mode == 'overwrite':
         try:
             _replace_content(db, path)
@@ -307,14 +285,20 @@ def insert(db, table, values, defaults=()):
     """Insert a row. A plain connection keeps the rule of relational.insert. A connection of open_db in mode load
     skips a row whose key exists and counts it (db.skipped). In mode update the row with the key takes each value
     that is not None; a column with the value None keeps the stored value. defaults: the columns whose value the
-    record did not give (the caller filled a default value); mode update keeps the stored value of these columns."""
+    record did not give (the caller filled a default value); mode update keeps the stored value of these columns.
+    A stored row with a reason in ERROR_COLUMN takes the values that it waits for (insert_or_fill)."""
     mode = getattr(db, 'write_mode', None)
-    key = _primary_key(db, table) if mode in ('load', 'update') else None
+    waits = mode != 'update' and table not in FILLABLE and error_list(db, table) is not None
+    key = _primary_key(db, table) if waits or mode in ('load', 'update') else None
     if not key:
         return insert_legacy(db, table, values)
-    columns = _columns(db, table)
+    columns = value_columns(db, table, values)
     where = ' AND '.join(f'{k}=?' for k in key)
     key_values = [values[columns.index(k)] for k in key]
+    if waits and db.execute(f'SELECT 1 FROM {table} WHERE {where} AND {ERROR_COLUMN} IS NOT NULL', key_values).fetchone():
+        return insert_or_fill(db, table, values)
+    if mode not in ('load', 'update'):
+        return insert_legacy(db, table, values)
     if db.execute(f'SELECT 1 FROM {table} WHERE {where}', key_values).fetchone() is None:
         write(db, table, values, columns=columns)
     elif mode == 'load':
@@ -476,6 +460,7 @@ def add_support_table(db):
         rows = db.execute(f'SELECT {names} FROM main.{SUPPORT_TABLE} ORDER BY rowid').fetchall()
         db.execute(f'DROP TABLE main.{SUPPORT_TABLE}')
     _add_tables(db, (SUPPORT_TABLE,))
+    cover_new_tables(db)
     if rows:
         db.executemany(f"INSERT INTO main.{SUPPORT_TABLE}({names}) VALUES({','.join('?' * len(columns))})", rows)
 
@@ -556,7 +541,7 @@ def source_list_languages(source_list):
     """The language of each source of a source list: {edition_id: TAG}. The file is the JSON Lines source list of
     kb/acquire.py (read_source_list); an entry with the key language gives the edition 'ed:' + id (the edition ID of
     kb/build.py and kb/load_sources.py) the tag of that key (acquire.language_tag, in lowercase). A missing file or
-    None gives {}. ValueError names the entry when the key language is no language tag."""
+    None gives {}. A key language that is no language tag gives a warning, and the edition stays without a language here."""
     if source_list is None:
         return {}
     import acquire
@@ -566,7 +551,8 @@ def source_list_languages(source_list):
             try:
                 languages['ed:' + entry['id']] = acquire.language_tag(entry['language'])
             except ValueError as error:
-                raise ValueError(f"source list entry {entry['id']}: key language: {error}") from None
+                # TODO: the code after this check must handle the missing value
+                check_warning(False, f"source list entry {entry['id']}: key language: {error}")
     return languages
 
 
@@ -944,7 +930,25 @@ def json_values(values):
     return json.dumps(values, ensure_ascii=False, separators=(',', ':'))
 
 
-def meaning_definitions(record, stored=None):
+def readable_value(errors, column, value, rule, read, default=None):
+    """The result of read(). With a list errors, a value that read refuses gives default, and errors gets the entry of
+    table_rules.error_text for the column. errors None: the error of read stays, for a file without the column check_errors."""
+    try:
+        return read()
+    except RECORD_ERRORS as error:
+        if errors is None:
+            raise
+        reason = f'{error.args[0]} is missing' if isinstance(error, KeyError) else str(error)
+        errors.append(dict(column=column, rule=rule, value=value, reason=reason))
+        return default
+
+
+def error_list(db, table):
+    """An empty list for the reasons of a new row, or None for a table without the column check_errors."""
+    return [] if ERROR_COLUMN in _columns(db, table) else None
+
+
+def meaning_definitions(record, stored=None, errors=None):
     """The values of the columns definition, definitions and examples of a meaning record of `load`.
 
     Key definitions: the definitions (language_values, one for each language). Key definition: the text of the
@@ -954,33 +958,43 @@ def meaning_definitions(record, stored=None):
     stored: the stored (definition, definitions, examples) of the meaning, or None. A record without the key
     definitions keeps the stored definitions when its definition equals the stored definition; a record without
     the key examples keeps the stored examples. A record with an empty list definitions and a definition text other
-    than '' counts as a record with the key definition only."""
+    than '' counts as a record with the key definition only. errors: see readable_value. With a list, a record without a
+    definition has the text '' and gets the mark of the case definition_missing."""
     if 'definitions' in record and not record['definitions'] and record.get('definition'):
         # A record of export-records of a meaning with no item and a definition text (definition_values).
         record = {k: v for k, v in record.items() if k != 'definitions'}
+    form = 'a list of {"@value": TEXT, "@language": TAG}'
+    values = None
     if 'definitions' in record:
-        values = language_values(record['definitions'], 'definitions', one_per_language=True)
+        values = readable_value(errors, 'definitions', record['definitions'], form + ', one for each language',
+                                lambda: language_values(record['definitions'], 'definitions', one_per_language=True))
+    if values is not None:
         text = record.get('definition')
         if text:
             first = [v for v in values if v['@value'] == text]
             if not first:
-                raise ValueError(f"meaning {record.get('meaning_id')}: the definition is no value of definitions")
-            values = first[:1] + [v for v in values if v is not first[0]]
+                reason = f"meaning {record.get('meaning_id')}: the definition is no value of definitions"
+                if errors is None:
+                    raise ValueError(reason)
+                errors.append(dict(column='definition', rule='one value of definitions', value=text, reason=reason))
+            values = first[:1] + [v for v in values if not first or v is not first[0]]
         else:
             text = values[0]['@value'] if values else ''
         definitions = json_values(values)
     else:
-        if 'definition' not in record:
+        text = record.get('definition')
+        if errors is None and 'definition' not in record:
             raise ValueError(f"meaning {record.get('meaning_id')}: give definition or definitions")
-        text = record['definition']
+        if text is None and errors is not None:
+            text = stored[0] or '' if stored is not None else ''
         if stored is not None and stored[0] == text:
-            definitions = stored[1]
+            definitions = stored[1] or '[]'
         else:
             definitions = json_values([{'@value': text, '@language': UNDETERMINED}] if text else [])
+    examples = stored[2] or '[]' if stored is not None else '[]'
     if 'examples' in record:
-        examples = json_values(language_values(record['examples'], 'examples'))
-    else:
-        examples = stored[2] if stored is not None else '[]'
+        examples = readable_value(errors, 'examples', record['examples'], form,
+                                  lambda: json_values(language_values(record['examples'], 'examples')), examples)
     return text, definitions, examples
 
 
@@ -1208,6 +1222,8 @@ OLD_ENTITY_KIND_CHECK = (
     "CHECK(kind IN ('class','individual','object_property','datatype_property','annotation_property','datatype','concept'))"
 )
 NEW_ENTITY_KIND_CHECK = OLD_ENTITY_KIND_CHECK.replace("'concept'", "'concept','rdf_property'")
+# The rule without its CHECK( ): a rule that also accepts a row with a reason (table_rules.with_reasons) has the same words.
+OLD_ENTITY_KINDS, NEW_ENTITY_KINDS = (rule[len('CHECK('):-1] for rule in (OLD_ENTITY_KIND_CHECK, NEW_ENTITY_KIND_CHECK))
 
 
 def _entity_ddl(db):
@@ -1255,11 +1271,11 @@ def rdf_property_transaction(db, *, rollback=False):
 def migrate_rdf_property_kind(db):
     """Expand the kind CHECK in the existing database and preserve the other schema objects."""
     ddl = _entity_ddl(db)
-    if ddl is None or NEW_ENTITY_KIND_CHECK in ddl:
+    if ddl is None or NEW_ENTITY_KINDS in ddl:
         return False
     if not db.in_transaction or db.execute('PRAGMA foreign_keys').fetchone()[0]:
         raise ValueError('run the RDF property migration inside rdf_property_transaction')
-    if ddl.count(OLD_ENTITY_KIND_CHECK) != 1:
+    if ddl.count(OLD_ENTITY_KINDS) != 1:
         raise ValueError('unsupported kb_entity kind constraint')
     target = re.sub(r'^CREATE TABLE ["\[]?kb_entity["\]]?\s*\(', 'CREATE TABLE kb_entity_kind_upgrade(', ddl, count=1)
     if target == ddl:
@@ -1268,7 +1284,7 @@ def migrate_rdf_property_kind(db):
         "SELECT sql FROM main.sqlite_schema WHERE tbl_name='kb_entity' AND type IN ('index','trigger') "
         "AND sql IS NOT NULL ORDER BY type,name")]
     columns = 'rowid,' + ','.join(all_columns(db, 'kb_entity'))
-    db.execute(target.replace(OLD_ENTITY_KIND_CHECK, NEW_ENTITY_KIND_CHECK, 1))
+    db.execute(target.replace(OLD_ENTITY_KINDS, NEW_ENTITY_KINDS, 1))
     db.execute(f'INSERT INTO kb_entity_kind_upgrade({columns}) SELECT {columns} FROM kb_entity')
     before, = db.execute('SELECT count(*) FROM kb_entity').fetchone()
     after, = db.execute('SELECT count(*) FROM kb_entity_kind_upgrade').fetchone()
@@ -1299,23 +1315,20 @@ def create(db, sources=None):
     None: the languages of sources.jsonl in the folder of the database file (folder_source_languages)."""
     if sources is None:
         sources = folder_source_languages(db)
-    if getattr(db, 'server', False):
-        with db:
-            db.update_layer()
-        fill_definitions(db, sources)
-        fill_definition_languages(db, sources)
-        retag_definitions(db, sources)
-        with db:
-            _general_records(db)
-        return None
+    new = not has_layer(db)
     upgraded = upgrade(db, sources)
     db.executescript((ROOT / 'ontology.sql').read_text())
-    if NEW_ENTITY_KIND_CHECK not in _entity_ddl(db):
+    if new:         # a present database gets these indexes from kb/index_structures.py DB --apply only
+        import index_structures
+        with db:
+            index_structures.add(db)
+    if NEW_ENTITY_KINDS not in _entity_ddl(db):
         with rdf_property_transaction(db):
             migrate_rdf_property_kind(db)
     # A table of a database of before the row time columns gets them (row_write.add_time_columns).
     add_time_columns(db)
     allow_empty_kinds(db)
+    cover_new_tables(db)
     if db.execute('PRAGMA user_version').fetchone()[0] < SCHEMA_VERSION:
         db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
     with db:
@@ -1520,43 +1533,56 @@ def insert_or_fill(db, table, values, defaults=(), counted=None):
     from 'active' to 'deprecated' only. The columns of MERGEABLE (meaning.definitions and examples) take the new
     language values of the call after the stored values (merge_language_values); the stored values stay. A new
     definition of a language with a stored definition is another change.
+    A column that a reason of the stored row names is fillable too (table_rules.open_columns): the row takes the value of
+    the record, and row_write.write removes the reason. A record that itself has an unreadable value for a stored
+    row is an error, except when the row has this reason: the stored row stays as it is.
     Another change of an existing row: a plain connection refuses it (ValueError). A connection of open_db in mode
     load keeps the stored value; it counts the row as skipped (db.skipped) when the call fills no column. Mode
     update writes the values (insert). defaults: see insert. counted: the table name for db.skipped, default table.
     """
-    keys, fillable = FILLABLE[table]
-    columns = _columns(db, table)
+    keys, fillable = FILLABLE.get(table) or (_primary_key(db, table), ())
+    columns = value_columns(db, table, values)
     key_values = [values[columns.index(k)] for k in keys]
     where = ' AND '.join(f'{k}=?' for k in keys)
     stored = db.execute(f'SELECT {",".join(columns)} FROM {table} WHERE {where}', key_values).fetchone()
     mode = getattr(db, 'write_mode', None)
-    if stored is None or mode == 'update':
-        insert(db, table, values, defaults)
-        return
-    filled = False
-    mergeable = MERGEABLE.get(table, {})
+    if stored is None:
+        return insert(db, table, values, defaults)
+    changes, mergeable = {}, MERGEABLE.get(table, {})
+    held = None if error_list(db, table) is None else db.execute(
+        f'SELECT {ERROR_COLUMN} FROM {table} WHERE {where}', key_values).fetchone()[0]
+    waits, held = open_columns(held, dict(zip(columns, stored))), entries_of(held)
+    given = entries_of(values[columns.index(ERROR_COLUMN)]) if ERROR_COLUMN in columns else []
+    if new := [entry for entry in given if entry not in held]:
+        raise ValueError(new[0]['reason'])
+    if mode == 'update':
+        return insert(db, table, values, defaults)
     for column, old, new in zip(columns, stored, values):
-        if old == new or new is None:
+        if old == new or new is None or column == ERROR_COLUMN:
             continue
         if column in mergeable:
-            merged, conflict = merge_language_values(old, new, mergeable[column])
+            merged, conflict = merge_language_values(old or '[]', new, mergeable[column])
             if merged is not None:
-                write(db, table, changes={column: merged}, where=where, params=key_values)
-                filled = True
+                changes[column] = merged
             if not conflict or mode == 'load':
                 continue
             raise ValueError(f'{table} {"/".join(map(str, key_values))}: column {column} holds another value for a '
                              'language of the new value; add a new record')
-        if (column in fillable and old is None) or (table == 'kb_entity' and column == 'status'
+        if (column in fillable and old is None) or column in waits or (table == 'kb_entity' and column == 'status'
                                                     and (old, new) == ('active', 'deprecated')):
-            write(db, table, changes={column: new}, where=where, params=key_values)
-            filled = True
+            changes[column] = new
         elif mode == 'load':
             continue
         else:
             raise ValueError(f'{table} {"/".join(map(str, key_values))}: column {column} holds a different value; '
                              'add a new record')
-    if mode == 'load' and not filled:
+    if any(entry['column'] and entry['column'] not in columns and entry not in given for entry in held):
+        # The record gives a readable value for a field that is no column, for example status of a fact.
+        kept = [entry for entry in held if entry['column'] in columns and entry['column'] not in changes or entry in given]
+        changes[ERROR_COLUMN] = error_text(kept) if kept else None
+    if changes:
+        write(db, table, changes=changes, where=where, params=key_values)
+    elif mode == 'load':
         _skip(db, counted or table)
 
 
@@ -1692,27 +1718,28 @@ def keep_first_support(db, fact_id):
 
 def change_support(db, fact_id, passage_id, changes, times=None, support_key=None):
     """Write column values of one statement of a passage, then settle_fact. The only passage of a fact keeps its values in
-    kb_fact. support_key None: the first statement of reasoning.fact_supports."""
+    kb_fact. times: the row times of the row of src_fact_passage. A changed row of kb_fact gets the present time, because
+    the search index finds a changed row by its time. support_key None: the first statement of reasoning.fact_supports."""
     if _support_row(db, fact_id, passage_id) is not None:
         if support_key is None:
             support_key = next(s['support_key'] for s in reasoning.fact_supports(db, fact_id) if s['passage_id'] == passage_id)
         add_support_table(db)
         write(db, SUPPORT_TABLE, changes=changes, where='fact_id=? AND passage_id=? AND support_key=?',
               params=(fact_id, passage_id, support_key), times=times)
-        settle_fact(db, fact_id, times)
+        settle_fact(db, fact_id)
     elif not write(db, 'kb_fact', changes=changes, where="fact_id=? AND passage_id=? AND origin='asserted'",
-                   params=(fact_id, passage_id), times=times).rowcount:
+                   params=(fact_id, passage_id)).rowcount:
         raise ValueError(f'{passage_id} is no support of the fact {fact_id}')
 
 
 def add_support(db, fact_id, passage_id, valid_from=None, valid_until=None, annotations=None, status='active', times=None,
-                exact=False):
+                exact=False, errors=None):
     """Store a statement of a passage for an asserted fact, then settle_fact. annotations: JSON text or None. Return True
     when the call wrote a row.
 
     A statement that the database holds (held_support) keeps its values: an active one takes valid_until and annotations
     when they are null, and a withdrawn one takes nothing. The first call for a fact also writes the row of the passage
-    in kb_fact."""
+    in kb_fact. times: see change_support. errors: the reasons of the new row (readable_value)."""
     held = held_support(db, fact_id, passage_id, valid_from, valid_until, annotations, exact)
     if held:
         changes = {name: value for name, value in (('valid_until', valid_until), ('annotations', annotations))
@@ -1723,8 +1750,8 @@ def add_support(db, fact_id, passage_id, valid_from=None, valid_until=None, anno
     keep_first_support(db, fact_id)
     first = _support_row(db, fact_id, passage_id) is None
     write(db, SUPPORT_TABLE, (fact_id, passage_id, status, valid_from, valid_until, annotations, '' if first else identity(
-        'sup', fact_id, passage_id, valid_from or '', valid_until or '', annotations or '', status)), times=times)
-    settle_fact(db, fact_id, times)
+        'sup', fact_id, passage_id, valid_from or '', valid_until or '', annotations or '', status), *_given(errors)), times=times)
+    settle_fact(db, fact_id)
     return True
 
 
@@ -1756,23 +1783,46 @@ def state_fact(db, fact_id, passage_id, valid_from=None, valid_until=None, annot
     _drop_trace(db, fact_id)
 
 
+def fact_terms(record):
+    """(subject, predicate, object, object_kind, datatype, language) of a fact record. An absent part of the triple is None."""
+    parts = record['triple']
+    if not isinstance(parts, list) or not 0 < len(parts) < 4 or all(part is None for part in parts):
+        raise ValueError('triple is no list of a subject, a predicate and an object')
+    return (*parts, *[None] * (3 - len(parts)), record.get('object_kind') or 'entity', record.get('datatype'), record.get('language'))
+
+
 def _load_fact(db, fact_id, terms, record):
-    """Write one fact record: a new fact, a further support of a stored fact, or values of a stored support."""
-    passage, status = record['passage_id'], record.get('status')
-    dates = record.get('valid_from'), record.get('valid_until'), fact_annotations(record)
+    """Write one fact record: a new fact, a further support of a stored fact, or values of a stored support.
+
+    A withdrawal without valid_until and without a stored date stays an error: no row can say when the passage ends."""
+    passage, status, errors = record.get('passage_id'), record.get('status'), error_list(db, 'kb_fact')
+    dates = record.get('valid_from'), record.get('valid_until'), readable_value(
+        errors, 'annotations', record.get('annotations'), 'one JSON object', lambda: fact_annotations(record))
     if status not in (None, 'active', 'withdrawn'):
-        raise ValueError(f'fact status {status!r}: use active or withdrawn')
+        reason = f'fact status {status!r}: use active or withdrawn'
+        if errors is None:
+            raise ValueError(reason)
+        errors.append(dict(column='status', rule="status IN ('active','withdrawn')", value=status, reason=reason))
+        status = None
     withdrawn = status == 'withdrawn'
     if withdrawn and not dates[1]:
         raise ValueError('a withdrawn fact record needs valid_until')
-    row, mode = (fact_id, *terms, 'asserted', passage, None, *dates), getattr(db, 'write_mode', None)
+    row, mode = (fact_id, *terms, 'asserted', passage, None, *dates, *_given(errors)), getattr(db, 'write_mode', None)
     stored = db.execute('SELECT origin,passage_id FROM kb_fact WHERE fact_id=?', (fact_id,)).fetchone()
     if stored is None:
         insert(db, 'kb_fact', row)
-        if withdrawn:
+        if withdrawn and passage is not None:
+            end_support(db, fact_id, passage, dates[1])
+        return
+    if stored[0] != 'derived' and None in (passage, stored[1]):
+        # Without a passage, the record or the row has no support. A passage of the record completes the row.
+        insert_or_fill(db, 'kb_fact', row)
+        if withdrawn and passage is not None:
             end_support(db, fact_id, passage, dates[1])
         return
     if stored[0] == 'derived':
+        if passage is None or errors:
+            raise ValueError(errors[0]['reason'] if errors else 'passage_id is missing')
         if not withdrawn:
             state_fact(db, fact_id, passage, *dates)
         elif mode == 'load':
@@ -1781,7 +1831,7 @@ def _load_fact(db, fact_id, terms, record):
     repeated = held_support(db, fact_id, passage, *dates, renewed=mode != 'update')
     if repeated is None and mode != 'update' or repeated is None and not any(
             s['passage_id'] == passage for s in reasoning.fact_supports(db, fact_id)):
-        add_support(db, fact_id, passage, *dates, status=status or 'active')
+        add_support(db, fact_id, passage, *dates, status=status or 'active', errors=errors)
         if mode == 'update' and not withdrawn:
             write(db, 'kb_fact', changes=dict(passage_id=passage), where='fact_id=?', params=(fact_id,))
             settle_fact(db, fact_id)
@@ -1810,7 +1860,7 @@ def _load_fact(db, fact_id, terms, record):
         return _skip(db, 'kb_fact')
     add_support_table(db)
     # A record without a status keeps the stored one, so a repeated load reopens no withdrawn support.
-    insert_or_fill(db, SUPPORT_TABLE, (fact_id, passage, status or held[0], *dates, key),
+    insert_or_fill(db, SUPPORT_TABLE, (fact_id, passage, status or held[0], *dates, key, *_given(errors)),
                    () if status else ('status',), counted='kb_fact')
     if mode == 'update' and passage != stored[1] and _support_row(db, fact_id, passage)[0] == 'active':
         write(db, 'kb_fact', changes=dict(passage_id=passage), where='fact_id=?', params=(fact_id,))
@@ -1827,24 +1877,46 @@ def counts(db):
             if db.execute("SELECT 1 FROM sqlite_schema WHERE name=?", (t,)).fetchone()}
 
 
+def _given(errors):
+    """The last value of a row: the reasons of a record with an unreadable value, or no value."""
+    return (error_text(errors),) if errors else ()
+
+
+def _checked_rule(db, rule):
+    """reasoning.rule_record of a rule whose body a run can evaluate, or the error of its body."""
+    r = reasoning.rule_record(rule)
+    if r.get('body_sql') is not None:
+        reasoning.validate(db, r['body_sql'])
+        reasoning.check_negation(r['body_sql'], [e['negated_predicate'] for e in r.get('exceptions', [])], r.get('kind'))
+    return r
+
+
+def rule_exceptions(record):
+    """The exceptions of a rule record as objects. A text is the description of an exception without negated_predicate."""
+    given = record.get('exceptions') or []
+    return [e if isinstance(e, dict) else {'description': e} for e in (given if isinstance(given, list) else [given])]
+
+
 def load_rules(db, rules):
     """Insert rule records. A version with valid_from closes each earlier open version of the same rule
-    (valid_until = that date). Without valid_from, `structure` lists the earlier open versions."""
+    (valid_until = that date). Without valid_from, `structure` lists the earlier open versions. A rule with a body that no
+    run can evaluate goes in without a body, with its reason: no run evaluates it."""
     for rule in rules:
-        r = reasoning.rule_record(rule)
-        if r.get('body_sql') is not None:
-            reasoning.validate(db, r['body_sql'])
-            reasoning.check_negation(r['body_sql'], [e['negated_predicate'] for e in r.get('exceptions', [])], r['kind'])
-        insert_or_fill(db, 'kb_inference_rule', (r['rule_id'], r['version'], r['kind'], r.get('stratum', 0),
-                                              r.get('priority', 0), r['condition'], r['action'], r.get('head_predicate'),
-                                              r.get('body_pattern'), r.get('body_sql'), r['passage_id'],
-                                              r.get('status', 'active'), r.get('valid_from'), r.get('valid_until')),
+        rule = dict(rule, exceptions=rule_exceptions(rule))
+        errors, pattern = error_list(db, 'kb_inference_rule'), ('body', 'head', 'negated', 'filters', 'body_pattern', 'body_sql')
+        r = readable_value(errors, 'body_sql', {key: rule[key] for key in pattern if key in rule},
+                           'a pattern or a SELECT that a run can evaluate', lambda: _checked_rule(db, rule),
+                           {key: value for key, value in rule.items() if key not in pattern})
+        insert_or_fill(db, 'kb_inference_rule', (r['rule_id'], r['version'], r.get('kind'), r.get('stratum', 0),
+                                              r.get('priority', 0), r.get('condition'), r.get('action'), r.get('head_predicate'),
+                                              r.get('body_pattern'), r.get('body_sql'), r.get('passage_id'),
+                                              r.get('status', 'active'), r.get('valid_from'), r.get('valid_until'), *_given(errors)),
                        _absent(r, stratum='stratum', priority='priority', status='status'))
         if r.get('valid_from'):
             write(db, 'kb_inference_rule', changes={'valid_until': r['valid_from']},
                   where='rule_id=? AND version<? AND valid_until IS NULL', params=(r['rule_id'], r['version']))
-        for i, e in enumerate(r.get('exceptions', [])):
-            insert(db, 'kb_rule_exception', (r['rule_id'], r['version'], i, e['negated_predicate'], e['description'],
+        for i, e in enumerate(r['exceptions']):
+            insert(db, 'kb_rule_exception', (r['rule_id'], r['version'], i, e.get('negated_predicate'), e.get('description'),
                                           e.get('passage_id')))
 
 
@@ -1869,21 +1941,41 @@ def _literal_correction_index(db):
     return by_tuple
 
 
+# The states of src_occurrence_review. A row without a stated reason holds its state as the reason: nobody read the text.
+REVIEW_STATES = ('pending_context', 'ambiguous', 'unresolved')
+
+
 def _occurrence_review(db, occurrence, oid, fid):
     candidates = occurrence.get('candidate_meaning_ids')
     if candidates is None:
         return
-    if not isinstance(candidates, list) or not all(isinstance(item, str) and item.strip() for item in candidates):
-        raise ValueError('candidate_meaning_ids must be an array of meaning identifiers')
-    candidates = sorted(set(candidates))
+    errors = error_list(db, 'src_occurrence_review')
+    readable = isinstance(candidates, list) and all(isinstance(item, str) and item.strip() for item in candidates)
+    if not readable:
+        reason = 'candidate_meaning_ids must be an array of meaning identifiers'
+        if errors is None:
+            raise ValueError(reason)
+        errors.append(dict(column='candidate_meaning_ids', rule='an array of meaning identifiers', value=candidates, reason=reason))
+    candidates = sorted(set(candidates)) if readable else []
     for ident in candidates:
         if not db.execute('SELECT 1 FROM kb_meaning_form WHERE form_id=? AND meaning_id=?', (fid, ident)).fetchone():
             raise ValueError(f'unknown candidate meaning for this form: {ident}')
     state = 'unresolved' if not candidates else 'pending_context' if len(candidates) == 1 else 'ambiguous'
     reason = occurrence.get('review_reason', state)
     if not isinstance(reason, str) or not reason.strip():
-        raise ValueError('review_reason must contain text')
-    insert_legacy(db, 'src_occurrence_review', (oid, json.dumps(candidates), state, reason))
+        if errors is None:
+            raise ValueError('review_reason must contain text')
+        errors.append(dict(column='reason', rule='a text', value=reason, reason='review_reason must contain text'))
+        reason = None
+    row = (oid, json.dumps(candidates) if readable else None, state, reason)
+    stored = db.execute('SELECT occurrence_id,candidate_meaning_ids,review_state,reason FROM src_occurrence_review '
+                        'WHERE occurrence_id=?', (oid,)).fetchone()
+    if stored is not None and tuple(stored) != row:
+        if 'review_reason' not in occurrence:       # a repeated search gives no reason and removes none
+            return _skip(db, 'src_occurrence_review') if hasattr(db, 'skipped') else None
+        _withdraw_row(db, 'src_occurrence_review', 'occurrence_id=?', [oid], 'a later review of the occurrence',
+                      date.today().isoformat())
+    insert_legacy(db, 'src_occurrence_review', (*row, *_given(errors)))
 
 
 # The lists of a load file in load order: a list comes after each list that its records name.
@@ -1923,15 +2015,16 @@ def _records(data, field):
 
 
 def _load_record(db, field, record, correction_index):
-    """Write one record of the list field (RECORD_LISTS). The caller holds the transaction."""
+    """Write one record of the list field (RECORD_LISTS). The caller holds the transaction.
+
+    A record without a needed value, or with a value that a rule of the table or this program cannot read, goes in with the
+    reason in the column check_errors. An absent key, an absent reference and another record with the same key stay an error."""
     if field in ('edition_evidence', 'review_gaps'):
         table = RECORD_LISTS[field]
-        values = tuple(record.get(key) for key in _columns(db, table))
-        if table == 'src_review_gap':
+        if table == 'src_review_gap' and record.get('resolution') is None:
             stored = db.execute('SELECT resolution FROM src_review_gap WHERE gap_key=?', (record['gap_key'],)).fetchone()
-            if stored and values[-1] is None:
-                values = values[:-1] + (stored[0],)
-        insert_legacy(db, table, values)
+            record = dict(record, resolution=stored and stored[0])
+        insert_legacy(db, table, tuple(record.get(key) for key in _columns(db, table) if key != ERROR_COLUMN or key in record))
     elif field == 'gap_resolutions':
         key, evidence = record['gap_key'], record['resolution']
         if not isinstance(evidence, str) or not evidence.strip():
@@ -1945,51 +2038,50 @@ def _load_record(db, field, record, correction_index):
         insert(db, 'kb_namespace', tuple(record))
     elif field == 'passages':
         p = record
-        insert_or_fill(db, 'src_source_passage', (p['passage_id'], p['section_id'], p.get('statement_id'),
-                                                  p.get('ordinal', 0), p['locator'], p.get('summary'),
+        insert_or_fill(db, 'src_source_passage', (p['passage_id'], p.get('section_id'), p.get('statement_id'),
+                                                  p.get('ordinal', 0), p.get('locator'), p.get('summary'),
                                                   p.get('span_sha256')), _absent(p, ordinal='ordinal'))
     elif field == 'domains':
         d = record
-        insert(db, 'kb_domain', (d['domain_id'], d['label'], d.get('parent_domain_id'), d.get('subject_id')))
+        insert(db, 'kb_domain', (d['domain_id'], d.get('label'), d.get('parent_domain_id'), d.get('subject_id')))
     elif field == 'entities':
         e = record
-        insert_or_fill(db, 'kb_entity', (e['entity_id'], e.get('iri'), e['kind'], e.get('status', 'active'),
+        insert_or_fill(db, 'kb_entity', (e['entity_id'], e.get('iri'), e.get('kind'), e.get('status', 'active'),
                                          e.get('replaced_by'), e.get('valid_from'), e.get('valid_until')),
-                       _absent(e, status='status') + (('kind',) if e['kind'] is None else ()))
+                       _absent(e, status='status') + (('kind',) if e.get('kind') is None else ()))
     elif field == 'meanings':
         m = record
         stored = db.execute('SELECT definition,definitions,examples FROM kb_meaning WHERE meaning_id=?',
                             (m['meaning_id'],)).fetchone()
-        text, definitions, examples = meaning_definitions(m, stored)
-        insert_or_fill(db, 'kb_meaning', (m['meaning_id'], m['entity_id'], m['domain_id'], text,
-                                          m.get('definition_kind'), m['authority'], m.get('passage_id'),
+        errors = error_list(db, 'kb_meaning')
+        text, definitions, examples = meaning_definitions(m, stored, errors)
+        insert_or_fill(db, 'kb_meaning', (m['meaning_id'], m.get('entity_id'), m.get('domain_id'), text,
+                                          m.get('definition_kind'), m.get('authority'), m.get('passage_id'),
                                           m.get('reference_title'), m.get('reference_uri'), m.get('reference_edition'),
                                           m.get('reference_locator'), m.get('valid_from'), m.get('valid_until'), None,
-                                          definitions, examples),
+                                          definitions, examples, *_given(errors)),
                        _absent(m, definition_kind='definition_kind') + ('definition_mark',))
     elif field == 'forms':
         f = record
-        fid = form_id(f['written_form'], f['language'])
-        insert(db, 'kb_lexical_form', (fid, f['written_form'], f['language'], normalize(f['written_form'])))
+        fid = form_id(f['written_form'], f.get('language'))
+        insert(db, 'kb_lexical_form', (fid, f['written_form'], f.get('language'), normalize(f['written_form'])))
         insert(db, 'kb_meaning_form', (f['meaning_id'], fid, f['form_type'], f.get('passage_id')))
     elif field == 'occurrences':
         o = record
-        fid = form_id(o['written_form'], o['language'])
-        insert(db, 'kb_lexical_form', (fid, o['written_form'], o['language'], normalize(o['written_form'])))
-        oid = o.get('occurrence_id') or identity('occ', o['passage_id'], fid, o.get('start_offset'))
+        fid = form_id(o['written_form'], o.get('language'))
+        insert(db, 'kb_lexical_form', (fid, o['written_form'], o.get('language'), normalize(o['written_form'])))
+        oid = o.get('occurrence_id') or identity('occ', o.get('passage_id'), fid, o.get('start_offset'))
         try:
-            insert_or_fill(db, 'src_entity_occurrence', (oid, o['passage_id'], fid, o.get('meaning_id'),
-                                                         o.get('start_offset'), o.get('end_offset'), o['method']))
+            insert_or_fill(db, 'src_entity_occurrence', (oid, o.get('passage_id'), fid, o.get('meaning_id'),
+                                                         o.get('start_offset'), o.get('end_offset'), o.get('method')))
             _occurrence_review(db, o, oid, fid)
         except ValueError as error:
-            raise ValueError(f"{error}. Occurrence of '{o['written_form']}' in {o['passage_id']} at "
+            raise ValueError(f"{error}. Occurrence of '{o['written_form']}' in {o.get('passage_id')} at "
                              f"{o.get('start_offset')}: another meaning or method is stored for it. A form that is "
                              'a common phrase gives such conflicts; see the phrase_form list of structure') from error
     elif field == 'facts':
         f = record
-        s, p, o = f['triple']
-        kind = f.get('object_kind', 'entity')
-        terms = (s, p, o, kind, f.get('datatype'), f.get('language'))
+        terms = fact_terms(f)
         corrected_ids = correction_index.get(terms, set())
         if len(corrected_ids) > 1:
             raise ValueError('fact input matches correction history of multiple fact IDs')
@@ -2005,18 +2097,22 @@ def _load_record(db, field, record, correction_index):
         load_rules(db, [record])
     elif field == 'extractions':
         x = record
-        insert(db, 'src_extraction_record', (x['edition_id'], x['tool'], x['tool_version'], x['arguments'],
-                                             x.get('heading'), x['text_sha256'], x['extracted_on'], x.get('verified_on'),
+        insert(db, 'src_extraction_record', (x['edition_id'], x['tool'], x.get('tool_version'), x['arguments'],
+                                             x.get('heading'), x.get('text_sha256'), x.get('extracted_on'), x.get('verified_on'),
                                              x.get('span_count')))
     elif field == 'decisions':
         d = record
         key = decision_key(d)
         if key[0] and not db.execute('SELECT 1 FROM source_document WHERE document_id=?', key[:1]).fetchone():
             raise ValueError(f"decision {form_id(d['written_form'], d['language'])}: no document {key[0]}")
+        errors = error_list(db, 'tmp_build_form_decision')
         if 'triage_rule_id' in d:
-            raise ValueError(f"decision {form_id(d['written_form'], d['language'])}: a decision takes no "
-                             'triage_rule_id; run triage to write the decisions of a triage rule')
-        insert(db, 'tmp_build_form_decision', key + (d['decision'], d['reason']))
+            reason = (f"decision {form_id(d['written_form'], d['language'])}: a decision takes no "
+                      'triage_rule_id; run triage to write the decisions of a triage rule')
+            if errors is None:
+                raise ValueError(reason)
+            errors.append(dict(column='triage_rule_id', rule='no triage_rule_id', value=d['triage_rule_id'], reason=reason))
+        insert(db, 'tmp_build_form_decision', key + (d.get('decision'), d.get('reason'), *_given(errors)))
     elif field == 'decision_reviews':
         r = record
         key = decision_key(r)
@@ -2024,17 +2120,13 @@ def _load_record(db, field, record, correction_index):
         if not db.execute('SELECT 1 FROM tmp_build_form_decision WHERE ' + ' AND '.join(f'{c}=?' for c in DECISION_KEY),
                           key).fetchone():
             raise ValueError(f'decision review {name}: no form decision with this key')
-        reviewer, reviewed_on = r.get('reviewer'), r.get('reviewed_on')
+        reviewer = r.get('reviewer')
         if not isinstance(reviewer, str) or not reviewer.strip():
             raise ValueError(f'decision review {name}: reviewer is missing')
-        try:
-            valid_as_of(reviewed_on)
-        except ValueError:
-            raise ValueError(f'decision review {name}: reviewed_on is no date YYYY-MM-DD') from None
-        insert(db, 'tmp_build_decision_review', key + (reviewer, reviewed_on))
+        insert(db, 'tmp_build_decision_review', key + (reviewer, r.get('reviewed_on')))
     elif field == 'edition_watch':
         w = record
-        insert(db, 'src_edition_watch', (w['document_id'], w['announcement_uri'], w['method'], w.get('last_checked'),
+        insert(db, 'src_edition_watch', (w['document_id'], w.get('announcement_uri'), w.get('method'), w.get('last_checked'),
                                          w.get('last_seen_edition_id')))
     elif field == 'candidates':
         c = record
@@ -2044,6 +2136,19 @@ def _load_record(db, field, record, correction_index):
                c.get('count', c.get('occurrences')), c.get('passage_id'), c.get('noise')), conflict='REPLACE')
     else:
         raise ValueError(f'load takes no list {field}')
+
+
+def incomplete_lines(db, ident, record, source_id=None, file=None):
+    """The lines of the error log for the reasons that the rows of this record got (row_errors of the connection), one line for
+    each reason. ident: the ID of the record. The record is in the database. row_errors is empty afterwards."""
+    found = getattr(db, 'row_errors', None) or {}
+    entries = [(key[0], entry) for key, errors in found.items() for entry in errors]
+    if found:
+        db.row_errors = {}
+    return [dict(time=utc_now(), source_id=source_id, file=None if file is None else str(file), table=table,
+                 record_id=ident, field=entry.get('column') or None,
+                 error=f"{entry.get('reason')}: {entry.get('rule')}", record=record, waiting=False, status='incomplete')
+            for table, entry in entries]
 
 
 def load(db, data, sources=None):
@@ -2067,23 +2172,29 @@ def load(db, data, sources=None):
     {edition_id: TAG} of source_list_languages; None: the languages of sources.jsonl in the folder of the database
     file (folder_source_languages). Fact key annotations: a JSON object with the data of the fact that the triple
     does not hold (fact_annotations).
+
+    A record that breaks a rule of its table goes in with its reason (_load_record). The key incomplete names each one:
+    table, record_id, field, error and record. A file without the column check_errors refuses it, and the load writes nothing.
     """
     if sources is None:
         sources = folder_source_languages(db)
     create(db, sources)
     if own_connection(db):
         db.skipped, db.closed_statements, db.skipped_dates = {}, [], []
-    before = counts(db)
+    before, incomplete = counts(db), []
     with db:
         db.execute('BEGIN IMMEDIATE')
         db.execute('PRAGMA defer_foreign_keys=ON')
         settle_present(db)
         correction_index = _literal_correction_index(db) if data.get('facts') else {}
+        if own_connection(db):
+            db.row_errors = {}
         for field in RECORD_LISTS:
             if field == 'decisions' and 'triage_rules' in data:
                 raise ValueError(NO_TRIAGE_RULES)
             for record in _records(data, field):
                 _load_record(db, field, record, correction_index)
+                incomplete.extend(incomplete_lines(db, RecordLoader._ident(field, record), record))
         if data.get('meanings'):
             retag_definitions(db, sources, [m['meaning_id'] for m in data['meanings']])
         marks.apply(db)
@@ -2095,6 +2206,8 @@ def load(db, data, sources=None):
             result['closed_statements'] = list(db.closed_statements)
         if db.skipped_dates:
             result['skipped_dates'] = list(db.skipped_dates)
+    if incomplete:
+        result['incomplete'] = incomplete
     result.update(absent_kinds(db, [(field, record) for field in ('entities', 'meanings') for record in data.get(field) or ()]))
     return result
 
@@ -2143,8 +2256,10 @@ RECORD_ERRORS = (ValueError, KeyError, TypeError, AttributeError, IndexError, Ov
 class RecordLoader:
     """Load of ontology records with one savepoint for each record (command load --per-record).
 
-    A record with an error writes nothing and gives one line of the error log. The other records load. The rules of
-    `load` in mode load apply, with these differences:
+    A record that breaks a rule of its table goes in with its reason (_load_record), and each reason gives one line of the
+    error log with status incomplete. A record that no table can take writes nothing and gives one line: an absent key, an absent
+    reference, another stored record with the same key, or a file without the column check_errors. The other records load.
+    The rules of `load` in mode load apply, with these differences:
       - A tagged definition or example takes the place of the stored `und` item with the same text.
       - A definition fills the stored definition '' of the same meaning, entity and passage: the correction of a
         refused definition arrives this way.
@@ -2216,16 +2331,17 @@ class RecordLoader:
         """Prepare the stored meaning with the ID of the record: the conflict test, the first text of a definition ''
         and the tag of an und item."""
         db = self.db
-        row = db.execute('SELECT entity_id,passage_id,definition,definitions,examples,valid_until FROM kb_meaning '
-                         'WHERE meaning_id=?', (record['meaning_id'],)).fetchone()
+        names = ('entity_id', 'passage_id', 'definition', 'definitions', 'examples', 'valid_until')
+        row = db.execute(f'SELECT {",".join(names)} FROM kb_meaning WHERE meaning_id=?', (record['meaning_id'],)).fetchone()
         if row is None:
             return
         entity, passage, definition, definitions, examples, valid_until = row
-        if (entity, passage) != (record['entity_id'], record.get('passage_id')):
+        waits = self._waits('kb_meaning', dict(zip(names, row)), 'meaning_id=?', (record['meaning_id'],))
+        if any(stored != record.get(name) and name not in waits for name, stored in zip(names[:2], row)):
             raise ValueError(f"meaning_id {record['meaning_id']} is the ID of another stored meaning (entity {entity}, "
                              f'passage {passage}): give a new ID')
-        text, new_definitions, new_examples = meaning_definitions(record)
-        changes = {}
+        text, new_definitions, new_examples = meaning_definitions(record, errors=error_list(db, 'kb_meaning'))
+        definitions, examples, changes = definitions or '[]', examples or '[]', {}
         if text and not definition and definitions == '[]' and valid_until is None:
             changes.update(definition=text, definitions=new_definitions)
         for column, old, new in (('definitions', definitions, new_definitions), ('examples', examples, new_examples)):
@@ -2242,10 +2358,17 @@ class RecordLoader:
         if changes:
             write(db, 'kb_meaning', changes=changes, where='meaning_id=?', params=(record['meaning_id'],))
 
+    def _waits(self, table, row, where, params):
+        """The columns of a stored row that a reason names: a record can complete them."""
+        if error_list(self.db, table) is None:
+            return set()
+        return open_columns(self.db.execute(f'SELECT {ERROR_COLUMN} FROM {table} WHERE {where}', params).fetchone()[0], row)
+
     def _stored_rule(self, record):
-        row = self.db.execute('SELECT condition,action,passage_id FROM kb_inference_rule WHERE rule_id=? AND version=?',
-                              (record['rule_id'], record['version'])).fetchone()
-        if row is not None and tuple(row) != (record['condition'], record['action'], record['passage_id']):
+        names, key = ('condition', 'action', 'passage_id'), (record['rule_id'], record['version'])
+        row = self.db.execute(f'SELECT {",".join(names)} FROM kb_inference_rule WHERE rule_id=? AND version=?', key).fetchone()
+        waits = () if row is None else self._waits('kb_inference_rule', dict(zip(names, row)), 'rule_id=? AND version=?', key)
+        if row is not None and any(stored != record.get(name) and name not in waits for name, stored in zip(names, row)):
             raise ValueError(f"rule_id {record['rule_id']} version {record['version']} is the key of another stored "
                              'rule: give a new ID')
 
@@ -2261,21 +2384,25 @@ class RecordLoader:
         if isinstance(error, ValueError) and field in ('facts', 'rules') and text.endswith(' is not stored'):
             return ('triple' if field == 'facts' else 'body'), text
         named = re.search(r'constraint failed: (?:\w+\.)?(\w+)', text)
-        if named and isinstance(record, dict) and named[1] in _columns(self.db, RECORD_LISTS[field]):
-            return named[1], text
+        named = column_of(text) or named and named[1]
+        if text.startswith('NOT NULL'):
+            named = text.rsplit('.', 1)[-1]
+            text = f'{named} is missing'
+        if named and isinstance(record, dict) and named in _columns(self.db, RECORD_LISTS[field]):
+            return named, text
         return None, text
 
     # One file
     def load(self, data, error_log=None, source_id=None, file=None):
-        """Load the records of data. Append one JSON line to error_log for each record that did not load.
-        Return loaded and stored (list name -> count; stored: the record was there and nothing changed), refused and
-        waiting (lists of the log lines) and changed_marks."""
+        """Load the records of data. Append one JSON line to error_log for each record that did not load and for each reason
+        of a record that went in with one. Return loaded and stored (list name -> count; stored: the record was there and
+        nothing changed), refused, waiting and incomplete (lists of the log lines) and changed_marks."""
         if not isinstance(data, dict):
             raise ValueError('the load file holds no JSON object')
         db = self.db
         if own_connection(db):
-            db.skipped, db.closed_statements, db.skipped_dates = {}, [], []
-        items, left = [], []
+            db.skipped, db.closed_statements, db.skipped_dates, db.row_errors = {}, [], [], {}
+        items, left, incomplete = [], [], []
         for field in RECORD_LISTS:
             records = data.get(field) or ()
             if not isinstance(records, dict if field == 'namespaces' else list) and records:
@@ -2301,10 +2428,13 @@ class RecordLoader:
                     except RECORD_ERRORS as error:
                         db.execute('ROLLBACK TO one_record')
                         failed.append((field, record, error))
+                        if own_connection(db):
+                            db.row_errors = {}
                     else:
                         tally = loaded if db.total_changes > before else stored
                         tally[field] = tally.get(field, 0) + 1
                         accepted.append((field, record))
+                        incomplete.extend(incomplete_lines(db, self._ident(field, record), record, source_id, file))
                     db.execute('RELEASE one_record')
                 if len(failed) == len(items):
                     left.extend(failed)
@@ -2315,11 +2445,11 @@ class RecordLoader:
                 retag_definitions(db, self.sources, meanings, self.order)
             changed_marks = self._mark(accepted, meanings)
             lines = self._lines(left, source_id, file)
-        if error_log is not None and lines:
-            append_lines(error_log, lines)
+        if error_log is not None and lines + incomplete:
+            append_lines(error_log, lines + incomplete)
         dates = {name: rows for name in ('closed_statements', 'skipped_dates') if (rows := getattr(db, name, None))}
         return dict(loaded=loaded, stored=stored, refused=[x for x in lines if not x['waiting']],
-                    waiting=[x for x in lines if x['waiting']], changed_marks=changed_marks, **dates,
+                    waiting=[x for x in lines if x['waiting']], incomplete=incomplete, changed_marks=changed_marks, **dates,
                     **absent_kinds(db, accepted))
 
     def _lines(self, left, source_id, file):
@@ -2356,7 +2486,7 @@ class RecordLoader:
             if spec['table'] != 'kb_meaning' or any(
                     field == 'entities' and record['entity_id'] in spec['default_terms']
                     or field == 'forms' and normalize(record['written_form']) in labels
-                    or field == 'facts' and term is not None and term in (record['triple'][0], record['triple'][2])
+                    or field == 'facts' and term is not None and term in record['triple'][::2]
                     for field, record in accepted):
                 result = marks.apply(db)
                 self.mark_terms = {name: value['term'] for name, value in result.items()}
@@ -2382,6 +2512,47 @@ class RecordLoader:
         return changed
 
 
+@contextmanager
+def logged_write(operation, path, inputs=(), replaces=False):
+    """Leave one event before a write of the database file and one after it in the bound project (harness/incidents.py,
+    logged_write). The block receives a dict for its counts, or None without a bound project. A folder without the
+    programs of harness/ writes with a warning and leaves no event. The key undecided gets the
+    count of the occurrences that this write added to src_occurrence_review: no record chose their meaning. replaces: the
+    write replaces the complete content, so each row of the table is a row of this write."""
+    if str(ROOT.parent) not in sys.path:
+        sys.path.append(str(ROOT.parent))
+    try:
+        from harness import incidents
+    except ImportError as error:
+        incidents = None
+        print(f'WARNING: the write {operation} leaves no event, because harness/incidents.py did not load: {error}',
+              file=sys.stderr)
+    if incidents is None:
+        yield None
+        return
+
+    def undecided():
+        try:
+            with closing(open_db(path, 'read')) as db:
+                return db.execute('SELECT count(*) FROM src_occurrence_review').fetchone()[0]
+        except (OSError, ValueError, sqlite3.Error):
+            return None         # no file before an init, or no table in a layer of an earlier version
+
+    with incidents.logged_write(operation, path, inputs) as logged:
+        before = undecided() if logged is not None and not replaces else 0
+        yield logged
+        if logged is not None and (after := undecided()) is not None:
+            logged['undecided'] = after - (before or 0)
+
+
+def result_counts(result):
+    """The counts of written, refused and waiting records of the result of a write command. A command without them gives none."""
+    rows = next((result[key] for key in ('inserted', 'loaded', 'removed', 'added') if key in result), None)
+    found = {} if rows is None else dict(written=sum(rows.values()) if isinstance(rows, dict) else len(rows))
+    return dict(found, **{key: result[key] for key in ('refused', 'waiting') if type(result.get(key)) is int},
+                **({'refused': len(result['refused'])} if isinstance(result.get('refused'), list) else {}))
+
+
 def append_lines(path, lines):
     """Append JSON lines to a log file with one write."""
     path = Path(path)
@@ -2396,7 +2567,8 @@ def load_per_record(db, data, error_log, source_id=None, file=None, sources=None
         settle_present(db)
     result = RecordLoader(db, sources).load(data, error_log, source_id, file)
     return dict(loaded=result['loaded'], stored=result['stored'], refused=len(result['refused']),
-                waiting=len(result['waiting']), error_log=str(error_log))
+                waiting=len(result['waiting']), incomplete=len({json.dumps(line['record'], sort_keys=True) for line in result['incomplete']}),
+                error_log=str(error_log))
 
 
 CORRECT_LITERAL_KEYS = {'fact_id', 'before', 'after', 'passage_id', 'reason', 'source_evidence'}
@@ -2428,7 +2600,7 @@ def correct_asserted_literal(db, record):
     if db.execute('PRAGMA query_only').fetchone()[0]:
         raise ValueError('correct-literal requires a writable database connection')
     as_of = question_date(db)
-    if db.in_transaction:
+    if db.in_transaction and not getattr(db, 'whole', False):
         raise ValueError('correct-literal requires a connection without an open transaction')
     db.execute('BEGIN IMMEDIATE')
     try:
@@ -2528,7 +2700,7 @@ def _correct_asserted_literal_in_transaction(db, record, as_of):
     dependent = db.execute("""WITH RECURSIVE dependent(fact_id) AS (
           SELECT fact_id FROM kb_fact_premise WHERE premise_fact_id=?
           UNION
-          SELECT p.fact_id FROM kb_fact_premise p JOIN dependent d ON p.premise_fact_id=d.fact_id)
+          SELECT p.fact_id FROM dependent d CROSS JOIN kb_fact_premise p ON p.premise_fact_id=d.fact_id)
         SELECT 1 FROM kb_fact_trace WHERE fact_id=? UNION SELECT 1 FROM dependent LIMIT 1""",
                            (record['fact_id'], record['fact_id'])).fetchone()
     if dependent and not others:
@@ -3094,7 +3266,7 @@ def schema_views(db):
 
 
 # Structure sets that list open work. They never change a status and never fail the gate.
-OPEN_WORK = ('class_without_superclass', 'open_list', 'unread_list', 'unchecked_restriction', 'invalid_date', 'pinned_rule_without_record')
+OPEN_WORK = ('class_without_superclass', 'class_outside_upper', 'open_list', 'unread_list', 'unchecked_restriction', 'invalid_date', 'pinned_rule_without_record')
 
 
 def _report(db, checks, done, open_):
@@ -3162,6 +3334,8 @@ def closure(db, rules=()):
     decision_without_review: each form decision with no tmp_build_decision_review row, other than a rule decision.
     shared_reason: each reason text that 20 or more form decisions other than rule decisions share, with the count
     of these decisions.
+    ambiguous_occurrence: the occurrences that no agent read. review.occurrence_without_choice: the occurrences that an
+    agent read and that keep no meaning, each with its stored reason (src_occurrence_review). This list changes no status.
     """
     question_date(db)
     views = schema_views(db)
@@ -3195,7 +3369,13 @@ def closure(db, rules=()):
             if row not in given:
                 shared[row[5]] = shared.get(row[5], 0) + 1
         out['shared_reason'] = _items(sorted(([k, v] for k, v in shared.items() if v >= 20), key=lambda r: (-r[1], r[0])))
+    reasons = dict(db.execute('SELECT occurrence_id,reason FROM src_occurrence_review')) if _columns(
+        db, 'src_occurrence_review') else {}
+    read = {key: reason for key, reason in reasons.items() if reason not in REVIEW_STATES}
+    ambiguous = out['ambiguous_occurrence'].get('items', [])
+    out['ambiguous_occurrence'].update(_items([row for row in ambiguous if row[0] not in read]))
     out['status'] = 'CLOSED' if all(v['count'] == 0 for k, v in out.items() if k != 'status') else 'OPEN'
+    out['review'] = dict(occurrence_without_choice=_items([[*row, read[row[0]]] for row in ambiguous if row[0] in read]))
     if views:
         out['schema_views'] = views
     return out
@@ -3404,7 +3584,7 @@ def review_lists(db):
         if singular and any(w in known for w in singular):
             plural.append([entity, label])
     phrases = []
-    for written, language in db.execute("SELECT written_form,language FROM kb_lexical_form WHERE language<>'zxx' "
+    for written, language in db.execute("SELECT written_form,language FROM kb_lexical_form WHERE language<>'zxx' AND written_form IS NOT NULL "
                                         'AND form_id IN (SELECT form_id FROM kb_meaning_form) ORDER BY 1'):
         words = normalize(written).split(' ')
         if len(words) >= 2 and (words[0] in STOP_WORDS or words[-1] in STOP_WORDS):
@@ -3418,7 +3598,7 @@ def classes_outside(db, roots):
     marks = ','.join('?' for _ in roots)
     return [list(r) for r in db.execute(f"""WITH RECURSIVE up(class,super) AS (
           SELECT subject,object FROM current_fact WHERE origin='asserted' AND predicate='rdfs:subClassOf' AND object_kind='entity'
-          UNION SELECT up.class,f.object FROM up JOIN current_fact f ON f.subject=up.super AND f.origin='asserted'
+          UNION SELECT up.class,f.object FROM up CROSS JOIN current_fact f ON f.subject=up.super AND f.origin='asserted'
             AND f.predicate='rdfs:subClassOf' AND f.object_kind='entity')
         SELECT e.entity_id FROM current_entity e WHERE e.kind='class' AND e.entity_id NOT IN ({marks})
           AND NOT EXISTS(SELECT 1 FROM up WHERE up.class=e.entity_id AND up.super IN ({marks})) ORDER BY 1""",
@@ -3574,16 +3754,30 @@ def _table_records(db, sql, params=(), skip_null=True):
     return [_record(names, r, skip_null) for r in data]
 
 
+def _reasons(db, table):
+    """The SQL text that adds the column check_errors to a selection, for a table that has it."""
+    return '' if error_list(db, table) is None else f',{ERROR_COLUMN}'
+
+
+def as_given(record, errors):
+    """The record with each value that load could not read, so a load of the record gives the same row and the same reason."""
+    for entry in entries_of(errors):
+        if entry.get('column') and entry.get('value') is not None:
+            record.update(entry['value'] if entry['column'] == 'body_sql' and isinstance(entry['value'], dict) else {entry['column']: entry['value']})
+    return record
+
+
 def meaning_records(db, rest, params=()):
     """The records of the list meanings. rest: the SQL text after FROM kb_meaning."""
     found = _table_records(db, "SELECT meaning_id,entity_id,domain_id,definition,definitions,examples,definition_kind,authority,"
-                               "passage_id,reference_title,reference_uri,reference_edition,reference_locator,valid_from,valid_until "
-                               f"FROM kb_meaning {rest}", params)
+                               "passage_id,reference_title,reference_uri,reference_edition,reference_locator,valid_from,valid_until"
+                               f"{_reasons(db, 'kb_meaning')} FROM kb_meaning {rest}", params)
     for meaning in found:
-        meaning['definitions'] = definition_values(meaning.get('definition', ''), meaning['definitions'])
-        examples = json.loads(meaning.pop('examples'))
+        meaning['definitions'] = definition_values(meaning.get('definition', ''), meaning.get('definitions', '[]'))
+        examples = json.loads(meaning.pop('examples', '[]'))
         if examples:
             meaning['examples'] = examples
+        as_given(meaning, meaning.pop(ERROR_COLUMN, None))
     return found
 
 
@@ -3602,6 +3796,8 @@ def fact_records(db, rest='', params=()):
         return []
     one = ('', ()) if len(data) > 1 else (' WHERE fact_id=?', (data[0][0],))
     shared = {fid for fid, in db.execute(f'SELECT DISTINCT fact_id FROM {SUPPORT_TABLE}{one[0]}', one[1])} if has_support_table(db) else ()
+    reasons = {(fid, passage): text for name in ('kb_fact', *((SUPPORT_TABLE,) if has_support_table(db) else ())) if _reasons(db, name)
+               for fid, passage, text in db.execute(f'SELECT fact_id,passage_id,{ERROR_COLUMN} FROM {name}{one[0]}', one[1]) if text}
     found = []
     for fact_id, *row in data:
         record, records = _record(names[4:], row[3:]), []
@@ -3610,7 +3806,7 @@ def fact_records(db, rest='', params=()):
                        **{k: v for k, v in support.items() if v is not None and (k, v) != ('status', 'active')}}
             if 'annotations' in support:
                 support['annotations'] = json.loads(support['annotations'])
-            records.append(dict(triple=list(row[:3]), **support))
+            records.append(as_given(dict(triple=list(row[:3]), **support), reasons.get((fact_id, support.get('passage_id')))))
         found.append((fact_id, records))
     return found
 
@@ -3618,7 +3814,7 @@ def fact_records(db, rest='', params=()):
 def rule_records(db, rest, params=()):
     """The records of the list rules. rest: the SQL text after FROM kb_inference_rule."""
     names, data = _selected(db, "SELECT rule_id,version,kind,stratum,priority,condition,action,head_predicate,body_pattern,body_sql,"
-                                f"passage_id,status,valid_from,valid_until FROM kb_inference_rule {rest}", params)
+                                f"passage_id,status,valid_from,valid_until{_reasons(db, 'kb_inference_rule')} FROM kb_inference_rule {rest}", params)
     found = []
     for row in data:
         record = _record(names, row)
@@ -3630,7 +3826,7 @@ def rule_records(db, rest, params=()):
                                         'ORDER BY position', (record['rule_id'], record['version']))
         if exceptions:
             record['exceptions'] = exceptions
-        found.append(record)
+        found.append(as_given(record, record.pop(ERROR_COLUMN, None)))
     return found
 
 
@@ -3663,8 +3859,9 @@ def export_records(db):
                                'ORDER BY edition_id,tool,arguments')
     if decision_key_is_old(db):
         raise ValueError('tmp_build_form_decision has the key form_id; run init first')
-    out['decisions'] = table("SELECT written_form,language,NULLIF(document_id,'') AS document_id,decision,reason "
-                             'FROM tmp_build_form_decision ORDER BY 1,2,tmp_build_form_decision.document_id')
+    out['decisions'] = [as_given(row, row.pop(ERROR_COLUMN, None)) for row in table(
+        "SELECT written_form,language,NULLIF(document_id,'') AS document_id,decision,reason" + _reasons(db, 'tmp_build_form_decision') +
+        ' FROM tmp_build_form_decision ORDER BY 1,2,tmp_build_form_decision.document_id')]
     if db.execute("SELECT 1 FROM sqlite_schema WHERE name='tmp_build_decision_review'").fetchone():
         out['decision_reviews'] = table("SELECT written_form,language,NULLIF(document_id,'') AS document_id,reviewer,"
                                         'reviewed_on FROM tmp_build_decision_review ORDER BY 1,2,document_id,reviewer')
@@ -3677,12 +3874,13 @@ def export_records(db):
     occurrences = table('SELECT o.occurrence_id,o.passage_id,f.written_form,f.language,o.start_offset,o.end_offset,o.method,'
                         'o.meaning_id FROM src_entity_occurrence o JOIN kb_lexical_form f USING(form_id) ORDER BY o.occurrence_id')
     if _columns(db, 'src_occurrence_review'):
-        reviews = {k: (ids, reason) for k, ids, reason in db.execute(
-            'SELECT occurrence_id,candidate_meaning_ids,reason FROM src_occurrence_review')}
+        reviews = {k: given for k, *given in db.execute('SELECT occurrence_id,candidate_meaning_ids,reason' +
+                                                        (_reasons(db, 'src_occurrence_review') or ',NULL') + ' FROM src_occurrence_review')}
         for row in occurrences:
             if row['occurrence_id'] in reviews:
-                ids, reason = reviews[row['occurrence_id']]
-                row.update(candidate_meaning_ids=json.loads(ids), review_reason=reason)
+                ids, reason, errors = reviews[row['occurrence_id']]
+                review = as_given(dict(candidate_meaning_ids=json.loads(ids or '[]'), reason=reason), errors)
+                row.update(candidate_meaning_ids=review['candidate_meaning_ids'], review_reason=review['reason'])
     for name, field in (('src_edition_evidence', 'edition_evidence'), ('src_review_gap', 'review_gaps')):
         if _columns(db, name):
             out[field] = table(f'SELECT {",".join(_columns(db, name))} FROM {name} ORDER BY 1,2,3')
@@ -3739,7 +3937,7 @@ def _shacl_source_types(db, expand):
     }
 
 
-def export_turtle(db, include_derived=False):
+def export_turtle(db, include_derived=False, left_out=None):
     """Turtle text of the entities, labels, definitions and facts.
 
     An entity with an IRI is exported under that IRI in every triple. Labels follow SKOS: per entity and
@@ -3749,6 +3947,8 @@ def export_turtle(db, include_derived=False):
     meaning, with skos:definition, skos:example and kb:inDomain. The definitions and the examples come from the JSON
     columns of kb_meaning (definition_values), one literal per value, with its language tag; the tag 'und' gives a
     literal without a tag. A meaning without definition gets the definition "". An entity without a kind gets no type.
+    A triple with an absent term, label or word of a list stays out. The list left_out gets one row for each: the table and
+    the ID of the record, and the absent part.
     """
     from fact_attestations import OCCURRENCE_PREFIX, RDF, iris as expand_iris
 
@@ -3760,6 +3960,10 @@ def export_turtle(db, include_derived=False):
     def node(term):
         return _iri(iris.get(term, term), prefixes)
     triples = []
+
+    def absent(table, record, part):
+        if left_out is not None:
+            left_out.append(dict(table=table, record=record, absent=part))
     expand = expand_iris(db)
     shacl_types = _shacl_source_types(db, expand)
     generic_properties = {iri for iri, kind in shacl_types if kind == RDF+'Property'}
@@ -3772,10 +3976,16 @@ def export_turtle(db, include_derived=False):
             continue
         if kind is None or kind == 'individual' and expand(entity) in shacl_instances:
             continue
+        if kind not in KIND_CLASS:
+            absent('kb_entity', entity, f'a class for the kind {kind}')
+            continue
         triples.append((node(entity), 'rdf:type', _iri(KIND_CLASS[kind], prefixes)))
     labels = {}
     for entity, label, language, form_type in db.execute(
             'SELECT entity_id,label,language,form_type FROM entity_label'):
+        if entity is None or label is None:
+            absent('entity_label', entity or label, 'label' if label is None else 'entity')
+            continue
         slot = labels.setdefault((entity, language), dict(canonical=[], alt=[], hidden=[]))
         if form_type == 'canonical':
             slot['canonical'].append(label)
@@ -3795,6 +4005,9 @@ def export_turtle(db, include_derived=False):
     meanings = {}
     for entity, meaning, domain, definition, definitions, examples in db.execute(
             'SELECT entity_id,meaning_id,domain_id,definition,definitions,examples FROM kb_meaning ORDER BY meaning_id'):
+        if entity is None:
+            absent('kb_meaning', meaning, 'entity')
+            continue
         meanings.setdefault(entity, []).append((meaning, domain, definition_values(definition, definitions), examples))
 
     def values(subject, definitions, examples):
@@ -3810,11 +4023,17 @@ def export_turtle(db, include_derived=False):
         for meaning, domain, definitions, examples in items:
             triples.append((node(entity), _iri('kb:hasMeaning', prefixes), _iri(meaning, prefixes)))
             values(_iri(meaning, prefixes), definitions, examples)
-            triples.append((_iri(meaning, prefixes), _iri('kb:inDomain', prefixes), _iri('kb:domain-' + domain, prefixes)))
+            if domain is None:
+                absent('kb_meaning', meaning, 'domain')
+            else:
+                triples.append((_iri(meaning, prefixes), _iri('kb:inDomain', prefixes), _iri('kb:domain-' + domain, prefixes)))
     origins = "('asserted','derived')" if include_derived else "('asserted')"
-    for s, p, o, kind, datatype, language in db.execute(
-            f'SELECT subject,predicate,object,object_kind,datatype,language FROM kb_fact WHERE origin IN {origins} '
-            'AND predicate<>? ORDER BY subject,predicate,object', (reasoning.VIOLATION,)):
+    for fact, s, p, o, kind, datatype, language in db.execute(
+            f'SELECT fact_id,subject,predicate,object,object_kind,datatype,language FROM kb_fact WHERE origin IN {origins} '
+            'AND predicate IS NOT ? ORDER BY subject,predicate,object', (reasoning.VIOLATION,)):
+        if None in (s, p, o, kind):
+            absent('kb_fact', fact, ', '.join(name for name, term in zip(('subject', 'predicate', 'object', 'object_kind'), (s, p, o, kind)) if term is None))
+            continue
         terms = (s, p, o) if kind == 'entity' else (s, p)
         if any(term.startswith(OCCURRENCE_PREFIX) for term in terms):
             continue
@@ -3853,8 +4072,8 @@ def rows_digest(db):
         if table in LATER_TABLES and not (db.execute("SELECT 1 FROM sqlite_schema WHERE name=?", (table,)).fetchone()
                                           and db.execute(f'SELECT 1 FROM {table}').fetchone()):
             continue
-        # The digest covers the content columns: the row time columns stay out.
-        cols = _columns(db, table)
+        # The digest covers the content columns: the row time columns and an empty ERROR_COLUMN stay out.
+        cols = digest_columns(db, table)
         state.update(canonical(table) + b'\n')
         for row in db.execute(f'SELECT {",".join(cols)} FROM {table} ORDER BY ' + ','.join(cols)):
             state.update(canonical(list(row)) + b'\n')
@@ -3870,7 +4089,7 @@ def table_digests(db):
                                           and db.execute(f'SELECT 1 FROM {table}').fetchone()):
             continue
         state = hashlib.sha256()
-        cols = _columns(db, table)
+        cols = digest_columns(db, table)
         for row in db.execute(f'SELECT {",".join(cols)} FROM {table} ORDER BY ' + ','.join(cols)):
             state.update(canonical(list(row)) + b'\n')
         out[table] = state.hexdigest()
@@ -3881,7 +4100,7 @@ def table_digests(db):
 # or rule records.
 SOURCE_STRUCTURE = ('entity_without_relation', 'property_without_domain',
                     'property_without_range', 'shared_canonical_label', 'declaration_property_with_domain',
-                    'property_axiom_on_non_property', 'entity_with_two_names', 'class_outside_upper',
+                    'property_axiom_on_non_property', 'entity_with_two_names',
                     'declaration_without_isdefinedby')
 DERIVED_STRUCTURE = ('type_from_domain_only', 'violation', 'superseded_rule_open', 'rule_filter_warning',
                      'owl2rl_stale', 'ungrounded_proof')
@@ -3955,15 +4174,18 @@ def gate_oops(db, checks):
     """oops for the gate: each check of kind oops of the checks (the pitfalls of the OOPS! catalogue that an SQL
     query detects). Result: for each pitfall ID, the rows of its query (count, items), its title and the check ID;
     status PASS when each query returns no row, else FAIL, and UNDETERMINED with a reason when the checks hold no check of
-    kind oops; not_detectable: the pitfall IDs of the key oops_not_detectable."""
-    out = {}
+    kind oops; not_detectable: the pitfall IDs of the key oops_not_detectable. A check with the key information true states
+    a correct state of a source, or repeats a set of structure: its rows stand in review and change no status."""
+    out, information = {}, {}
     for check in checks.get('checks', []):
         if check.get('kind') != 'oops':
             continue
-        out[check['pitfall']] = dict(_items(db.execute(check['sql']).fetchall()), check=check['id'],
-                                     title=check.get('title'))
-    if out:
+        place = information if check.get('information') else out
+        place[check['pitfall']] = dict(_items(db.execute(check['sql']).fetchall()), check=check['id'],
+                                       title=check.get('title'))
+    if out or information:
         out['status'] = 'PASS' if all(not value['count'] for value in out.values()) else 'FAIL'
+        out['review'] = information
     else:
         out.update(status='UNDETERMINED', reason='The checks hold no check of kind oops, so no pitfall check ran.')
     out['not_detectable'] = list(checks.get('oops_not_detectable', []))
@@ -4172,7 +4394,8 @@ def gate(db_path, folder, inputs=None):
     check whose input is missing gets the status ERROR.
 
     Section source: the checks on the asserted facts of the database file, through temporary views (leave_out_derived):
-    closure, coverage with the verified extraction records, the source sets of structure (SOURCE_STRUCTURE),
+    closure, coverage with the verified extraction records, the source sets of structure (SOURCE_STRUCTURE; a domain or a
+    range that reasoning derives counts as present),
     quote_check and support for each document of the map index, and cq with the blocking level
     L1.
     Section derived: the checks on the database file: kb_reasoning_run (the identifier of the last run and
@@ -4243,8 +4466,12 @@ def gate(db_path, folder, inputs=None):
         def closure_record():
             rules = triage.read_rule_set(db_file, inputs.get('rules'))
             return dict(closure(source, rules.pop('rules')), triage_rules=rules)
-        structure_source = lambda: structure_sets(structure(source, values['declaration'], values['upper']),  # noqa: E731
-                                                  SOURCE_STRUCTURE)
+        def structure_source():
+            result = structure(source, values['declaration'], values['upper'])
+            for name in ('property_without_domain', 'property_without_range'):  # db holds the derived facts too
+                absent = {row[0] for row in db.execute(f'SELECT entity_id FROM {name}')}
+                result[name] = _items([row for row in result[name]['items'] if row[0] in absent])
+            return structure_sets(result, SOURCE_STRUCTURE)
         out['source'] = dict(
             closure=run('source', 'closure', closure_record),
             coverage=run('source', 'coverage', coverage_record),
@@ -4262,8 +4489,11 @@ def gate(db_path, folder, inputs=None):
                 continue
             out['source'][group] = run('source', group, lambda group=group: gate_sql(source, checks, group))
         out['oops'] = run('oops', 'pitfalls', lambda: gate_oops(source, checks))
-        out['open_work'] = run('open_work', 'structure', lambda: {
-            name: value for name, value in structure(source, values['declaration'], values['upper']).items() if name in OPEN_WORK})
+        def open_work_record():
+            result = structure(source, values['declaration'], values['upper'])
+            sets = structure_sets(result, [name for name in OPEN_WORK if name in result or name == 'class_outside_upper'])
+            return {name: value for name, value in sets.items() if name in OPEN_WORK}
+        out['open_work'] = run('open_work', 'structure', open_work_record)
         if as_of is None:
             out['dated'] = run('gate', 'dated', lambda: undated_fields(db))
 
@@ -4290,6 +4520,7 @@ def gate(db_path, folder, inputs=None):
 def command_parser():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--db', type=Path, required=True, help='database file (open_db)')
+    lock_option(parser)
     parser.add_argument('--wal', action='store_true',
                         help='write commands: explicitly set SQLite journal mode to WAL before writing')
     parser.add_argument('--checks', type=Path, help='checks.json of the KB folder; default: checks.json in the folder '
@@ -4310,11 +4541,11 @@ def command_parser():
     sub.add_parser('init')
     load_file = sub.add_parser('load')
     load_file.add_argument('file', type=Path)
-    load_file.add_argument('--per-record', action='store_true', help='load each record in its own savepoint: a wrong '
-                           'record goes to --error-log, and the other records load; exit code 1 when a record did not '
-                           'load')
+    load_file.add_argument('--per-record', action='store_true', help='load each record in its own savepoint: a '
+                           'record that no table can take goes to --error-log, and the other records load; exit code 1 when a '
+                           'record did not load')
     load_file.add_argument('--error-log', type=Path, help='with --per-record: JSON Lines file; the command appends one '
-                           'line per record that did not load')
+                           'line per record that did not load, and one per reason of a record that went in with a reason')
     load_file.add_argument('--source-id', help='with --per-record: the source_id of the lines of the error log')
     sub.add_parser('correct-literal').add_argument('file', type=Path,
                                                    help='JSON object with fact_id, before, after, passage_id, reason and source_evidence')
@@ -4418,12 +4649,13 @@ def explain_command(args, db):
 
 def keep_file_check(path):
     """Store the passed file check of the written database at path (mcp_catalog.store_file_check), so that the first answer
-    of a server needs no full read. Call it one time at the end of a run, without an open connection. A failed check is one
+    of a server needs no full read. Call it one time at the end of a run, without an open connection. A stored check whose
+    stamp differs in the device number only stays. Another change time gets a new check. A failed check is one
     line on stderr and changes no result. Return True when the store holds a passed check of the present file."""
     try:
         import mcp_catalog
         path = Path(path).resolve()
-        if mcp_catalog.read_passed_check(path) == mcp_catalog.passed_check(mcp_catalog.catalog_file_stamp(path)):
+        if mcp_catalog.check_holds(mcp_catalog.read_passed_check(path), mcp_catalog.catalog_file_stamp(path), inode_time=True):
             return True
         return mcp_catalog.store_file_check(path)
     except Exception as error:
@@ -4432,6 +4664,7 @@ def keep_file_check(path):
 
 
 def main():
+    """Run one command. A write command leaves its events in the bound project (logged_write)."""
     parser, check_parsers = command_parser()
     a = parser.parse_args()
     passages.use_checks(a.checks or passages.kb_checks(a.db))
@@ -4501,27 +4734,36 @@ def main():
     elif a.action == 'retag-definitions':
         data = a.source_list if a.source_list is not None else Path(a.db).parent / 'sources.jsonl'
     def set_wal():
-        journal_mode = db.execute('PRAGMA journal_mode=WAL').fetchone()[0]
+        # SQLite changes this mode outside of a transaction. A change of the writer holds the same lock file.
+        with Path(str(Path(a.db).resolve()) + '.source-batch.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            journal_mode = db.execute('PRAGMA journal_mode=WAL').fetchone()[0]
         if journal_mode.casefold() != 'wal':
-            raise ValueError(f'could not set SQLite journal mode to WAL; SQLite returned {journal_mode!r}')
-    db = open_db(a.db, open_mode, a.archive)
-    try:
-        if a.wal and not a.overwrite:
-            set_wal()
-        result = _run(a, db, data, as_of, writes, values if a.action == 'structure' else None)
-        if a.overwrite:
-            db.end_whole()
-            result.update(replaced_rows=db.replaced_rows, archive=REPLACED_ROWS)
-    except BaseException as error:
-        db.close()
-        if not a.overwrite or not isinstance(error, Exception):
-            raise
-        raise ValueError(f'{error}. {a.action} wrote nothing: {a.db} holds the content of before the command') from error
-    try:
-        if a.wal and a.overwrite:       # SQLite changes the journal mode outside of a transaction only
-            set_wal()
-    finally:
-        db.close()
+            # TODO: the code after this check must handle the missing value
+            check_warning(False, f'could not set SQLite journal mode to WAL; SQLite returned {journal_mode!r}')
+    given = {'set-definition-languages': getattr(a, 'input', None), 'retag-definitions': data}.get(a.action, getattr(a, 'file', None))
+    inputs = [given] if isinstance(given, Path) and given.is_file() else []
+    with (logged_write('ontology.' + a.action, a.db, inputs, a.overwrite) if writes else nullcontext()) as logged:
+        db = open_db(a.db, open_mode, a.archive, a.lock_seconds)
+        try:
+            if a.wal and not a.overwrite:
+                set_wal()
+            result = _run(a, db, data, as_of, writes, values if a.action == 'structure' else None)
+            if a.overwrite:
+                db.end_whole()
+                result.update(replaced_rows=db.replaced_rows, archive=REPLACED_ROWS)
+        except BaseException as error:
+            db.close()
+            if not a.overwrite or not isinstance(error, Exception):
+                raise
+            raise ValueError(f'{error}. {a.action} wrote nothing: {a.db} holds the content of before the command') from error
+        try:
+            if a.wal and a.overwrite:       # SQLite changes the journal mode outside of a transaction only
+                set_wal()
+        finally:
+            db.close()
+        if logged is not None:
+            logged.update(result_counts(result))
     if a.action in ('load', 'reason'):
         result['file_checked'] = keep_file_check(a.db)
     if a.action in check_parsers:
@@ -4646,9 +4888,10 @@ def _run(a, db, data, as_of, writes, values):
         elif a.action == 'compare-editions':
             result = compare_editions(db, a.old, a.new)
         elif a.action == 'export-owl':
+            left_out = []
             with a.file.open('x') as out:
-                out.write(export_turtle(db, a.derived))
-            result = dict(written=str(a.file))
+                out.write(export_turtle(db, a.derived, left_out))
+            result = dict(written=str(a.file), **({'left_out': left_out} if left_out else {}))
             untyped = [r[0] for r in db.execute('SELECT entity_id FROM kb_entity WHERE kind IS NULL ORDER BY 1')]
             if untyped:
                 result['absent_kinds'] = dict(note=ABSENT_KINDS, **{'kb_entity.kind': untyped})
@@ -4680,5 +4923,6 @@ if __name__ == '__main__':
     try:
         main()
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
+        record_stop(error)
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)

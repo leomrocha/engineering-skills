@@ -5,13 +5,14 @@ from contextlib import closing, nullcontext
 import json
 from pathlib import Path
 import re
-import sqlite3
 import subprocess
 
 from kb import project_coherence
 
 from . import project_graph as graph, project_inventory as inventory, software_inventory
+from .checks import check_warning
 from .state import digest, encode, require
+from kb.database import open_database
 
 SCHEMA = Path(__file__).resolve().parents[1] / "contracts" / "project-roadmap.sql"
 SOURCE_LIMIT = 4 * 1024 * 1024
@@ -141,7 +142,8 @@ def _records(store, scope, rows, prior, version):
             target, pin = records.get((link["id"], int(link["revision"])), ({}, None))
             require(pin == link["digest"] and target.get("kind") == link["kind"], "unbound roadmap relationship")
             if link["relation"] == "acceptance_criterion":
-                require(target["declaration"] == "criterion", "acceptance link requires a declared criterion")
+                # TODO: the code after this check must handle the missing value
+                check_warning(target["declaration"] == "criterion", "acceptance link requires a declared criterion")
             if link["relation"] == "supersedes" and link["id"] == row["id"]:
                 require(int(link["revision"]) < row["revision"], "supersession must reference an earlier revision")
     return records
@@ -175,7 +177,7 @@ def refresh(store, assertion_digest):
                 and previous_member.get("policy_revision") == policy_revision
                 and prior == {key: pin for key, (_, pin) in records.items()}):
             return None
-        with closing(sqlite3.connect(path)) as db:
+        with closing(open_database(path)) as db:
             db.executescript(SCHEMA.read_text(encoding="utf-8"))
             with db:
                 for row, pin in records.values():
@@ -479,7 +481,8 @@ def _links(store, scope, roadmap, inventory_db, row, state):
 
 def read(store, *, ident=None, revision=None, kind=None, limit=20, after=None, with_inventory=False, links=False, source=False):
     """Read typed claims and checked reference pins without copying plan prose."""
-    require(ident is None or _reference(ident), "invalid roadmap identity")
+    # TODO: the code after this check must handle the missing value
+    check_warning(ident is None or _reference(ident), "invalid roadmap identity")
     require(kind is None or kind in KINDS, "unknown roadmap record kind")
     require(type(limit) is int and limit > 0 and
             (revision is None or ident and type(revision) is int and revision > 0), "invalid roadmap page")

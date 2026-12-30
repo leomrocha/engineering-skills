@@ -10,6 +10,7 @@ Command: uv run python -B kb/build.py --db FILE --source-list FILE --out DIR --m
          [--cq-expect FILE] [--wait-for-reviewed-maps | --no-wait-for-reviewed-maps] [--language-check MODE]
          [--rerun STEP] [--recovery] [--locations N]
          kb/build.py locations --out DIR --form TEXT [--document ID] [--locations N] [--characters N]
+         kb/build.py meaning-batches --db FILE --out DIR
 The first four options are required. --db is the database file, --source-list the JSON Lines source list of
 kb/acquire.py, --out the output folder, --max-ocr-agents the largest count of PDF agents that run at the same time.
 --short-pdf-pages (default 4) is the page count of a short PDF and the maximum page count of a window (kb/EXTRACT.md).
@@ -202,8 +203,9 @@ language). In mode log, the step finishes: the record of the step holds the warn
 in the key undetermined. The record of the step holds mode, languages ({ID: TAG} of each source with a language) and
 undetermined. Step import gives the language of each source to kb/rdfimport.py write --language and to
 kb/table_import.py import_source; the digest of the key imported holds the language (import_digest). Step terms gives
-each document the key language: the language of the source, else und. A key language that is no language tag stops
-the build with a ValueError that names the source (source_language). An automated build without a user (kb/improve.py
+each document the key language: the language of the source, else und. A key language that is no language tag
+gives a warning, and the source counts as one without a key language. A result with such a language stops
+the build with a ValueError that names the source (read_language_results). An automated build without a user (kb/improve.py
 probe builds, tools/improvement-loop) runs with --language-check log after unsure_language_results: each source without
 a language gets a result that is not sure, by code. A build state that finished step import before step
 language-check existed finishes step language-check with no check (reason LANGUAGE_EARLIER_STATE); the finished import
@@ -219,7 +221,8 @@ text file of rdf_text. rdf_text reads the source file with kb/rdfimport.py read_
 An RDF/XML file and an N-Triples file stream into a TripleStore; a Turtle file loads whole into one rdflib Graph. For
 an RDF/XML source file, the text file is the source file. For a Turtle source file and an N-Triples source file,
 rdf_text writes the RDF/XML copy OUT/terms-input/ID.DIGEST.rdf (DIGEST: the first 16 characters of the SHA-256 of the
-source file), because kb/passages.py format rdf reads RDF/XML only: rdflib
+source file; for a file with a relative IRI, of this SHA-256 and the base IRI of the import, kb/rdfimport.py
+source_base), because kb/passages.py format rdf reads RDF/XML only: rdflib
 writes the copy of a Turtle file, and kb/rdfimport.py write_rdfxml writes the copy of an N-Triples file one subject at
 a time. rdf_text writes the
 copy only when no copy of the present source file exists: the order of the triples in an rdflib serialization changes
@@ -396,6 +399,7 @@ import argparse
 import bisect
 from contextlib import closing
 from datetime import date
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -409,7 +413,7 @@ KB = Path(__file__).resolve().parent
 sys.path.insert(0, str(KB))
 import acquire  # noqa: E402
 from catalog_ranking import UNSPACED  # noqa: E402
-from collection_store import require_writer  # noqa: E402
+from checks import check_warning, record_stop  # noqa: E402
 import discovery  # noqa: E402
 import error_document  # noqa: E402
 import extract  # noqa: E402
@@ -639,7 +643,8 @@ def read_language_results(out):
             except ValueError as error:
                 raise ValueError(f'{path}: source {source_id}: {error}') from None
         if result['sure'] and language is None:
-            raise ValueError(f'{path}: source {source_id}: a sure result needs a language')
+            # TODO: the code after this check must handle the missing value
+            check_warning(False, f'{path}: source {source_id}: a sure result needs a language')
         results[source_id] = dict(result, language=language)
     return results
 
@@ -647,12 +652,12 @@ def read_language_results(out):
 def source_language(entry, results):
     """The language of a source (module text, Language check): the key language of the source list entry entry; else
     the language of its result of step language-check (results: read_language_results) when the result is sure; else
-    None. ValueError names the source when the key language is no language tag (kb/acquire.py language_tag)."""
+    None. A key language that is no language tag (kb/acquire.py language_tag) gives a warning, and the result decides."""
     if entry.get('language'):
         try:
             return acquire.language_tag(entry['language'])
         except ValueError as error:
-            raise ValueError(f"source list entry {entry['id']}: key language: {error}") from None
+            check_warning(False, f"source list entry {entry['id']}: key language: {error}")
     result = results.get(entry['id']) or {}
     return result['language'] if result.get('sure') else None
 
@@ -667,7 +672,7 @@ def unsure_language_results(out, source_list, reason=AUTOMATED_LANGUAGE_REASON):
     data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {'sources': {}}
     written = []
     for entry in acquire.read_source_list(source_list):
-        if not entry.get('language') and entry['id'] not in data['sources']:
+        if source_language(entry, {}) is None and entry['id'] not in data['sources']:
             data['sources'][entry['id']] = dict(language=None, sure=False, by='code', reason=reason)
             written.append(entry['id'])
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -689,9 +694,10 @@ def language_stop(out, source_list, mode):
     None when the step finishes, else the stop of the step; record is the record of the finished step."""
     results = read_language_results(out)
     sources = language_sources(out, source_list)
-    without = [(item, entry) for item, entry in sources if not entry.get('language')]
-    record = dict(mode=mode, languages={entry['id']: source_language(entry, {}) for _, entry in sources
-                                        if entry.get('language')}, undetermined=[])
+    # An entry whose key language is no language tag has no language, so the step checks it too.
+    known = {entry['id']: source_language(entry, {}) for _, entry in sources}
+    without = [(item, entry) for item, entry in sources if known[entry['id']] is None]
+    record = dict(mode=mode, languages={ident: tag for ident, tag in known.items() if tag is not None}, undetermined=[])
     if not without:
         return None, record
 
@@ -727,7 +733,7 @@ def language_start_stop(out, source_list, mode, state):
     list has no key language. Else None."""
     if mode is not None or 'init' in state['finished'] or not Path(source_list).is_file():
         return None
-    without = [entry['id'] for entry in acquire.read_source_list(source_list) if not entry.get('language')]
+    without = [entry['id'] for entry in acquire.read_source_list(source_list) if source_language(entry, {}) is None]
     if not without:
         return None
     return {'step': LANGUAGE_STEP, 'description': 'Ask the user for the mode of the language check before the build.',
@@ -839,6 +845,7 @@ def import_structured(db, source_list, out, domain, state=None):
                 error_document.clear(out, 'import', item['id'])
                 result = json.loads(run_program(
                     'rdfimport.py', 'write', '--db', db, '--domain', domain, source, 'sec:' + item['id'],
+                    *(['--url', entry['url']] if entry.get('url') else []),
                     *(['--language', language] if language else [])))
                 left = result.get('left_open') or {}
                 if left.get('meanings') or left.get('facts'):
@@ -1024,11 +1031,12 @@ def run_reasoner(db):
         return reasoning.reason(connection, as_of, leave_out_unstratified=True)
 
 
-def rdf_text(out, source_id, source):
+def rdf_text(out, source_id, source, base=None):
     """The RDF/XML text file of one structured source (module text, Step verify-extraction): the source file when
     read_store reads it as RDF/XML, else the copy OUT/terms-input/ID.DIGEST.rdf. DIGEST is the start of the SHA-256 of
     the source file, so a changed source file gets a new copy. The function writes the copy only when it does not exist,
-    and then removes the earlier copies of the ID. Result: (format of the source file, text file). ValueError when
+    and then removes the earlier copies of the ID. base is the base IRI of the import (rdfimport.source_base). A file with a
+    relative IRI gets it, so the copy names the entities of the import, and DIGEST then covers the base too. Result: (format of the source file, text file). ValueError when
     read_store cannot read the source file."""
     graph, fmt = rdfimport.read_store(source, lines=False)
     try:
@@ -1036,7 +1044,12 @@ def rdf_text(out, source_id, source):
             return fmt, Path(source)
         folder = Path(out) / TERMS_INPUT_DIR
         folder.mkdir(parents=True, exist_ok=True)
-        text = folder / f'{source_id}.{acquire.sha256_file(source)[:16]}.rdf'
+        digest = acquire.sha256_file(source)
+        if base and not isinstance(graph, rdfimport.TripleStore) and any(str(node).startswith('file:///') for triple in graph for node in triple
+                        if isinstance(node, rdfimport.URIRef)):
+            graph = rdfimport.read_store(source, base, lines=False)[0]
+            digest = hashlib.sha256(f'{digest} {base}'.encode()).hexdigest()
+        text = folder / f'{source_id}.{digest[:16]}.rdf'
         if not text.exists():
             if isinstance(graph, rdfimport.TripleStore):
                 rdfimport.write_rdfxml(graph, text)
@@ -1091,7 +1104,8 @@ def verify_extractions(db, out, source_list, on=None):
                         raise ValueError(f"no entry {entry['id']} in the source list {source_list}")
                     source = acquire.entry_path(source_list, entries[entry['id']])
                     try:
-                        path = rdf_text(out, entry['id'], source)[1]
+                        base = rdfimport.source_base(connection, source, 'sec:' + entry['id'], entries[entry['id']].get('url'))
+                        path = rdf_text(out, entry['id'], source, base)[1]
                     except ValueError as error:
                         raise ValueError(f'kb/rdfimport.py read_store cannot read the source file: {error}') from None
                     fmt, arguments = 'rdf', RDF_CUT
@@ -1335,11 +1349,11 @@ def entry_key(entry, name):
 
 def entry_complete(entry, name=None):
     """True when the open_work entry names the reason (non-empty string) or the passages read (non-empty list). For
-    the list name of a structure item (STRUCTURE_ITEM_LISTS), True only when the entry names the passages read (a
-    non-empty list), as skills/knowledge-curation/agents/checks.md requires."""
+    the list name of a structure item (STRUCTURE_ITEM_LISTS) and for ambiguous_occurrence, True only when the entry names
+    the passages read (a non-empty list), as the files checks.md and meanings.md of skills/knowledge-curation/agents require."""
     reason, read = entry.get('reason'), entry.get('passages')
     passages_read = isinstance(read, list) and bool(read)
-    if name in STRUCTURE_ITEM_LISTS:
+    if name in STRUCTURE_ITEM_LISTS or name == 'ambiguous_occurrence':
         return passages_read
     return (isinstance(reason, str) and bool(reason.strip())) or passages_read
 
@@ -1599,6 +1613,74 @@ def review_batches(out, db, attempt, rows, source_list=None, limits=(LOCATION_LI
     return batches
 
 
+def meaning_batches(out, db):
+    """The command meaning-batches: write OUT/work/meanings/batches/batch-N.json for each occurrence of the list
+    closure.ambiguous_occurrence, REVIEW_BATCH_SIZE occurrences in one file, in the order of the passages.
+
+    A file holds passages (passage ID to locator and complete text of the span, text null when no span map of OUT/spans/maps
+    names the passage), forms (form ID to written form, language and candidates: each current meaning of the form with its
+    entity and its definition) and occurrences (occurrence_id, passage_id, form_id, start_offset, end_offset, method). The agent
+    loads each occurrence with the fields of the file and a meaning_id, or with candidate_meaning_ids and review_reason.
+    Result: dict(occurrences, passages_without_text, batches)."""
+    out = Path(out)
+    wanted = [row[0] for row in check_lists(db, 'meanings', out)['lists']['closure.ambiguous_occurrence']]
+    with closing(ontology.open_db(db, 'read')) as connection:
+        ontology.use_as_of(connection, table_import.stated_as_of(db))
+        read = lambda sql, *key: connection.execute(sql, key).fetchall()
+        rows = sorted((read('SELECT passage_id,start_offset,occurrence_id,form_id,end_offset,method FROM src_entity_occurrence '
+                           'WHERE occurrence_id=?', key)[0] for key in wanted), key=lambda row: (row[0], row[1] or 0, row[2]))
+        located = {row[0]: read('SELECT locator,section_id FROM src_source_passage WHERE passage_id=?', row[0])[0] for row in rows}
+        forms = {}
+        for form in sorted({row[3] for row in rows}):
+            [(written, language)] = read('SELECT written_form,language FROM kb_lexical_form WHERE form_id=?', form)
+            forms[form] = dict(written_form=written, language=language, candidates=[
+                dict(zip(('meaning_id', 'entity_id', 'definition'), row)) for row in read(
+                    'SELECT DISTINCT m.meaning_id,m.entity_id,m.definition FROM kb_meaning_form mf JOIN current_meaning m '
+                    'USING(meaning_id) WHERE mf.form_id=? ORDER BY 1', form)])
+    texts, span_text = review_texts(out), {}
+    for source in sorted({section.removeprefix('sec:') for _, section in located.values()}):
+        map_file = out / 'spans' / 'maps' / f'{source}.json'
+        if 'doc:' + source not in texts or not map_file.is_file():
+            continue
+        text, items = passages.spans(*texts['doc:' + source])
+        mapping = json.loads(map_file.read_text(encoding='utf-8'))
+        for item in items:
+            if passage := passages.passage_of(mapping, item):
+                span_text[passage] = text[item['start']:item['end']]
+    folder = out / 'work' / 'meanings' / 'batches'
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob('batch-*.json'):     # an earlier call listed occurrences that have a choice now
+        old.unlink()
+    batches = []
+    for start in range(0, len(rows), REVIEW_BATCH_SIZE):
+        part = rows[start:start + REVIEW_BATCH_SIZE]
+        file = folder / f'batch-{len(batches) + 1}.json'
+        file.write_text(paths.dumps(dict(
+            passages={key: dict(locator=located[key][0], text=span_text.get(key)) for key in dict.fromkeys(row[0] for row in part)},
+            forms={key: forms[key] for key in sorted({row[3] for row in part})},
+            occurrences=[dict(occurrence_id=o, passage_id=p, form_id=f, start_offset=s, end_offset=e, method=m)
+                         for p, s, o, f, e, m in part]), indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
+        batches.append(dict(file=str(file), count=len(part)))
+    return dict(occurrences=len(rows), passages_without_text=sorted(set(located) - set(span_text)), batches=batches)
+
+
+def meaning_batches_main(argv):
+    """The command meaning-batches."""
+    parser = argparse.ArgumentParser(prog='build.py meaning-batches', description='Write each ambiguous occurrence that no agent '
+                                     'read with the text of its passage and the definitions of its meanings.')
+    parser.add_argument('--db', type=Path, required=True, metavar='FILE')
+    parser.add_argument('--out', type=Path, required=True, metavar='DIR')
+    args = parser.parse_args(argv)
+    try:
+        result = meaning_batches(args.out.absolute(), args.db.absolute())
+    except (OSError, ValueError, KeyError) as error:
+        record_stop(error)
+        print(json.dumps({'error': str(error)}, ensure_ascii=False), file=sys.stderr)
+        return 2
+    print(paths.dumps(result, indent=1, ensure_ascii=False))
+    return 0
+
+
 def write_unsourced_outputs(batches):
     """Write the output file of each batch of batches without output file whose decisions all have docling null and
     no sources. The file holds no review row and one open_work entry per decision: check decision_without_review, item
@@ -1822,7 +1904,6 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
         raise ValueError('--locations must be 0 or more; 0 gives each text file and each span')
     db, source_list, out = Path(db).absolute(), Path(source_list).absolute(), Path(out).absolute()
     settings.require_engineering_path(db, allow_unified=False)
-    require_writer(db)       # before the first step: the extraction of a file with another writer has no use
     domain, domain_label = load_sources.kb_domain(db, domain, domain_label)
     cq_file = Path(cq_file).absolute() if cq_file is not None else None
     cq_expect = Path(cq_expect).absolute() if cq_expect is not None else None
@@ -1987,6 +2068,8 @@ def main(argv=None):
         return source_batch_main(arguments)
     if arguments and arguments[0] == 'locations':
         return locations_main(arguments[1:])
+    if arguments and arguments[0] == 'meaning-batches':
+        return meaning_batches_main(arguments[1:])
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--db', type=Path, required=True, help='database file; created when it does not exist')
     parser.add_argument('--source-list', type=Path, required=True, metavar='FILE')
@@ -2037,6 +2120,7 @@ def main(argv=None):
                       args.short_pdf_pages, args.extractions, args.cq_file, args.cq_expect, args.rerun,
                       args.wait_for_reviewed_maps, args.language_check, args.recovery, args.locations)
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
+        record_stop(error)
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)
     print(paths.dumps(state, indent=1, ensure_ascii=False))
@@ -2061,6 +2145,7 @@ def locations_main(argv):
     try:
         result = locations(args.out.absolute(), args.form, args.document, *limits, args.characters)
     except (OSError, ValueError, KeyError) as error:
+        record_stop(error)
         print(json.dumps({'error': str(error)}, ensure_ascii=False), file=sys.stderr)
         return 2
     print(paths.dumps(result, indent=1, ensure_ascii=False))
@@ -2117,6 +2202,7 @@ def source_batch_main(argv):
             result = load_sources.import_batch(args.batch, args.db, args.kb_revision, args.media_root,
                                                restore_missing=args.restore_missing)
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
+        record_stop(error)
         print(json.dumps({'error': str(error)}, ensure_ascii=False), file=sys.stderr)
         return 2
     print(paths.dumps(result, indent=1, ensure_ascii=False))

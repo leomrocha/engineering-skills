@@ -1,8 +1,28 @@
 """Bounded handoff to an existing agent. This component never launches a worker."""
+import json
 from . import policy
 from .engineering_review import project_evidence
 from .state import digest, require
 from contextlib import contextmanager
+
+
+def peer_uid(channel):
+    """Return the user ID of the process at the other end, from the call that this platform supplies."""
+    import socket
+    import struct
+
+    if hasattr(socket, "SO_PEERCRED"):
+        return struct.unpack("iII", channel.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
+    if hasattr(socket, "LOCAL_PEERCRED"):
+        # struct xucred: version, user ID, group count and 16 groups. The option level of a local socket is 0.
+        raw = channel.getsockopt(0, socket.LOCAL_PEERCRED, 76)
+        if len(raw) < 8:
+            raise ValueError("incomplete peer credentials")
+        version, uid = struct.unpack_from("II", raw)
+        if version != 0:
+            raise ValueError("unknown version of the peer credentials")
+        return uid
+    raise ValueError("this platform supplies no peer credentials")
 
 
 @contextmanager
@@ -10,20 +30,18 @@ def inherited_host(raw):
     """Use only a connected, unnamed socket inherited from the invoking client."""
     import os
     import socket
-    import struct
     from contextlib import ExitStack
 
     with ExitStack() as stack:
         try:
-            if not (raw.isdecimal() and len(raw) <= 9 and int(raw) >= 3 and hasattr(socket, "SO_PEERCRED")):
+            if not (raw.isdecimal() and len(raw) <= 9 and int(raw) >= 3):
                 raise ValueError
             channel = stack.enter_context(socket.socket(fileno=int(raw)))
             channel.set_inheritable(False)
             if (channel.family != socket.AF_UNIX or channel.type != socket.SOCK_STREAM
                     or channel.getsockname() or channel.getpeername()):
                 raise ValueError
-            _, uid, _ = struct.unpack("iII", channel.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-            if uid != os.getuid():
+            if peer_uid(channel) != os.getuid():
                 raise ValueError
             channel.settimeout(10)
             host = _Host(channel, stack.enter_context(channel.makefile("rb")))
@@ -112,8 +130,7 @@ def request(store, row, stage, need, *, state=None):
                "owner_confirmation" if mode == "ask" else "awaiting_agent")
     result = dict(stage=stage, mode=mode, outcome=outcome, calls=0, authority="NONE")
     if outcome in ("owner_confirmation", "awaiting_agent"):
-        keys = sorted(digest(ref) for ref in row.get("evidence", []) if isinstance(ref, str)
-                      and project_evidence(ref) == ref)
+        keys = sorted(digest(ref) for ref in row.get("evidence", []) if isinstance(ref, str))
         ident = digest([store.key, store.actor, store.session, row["area"], row["id"], row["revision"],
                         stage, keys, need])
         if mode == "ask" and state.get("dreamon_confirmations", {}).get(ident) != digest(keys):
@@ -156,8 +173,38 @@ def _milestone_receipts(db, ident):
     """, (ident,))}
 
 
-def delivery(store, row, pending, *, state=None, include_received=False):
-    """Offer the exact current investigation to the authorized record receiver."""
+ANSWER_LIMIT = 3
+
+
+def finding_key(row):
+    return digest([row["area"], row["id"], row["revision"]])
+
+
+def missing_items(row):
+    """List each missing item of a finding with its definition, its answer field and the reason of an earlier refusal."""
+    from kb.dreamon_analysis import describe_missing
+
+    refused = (row.get("investigation") or {}).get("refused_fields") or {}
+    return [dict(item, **({"earlier_answer": refused[item["field"]]} if item.get("field") in refused else {}))
+            for item in describe_missing((row.get("proposal") or {}).get("missing") or [])]
+
+
+def answer_format(items):
+    """State the typed return of one helper answer."""
+    return dict(
+        fields={item["field"]: dict(value=item["value"], source="one locator", quote="the exact text at this source")
+                for item in items if item.get("field")},
+        locators=["log:SEGMENT:LINE", "PROJECT/RELATIVE/FILE:LINE", "commit:HASH", "knowledge:KB:TOOL:ID"],
+        rules=["Give one source and one quoted text for each field.",
+               "The quoted text starts on the named line of a file.",
+               "Leave out a field without a source. The program then keeps the item as missing."])
+
+
+def delivery(store, row, pending, *, state=None, include_received=False, material=False):
+    """Offer the exact current investigation to the authorized record receiver.
+
+    `material` adds the readable evidence. The receipt covers the question and the references, not this copy.
+    """
     state = store.snapshot() if state is None else state
     if pending.get("outcome") != "awaiting_agent":
         return None
@@ -176,10 +223,33 @@ def delivery(store, row, pending, *, state=None, include_received=False):
                   gap_revision=gap, question=pending["question"],
                   evidence_references=references,
                   receiver=digest([store.key, store.actor, store.session]), authority="NONE")
-    if project_evidence(packet) != packet:
+    if project_evidence(packet, texts=False) != packet:
         return None
-    return dict(packet, receipt=digest(packet), stage=pending["stage"],
-                return_operation=dict(command="eng_sk record", envelope="dreamon_advice"))
+    items = missing_items(row)
+    result = dict(packet, receipt=digest(packet), stage=pending["stage"], missing_items=items,
+                  answer_format=answer_format(items),
+                  return_operation=dict(command="eng_sk record", envelope="dreamon_advice"),
+                  read_operation=f"eng_sk /eng_sk_dreamon review --assignment {ident}")
+    if material:
+        from .dreamon_evidence import local_search
+        result["material"] = dict(local_search(store).material(row),
+                                  searches=((row.get("investigation") or {}).get("local_search") or {}).get("searches", []))
+        checked = project_evidence(result["material"], texts=False)
+        if checked != result["material"]:
+            result["material"] = dict(checked or {}, withheld="a mark of the owner permits no use of a part of the evidence")
+        result = with_warnings(store, result, SHOWN_FIELDS)
+    return result
+
+
+def with_warnings(store, value, names):
+    """Add the list `warnings` with each line of the named fields that can hold a private value. The fields stay complete."""
+    from .capture import private_warnings
+
+    found = private_warnings({name: value[name] for name in names}, store.project)
+    return dict(value, warnings=found) if found else value
+
+
+SHOWN_FIELDS = ("question", "evidence_references", "missing_items")
 
 
 def pending_deliveries(store, rows, *, state=None):
@@ -191,7 +261,7 @@ def pending_deliveries(store, rows, *, state=None):
         return []
     current = dreamon_run.evidence(store, sorted({row["area"] for row in candidates}), state, False, [])
     state = store.snapshot()
-    return [packet for row in candidates for pending in row.get("assistance", ())
+    return [with_warnings(store, packet, SHOWN_FIELDS) for row in candidates for pending in row.get("assistance", ())
             if _matches_finding(row, current.get((row["area"], row["id"])))
             and (packet := delivery(store, row, pending, state=state)) is not None]
 
@@ -202,7 +272,11 @@ def contribution(store, row, pending, answer, *, delegated=None):
             request(store, row, pending["stage"], pending["question"]) == pending, "stale assignment")
     require(type(answer) is dict and answer.get("assignment") == pending["assignment"]
             and answer.get("revision") == row["revision"], "wrong assignment or revision")
-    require(project_evidence(answer) == answer, "restricted agent response")
+    typed = answer.get("fields")
+    require("fields" not in answer or type(typed) is dict, "the answer fields need an object")
+    # The check of each typed field reads its own marks.
+    require(project_evidence(plain := {key: value for key, value in answer.items() if key != "fields"}, texts=False) == plain,
+            "restricted agent response: a field has a mark that permits no use")
     from . import reported_work
 
     refs = answer.get("references", [])
@@ -223,16 +297,16 @@ def contribution(store, row, pending, answer, *, delegated=None):
                 "invalid typed return")
         fields = ("outcome", "text")
         require(isinstance(answer.get("text"), str) and answer["text"].strip(), "missing return text")
-        require(outcome != "answer" or refs or answer.get("source"), "answer needs evidence")
+        require(outcome != "answer" or refs or answer.get("source") or typed is not None, "answer needs evidence")
         if "source" in answer or outcome == "discovered_source":
             source = answer.get("source")
-            require(isinstance(source, str) and project_evidence(source) == source
-                    and not reported_work.outside(source), "invalid discovered source")
+            require(isinstance(source, str) and not reported_work.outside(source), "invalid discovered source")
             fields += ("source",)
         fields += tuple(k for k in ("model", "counterexample") if k in answer)
-    from . import operations
-    require(all(isinstance(answer[k], str) and not operations.private_report(answer[k])
-                and not reported_work.outside(answer[k]) for k in fields), "restricted advisory text")
+    from . import capture, operations
+    require(not (absent := [k for k in fields if not isinstance(answer[k], str)]), "the answer needs a text in the field " + ", ".join(absent))
+    # A word or a value refuses nothing. DreamOn stores the complete answer, and the reply names each such line.
+    warnings = capture.private_warnings(answer, store.project, (operations.PRIVATE_TEXT, reported_work.OUTSIDE))
     if "correction" in answer:
         from .dreamon_effect import HEX, _check_roles
         candidate = answer["correction"]
@@ -245,17 +319,109 @@ def contribution(store, row, pending, answer, *, delegated=None):
                 "invalid worker correction")
         _check_roles(candidate["checks"], scoped=True)
         fields += ("correction",)
+    if "already_corrected" in answer:
+        import re
+        from .dreamon_effect import _check_roles
+        earlier = answer["already_corrected"]
+        require(outcome == "answer" and "correction" not in answer and pending["stage"] in ("investigate", "propose")
+                and type(earlier) is dict and earlier.keys() - {"source", "quote"} in ({"commit", "test"}, {"patch_sha256", "test"})
+                and re.fullmatch(r"[a-f0-9]{64}" if "patch_sha256" in earlier else r"[a-f0-9]{40}|[a-f0-9]{64}",
+                                 str(earlier.get("commit") or earlier.get("patch_sha256"))), "invalid earlier correction")
+        _check_roles(dict(failure=earlier["test"]), scoped=True)
+        fields += ("already_corrected",)
+        from .dreamon_evidence import local_search
+        line = local_search(store).check(row, earlier.get("source"), earlier.get("quote"))
+        if line["result"] == "PASS" and re.match(r"(?:log|commit|knowledge):", line["locator"]):
+            line = dict(reason="the source is no line of a file")
+        if line.get("reason"):      # The test decides. A neighbour with a similar text can mislead the helper.
+            warnings.append(dict(field="already_corrected", finding=row["id"], reason="the answer quotes no line of code that stops "
+                                 f"the first failing step of this finding: {line['reason']}"))
     if delegated is not None:
         from .delegation import check_delegation
         check = check_delegation(store, delegated)
         task = delegated["receipt"]["assignment"].get("task")
         require(check["result"] == "PASS" and isinstance(task, str) and pending["assignment"] in task,
                 "delegation does not establish assignment coverage")
+    # The names of the assignment stand in the record under their own keys.
+    other = {key: value for key, value in answer.items() if key not in fields
+             and key not in ("assignment", "revision", "references", "assignment_version", "receipt")}
+    checks = {}
+    if typed is not None:
+        require(packet is not None, "typed fields need the current assignment receipt")
+        checks = check_answer(store, row, typed, issued_position(store, pending["assignment"]))
     return dict(assignment=pending["assignment"], references=refs, authority="NONE",
                 route="unverified delegation" if delegated is not None else "current agent",
                 status="requires independent check", **{k:answer[k] for k in fields},
                 **({"delivery_receipt": packet["receipt"], "gap_revision": packet["gap_revision"],
-                    "receiver": packet["receiver"]} if packet else {}))
+                    "receiver": packet["receiver"]} if packet else {}),
+                **checks, **({"other_fields": other} if other else {}), **({"warnings": warnings} if warnings else {}))
+
+
+def issued_position(store, ident):
+    """Read the position of the sources at the first start of an assignment. An earlier version stored none."""
+    from contextlib import closing
+    from . import dreamon_run
+
+    with closing(dreamon_run.database(store, False)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='runs' AND type='table'").fetchone():
+            return {}
+        found = db.execute("""SELECT json_extract(packet.value,'$.issued')
+                              FROM runs r, json_each(r.body,'$.pending_assignments') packet
+                              WHERE json_extract(packet.value,'$.assignment')=? AND
+                                    json_extract(packet.value,'$.issued') IS NOT NULL ORDER BY r.rowid LIMIT 1""", (ident,)).fetchone()
+    return json.loads(found[0]) if found else {}
+
+
+def check_answer(store, row, typed, issued=None):
+    """Open the source of each typed field. Keep each refused field with its reason. The record of the answer holds its value."""
+    from .dreamon_evidence import ANSWER_FIELDS, check_field, group_key, local_search
+
+    search, named = local_search(store), None
+    asked = {item["field"] for item in missing_items(row) if item.get("field")}
+    results, kept, files = {}, {}, set()
+    for name in sorted(typed, key=str):
+        if name not in ANSWER_FIELDS or name not in asked:
+            label = name if name in ANSWER_FIELDS else "unknown field"
+            results[label] = dict(result="UNKNOWN", reason="the assignment does not ask for this field")
+            continue
+        named = search.named_files(row) if named is None else named
+        results[name] = check_field(search, row, name, typed[name], named=named, issued=issued)
+        if results[name]["result"] == "PASS":
+            kept[name] = {key: typed[name][key] for key in ("value", "source", "quote")}
+            kept[name]["source"] = results[name]["locator"]
+            files.update({results[name]["locator"].rpartition(":")[0]} & named.keys())
+    for name in sorted(asked - typed.keys()):
+        results[name] = dict(result="UNKNOWN", reason="the answer gives no such field")
+    return dict(fields=kept, field_checks=results, issued=issued, evidence_files=sorted(files), finding=finding_key(row),
+                group=group_key(row))
+
+
+def field_report(saved):
+    """Name each accepted field and each field that stays missing with its reason."""
+    checks = saved.get("field_checks") or {}
+    return dict(accepted=[dict(field=name, source=check["locator"]) for name, check in sorted(checks.items())
+                          if check["result"] == "PASS"],
+                missing=[dict(field=name, reason=check["reason"]) for name, check in sorted(checks.items())
+                         if check["result"] != "PASS"])
+
+
+def stored_report(saved):
+    """The result of each typed field and the warnings of a stored answer. A repeated answer gets the same report."""
+    return dict(**({"fields": field_report(saved)} if "field_checks" in saved else {}),
+                **({"warnings": saved["warnings"]} if "warnings" in saved else {}))
+
+
+def typed_answers(state, row):
+    """Return the saved typed answers for a finding, then those for a finding with the same cause, component and check.
+    With the assistance off, DreamOn uses no saved answer."""
+    from .dreamon_evidence import group_key
+
+    if settings(state, row["area"])["investigate"]["mode"] == "off":
+        return []
+    own, group = finding_key(row), group_key(row)
+    found = [(saved["finding"] != own, ident, saved) for ident, saved in state.get("dreamon_advice", {}).items()
+             if "field_checks" in saved and (saved.get("finding") == own or saved.get("group") == group)]
+    return [(ident, saved) for _, ident, saved in sorted(found, key=lambda entry: entry[:2])]
 
 
 def investigation_questions(row):
@@ -269,6 +435,13 @@ def investigation_questions(row):
             f"Find the owned journal revision for log reference {ref}. "
             f"Current gap: {gap['reason']}. Return the matching source or the reason it is missing."
         ), producer="owner check journal", wake="matching journal revision"))
+    if not questions and not (row.get("scope") or {}).get("knowledge"):
+        from .dreamon_evidence import group_text
+        cause = group_text(row) or row.get("item")
+        if isinstance(cause, str) and cause.strip():
+            questions.append(dict(observation=None, lookup=cause.strip(),
+                                  producer="project log, named files, Git history, tests and knowledge records",
+                                  wake="changed finding or checked helper answer"))
     return questions
 
 
@@ -294,20 +467,165 @@ def proposal_state(row, proposal, dispositions, questions):
         inputs.append(execution)
     if proposal.get("checked_sources"):
         inputs.append(proposal["checked_sources"])
+    if proposal.get("sources"):
+        inputs.append(proposal["sources"])
     proposal["wake_on"] = digest(inputs)
     return wait
 
 
-def investigate(store, row, *, retrieval=None):
-    """Apply current observations and checked advice to the same scoped proposal."""
+DERIVED = ("remedy", "checks", "dependencies", "scope")
+
+
+def supplied_investigation(row):
+    """Return the investigation without the items that an earlier call added from checked sources."""
+    investigation = dict(row.get("investigation") or {})
+    base = investigation.pop("supplied", None)
+    if base is not None:
+        for name in DERIVED:
+            investigation.pop(name, None)
+        investigation.update(base)
+    for name in ("fields", "refused_fields"):
+        investigation.pop(name, None)
+    return investigation
+
+
+def add_fields(investigation, fields):
+    """Enter checked fields in the investigation. A value that the investigation already gives stays."""
+    from kb.dreamon_analysis import CAUSE_STEPS, PROPOSAL_FIELDS
+
+    investigation["supplied"] = {name: investigation[name] for name in DERIVED if name in investigation}
+    remedy = dict(investigation.get("remedy") or {})
+    checks = dict(investigation.get("checks") or {})
+    dependencies = investigation.get("dependencies")
+    if type(dependencies) is not dict:
+        # The earlier order of the steps states the same prerequisites as this map.
+        dependencies = {step: list(CAUSE_STEPS[:CAUSE_STEPS.index(step)]) for step in checks if step in CAUSE_STEPS}
+    dependencies = dict(dependencies)
+    for name, field in fields.items():
+        if name == "scope":
+            investigation.setdefault("scope", field["value"])
+        elif name == "first_cause":
+            step = field["value"]["step"]
+            checks[step] = dict(result="FAIL", evidence=[field["source"]], applicability="required",
+                                reason=field["value"]["text"])
+            dependencies[step] = []
+        elif name in PROPOSAL_FIELDS:
+            remedy.setdefault(name, field["value"])
+    investigation.update(remedy=remedy, checks=checks, dependencies=dependencies, fields=fields)
+
+
+def checked_fields(store, state, row, missing, facts, investigation):
+    """Join the recorded facts and the typed answers whose sources still hold the quoted text."""
+    from kb.dreamon_analysis import describe_missing
+    from .dreamon_evidence import local_search
+
+    asked = {item["field"] for item in describe_missing(missing) if item.get("field")}
+    fields, refused = {}, {}
+    search, named = local_search(store), None
+    present = {step for step, check in (investigation.get("checks") or {}).items()
+               if isinstance(check, dict) and check.get("result") is not None}
+    for fact in facts:
+        if fact["field"] in asked and search.check(row, fact["source"], fact["quote"])["result"] == "PASS":
+            fields[fact["field"]] = dict({key: fact[key] for key in ("value", "source", "quote")}, origin="project log")
+    for ident, saved in typed_answers(state, row):
+        for name, check in saved["field_checks"].items():
+            if check["result"] != "PASS" and name in asked and saved["finding"] == finding_key(row):
+                refused[name] = check["reason"]
+        for name, field in saved["fields"].items():
+            if name not in asked or name in fields:
+                continue
+            if name == "first_cause" and field["value"]["step"] in present:
+                refused[name] = "the investigation already holds a result for the step " + field["value"]["step"]
+                continue
+            if named is None:
+                named = search.named_files(row)
+            # Each source stands open again here, because a file can change after the answer.
+            found = search.check(row, field["source"], field["quote"],
+                                 named={**named, **dict.fromkeys(saved.get("evidence_files", ()), [])},
+                                 issued=saved.get("issued", {}))
+            if found["result"] == "PASS":
+                fields[name] = dict(field, origin="helper answer", assignment=ident)
+            else:
+                refused[name] = found["reason"]
+    return fields, {name: reason for name, reason in refused.items() if name not in fields}
+
+
+def lost_source(store, state, row):
+    """Return the first field of a complete proposal whose source no longer holds its quoted text, or None."""
+    from .dreamon_evidence import local_search
+
+    fields = (row.get("investigation") or {}).get("fields") or {}
+    if not fields:
+        return None
+    answers, search, named = dict(typed_answers(state, row)), local_search(store), None
+    for name, field in fields.items():
+        saved = answers.get(field.get("assignment"))
+        if field.get("origin") == "helper answer" and saved is None:
+            return name         # The user stopped the assistance, so the answer has no use now.
+        if not field.get("source") or not field.get("quote"):
+            continue
+        named = search.named_files(row) if named is None else named
+        found = search.check(row, field["source"], field["quote"],
+                             named={**named, **dict.fromkeys((saved or {}).get("evidence_files", ()), [])},
+                             issued=saved.get("issued", {}) if saved else None)
+        if found["result"] != "PASS":
+            return name
+    return None
+
+
+CORRECTION = ("Write the smallest correction and one test that fails before it and passes after it. When the present code already "
+              "holds the correction, return its commit and its test as `already_corrected`.")
+
+
+def returned_correction(store, row, state=None):
+    """Return the assignment ID and the answer of the newest returned patch or earlier correction that no run tried, or None."""
+    state = store.snapshot() if state is None else state
+    tried, advice, modes = row.get("corrections") or {}, state.get("dreamon_advice", {}), settings(state, row["area"])
+    for req in reversed(row.get("assistance") or ()):
+        saved = advice.get(ident := req.get("assignment")) or {}
+        if (saved.get("correction") or saved.get("already_corrected")) and ident not in tried and modes[req["stage"]]["mode"] == "on":
+            return ident, saved
+    return None
+
+
+def correction_question(store, row):
+    """Name the reason of the last refused correction, so the next helper changes the patch."""
+    if not row.get("corrections"):
+        return CORRECTION
+    reason = list(row["corrections"].values())[-1]["reason"].replace(str(store.project) + "/", "")[:1000]
+    return f"{CORRECTION} DreamOn refused correction {len(row['corrections'])}: {reason}"
+
+
+def item_question(proposal, answers):
+    """Name the missing items that a helper can supply. The question changes with the items and the answer count."""
+    from kb.dreamon_analysis import describe_missing
+
+    names = [item["item"] for item in describe_missing(proposal["missing"]) if item.get("field")]
+    if not names:
+        return "compare alternatives against the protected behavior"
+    question = "Supply each missing item with its source: " + "; ".join(names) + "."
+    return question + (f" This is answer {answers + 1} of {ANSWER_LIMIT}." if answers else "")
+
+
+def investigate(store, row, *, retrieval=None, groups=None, correct=None):
+    """Apply current observations and checked advice to the same scoped proposal.
+
+    `groups` maps `dreamon_evidence.group_key` to the open assignment of another finding. A finding of the same group
+    then waits for that assignment and receives no assignment of its own. `correct` is the command `run` or `propose` when
+    a run may commit a correction. The question then asks for the patch and its failing test. A complete proposal needs
+    a patch only in a run.
+    """
     from kb.dreamon_analysis import _observation_dispositions, propose
-    from .dreamon_evidence import finalize_checks
+    from .dreamon_evidence import finalize_checks, group_key, local_search
 
     state = store.snapshot()
+    earlier = [req for req in row.get("assistance") or ()
+               if req.get("assignment") and req.get("stage") in ("investigate", "propose")]
+    given = row
     if row.get("observations"):
         row = finalize_checks(store, state, row)
         row["observation_dispositions"] = _observation_dispositions(row)
-    investigation = dict(row.get("investigation") or {})
+    investigation = supplied_investigation(row)
     questions = investigation_questions(row)
     if retrieval is not None:
         investigation.update(retrieval)
@@ -324,24 +642,66 @@ def investigate(store, row, *, retrieval=None):
                     investigation["checks"][key] = dict(result=receipt["result"], evidence=receipt["evidence"],
                                                         applicability="required", reason="direct caller check")
                     investigation["dependencies"][key] = []
-    result, = propose([dict(row, investigation=investigation)])
+    first, = propose([dict(row, investigation=investigation)])
+    fields = {}
+    if (first["proposal"]["missing"] and row.get("valid_exception") is not True
+            and policy_allows(store, state)):
+        # Code reads the local sources before any helper receives a question.
+        investigation["local_search"], facts = local_search(store).search(dict(row, investigation=investigation))
+        fields, refused = checked_fields(store, state, row, first["proposal"]["missing"], facts, investigation)
+        if refused:
+            investigation["refused_fields"] = refused
+        if fields:
+            add_fields(investigation, fields)
+
+    def prepare():
+        built, = propose([dict(row, investigation=investigation)])
+        if fields:
+            built["proposal"]["sources"] = {name: field["source"] for name, field in fields.items()}
+        return built
+
+    result = prepare()
     proposal = result["proposal"]
     wait = proposal_state(row, proposal, result["observation_dispositions"], questions)
     needs = wait in ("resolve_conflict", "evidence_required")
     gap_question = next((q["lookup"] for q in questions if q["wake"] == "matching journal revision"), None)
-    result["assistance"] = [
-        request(store, row, "investigate", (gap_question or "identify the first unsupported decision")
-                if needs and (gap_question or not proposal["first_cause"]) else None),
-        request(store, row, "propose", "compare alternatives against the protected behavior"
-                if needs and proposal["first_cause"] and not gap_question else None)]
+    answers = len([saved for _, saved in typed_answers(state, row) if saved["finding"] == finding_key(row)])
+    question = gap_question or item_question(proposal, answers)
+    if correct and (wait == "evidence_required" or wait == "check_grant" and correct == "run"):
+        patch = correction_question(store, row)
+        question, needs = f"{patch} {question}" if wait == "evidence_required" else patch, True
+    stage = "investigate" if gap_question or not proposal["first_cause"] else "propose"
+    result["assistance"] = [request(store, row, name, question if needs and name == stage else None, state=state)
+                            for name in ("investigate", "propose")]
+    waiting = next((req for req in result["assistance"] if req.get("assignment") or req.get("confirmation")), None)
+    refused = len(row.get("corrections") or ())
+    if waiting is not None and max(answers, refused) >= ANSWER_LIMIT and (refused or not gap_question):
+        waiting.clear()
+        waiting.update(stage=stage, mode="on", outcome="answer_limit", calls=0, authority="NONE",
+                       reason=f"the program read {answers} answers and refused {refused} corrections for this finding revision")
+    result["assistance_group"] = group_key(row)
+    if read := [ident for ident, _ in typed_answers(state, row)]:
+        investigation["answers_read"] = read
+        result["investigation"] = investigation
     checked_sources = []
+    current = [req["assignment"] for req in result["assistance"] if req.get("assignment")]
+    # An answered question can differ from the present one. Keep the use of its answer with the finding.
+    past = [req for req in earlier if req["assignment"] not in current
+            and req["assignment"] in state.get("dreamon_advice", {})]
+    result["assistance"] += past
     for req in result["assistance"]:
         ident = req.get("assignment")
         saved = state.get("dreamon_advice", {}).get(ident)
-        if not saved or request(store, row, req["stage"], req["question"], state=state) != req:
+        if not saved:
+            continue
+        asked = {key: value for key, value in req.items() if key not in ("reason", "fields")}
+        asked["outcome"] = "awaiting_agent"
+        if request(store, row, req["stage"], req["question"], state=state) != asked:
             continue
         if saved.get("delivery_receipt"):
-            packet = delivery(store, row, req, state=state, include_received=True)
+            # The receipt covers the proposal that the finding held when the runner issued the assignment.
+            packet = delivery(store, dict(row, proposal=given.get("proposal", {})), asked, state=state,
+                              include_received=True)
             if packet is None or packet["receipt"] != saved["delivery_receipt"]:
                 continue
             result.setdefault("assistance_receipts", []).append(dict(
@@ -349,54 +709,92 @@ def investigate(store, row, *, retrieval=None):
                 receiver_event="read_by_investigation", independent_outcome="UNKNOWN"))
         req["outcome"] = "advice_requires_check"
         if saved.get("outcome"):
-            checked = reopen_return(store, saved)
+            checked = reopen_return(store, saved, row=row)
             investigation.setdefault("return_checks", {})[ident] = checked
+            accepted = [name for name, field in fields.items() if field.get("assignment") == ident]
             if result.get("assistance_receipts"):
-                result["assistance_receipts"][-1]["independent_outcome"] = checked["result"]
-            if checked.get("result") == "PASS":
+                result["assistance_receipts"][-1]["independent_outcome"] = "PASS" if accepted else checked["result"]
+            if checked.get("result") == "PASS" and "field_checks" not in saved:
                 checked_sources.append({key: checked[key] for key in ("locator", "source_digest")})
-            if checked.get("result") == "PASS" or saved["outcome"] in ("partial", "missing_source"):
+            if checked.get("result") == "PASS" or accepted or saved["outcome"] in ("partial", "missing_source"):
                 req["outcome"] = "advice_used"
+            else:
+                req["reason"] = checked["reason"]
+            if "field_checks" in saved:
+                req["fields"] = dict(accepted=accepted, missing=[
+                    entry for entry in field_report(saved)["missing"] if entry["field"] not in accepted])
         investigation.setdefault("advice", {})[ident] = saved
         result["investigation"] = investigation
 
+    if groups is not None and waiting is not None and waiting.get("outcome") == "awaiting_agent":
+        leader = groups.get(result["assistance_group"])
+        if leader is not None and leader != waiting["assignment"]:
+            stage = waiting["stage"]
+            waiting.clear()
+            waiting.update(stage=stage, mode="on", outcome="shared_assignment", shared_assignment=leader, calls=0,
+                           authority="NONE")
     if checked_sources:
-        current = investigation["source_claims"]
-        if not isinstance(current, list):
-            current = [current] if current is not None else []
+        claims = investigation["source_claims"]
+        if not isinstance(claims, list):
+            claims = [claims] if claims is not None else []
         new = dict.fromkeys(source["locator"] for source in checked_sources)
-        investigation["source_claims"] = [*current, *(locator for locator in new if locator not in current)]
+        investigation["source_claims"] = [*claims, *(locator for locator in new if locator not in claims)]
         # Reopening bytes establishes a source locator. It does not establish a causal check.
-        rebuilt, = propose([dict(row, investigation=investigation)])
+        rebuilt = prepare()
         rebuilt["proposal"]["checked_sources"] = checked_sources
         proposal_state(row, rebuilt["proposal"], rebuilt["observation_dispositions"], questions)
         result["proposal"] = rebuilt["proposal"]
     return result
 
 
+def policy_allows(store, state):
+    access = policy.resolve(store, state)
+    return bool(access["harness"] and "local" in access["locations"])
 
-def reopen_return(store, answer):
+
+def reopen_return(store, answer, *, row=None):
     """Check source availability without treating the worker's text as evidence."""
-    from pathlib import Path
+    from .dreamon_evidence import COMMIT_REF, KNOWLEDGE_REF, RECORD_REF, SEGMENT, local_search
 
     source = answer.get("source")
     if not source:
         return dict(result="UNKNOWN", reason="no new source locator")
-    relative = Path(source)
-    if relative.is_absolute() or any(
-        part in {"..", ".git", ".engineering-skills", "_local", ".agents", ".codex"}
-        or part.startswith(".") for part in relative.parts
-    ):
-        return dict(result="UNKNOWN", reason="source falls outside project evidence scope")
-    path = store.project / relative
+
+    def reopened(locator, value):
+        return dict(result="PASS", locator=locator, source_digest=digest(value),
+                    coverage="source bytes reopened; claim applicability requires a separate check")
+
+    import re
+    from pathlib import PurePosixPath
+
+    search = local_search(store)
+    name, _, line = source.partition("#") if "#" in source else source.partition(":")
+    segment = SEGMENT.fullmatch(PurePosixPath(name).name)
     try:
+        if segment and search.in_log(name):
+            if not line.isdecimal():
+                return dict(result="UNKNOWN", reason="a project log source needs the line of the record")
+            source = f"log:{int(segment[1])}:{int(line)}"
+        if match := RECORD_REF.fullmatch(source):
+            ref = f"{match[1]}:{match[2]}"
+            record = search.log().records.get(ref)
+            return (dict(result="UNKNOWN", reason=f"the project log holds no record {ref}") if record is None
+                    else reopened("log:" + ref, record))
+        if COMMIT_REF.fullmatch(source) or KNOWLEDGE_REF.fullmatch(source):
+            return dict(result="UNKNOWN", reason="this source needs a typed field with a quoted text")
+        if line and not re.fullmatch(r"[1-9][0-9]*", line):
+            name = source
+        if search.closed(name) or any(part.startswith(".") for part in PurePosixPath(name).parts):
+            return dict(result="UNKNOWN", reason="source falls outside project evidence scope")
+        if search.private_place(name) and (row is None or search.allowed_file(row, name)):
+            return dict(result="UNKNOWN", reason="source falls outside project evidence scope: "
+                                                 "no record of the finding names this private file")
+        path = store.project / name
         if path.resolve() != path or not path.is_file():
             return dict(result="UNKNOWN", reason="source unavailable at the project locator")
-        return dict(result="PASS", locator=source, source_digest=digest(path.read_bytes()),
-                    coverage="source bytes reopened; claim applicability requires a separate check")
-    except OSError:
+        return reopened(name, path.read_bytes())
+    except (OSError, ValueError):
         return dict(result="UNKNOWN", reason="source could not be reopened")
-
 
 
 def _current_assignment(store, db, run, packet):
@@ -411,8 +809,7 @@ def _current_assignment(store, db, run, packet):
         require(claim and claim["runner"] == run["id"] and claim["phase"] == "started",
                 "milestone no longer accepts dispatch")
     row = dreamon_run.pinned_work(db, run, claim)
-    current = dreamon_run.evidence(store, [row["area"]], state, False, [])
-    require(_matches_finding(row, current.get((row["area"], row["id"]))),
+    require(_matches_finding(row, dreamon_run.present_finding(store, row["area"], row["id"], state=state, db=db)),
             "stale DreamOn host assignment")
     for req in row.get("assistance", ()):
         if req.get("assignment") == packet["assignment"]:
@@ -420,6 +817,13 @@ def _current_assignment(store, db, run, packet):
             require(fresh and fresh["receipt"] == packet["receipt"], "DreamOn assistance permission changed")
             return row, fresh
     raise ValueError("DreamOn assistance permission changed")
+
+
+def _head(store):
+    from . import dreamon
+
+    found = dreamon.git(store, "rev-parse", "--verify", "HEAD")
+    return found.stdout.strip() if found.returncode == 0 else None
 
 
 def read_assignment(store, ident):
@@ -437,17 +841,27 @@ def read_assignment(store, ident):
         require(len(matches) == 1, "unknown or ambiguous host assignment")
         run, packet = matches[0]
         row, fresh = _current_assignment(store, db, run, packet)
-    context = {key: value for key in ("item", "check") if isinstance(value := row.get(key), str)
-               and not reported_work.outside(value) and project_evidence(value) == value}
+        if names := dreamon_run.same_bug(db, row):
+            row = dict(row, same_bug=names)
+        fresh = delivery(store, row, next(req for req in row["assistance"] if req.get("assignment") == ident), material=True)
+    context = {key: value for key in ("item", "check") if isinstance(value := row.get(key), str)}
+    if names:
+        context["same_bug"] = names
     optional = {}
     if (run.get("trigger") == "manual" and not run.get("reservation") and run.get("action") == "run"
             and fresh["stage"] in ("investigate", "propose")
             and settings(store.snapshot(), row["area"])["propose"]["mode"] == "on"):
         optional["correction_format"] = dict(patch=f"tmp/{ident}.patch", authority="NONE",
-            required=["source", "counterexample", "correction.patch_sha256", "correction.checkpoint",
-                      "correction.checks.failure"])
-    return dict(status="OK", packet=fresh, context=context, iteration=run["id"], **optional,
-                return_fields={k: fresh[k] for k in ("assignment_version", "assignment", "revision", "receipt")})
+            checkpoint=_head(store), test="tests.test_MODULE.CLASS.test_NAME", required=["source", "counterexample", "correction.patch_sha256", "correction.checkpoint",
+                      "correction.checks.failure"],
+            already_corrected=dict(commit="the complete hash of the commit that corrected this finding",
+                                   test="tests.test_MODULE.CLASS.test_NAME of this commit. Each finding needs its own test",
+                                   source="FILE:LINE of the present code that stops the first failing step of this finding",
+                                   quote="the exact text of this line",
+                                   without_commit="When the first commit of the file or of the test already holds the correction, return "
+                                   "patch_sha256 in the place of commit. This patch puts the bug back and changes no test."))
+    return with_warnings(store, dict(status="OK", packet=fresh, context=context, iteration=run["id"], **optional,
+                return_fields={k: fresh[k] for k in ("assignment_version", "assignment", "revision", "receipt")}), ("context",))
 
 
 def record_host_event(store, event, *, reconnect_only=False):
@@ -460,7 +874,7 @@ def record_host_event(store, event, *, reconnect_only=False):
     require(isinstance(ident, str) and isinstance(receipt, str)
             and phase in ("dispatching", "dispatched", "executed", "unavailable", "cancelled")
             and (phase in ("dispatching", "unavailable") or isinstance(worker, str) and worker.strip())
-            and project_evidence(event) == event, "invalid DreamOn host observation")
+            and project_evidence(event, texts=False) == event, "invalid DreamOn host observation")
     with dreamon_run.dreamon.only_run(store, "project"), closing(dreamon_run.database(store, True)) as db:
         receiver = digest([store.key, store.actor, store.session])
         runs = [(run, packet) for run in dreamon_run._runs(db, newest=True)
@@ -491,8 +905,10 @@ def record_host_event(store, event, *, reconnect_only=False):
             events[phase] = observation
             packet["dispatch_state"] = phase
             dreamon_run.checkpoint(db, run)
-    return dict(status="REPORTED", assignment=ident, receipt=receipt, event=phase,
-                reconnect=phase == "dispatching" and repeated, authority="NONE")
+    reply = dict(status="REPORTED", assignment=ident, receipt=receipt, event=phase,
+                 reconnect=phase == "dispatching" and repeated, authority="NONE")
+    warnings = with_warnings(store, dict(worker=worker), ("worker",)).get("warnings")
+    return dict(reply, warnings=warnings) if warnings else reply
 
 
 def dispatch_host(store, packet, host):
@@ -510,6 +926,12 @@ def dispatch_host(store, packet, host):
         return dict(scope, status="reconnect_required" if started["reconnect"] else "host_unavailable")
     if store.snapshot().get("dreamon_stops", {}).get(packet["iteration"]):
         return dict(scope, status="stopped")
+    if not started["reconnect"]:
+        try:
+            # The saved packet names the evidence. The helper also receives its readable text.
+            packet = dict(packet, material=read_assignment(store, ident)["packet"].get("material"))
+        except ValueError as error:
+            packet = dict(packet, material=dict(reason=str(error)))
     try:
         observation = method(ident if started["reconnect"] else packet)
     except OSError:
@@ -656,6 +1078,16 @@ def acknowledge_result(store, answer):
     return dict(status="REPORTED", iteration=ident, delivery_id=delivery_id, delivery_digest=observed,
                 original_acknowledgment=repeated, authority="NONE")
 
+
+def _present(store, row):
+    """The present source of one finding. The table `inputs` saves the read of all findings while their sources stay equal."""
+    from contextlib import closing
+    from . import dreamon_run
+
+    with closing(dreamon_run.database(store, False)) as db:
+        return dreamon_run.present_finding(store, row["area"], row["id"], db=db)
+
+
 def receive(store, answer, *, host=None):
     """Match one handoff in the private queue. Never evaluate text as a command."""
     from contextlib import closing
@@ -685,7 +1117,7 @@ def receive(store, answer, *, host=None):
             require(prior.get("delivery_receipt") == answer.get("receipt")
                     and prior.get("return_digest") == digest(answer), "different historical worker return")
             return dict(status="REPORTED", assignment=answer["assignment"], authority="NONE",
-                        receipt=prior["delivery_receipt"], original_return=True, applicable_now=False)
+                        receipt=prior["delivery_receipt"], original_return=True, applicable_now=False, **stored_report(prior))
     require(len(matches) == 1, "unknown or ambiguous assignment")
     row, req = matches[0]
     prior = store.snapshot().get("dreamon_advice", {}).get(req["assignment"])
@@ -695,18 +1127,20 @@ def receive(store, answer, *, host=None):
                 "different historical worker return")
         fresh = request(store, row, req["stage"], req["question"])
         packet = delivery(store, row, fresh, include_received=True)
-        current = dreamon_run.evidence(store, [row["area"]], store.snapshot(), False, [])
-        applies = (_matches_finding(row, current.get((row["area"], row["id"])))
+        applies = (_matches_finding(row, _present(store, row))
                    and packet is not None and packet["receipt"] == prior["delivery_receipt"])
         return dict(status="REPORTED", assignment=req["assignment"], authority="NONE",
-                    receipt=prior["delivery_receipt"], original_return=True, applicable_now=applies)
+                    receipt=prior["delivery_receipt"], original_return=True, applicable_now=applies, **stored_report(prior))
     checked = contribution(store, row, req, answer, delegated=answer.get("delegation"))
     if checked.get("delivery_receipt"):
         checked["return_digest"] = digest(answer)
-    with dreamon_run.dreamon.only_run(store, row["area"]), store.transaction() as state:
+    # The read of the complete evidence can need more than 10 seconds. It ends before the transaction, because each other write
+    # of the project state, for example of a hook, waits for the end of the transaction.
+    require(_matches_finding(row, _present(store, row)), "stale finding")
+    # The transaction of the project state serializes the answers. A DreamOn run can work for hours, so an answer never
+    # waits for the project lock.
+    with store.transaction() as state:
         require(request(store, row, req["stage"], req["question"], state=state) == req, "permission changed")
-        current = dreamon_run.evidence(store, [row["area"]], state, False, [])
-        require(_matches_finding(row, current.get((row["area"], row["id"]))), "stale finding")
         with closing(dreamon_run.database(store, False)) as db:
             issued = _issued_receipts(db, req["assignment"])
             if issued:
@@ -733,11 +1167,16 @@ def receive(store, answer, *, host=None):
     if checked.get("delivery_receipt"):
         status.update(receipt=checked["delivery_receipt"], applicable_now=True,
                       independent_check="required before use")
-    return status
+    return dict(status, **stored_report(checked))
 
 
-def has_return(store, row):
-    state = store.snapshot()
+def has_return(store, row, *, state=None):
+    """True when an answer or a confirmation exists that this finding has not used."""
+    state = store.snapshot() if state is None else state
+    read = (row.get("investigation") or {}).get("answers_read") or ()
+    # The answer can come from another session or for another finding of the group.
+    if any(saved["fields"] and ident not in read for ident, saved in typed_answers(state, row)):
+        return bool((row.get("proposal") or {}).get("missing"))
     return any(req.get("confirmation") in state.get("dreamon_confirmations", {}) or
                req.get("assignment") in state.get("dreamon_advice", {}) and
                req.get("outcome") == "awaiting_agent" and
@@ -759,7 +1198,8 @@ def confirm(store, ident, prompt):
     require(request(store, row, req["stage"], req["question"]) == req, "stale confirmation")
     if not prompt(req):
         return dict(status="CANCELLED")
-    with dreamon_run.dreamon.only_run(store, row["area"]), store.transaction() as state:
+    # A run that waits for a helper holds the project lock. The state transaction protects this write, as for an answer.
+    with store.transaction() as state:
         require(request(store, row, req["stage"], req["question"], state=state) == req, "permission changed")
         current = dreamon_run.evidence(store, [row["area"]], state, False, [])
         require(current.get((row["area"], row["id"]), {}).get("revision") == row["revision"], "stale finding")

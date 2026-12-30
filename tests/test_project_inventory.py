@@ -942,6 +942,10 @@ class ProjectInventoryTests(unittest.TestCase):
         result = self.refresh("bootstrap refresh")
         self.assertEqual(result["details"]["bootstrap"]["status"], "admitted")
         self.assertEqual(self.refresh("bootstrap refresh"), result)
+        self.assertNotIn("gap", result["details"]["bootstrap"])
+        self.scope(bootstrap=dict(pin, digest=digest(snapshot.read_bytes()), source_revision="0" * 40))
+        found = self.refresh("unknown revision")["details"]["bootstrap"]
+        self.assertEqual((found["status"], found["gap"]), ("admitted", "Git does not know the source revision"))
 
     def test_legacy_private_row_suppresses_previously_mixed_bootstrap_aggregate(self):
         path = "tmp/legacy.md"

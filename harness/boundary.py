@@ -186,7 +186,8 @@ class Boundary:
                 try:
                     from .failure_observation import observe
                     observe(self.store, self.channel, outcome, source_event_id=self.identifier,
-                            operation=self.operation, host_session=self.store.session, tool_use_id=self.tool_use_id)
+                            operation=self.operation, code=(self.source or {}).get("error_class"),
+                            host_session=self.store.session, tool_use_id=self.tool_use_id)
                 except Exception as error:
                     print("failure observation gap:", type(error).__name__, file=sys.stderr)
             self.record(outcome, request_id)

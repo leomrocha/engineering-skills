@@ -59,7 +59,8 @@
    The result also gives these fields. No file stores them: the command derives them from the batch files on each call.
 
    - `next_action`: the command for the next stage. `advance-batch-pdf` for status `awaiting-pdf`, `mark-batch-ready` for `prepared` (after the review), `prepare-batch` for a converted PDF without text (use another batch directory and `--pdf-pages`), `retry-batch-pdf-recovery` for a rejected recovery, `import-batch` for `ready` and `importing`, `mark-batch-ready` for `complete_with_refusals`, `null` for `complete`. The value does not replace the review.
-   - `refused_records` and `records_error`: the records of the pinned `records.json` that stay out of the database, as a list and as text. Each entry gives `list`, `index`, `record_id`, `field`, `error` and `waiting` (`true`: the record names a record that is not stored). `media` in `list` is a line of `media.jsonl`. The fields are present before `mark-batch-ready` for a record that is no JSON object, has another `object_kind` or cites another source, after `mark-batch-ready` for each record that the check refuses, and after an import that left out a record.
+   - `refused_records` and `records_error`: the records of the pinned `records.json` that stay out of the database, as a list and as text. Each entry gives `list`, `index`, `record_id`, `field`, `error` and `waiting` (`true`: the record names a record that is not stored). `media` in `list` is a line of `media.jsonl`. The fields are present before `mark-batch-ready` for a record that is no JSON object or cites another source, after `mark-batch-ready` for each record that the check refuses, and after an import that left out a record.
+   - `incomplete_records`: after `mark-batch-ready`, each reason of a record that goes into the database with an error, for example a fact without a passage. The entries have the fields of `refused_records`. The row keeps the reason in the column `check_errors`.
    - `record_counts`: `literal_facts`, `relation_facts`, `facts_without_passage` and `rules` of `records.json`.
    - `unresolved_subjects`: each occurrence with `candidate_meaning_ids` and no `meaning_id`, with its passage and candidates.
    - `page_stages` (PDF): each physical page has one stage. Each stage gives `pages` and `action`. `action` is `null` when no work is required or the batch is `ready`, `importing` or `complete`.
@@ -94,9 +95,10 @@
    The command names each of these records in `refused_records` and accepts the batch. The import loads the other records.
 
    - A record that is no JSON object.
-   - A fact with an `object_kind` other than `entity` and `literal`.
    - A record that cites a passage of another source.
-   - A record that lacks a key of `ontology.load` or breaks a `CHECK` or `NOT NULL` constraint.
+   - A record that lacks its key, for example a meaning without `meaning_id`, or that `ontology.load` refuses for another reason ([list of these reasons](ONTOLOGY.md#load-a-record-with-an-error)).
+
+   A record with an absent or a wrong value goes into the database with its reason, and `incomplete_records` names it. A database without the column `check_errors` refuses this record at the import, and `refused_records` then names it.
 
    A `records.json` in which the check refuses each record gives no ready batch. The check runs on a new empty database. The import checks the references to stored rows.
 
@@ -125,6 +127,8 @@ The check verifies text and sentence boundaries. The reviewer determines whether
 ## Correction of refused records
 
 `import-batch` gives each record its own savepoint (`ontology.RecordLoader`). A record with an error stays out, for example a record that conflicts with a stored row. A record that names a refused record waits, and a media reference whose passage is not stored waits too. The other records load. The batch gets the phase `complete` and the status `complete_with_refusals` until each record is in the database. `batch.json` keeps the refused records and the digest of each loaded record (`loaded_records`) for each destination database.
+
+A record of `incomplete_records` is in the database. A later batch or `ontology.py load` completes it with the correct value.
 
 A second `import-batch` without a correction tries the refused records again. This loads a record whose absent row came from another source.
 

@@ -449,7 +449,7 @@ def _installed(root, files):
                           else "matches selected source" if digest(present) == pin
                           else "different source revision")
         return dict(status="checked selected paths", paths=pins)
-    except ERRORS:
+    except (*ERRORS, AttributeError):       # a binding with a wrong type has no get
         return dict(status="runtime or installed entry unavailable")
 
 

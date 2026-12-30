@@ -24,8 +24,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from checks import record_stop  # noqa: E402
+from collection_store import lock_wait  # noqa: E402
 import discovery  # noqa: E402
 import extract  # noqa: E402
+from database import open_database  # noqa: E402
 
 SCHEMA = "engineering-skills-discovery-ocr-completion/1"
 METHODS = {"offline_ocr", "agent_transcription"}
@@ -57,8 +60,7 @@ def _row_snapshot(row):
 
 def _pending_row(db_path, discovery_id):
     path = Path(db_path).resolve(strict=True)
-    uri = path.as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True)) as db:
+    with closing(open_database(path, 'ro', wait=lock_wait())) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA query_only=ON")
         row = db.execute("SELECT * FROM discovery_record WHERE discovery_id=?", (discovery_id,)).fetchone()
@@ -475,6 +477,7 @@ def main(argv=None):
                                        page_number=args.page)
         print(_json(result))
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
+        record_stop(error)
         parser.exit(2, f"ocr: {error}\n")
 
 

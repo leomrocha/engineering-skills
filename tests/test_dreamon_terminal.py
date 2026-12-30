@@ -103,19 +103,18 @@ class DreamOnTerminal(Project):
 
         self.supply("fresh after restart")
         restarted = json.loads(self.run_program("installers/native/launch.py", "harness", "/eng_sk_dreamon").stdout)
-        self.assertEqual(len(restarted["iterations"]), 1, restarted)
-        self.assert_findings(restarted, 4)
+        self.assert_findings(restarted, 2, 3, 4)
+        self.supply("fresh before repeat")
         rest = self.tty_run("--until-idle")
-        self.assertEqual(len(rest["iterations"]), 2, rest)
-        self.assert_findings(rest, 2, 3)
+        self.assert_findings(rest, 5)
         ids = {row["id"] for result in (first, restarted, rest) for row in result["iterations"]}
-        self.assertEqual(len(ids), 4)
+        self.assertEqual(len(ids), 5)
         self.assertEqual(self.eng("/eng_sk_dreamon", "status")["saved"], {})
 
         self.supply("fresh one", "fresh two")
         bounded = self.tty_run("--iterations", "3")
         self.assertEqual(len(bounded["iterations"]), 2, bounded)
-        self.assert_findings(bounded, 5, 6)
+        self.assert_findings(bounded, 6, 7)
         for row in bounded["iterations"]:
             self.assertNotIn(row["id"], ids)
             report = self.eng("/eng_sk_dreamon", "report", row["id"])

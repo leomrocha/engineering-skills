@@ -9,6 +9,10 @@
 
 3. **EVERY AGENT FOLLOWS THIS COMPLETE FILE.** An agent selects no rule and skips no rule. This holds for the main agent, for each agent that it starts, and for each client program. An agent that did not receive this file reads it before its first action. When a rule stops an action, the agent names the rule and the action in its report.
 
+## Working principle
+
+We advance, we improve, we automate one thing at a time. Agents first do the work in a simple way. When a case is known and comes back, we automate it. Agents keep every other case. We force nothing.
+
 ## Communication with the author
 
 Exact vocabulary, explicit context and unambiguous communication are functional
@@ -109,8 +113,19 @@ assignments.
 
 18. For a requested execution-status report, cover the current session
     unless the author requests another period. Use exactly these columns:
-    “Wave”, “Name”, “Tasks executed here”, “Model”, “Status”.
-    Use observed states such as DONE, RUNNING, BLOCKED, FAILED or UNKNOWN.
+    “Wave”, “Name”, “What it is”, “Tasks executed here”, “Plan”, “Model”,
+    “Status”. Use observed states: DONE, RUNNING, WAITING, READY, BACKLOG,
+    BLOCKED, STOPPED, FAILED, SUPERSEDED, DEPRECATED or UNKNOWN. READY: the
+    plan is complete and an agent can start. BACKLOG: the plan is incomplete
+    or absent. SUPERSEDED: a later task took the place of this task, and its
+    result is no longer in use. DEPRECATED: the result still exists, and new
+    work no longer uses it. The status states the condition of the work and
+    never refers to the reader.
+    Give one table for each group: Running, Ready, Waiting, Backlog, Done.
+    A cell without a value contains only a dash.
+    Each known error is an assignment. Each READY assignment has an agent.
+    An open decision is an open question: give its subject, its problem, the
+    facts and propositions, and no closed list of choices.
     Separate individual check failures from the overall assignment status.
 
 
@@ -169,7 +184,7 @@ assignments.
 
 5. Inspect existing files, scripts, models, findings and plans before
    proposing replacements. Reuse existing work and preserve unrelated
-   changes, concurrent work, source material and retained results.
+   changes, concurrent work, source material and retained results. Before you write a function or a program, run `.venv/bin/python -B scripts/eng_sk.py recall "WHAT IT DOES" --source helpers`.
 
 
 6. A verification reports findings. Changes arising from those findings
@@ -216,11 +231,6 @@ For every change follow the [documentation procedure](docs/architecture/agent-gu
 
 
 1. External searches and web research require the author's authorization.
-   The author sets the VPN once, in the live discussion before the launch of
-   processes: with a sentence, with a confirmation, or with `/eng_sk_vpn on`
-   or `/eng_sk_vpn off`. When the author set nothing, the agent of the live
-   discussion asks once. Each process that starts afterwards uses this setting.
-   No background process asks about the VPN or waits for it.
 
 
 2. Assign authorized external searches to small-model agents.
@@ -421,6 +431,8 @@ For every change follow the [documentation procedure](docs/architecture/agent-gu
 
 2. Local commits, branches and worktrees require authorization.
    For an authorized change and commit batch, create a checkpoint first and a verified result commit afterward.
+   **An authorization for a change is always an order to commit it.**
+   No agent, brief or plan can forbid or delay this commit.
    Keep Git operations local. Never access accounts, credentials or signed-in sessions.
    Discussion, review and planning remain within their own scope.
 

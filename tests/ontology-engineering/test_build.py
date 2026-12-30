@@ -228,6 +228,14 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(acquire.sha256_file(copy), digest)
         self.assertEqual(self.extraction_records()['ed:c'][4], '2026-01-04')
 
+    def test_the_copy_of_a_turtle_edition_names_the_imported_entity_of_a_relative_iri(self):
+        (self.tmp / 'src' / 'c.ttl').write_text(TURTLE + '<#valve> a owl:Class ; rdfs:label "Valve" .\n', encoding='utf-8')
+        self.build()
+        [copy] = (self.out / 'terms-input').glob('c.*.rdf')
+        with closing(ontology.open_db(self.db, 'read')) as db:
+            [(iri,)] = db.execute("SELECT iri FROM kb_entity WHERE iri LIKE '%#valve'")
+        self.assertIn(f'"{iri}"', copy.read_text(encoding='utf-8'))
+
     def test_a_changed_rdf_source_passes_the_check_and_gets_a_new_import(self):
         (self.tmp / 'src' / 'e.rdf').write_text(RDF_XML, encoding='utf-8')
         acquire.write_source_list(self.listing, acquire.read_source_list(self.listing) + [
@@ -521,6 +529,13 @@ class BuildTest(unittest.TestCase):
                           'structure.property_without_domain': [['oc:hasPart']]})
         self.assertFalse(build.entry_complete({'reason': 'r'}, 'entity_without_relation'))
         self.assertTrue(build.entry_complete({'reason': 'r'}, 'shared_canonical_label'))
+
+    def test_a_reason_without_a_passage_covers_no_ambiguous_occurrence(self):
+        checked = {'lists': {'closure.ambiguous_occurrence': [['occ-1', 'psg:a:1', 'form-1', 2], ['occ-2', 'psg:a:1', 'form-1', 2]]}}
+        marker = {'open_work': [{'check': 'ambiguous_occurrence', 'item': 'occ-1', 'reason': 'a sample of 12 shows no choice'},
+                                {'check': 'ambiguous_occurrence', 'item': 'occ-2', 'reason': 'no meaning fits',
+                                 'passages': ['psg:a:1']}]}
+        self.assertEqual(build.remaining_items(checked, marker), {'closure.ambiguous_occurrence': [['occ-1', 'psg:a:1', 'form-1', 2]]})
 
     def test_entry_for_one_edition_leaves_the_other_edition(self):
         checked = {'lists': {'coverage.document_without_extraction': [['doc:a', 'ed:a1', 3], ['doc:a', 'ed:a2', 2]],
@@ -1410,6 +1425,43 @@ class GateStepTest(unittest.TestCase):
                          (1, 1, 0, 0))
         self.assertEqual(quote['documents']['b']['documents'], ['doc:b'])
         self.assertEqual(quote['map_index'], str(maps / '_index.json'))
+
+    def test_meaning_batches_give_the_passage_and_the_definitions_of_each_ambiguous_occurrence(self):
+        from docling_core.types.doc import DoclingDocument
+        document = DoclingDocument(name='b')
+        document.add_heading('Pump')
+        document.add_text(label='text', text='A pump is a machine that moves a fluid through a pipe.')
+        for name, content in (('docling/b.json', document.model_dump_json()), ('spans/maps/b.json', '{"#/texts/0": "psg:b:0001"}'),
+                              ('manifest.json', json.dumps(dict(files=[dict(id='b', docling='docling/b.json')])))):
+            (self.out / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.out / name).write_text(content)
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.executescript(''.join((Path(build.__file__).parent / name).read_text() for name in ('schema.sql', 'ontology.sql')))
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('doc:b','test','Pumps')")
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) "
+                       "VALUES('ed:b','doc:b','1','file','file:b')")
+            db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('sec:b','ed:b','file')")
+            db.execute("INSERT INTO src_source_passage(passage_id,section_id,locator) VALUES('psg:b:0001','sec:b','#/texts/0')")
+            db.execute("INSERT INTO kb_domain(domain_id,label) VALUES('ontology-engineering','Ontology engineering')")
+        with closing(ontology.open_db(self.db, 'load')) as db, db:
+            ontology.load(db, dict(
+                entities=[dict(entity_id=f'ex:{k}', kind='class') for k in ('Pump', 'Shoe')],
+                meanings=[dict(meaning_id=f'm{k}', entity_id=f'ex:{k}', domain_id='ontology-engineering',
+                               authority='domain_passage', definition=text, passage_id='psg:b:0001')
+                          for k, text in (('Pump', 'A machine that moves a fluid.'), ('Shoe', 'A shoe without laces.'))],
+                forms=[dict(meaning_id=f'm{k}', written_form='pump', language='en', form_type='canonical') for k in ('Pump', 'Shoe')],
+                occurrences=[dict(passage_id='psg:b:0001', written_form='pump', language='en', start_offset=n,
+                                  end_offset=n + 4, method='pattern') for n in (0, 7)]))
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(build.main(['meaning-batches', '--db', str(self.db), '--out', str(self.out)]), 0)
+        result = json.loads(printed.getvalue())
+        self.assertEqual((result['occurrences'], result['passages_without_text']), (2, []))
+        [batch] = result['batches']
+        batch = json.loads(Path(batch['file']).read_text())
+        self.assertIn('moves a fluid through a pipe', batch['passages']['psg:b:0001']['text'])
+        [form] = batch['forms'].values()
+        self.assertEqual([c['definition'] for c in form['candidates']], ['A machine that moves a fluid.', 'A shoe without laces.'])
+        self.assertEqual([row['start_offset'] for row in batch['occurrences']], [0, 7])
 
     def finish_agent_steps(self, **gate_options):
         """Write the marker file of each agent step and run the build after each marker. Only the first run after

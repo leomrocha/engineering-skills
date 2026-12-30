@@ -13,12 +13,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
 sys.path.insert(0, str(ROOT / 'tests'))
 import annotation_schema
+import checks
 import discovery
 import load_sources
 import ontology
 import owl2rl
 import passages
 import reasoning
+import table_rules
 import test_ontology
 
 
@@ -180,8 +182,9 @@ class Replay(unittest.TestCase):
         self.assertEqual((invalid['target_invalid'], invalid['attempted']), (1, 0))
 
     def test_removal_preserves_case_distinct_reference_and_rolls_back_ignored_delete(self):
-        for edition in ("A", "a"):
-            discovery.import_batch(self.db, self.batch("batch-" + edition, {}, edition_id=edition))
+        # A file system can join two folder names that differ in the case only, so the names differ in the number.
+        for number, edition in enumerate(("A", "a")):
+            discovery.import_batch(self.db, self.batch(f"batch-{number}", {}, edition_id=edition))
         args = self.db, "spec", "A"
         with closing(self.connection()) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -701,6 +704,21 @@ class Replay(unittest.TestCase):
             ontology.load(db, dict(occurrences=[dict(occurrences[0], meaning_id='A')]))
             self.assertEqual(ontology.closure(db)['pending_context']['count'], 0)
 
+    def test_a_later_reason_replaces_the_review_of_an_occurrence_and_keeps_the_earlier_one(self):
+        with closing(test_ontology.new_db()) as db:
+            row = dict(passage_id='psg:TEST-OD101-S3', start_offset=0, end_offset=4, method='pattern', language='en',
+                       written_form='term', candidate_meaning_ids=[])
+            read = "SELECT reason FROM src_occurrence_review"
+            ontology.load(db, {'occurrences': [row]})
+            for reason in ('The passage names a period of time.', 'The passage names a school term.'):
+                ontology.load(db, {'occurrences': [dict(row, review_reason=reason)]})
+                self.assertEqual(db.execute(read).fetchall(), [(reason,)])
+            ontology.load(db, {'occurrences': [row]})
+            self.assertEqual(db.execute(read).fetchall(), [('The passage names a school term.',)])
+            history = db.execute("SELECT record FROM hist_record_withdrawal WHERE table_name='src_occurrence_review'")
+            self.assertEqual({json.loads(record)['reason'] for record, in history},
+                             {'unresolved', 'The passage names a period of time.'})
+
     def test_review_withdrawal_form_change_and_migration(self):
         import test_ontology_iteration4
         with closing(test_ontology_iteration4.old_layer()[0]) as db:
@@ -788,9 +806,11 @@ class Replay(unittest.TestCase):
         (batch / 'media.jsonl').write_text(json.dumps(media))
         load_sources.mark_batch_ready(batch)
         target, independent = self.root / 'first/kb.db', self.root / 'second/kb.db'
-        for path in (target, independent):
-            path.parent.mkdir()
-            ontology.open_db(path, 'init').close()
+        target.parent.mkdir()
+        with patch.object(ontology, 'cover_new_tables'):        # the file of a program of before the column check_errors
+            ontology.open_db(target, 'init').close()
+        independent.parent.mkdir()
+        ontology.open_db(independent, 'init').close()
         args = batch, target, 'revA'
         with patch.object(ontology.RecordLoader, 'load', side_effect=RuntimeError('interrupt')):
             with self.assertRaisesRegex(RuntimeError, 'interrupt'):
@@ -807,6 +827,8 @@ class Replay(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'target_missing: records-loaded'):
             load_sources.import_batch(*args)
         load_sources.import_batch(*args, restore_missing=True)
+        self.assertTrue(table_rules.add_to_file(target)['written'])
+        load_sources.import_batch(*args)        # the digests of the first import stay valid
         load_sources.import_batch(batch, independent, 'revA')
         cmd = ['import-batch', '--batch', str(batch), '--db', str(target), '--kb-revision', 'revA']
         with closing(self.connection(target)) as db:
@@ -868,6 +890,7 @@ class Replay(unittest.TestCase):
         self.assertIn('logic for discrete event control', candidates(5))
         self.assertNotIn('logic for discrete event control', candidates(4))
         self.assertIn('discrete event', candidates(4))
-        with self.assertRaisesRegex(ValueError, 'max_words'):
-            candidates(33)
+        with checks.collected_warnings() as warnings:
+            self.assertEqual(candidates(33), candidates(32))
+        self.assertIn('max_words must be between 1 and 32', warnings[0])
         self.assertEqual(len(passages._japanese_grams('建築 ' * 1021)['建築']['offsets']), 1021)

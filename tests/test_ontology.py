@@ -336,6 +336,17 @@ class ExceptionTests(unittest.TestCase):
             self.assertEqual(reasoning.explain(db, fid)['steps'][0]['rule']['version'], version)
 
 
+class ListMemberTypeTests(unittest.TestCase):
+    def test_a_member_of_a_union_gets_no_list_type(self):
+        db = new_db()
+        ontology.load(db, dict(facts=facts(
+            ('owl:unionOf', 'rdfs:range', 'rdf:List'), ('ex:Union', 'owl:unionOf', 'ex:Part'),
+            ('ex:connects', 'rdfs:range', 'ex:Part'), ('ex:bolt', 'ex:connects', 'ex:plate'))))
+        reasoning.reason(db, AS_OF)
+        self.assertIsNone(derived(db, 'ex:Part', 'rdf:type', 'rdf:List'))
+        self.assertEqual(derived(db, 'ex:plate', 'rdf:type', 'ex:Part'), 'owl2rl:prp-rng')
+
+
 class QueryAndClosureTests(unittest.TestCase):
     def setUp(self):
         self.db = new_db()
@@ -364,6 +375,21 @@ class QueryAndClosureTests(unittest.TestCase):
         self.assertEqual(report['ambiguous_occurrence']['count'], 1)
         self.assertEqual(report['unresolved_occurrence']['count'], 1)
         self.assertEqual(report['entity_without_definition']['items'], [['ex:Slot']])
+
+    def test_closure_separates_a_read_occurrence_from_one_that_nobody_read(self):
+        def occurrence(offset, **review):
+            return dict(passage_id='psg:TEST-OD101-S3', written_form='class', language='en', start_offset=offset,
+                        method='pattern', **review)
+        reason = 'The passage names a school class. No meaning of the form fits.'
+        ontology.load(self.db, dict(occurrences=[
+            occurrence(20, candidate_meaning_ids=[], review_reason=reason),
+            occurrence(30, candidate_meaning_ids=['m1', 'm2'])]))
+        report = ontology.closure(self.db)
+        offset = 'SELECT start_offset FROM src_entity_occurrence WHERE occurrence_id=?'
+        offsets = lambda rows: sorted(self.db.execute(offset, (row[0],)).fetchone()[0] for row in rows)
+        self.assertEqual(offsets(report['ambiguous_occurrence']['items']), [4, 30])
+        read = report['review']['occurrence_without_choice']['items']
+        self.assertEqual((offsets(read), [row[-1] for row in read]), ([20], [reason]))
 
     def test_query_interface_is_read_only(self):
         rows = ontology.query(self.db, "SELECT label,domain_id FROM entity_label WHERE label='class' ORDER BY domain_id")

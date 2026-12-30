@@ -31,7 +31,35 @@ Set `SKILL_DIR` to the directory containing the active `SKILL.md`. In the source
 
 The renderer renders a record that lacks a field. The text shows `(not supplied)` in place of the value. The section `Fields without a value in the record` names each absent field and the item that it affects, and standard error lists the same names. The section `Fields outside this template` shows each record field that the template does not name. The section `Notes on the record` names an evidence class outside the known classes. Add no value for an absent field.
 
-An execution status has the column names `Wave`, `Name`, `Tasks executed here`, `Model` and `Status`. Set the optional record field `language` to `fr` only when the user asks for French column names. For a language without a template, the renderer uses the English template and a note names the language.
+An execution status has the column names `Wave`, `Name`, `What it is`, `Tasks executed here`, `Plan`, `Model` and `Status`. Give one table for each group of states, with one of these titles: `Running`, `Ready`, `Waiting`, `Backlog`, `Done`. Leave out a group without a row. A cell without a value contains only a dash `-`, and no word such as "None". Write each cell so that a person who reads only this row understands it:
+
+- `Wave`: the wave and the assignment, for example `2.3`. Name an assignment in the text by its name, never by this number alone.
+- `Name`: a name of a few words.
+- `What it is`: the kind of the item and its effect, for example "Rule that warns before a command that skips the Git hook". A count or a state is no definition.
+- `Tasks executed here`: the actions that an agent executed, or `-`.
+- `Plan`: `COMPLETE`, `INCOMPLETE` with the missing part, or `-`.
+- `Model`: the model that executed the assignment, or `UNKNOWN`. For later work, the selected model with the word `planned`. Only `BACKLOG` permits `-`.
+- `Status`: one of these words first, then the detail:
+  - `RUNNING`: an agent or a program works now.
+  - `DONE`: the assignment ended with its result. Name an absent installation.
+  - `FAILED`, `STOPPED` or `BLOCKED`: name the cause.
+  - `WAITING`: the plan is complete, and the assignment needs the result of another assignment. Name that assignment.
+  - `READY`: the plan is complete, and an agent can start now. Assign an agent to each `READY` assignment, and name its model.
+  - `BACKLOG`: the plan is incomplete or absent, so no agent can start.
+  - `UNKNOWN`: nobody verified the state.
+
+A known error is an assignment as each other one: its correction gets a row with a plan, a model and a status. Write no separate list of errors without an agent.
+
+Never write `NOT STARTED`: it does not tell `READY` from `BACKLOG`. The status states the condition of the work. It never refers to the reader, for example "waiting for you".
+
+An open decision is an open question. Give each one as an item with these parts, and give no closed list of choices:
+
+- Subject: what the component is and what it does.
+- Problem: what goes wrong today, with one example.
+- Facts: measured values and their source. Name what nobody measured.
+- Propositions: each idea with its effect and its cost. State that other solutions are possible, and name the missing information that can change them.
+
+Set the optional record field `language` to `fr` only when the user asks for French column names. For a language without a template, the renderer uses the English template and a note names the language.
 
 Use `render.py report RECORD.json` for the typed report path through the same bound project report policy and visibility settings. A copy of the skill without the package runs this path through `.engineering-skills/run.py` of the bound project. Without a bound project, the error names the command that binds one.
 

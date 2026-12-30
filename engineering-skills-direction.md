@@ -2,6 +2,25 @@
 
 The owner’s current direction governs the historical proposals and examples below. The local archive retains the original research references.
 
+## Working principle
+
+### Cycle
+
+1. Agents do the work and log it.
+2. We find what comes back and why.
+3. We improve or automate one thing.
+4. We test it, and the next work uses it.
+5. The cycle starts again.
+
+### Rules for agents
+
+- Start with the simplest way that works. An agent can do it today.
+- Automate a case only when we know it and it comes back.
+- Automate one thing, test it, use it, then take the next one.
+- Give each unknown case to an agent.
+- Never make the work wait for an automation.
+- Leave each thing better than before. A small improvement counts.
+
 ## Current priority · improve Engineering Skills during its own development
 
 **Owner direction.** Use Engineering Skills for every Engineering Skills development task. Work only in this repository. Begin with the current state of the software, knowledge and history. No other project supplies required work. The Wave 10 plan defines the next delivery after the Waves 4–9 plan within the implementation checkpoints. The measurement requirements define what ordinary work can show. These plans govern earlier experiments, examples and proposals below.

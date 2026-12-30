@@ -1,5 +1,6 @@
 """Share a reviewed COMMON change: write a patch file and its text, then open or prepare a pull request. It pushes nothing."""
 import argparse
+import functools
 import hashlib
 import importlib.util
 import ipaddress
@@ -55,7 +56,7 @@ UNSPACED = ('\u0e00-\u0fff\u1000-\u109f\u1780-\u17ff\u3005-\u3007\u3040-\u30ff\u
 LINE_FORMS = (
     ('path', re.compile(r'(?<![\w-])-[A-Za-z]+/(?:Users|home|root|private|Volumes|var/folders)/')),  # An option such as -I before a path.
     ('path', re.compile(r'(?<![\w\\])(?:\\\\[A-Za-z][\w.$-]+\\[\w.$-]+|\\{4}[A-Za-z][\w.$-]+\\\\[\w.$-]+)')),  # A share of a server.
-    ('network address', re.compile(r'(?<![\w.@/-])(?:(?:[a-z0-9-]+\.)+(?:internal|lan|corp|intranet)|[a-z0-9-]*[0-9-][a-z0-9-]*\.local)(?![\w(-]|\.\w)', re.I)),
+    ('network address', re.compile(r'(?<![\w.@/-])(?:(?:[a-z0-9-]+\.)+(?:internal|lan|corp|intranet)|(?=[a-z]*[0-9-])[a-z0-9-]+\.local)(?![\w(-]|\.\w)', re.I)),
     ('secret', re.compile(r'\beyJ[\w-]{8,}\.[\w-]{8,}\.')),  # A JSON web token.
 )
 NETWORK_6 = re.compile(r'(?<![\w:.])(?:[23][0-9a-f]{3}|f[c-f][0-9a-f]{2}):[0-9a-f:]+(?!\w)', re.I)
@@ -106,6 +107,13 @@ def network_6(text):
     return False
 
 
+@functools.lru_cache(maxsize=8)
+def computer_names(home):
+    """Read the names of the computer and of its user once for each home folder. Each read starts Git twice."""
+    from harness.benchmark.render.scan import local_names
+    return tuple(local_names())
+
+
 def private_text(files, project, terms=()):
     """files: {name: [(line, path, content)] or text}. Return a row for each private text, without the text itself.
     An ImportError names the absent privacy functions of the package."""
@@ -114,12 +122,12 @@ def private_text(files, project, terms=()):
             raise ImportError(f'{name} is absent')
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from harness.benchmark.render.scan import local_names, scan
+    from harness.benchmark.render.scan import scan
     from harness.library import LOCAL, OWN, own_places, private_findings
     if not all(map(name_pattern, terms)):
         raise ValueError('a private term is empty')
     folders = project_folders(project)
-    names = [(name, 'a name of this computer or of its user') for name in local_names()]
+    names = [(name, 'a name of this computer or of its user') for name in computer_names(os.environ.get('HOME'))]
     names += [(name, 'the name of the project folder') for folder in folders for name in project_names(folder.name)]
     names += [(term, 'a private term') for term in terms]
     patterns = [(pattern, rule) for name, rule in names if (pattern := name_pattern(name))]
@@ -162,6 +170,58 @@ def private_text(files, project, terms=()):
             rows.append(dict(file=name, line=number, path=None if path in hidden else path, rule=rule,
                              accept=None if rule == OWN else digest(json.dumps([rule, content, *sorted(matched)]).encode())[:16]))
     return rows
+
+
+SECRET = (r'(?i)(?:tokens?|pass(?:words?|wd|phrases?)|pwd|mot de passe|secrets?|credentials?|bearer'
+          r'|(?:api|access|private|secret|auth|encryption|signing)[ _-]?keys?)(?![a-z0-9])')
+# The name of an access value and its value in a sentence, such as `the password is X7` or `--password X7a9b2`, or a name whose value
+# can stand on the next line. The word `stale` in `the token is stale` is no value.
+NAMED_VALUE = re.compile(SECRET + r"""[\\"'`]*(?:\s*[:=]\s*(?:$|[\[{][\[{\s]*[\\"'])|\s+(?:(?:is|are|was|were|est|sont)\b[\s:=]*(?:["'`]\S"""
+                         r"""|(?-i:(?=[^\s/.]*[^\sa-z'’/.,;:!?)\]}-])[^\s/.]{3}))|(?=[^\s/.]*\d)(?=[^\s/.]*[a-z])[^\s/.]{6}))""")
+
+
+def private_warnings(value, project, suspects=()):
+    """Return one row with field, line and reason for each line of a text that can hold a private value. The function changes no
+    text and refuses nothing: the caller keeps the complete value and gives the rows to the writer or the reader as warnings.
+    value: a text, or an object or a list with texts. The field names the place of a text, such as `refs.request` or `sources[0]`.
+    suspects: more patterns. A match on a line without another reason gives a row with the found word."""
+    fields = []
+
+    def collect(part, field):
+        if isinstance(part, str):
+            fields.append((field, part))
+        elif isinstance(part, dict):
+            for key, entry in part.items():
+                collect(entry, f'{field}.{key}' if field else str(key))
+        elif isinstance(part, (list, tuple)):
+            for place, entry in enumerate(part):
+                collect(entry, f'{field}[{place}]')
+
+    collect(value, '')
+    # The test reads a Python source by its syntax, so it needs the end of the file name.
+    names = {f'{index}.py' if field.endswith('.py') else str(index): (field, text) for index, (field, text) in enumerate(fields)}
+    # A path below the home folder names the user. It says where a fault is, so the search reads `~` in its place.
+    home, found = re.compile(re.escape(str(Path.home())) + r'(?![\w.-])'), {}
+    try:
+        rows = private_text({name: home.sub('~', text) for name, (_, text) in names.items()}, project)
+        from harness.library import LOCAL, OWN
+        for row in rows:
+            # A path or an address says where a fault is, and each entry of a project can name the project.
+            if row['rule'] not in (LOCAL, OWN, 'the name of the project folder', 'a network address'):
+                found.setdefault((names[row['file']][0], row['line']), dict(reason=row['rule']))
+    except (ImportError, OSError) as error:
+        found[None, None] = dict(reason=f'the search for private texts did not run: {error}')
+    for field, text in fields:
+        for number, line in enumerate(text.split('\n'), 1):
+            if (field, number) in found:
+                continue
+            if NAMED_VALUE.search(line):
+                found[field, number] = dict(reason='an access value can stand after its name')
+            elif word := next((match[0].strip() for pattern in suspects if (match := pattern.search(line))), None):
+                found[field, number] = dict(reason='a word or a path that can belong to a private value', word=word)
+    order = {field: index for index, (field, _) in enumerate(fields)}
+    return [dict(field=field, line=line, **row) for (field, line), row in
+            sorted(found.items(), key=lambda item: (order.get(item[0][0], -1), item[0][1] or 0))]
 
 
 def refuse_private(files, project, terms, accept):

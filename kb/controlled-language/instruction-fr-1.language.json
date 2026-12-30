@@ -1,0 +1,80 @@
+{
+  "format_version": 1,
+  "id": "instruction-fr",
+  "revision": 1,
+  "layer": "user",
+  "tag": "fr",
+  "title": "French instruction with one action and one object",
+  "components": [
+    {
+      "path": "fr-infinitive-instruction.gbnf"
+    }
+  ],
+  "files": {
+    "fr-infinitive-instruction.gbnf": "2d317817e3faa3475e80cc31e0a758455ed5cb04a2c9c5e10821ab1958f03d00"
+  },
+  "fields": {
+    "action": {
+      "rule": "verb",
+      "type": "text",
+      "values": {
+        "Lire": "read",
+        "Vérifier": "check"
+      }
+    },
+    "object": {
+      "rule": "object",
+      "type": "text",
+      "values": {
+        "la page": "page",
+        "le dénominateur": "denominator"
+      }
+    }
+  },
+  "records": [
+    {
+      "rule": "root",
+      "record": {
+        "action": "$action",
+        "object": "$object"
+      }
+    }
+  ],
+  "statement": "instruction",
+  "cases": [
+    {
+      "text": "Vérifier la page.",
+      "accepted": true,
+      "records": [
+        {
+          "action": "check",
+          "object": "page"
+        }
+      ]
+    },
+    {
+      "text": "Lire le dénominateur.",
+      "accepted": true,
+      "records": [
+        {
+          "action": "read",
+          "object": "denominator"
+        }
+      ]
+    },
+    {
+      "text": "Vérifier le page.",
+      "accepted": false
+    },
+    {
+      "text": "Vérifiez la page.",
+      "accepted": false
+    }
+  ],
+  "references": [
+    {
+      "id": "docs/controlled-language.md",
+      "locator": "French infinitive instruction fixture"
+    }
+  ]
+}

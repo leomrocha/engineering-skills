@@ -17,8 +17,9 @@ from discovery import QUESTION_WORDS, _uppercase_form, _words, expand_query, for
 from external_sources import PROVIDERS
 from file_cache import file_value
 import search_index
-from search_index import INDEX_VERSION, _cache_path, _edit_distance_one_transposition, _letters, _normalize, register_normalized
+from search_index import VERSIONS, _cache_path, _edit_distance_one_transposition, _letters, _normalize, register_normalized
 from settings import count_limit
+from database import open_database
 
 ERRORS = (OSError, ValueError, KeyError, sqlite3.Error)
 RECOVERY = 1_000        # records, and documents of each cause, in one reply
@@ -111,11 +112,6 @@ def shown_text(term):
     return term if len(term) <= LONG_TERM else f'the typed text ({len(term)} characters)'
 
 
-def word_index(db):
-    """The functions of kb/search_index.py for one source. A working copy of a server collection has its own word index."""
-    return getattr(db, 'word_index', search_index)
-
-
 RARE = 2                # a stored word is a possible typing error when its nearest word stands in this many times more records
 ERROR_RATE = 10         # a word of another source is a typing error when the similar word stands in this many times more records
 DOUBLED, VOWELS = re.compile(r'(.)\1+'), re.compile('[aeiou]')
@@ -151,7 +147,7 @@ def _stored(source, layers, word, stopped, complete=False):
 
 def holds_word(source, word, stopped):
     """True when a source holds a word or a longer word that begins with it. None: no ready search index, or an interruption."""
-    index, _, changes = word_index(source)._open_layers(source)
+    index, _, changes = search_index._open_layers(source)
     if index is None:
         return None
     try:
@@ -174,8 +170,8 @@ def indexed_records(files, words, stopped=lambda: False):
             index = _cache_path(path)
             if not path.is_file() or not index.is_file() or any(index.with_name(index.name + end).exists() for end in ('-wal', '-shm')):
                 continue
-            with closing(sqlite3.connect(index.as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
-                if (db.execute("SELECT value FROM search_state WHERE key='version'").fetchone() or (None,))[0] != INDEX_VERSION:
+            with closing(open_database(index, 'ro', wait=1)) as db:
+                if (db.execute("SELECT value FROM search_state WHERE key='version'").fetchone() or (None,))[0] not in VERSIONS:
                     continue
                 counts = [(db.execute('SELECT documents FROM search_term WHERE term=?', (_normalize(word),)).fetchone() or (0,))[0]
                           for word in words]
@@ -217,7 +213,7 @@ def corrected_words(source, term, stopped, stored=False, elsewhere=lambda word, 
     in RARE times more records. A word that this source lacks stays as typed when elsewhere(word, nearest word) finds
     it in another source. Return (corrected text, used word by typed word, other words of the same distance by typed word), or
     None when stopped() ended the search."""
-    index, _, changes = word_index(source)._open_layers(source)
+    index, _, changes = search_index._open_layers(source)
     if index is None:
         return term, {}, {}
     used, others = {}, {}
@@ -236,7 +232,7 @@ def corrected_words(source, term, stopped, stored=False, elsewhere=lambda word, 
                 continue
             most, letters, near = 1 if len(word) <= 5 else 2, _letters(word), []
             least = RARE * count or 1
-            for candidate, documents in index.execute(
+            for candidate, documents in index.near_words(word, most, least) if hasattr(index, 'near_words') else index.execute(
                     'SELECT term,documents FROM search_term WHERE length(term) BETWEEN ? AND ? AND documents>=?',
                     (len(word) - most, len(word) + most, least)):
                 if candidate != word and candidate.isalpha() and (_letters(candidate) ^ letters).bit_count() <= 2 * most:
@@ -401,6 +397,7 @@ class _Search:
         self.deadline, self.cancelled = deadline, stopped
         self.known = set(known)
         self.steps, self.records = [], []
+
 
     def stopped(self):
         return self.cancelled() or time.monotonic() >= self.deadline
@@ -625,9 +622,6 @@ def recover(databases, catalog, args, states, known, run, read, *, seconds, canc
         if alias not in databases:
             if not own and alias in PROVIDERS:
                 causes.append(dict(kb=alias, cause='insufficient-evidence', reason='the local edition holds no record with the text'))
-            elif not own and catalog.get(alias, {}).get('_server') is not None:
-                causes.append(dict(kb=alias, cause='insufficient-evidence', reason=(
-                    'the PostgreSQL copy holds no record with the words; the further steps of recovery read local files only')))
             continue
         first, count = len(search.steps), len(search.records)
         absent_kinds = sorted(set(filters.get('kinds', ())) - supported_kinds(catalog.get(alias, {})))

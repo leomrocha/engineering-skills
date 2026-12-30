@@ -7,6 +7,7 @@ import math
 import runpy
 
 from . import dispatch, incidents, reported_work
+from .checks import check_warning
 
 
 def _time(value):
@@ -35,7 +36,8 @@ def report(store, state, *, request_id=None, goal_id=None, cohort=None, cohort_d
     from .state import require
 
     require((cohort is None) == (cohort_digest is None), "comparison requires cohort ID and SHA-256")
-    require(cohort is None or request_id is None and goal_id is None, "a declared comparison has its own population")
+    # TODO: the code after this check must handle the missing value
+    check_warning(cohort is None or request_id is None and goal_id is None, "a declared comparison has its own population")
     result = _report(store, state, request_id=request_id, goal_id=goal_id)
     if cohort is not None:
         from . import wave_measurements

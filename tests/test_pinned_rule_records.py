@@ -63,6 +63,26 @@ class Pins(unittest.TestCase):
             db.execute('DROP TABLE resource_rule')
             self.assertEqual(ontology.unrecorded_pins(db), [])
 
+    def test_the_count_of_statements_stays_equal_for_more_records(self):
+        """A server answers each statement over a line, so records() sends one statement for each table."""
+        with closing(sqlite3.connect(self.path)) as db:
+            sent, counts = [], []
+            for copied in (False, True):
+                if copied:
+                    names = ','.join(row[1] for row in db.execute('PRAGMA table_info(source_statement)') if row[1] != 'statement_id')
+                    db.execute(f"INSERT INTO source_statement(statement_id,{names}) SELECT 'copy-'||statement_id,{names} FROM source_statement")
+                found = {}
+                for table in ('rule', 'evidence'):
+                    db.set_trace_callback(sent.append)
+                    found[table] = relational.records(db, table)
+                    db.set_trace_callback(None)
+                    self.assertTrue(found[table])
+                counts.append(len(sent))
+                sent.clear()
+            self.assertEqual(counts, [5, 5])        # two for the rules, three for the evidence
+            inputs = {rule['id']: rule['inputs'] for rule in SEED['rules']}
+            self.assertEqual({rule['id']: rule['inputs'] for rule in found['rule']}, inputs)
+
 
 if __name__ == '__main__':
     unittest.main()
