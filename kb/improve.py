@@ -3383,14 +3383,16 @@ def test_items(keys):
             and isinstance(key.get('item'), str)]
 
 
-def trial(root, patch, files, tests, folder, required=(), part=None, *, precheck=True):
+def trial(root, patch, files, tests, folder, required=(), part=None, *, precheck=True, named_first=False):
     """Check and apply the patch on a copy of the tracked files of the commit HEAD of root in folder/tree
     (copy_tracked), leave the settings files out of the copy (leave_out_settings), then run the tests of the change
     (change_tests) and the tests required of its finding (run_tests) there. The patch applies before the settings files
     leave the copy, so a patch of a settings file passes the check, and the tests do not read its values. part: the
     files of the patch that the command applies; it then runs the named tests only. A partial application
     always checks the whole patch first. With precheck=False, the full application validates the patch as it
-    applies it. The copy leaves the working tree of root unchanged. The command removes the copy after the trial. Result: check (true or false), check_output, test_result (null when the patch fails)."""
+    applies it. named_first: the named tests run alone first, and the other tests of the change run only when each named
+    test passes. The copy leaves the working tree of root unchanged. The command removes the copy after the trial. Result:
+    check (true or false), check_output, test_result (null when the patch fails)."""
     try:
         folder = loop_custody.local_path(root, folder)
         tree = loop_custody.local_path(root, folder / 'tree')
@@ -3413,7 +3415,12 @@ def trial(root, patch, files, tests, folder, required=(), part=None, *, precheck
         leave_out_settings(tree)
         ids = change_tests(tree, files, tests) if part is None else list(tests)
         start = time.monotonic()
-        result = run_tests(tree, ids, folder / 'tests.txt', required)
+        if named_first and set(ids) != set(tests):
+            result = run_tests(tree, list(tests), folder / 'tests.txt', required)
+            if any(named_outcome(result.get('outcomes'), name) != 'passed' for name in tests):
+                ids = []
+        if ids:
+            result = run_tests(tree, ids, folder / 'tests.txt', required)
         result['elapsed_s'] = time.monotonic() - start
         return dict(check=True, check_output='', test_result=result)
     finally:
@@ -3500,13 +3507,14 @@ def change_failures(root, patch, files, tests, result, folder):
 def replay(root, patch, files, tests, folder, *, named_only=False):
     """Run the tests of a change two times on a copy of HEAD (trial): with the test files of the patch only, then with
     the complete patch. When another test than the named ones fails with the patch, run this test again without the patch
-    (older_failures). Result: before and after (test to outcome), patch_sha256, test_result (the second run), warnings (the
+    (older_failures). In the second run the named tests run alone first, so a patch that does not correct them ends there.
+    Result: before and after (test to outcome), patch_sha256, test_result (the second run), warnings (the
     tests that fail with and without the patch) and cause: None when a named test fails before the change, each named test
     passes after it and the patch breaks no other test, else the absent proof. named_only: the second run leaves out the
     other tests of the changed test files, because an earlier replay of this patch ran them."""
     part = [name for name in files if any(covers(place, name) for place in TEST_FOLDERS)]
     runs, cause, warnings = [], None, []
-    for number, options in enumerate((dict(part=part), dict(part=files) if named_only else dict(precheck=False))):
+    for number, options in enumerate((dict(part=part), dict(part=files) if named_only else dict(precheck=False, named_first=True))):
         tried = trial(root, patch, files, tests, Path(folder) / ('before', 'after')[number], **options)
         result = tried['test_result'] or {}
         runs.append(result)
@@ -3521,7 +3529,8 @@ def replay(root, patch, files, tests, folder, *, named_only=False):
     if cause is None and not {'failure', 'error'} & set(before.values()):
         cause = f'no named test fails before the change, so no test shows the cause ({text})'
     elif cause is None:
-        absent = [f'{name}: {outcome}' for name, outcome in after.items() if outcome != 'passed']
+        absent = [f'{name}: {outcome}' + (f', {error_text(runs[1], name)}' if name in runs[1]['outcomes'] and outcome in FAILED_OUTCOMES else '')
+                  for name, outcome in after.items() if outcome != 'passed']
         if absent:
             cause = f'a named test does not pass after the change ({", ".join(absent)})'
         elif not runs[1]['passed']:

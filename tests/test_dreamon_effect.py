@@ -452,15 +452,15 @@ class Grants(engine_fixture.EngineCase):
         self.assertEqual(("refused", "cpu_seconds"), (result["status"], result["resource"]))
         self.unchanged()
 
-    def test_two_sandbox_runs_share_the_remaining_elapsed_budget(self):
+    def test_each_sandbox_run_of_a_trial_shares_the_remaining_elapsed_budget(self):
         self.give()
         sandbox = self.improve.loop_sandbox
         with patch.object(sandbox, "run", wraps=sandbox.run) as run:
             result = self.effect(remaining_seconds=30.0)
         self.verify_sandbox(result)
         self.assertEqual("applied", result["status"], result)
-        first, second = [call.kwargs["timeout"] for call in run.call_args_list]
-        self.assertTrue(0 < second < first <= 30.0, (first, second))
+        before, named, complete = [call.kwargs["timeout"] for call in run.call_args_list]
+        self.assertTrue(0 < complete < named < before <= 30.0, (before, named, complete))
 
     def test_existing_trial_limit_caps_a_larger_remaining_budget(self):
         self.give()
@@ -469,7 +469,7 @@ class Grants(engine_fixture.EngineCase):
             result = self.effect(remaining_seconds=30.0)
         self.verify_sandbox(result)
         self.assertEqual("applied", result["status"], result)
-        self.assertEqual([10.0, 10.0], [call.kwargs["timeout"] for call in run.call_args_list])
+        self.assertEqual([10.0] * 3, [call.kwargs["timeout"] for call in run.call_args_list])
 
     def test_grant_revocation_after_sandbox_replay_prevents_effect(self):
         self.give()

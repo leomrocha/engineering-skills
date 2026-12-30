@@ -136,6 +136,12 @@ class RunPermission(effects.Grants):
                 self.assertTrue(proof["cause"], proof)
                 self.assertEqual(proof["warnings"], [])
 
+    def test_a_failed_named_test_ends_the_trial_before_the_other_tests(self):
+        proof = self.replay(engine_fixture.diff("harness/torque.py", engine_fixture.CODE, engine_fixture.CODE + "\n\nLIMIT = 60\n"),
+                            engine_fixture.CODE, self.OLD)
+        self.assertRegex(proof["cause"], "a named test does not pass after the change .*: failure, AssertionError")
+        self.assertEqual(list(proof["test_result"]["outcomes"]), [effects.CHECKS["failure"]])
+
     def test_a_run_without_an_outcome_refuses_beside_an_older_failure(self):
         proof = self.replay(engine_fixture.CODE_PATCH, engine_fixture.CODE, self.OLD + (
             "\n    def test_zz_end(self):\n        import os\n        os._exit(1)\n"))
