@@ -13140,6 +13140,8 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
         return dict(result, status="UNKNOWN", offset=None, references=[],
                     reason="the records changed or the cursor belongs to another search; start the search again",
                     next=f"{tool} without the cursor" if tool else command(sources=names))
+    if "helpers" in names and text is not None:
+        result["reuse"] = dict(instruction=passages.REUSE, call=passages.record_search(store, text, page, total))
     end = offset + len(page) - unsteady
     status = "FOUND" if total else "EMPTY" if all(
         states[name]["outcome"].startswith("complete") for name in names) else "INCOMPLETE"
