@@ -150,16 +150,6 @@ def log_line(store):
 "case":"SHORT-NAME","component":"FILE","outcome":"fixed","text":"cause, how the fix works, test and its result"}.""")
 
 
-def programs_line(store):
-    """Name the absent programs one time. A failed check stops no session start."""
-    try:
-        from . import programs
-
-        return programs.start_text(store.project)
-    except (ImportError, OSError, ValueError, KeyError, TypeError, AttributeError):
-        return ""
-
-
 def parse_event(raw):
     event = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object, parse_constant=invalid_constant)
     require(type(event) is dict and event.get("hook_event_name") == EVENT and event.get("source") in SOURCES,
@@ -245,7 +235,7 @@ def startup_log_line(directory):
     directory = Path(directory).resolve(strict=True)
     binding = project_binding(directory)
     store = Store(binding.parent.parent if binding else unbound_project(directory))
-    return (log_line(store) + programs_line(store)).lstrip("\n") if permission(store) else ""
+    return log_line(store).lstrip("\n") if permission(store) else ""
 
 
 def render_required(references, load, *, host_context=""):
@@ -291,7 +281,7 @@ def context(root, raw, owner, version, router_sha, helper_sha):
         recovery = recorded_work(directory, caller=store, snapshot=state)
         if recovery:
             body += "\n" + recovery
-    body += log_line(store) + programs_line(store)
+    body += log_line(store)
     observe_session_start(store, state, raw, session)
     return {"hookSpecificOutput": {"hookEventName": EVENT, "additionalContext": body}}
 

@@ -64,7 +64,7 @@ Select the project knowledge data root separately when the project needs databas
 
 The function search (`eng_sk recall --source helpers`) also gives the programs that the computer has and the libraries of the package. The table `tool.engineering-skills.programs` of [pyproject.toml](../pyproject.toml) names the recommended programs. The index of `man -k .` gives the other programs. The check stores its result in `.engineering-skills/programs.json` of the project.
 
-Project setup lists each absent program of the table with its installation command in the key `programs` of the plan. Ask the user to install them. The setup installs none. The session start of the plugin starts the check as a separate process when the result is absent or belongs to another package version, and the next session start names the absent programs one time. After an installation, repeat the check:
+Project setup lists each absent program of the table with its installation command in the key `programs` of the plan. Ask the user to install them. The setup installs none. After an installation, repeat the check:
 
 ```sh
 python -B .engineering-skills/run.py scripts/eng_sk.py programs

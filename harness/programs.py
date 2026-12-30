@@ -2,7 +2,7 @@
 
 The table `tool.engineering-skills.programs` of `pyproject.toml` names the recommended programs. The index of `man -k .` gives
 each other installed program. The check warns and continues. It installs nothing and uses the standard library only, so the
-session start and the project setup can run this file as a separate process.
+project setup can run this file as a separate process.
 """
 
 import json
@@ -100,7 +100,7 @@ def package_version(package=PACKAGE):
 def scan(package=PACKAGE, *, which=shutil.which, run=output, name=None):
     """Return the system, the installed programs and the absent programs of the table."""
     name = name or system()
-    result = dict(version=package_version(package), system=name, told=False, programs={}, absent={})
+    result = dict(version=package_version(package), system=name, programs={}, absent={})
     table = recommended(package)
     for key, row in table.items():
         program, instead = row["program"], row.get("instead")
@@ -141,9 +141,9 @@ def write(project, result):
         warn(f"{target} stays unchanged: {error}")
 
 
-def check(project, *, told=True):
-    """Check the programs and store the result. `told` states that the caller shows the absent programs to the user."""
-    result = dict(scan(), told=told)
+def check(project):
+    """Check the programs and store the result."""
+    result = scan()
     write(project, result)
     return result
 
@@ -152,31 +152,13 @@ def absent_rows(result):
     return [dict(name=name, work=row["work"], install=row["install"]) for name, row in result["absent"].items()]
 
 
-def start_text(project):
-    """Give a new session the absent programs one time. Without a current result, start the check as a separate process."""
-    result = read(project)
-    if result is None or result["version"] != package_version():
-        try:
-            subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), str(project), "--untold"], stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
-        except OSError as error:
-            warn(str(error))
-        return ""
-    if result.get("told") or not result["absent"]:
-        return ""
-    write(project, dict(result, told=True))
-    rows = "; ".join(f"{row['name']} ({row['work']}): `{row['install']}`" for row in absent_rows(result))
-    return (f"\nAbsent programs that pyproject.toml recommends: {rows}. Ask the user to install them. Install none yourself. "
-            "After an installation, `eng_sk programs` repeats the check.")
-
-
 def main(arguments):
-    """`programs.py PROJECT [--untold | --no-save]` checks the programs. `--no-save` prints the absent programs."""
+    """`programs.py PROJECT [--no-save]` checks the programs. `--no-save` prints the absent programs."""
     project, options = Path(arguments[0]), arguments[1:]
     if "--no-save" in options:
         print(json.dumps(absent_rows(scan())))
     else:
-        check(project, told="--untold" not in options)
+        check(project)
 
 
 if __name__ == "__main__":

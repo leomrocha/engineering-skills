@@ -152,7 +152,6 @@
     "harness/operations.py",
     "harness/passages.py",
     "harness/programs.py",
-    "tests/test_programs.py",
     "harness/planning.py",
     "harness/policy.py",
     "harness/providers.py",
