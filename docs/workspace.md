@@ -30,7 +30,7 @@ The environment variable `ENGINEERING_SKILLS_WORKSPACE_FILE` gives the path of t
 
 - The settings, sessions, permissions and DreamOn keys stay in `state.json`.
 - A record with private text in its ID or in a field stays in `state.json`: an email address, a key, a path below a home folder, or another finding of `private_findings` in `harness/library.py`.
-- The project inventory, the project roadmap, the private passages in `acquisition.sqlite3`, and the files `collector.sqlite3`, `failure-observation.sqlite3` and `dreamon.sqlite3` stay local files.
+- The project inventory, the project roadmap, the private passages in `acquisition.sqlite3`, and the files `collector.sqlite3`, `failure-observation.sqlite3` and `dreamon.sqlite3` stay local files. `dreamon.sqlite3` stands in `_local/statistics/` of the project.
 
 The key `work_waiting` of `state.json` holds each work record that the server does not hold, with its reason. A read gives these records and the server records together.
 

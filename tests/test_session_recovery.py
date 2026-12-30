@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from harness import capture, operations, session_start
+from harness import capture, commands, operations, session_start
 from harness.state import Store, digest
 import test_phase1_recall
 
@@ -528,7 +528,9 @@ class SessionStartTests(Recovery):
         sentence = ("DreamOn: 2 helper assignments have no answer. "
                     "The command `/eng_sk_dreamon run` starts the helpers.")
         self.write(self.state)
-        with closing(sqlite3.connect(self.store.base / "dreamon.sqlite3")) as db, db:
+        database = self.project / commands.DREAMON_DATABASE
+        database.parent.mkdir(mode=0o700, parents=True)
+        with closing(sqlite3.connect(database)) as db, db:
             db.execute("CREATE TABLE work(area TEXT, position INTEGER, body TEXT)")
             rows = [dict(assignment=letter * 32, outcome=outcome) for letter, outcome in
                     (("a", "awaiting_agent"), ("b", "awaiting_agent"), ("c", "answered"))]
@@ -544,7 +546,7 @@ class SessionStartTests(Recovery):
         self.assertNotIn("DreamOn:", self.start())
         self.state["dreamon"] = {}
         self.write(self.state)
-        (self.store.base / "dreamon.sqlite3").write_text("no database")
+        database.write_text("no database")
         self.assertEqual([row["cause"] for row in self.block()["failures"]], [RARE])
 
     def test_a_private_object_is_withheld_and_counted(self):

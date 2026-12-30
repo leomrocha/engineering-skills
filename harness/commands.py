@@ -25,6 +25,7 @@ ARGUMENTS = {None, "id", "registry_key", "family", "planning", "area", "dreamon_
 DREAMON_SLASH = "/eng_sk_dreamon"
 AREAS = ("engine", "project", "memory", "knowledge")      # The areas of the command DreamOn.
 AUTOMATIC_FULL = "automatic-full"                        # The setting that permits the complete process after an event.
+DREAMON_DATABASE = "_local/statistics/dreamon.sqlite3"   # The DreamOn database, relative to the project folder.
 
 
 @dataclass(frozen=True)
@@ -266,7 +267,7 @@ def waiting_helpers(store):
     import sqlite3
     from contextlib import closing
 
-    path = store.base / "dreamon.sqlite3"
+    path = store.project / DREAMON_DATABASE
     try:
         if path.is_symlink() or not path.is_file():
             return []

@@ -26,7 +26,7 @@ Run `eng_sk /eng_sk_dreamon run` in the same receiver session. DreamOn checks th
 
 ## Record the owner's grant
 
-The owner places `dreamon-authority.json` in the private Engineering Skills state directory for the project. This directory also contains `dreamon.sqlite3`. Use a regular file owned by the current user with mode `0600`. Store a single JSON object with these fields.
+The owner places `dreamon-authority.json` in the private Engineering Skills state directory for the project. The DreamOn database `dreamon.sqlite3` stands in the project, at `_local/statistics/dreamon.sqlite3`. Use a regular file owned by the current user with mode `0600`. Store a single JSON object with these fields.
 
 | Field | Value |
 |---|---|

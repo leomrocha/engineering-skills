@@ -21,7 +21,7 @@ import uuid
 from . import capture, commit_service, dreamon, incidents, policy, reported_work, workflow_usage
 from . import dreamon_milestone as milestone
 from . import dreamon_assistance as assistance
-from .commands import AREAS
+from .commands import AREAS, DREAMON_DATABASE as DATABASE
 from .failure_observation import observe as observe_failure
 from .state import Store, digest, encode, private, project_binding, require, state_connection, unique_object
 from kb.database import open_database
@@ -29,7 +29,6 @@ from kb.database import open_database
 STAGES = ("capture", "consolidate", "analyse", "propose", "implement")
 FLAGS = dict(analyse=True, propose=False, implement=False)
 KEY = "dreamon_stages"
-DATABASE = "dreamon.sqlite3"
 FAULTS = dreamon.FAULTS + (sqlite3.Error, IndexError, OverflowError)
 LIMITS = ("seconds", "cpu_seconds", "peak_kib", "storage_bytes", "findings", "depth", "interval_seconds")
 SEARCH_CAPS = {"calls": "model_calls", "tokens": "tokens", "cost": "cost"}
@@ -151,7 +150,8 @@ def configure_full(store, action, confirm):
 
 
 def database(store, write):
-    db = state_connection(store.base, DATABASE, write=write, timeout=BUSY_SECONDS)
+    path = store.project / DATABASE
+    db = state_connection(path.parent, path.name, write=write, timeout=BUSY_SECONDS)
     if db is None:
         return open_database(":memory:")
     if write:
@@ -846,7 +846,7 @@ def peak():
 
 
 def usage(store):
-    path = store.base / DATABASE
+    path = store.project / DATABASE
     children = resource.getrusage(resource.RUSAGE_CHILDREN)
     return dict(seconds=time.monotonic(), cpu_seconds=time.process_time() + children.ru_utime + children.ru_stime,
                 storage_bytes=path.stat().st_size if path.exists() else 0)
@@ -1518,7 +1518,7 @@ def _wave_observations(store, run, known):
         if identity in known:
             return
         receipt = wave_events.capture(store.project, kind, event_id=identity, attempt_id=attempt,
-                                      scope=dict(scope, boundary=kind), source=dict(source, database=DATABASE),
+                                      scope=dict(scope, boundary=kind), source=dict(source, database=Path(DATABASE).name),
                                       once=True, **common, **fields)
         results.append(receipt)
         if receipt["status"] == "RECORDED":
