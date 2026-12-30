@@ -1172,8 +1172,28 @@ class NamedTaskTests(RecallProject):
 
     def test_the_hook_gives_the_named_task(self):
         self.journal_of(run_7="shaft-balance")
-        reply = self.cli("hook", event=dict(hook_event_name="UserPromptSubmit", prompt="Continue the shaft-balance work."))
-        self.assertIn("the request names the operation shaft-balance", reply["hookSpecificOutput"]["additionalContext"])
+        prompt = "Continue the shaft-balance work."
+        reason = "the request names the operation shaft-balance"
+        event = dict(hook_event_name="UserPromptSubmit", prompt=prompt)
+        inline = self.cli("hook", event=dict(event, host_capabilities={"context_bytes": 8192, "references": 8}))
+        self.assertIn(reason, inline["hookSpecificOutput"]["additionalContext"])
+
+        progressive = self.cli("hook", event=event)
+        guidance = progressive["hookSpecificOutput"]["additionalContext"]
+        row = next(line for line in guidance.splitlines() if line.startswith("Earlier work: "))
+        payload = json.loads(row.removeprefix("Earlier work: "))
+        if reason in row:
+            self.assertIn("run-7", row)
+        else:
+            self.assertTrue(payload["more_references"])
+            command = shlex.split(payload["recall_next"])
+            self.assertEqual(command, ["eng_sk", "recall", prompt])
+            page = self.cli(*command[1:])
+            self.assertEqual(page["status"], "FOUND")
+            self.assertEqual(
+                {item["reference"]["id"]: item["match"]["reason"] for item in page["references"]},
+                {"run-7": reason},
+            )
 
     def test_another_user_and_another_session(self):
         state = self.journal_of(run_7="shaft-balance", run_8="shaft-balance")
@@ -1795,6 +1815,48 @@ class SourceRecallTests(RecallProject):
         self.assertEqual(found["catalog_gaps"], [])
         provision, = found["required_evidence"][0]["provisions"]
         self.assertEqual(provision["content_sha256"], digest(text))
+
+    def test_failed_inventory_continuation_retains_provision_and_recovers(self):
+        names = [f"base{number:02}" for number in range(9)]
+        self.knowledge(names, 1)
+        contract = dict(aliases=names, term="DP-3", source="fixture",
+                        evidence_requirements={
+                            "first": dict(kb=names[0], kind="discovery", record_id="d0", term="DP-3"),
+                            "last": dict(kb=names[-1], kind="discovery", record_id="d0", term="DP-3"),
+                        })
+        catalogue_evidence = operations.catalogue_evidence
+        inventory_calls = []
+
+        def fail_second_page(call, *args, **kwargs):
+            def bound_call(context, tool, parameters):
+                if tool == "list_kbs":
+                    inventory_calls.append(parameters)
+                    if parameters.get("offset") == 8:
+                        raise ValueError("fixture continuation failure")
+                return call(context, tool, parameters)
+
+            return catalogue_evidence(bound_call, *args, **kwargs)
+
+        with patch.object(operations, "catalogue_evidence", side_effect=fail_second_page):
+            partial = operations.evidence(contract, {}, store=self.store)
+        self.assertEqual([row["kb"] for row in partial["aliases"]], names[:8])
+        first, last = partial["required_evidence"]
+        self.assertEqual(first["status"], "PASS")
+        self.assertEqual((last["status"], last["lookup_status"]), ("UNKNOWN", "alias_unprobed"))
+        coverage = partial["inventory_coverage"]
+        self.assertEqual(coverage["diagnostic"], "inventory continuation failed: ValueError")
+        self.assertEqual(last["next_lookup"], coverage["next_lookup"])
+        self.assertEqual(last["restart_lookup"], coverage["restart_lookup"])
+        self.assertEqual(inventory_calls, [
+            dict(detail="references", aliases=names, limit=8, reply_bytes=8192),
+            last["next_lookup"]["arguments"],
+        ])
+        self.assertNotIn("inventory_recovery", partial)
+        recovered = operations.evidence(contract, {}, store=self.store)
+        self.assertEqual([row["kb"] for row in recovered["aliases"]], names)
+        self.assertEqual([row["status"] for row in recovered["required_evidence"]], ["PASS", "PASS"])
+        self.assertEqual(recovered["required_evidence"][0]["provisions"], first["provisions"])
+        self.assertEqual(recovered["catalog_gaps"], [])
 
     def test_an_unavailable_source_gives_the_cause_of_the_server(self):
         self.knowledge(("first",), 1)

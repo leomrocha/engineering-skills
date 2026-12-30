@@ -1109,7 +1109,7 @@ def source_gap(name, aliases):
             "settings names the folder of the sources.")
 
 
-def catalogue_evidence(call, contract, data, result, optional=False):
+def catalogue_evidence(call, contract, data, result, optional=False, *, follow_inventory=False):
     lookup = result["lookup"]
     inventory_query = dict(detail="references", aliases=lookup["sources"], limit=8, reply_bytes=8_192)
     listed = call(None, "list_kbs", inventory_query)
@@ -1134,6 +1134,37 @@ def catalogue_evidence(call, contract, data, result, optional=False):
             coverage["diagnostic"] = listed["diagnostic"]
         if coverage.get("next_lookup") or coverage.get("diagnostic"):
             inventory_unread = set(lookup["sources"]) - {row["kb"] for row in aliases}
+        while follow_inventory and inventory_unread and coverage.get("next_lookup"):
+            continuation = coverage["next_lookup"]
+            arguments = continuation["arguments"]
+            try:
+                following = call(None, continuation["tool"], arguments)
+                require(isinstance(following, dict) and isinstance(following.get("aliases"), list),
+                        "invalid alias inventory continuation")
+                next_page = following.get("page") or {}
+                require(next_page.get("snapshot") == arguments["snapshot"], "inventory snapshot mismatch")
+                rows = following["aliases"]
+                require(all(isinstance(row, dict) for row in rows), "invalid alias inventory")
+                rows = [row for row in rows if row.get("kb") in lookup["sources"]]
+                require(not ({row.get("kb") for row in rows} & {row.get("kb") for row in aliases})
+                        and len(rows) == len({row.get("kb") for row in rows}), "ambiguous alias inventory")
+                offset = next_page.get("next_offset")
+                require(offset is None or (type(offset) is int and offset > arguments["offset"]),
+                        "inventory continuation did not advance")
+            except CATALOGUE_ERRORS as exc:
+                coverage["diagnostic"] = f"inventory continuation failed: {type(exc).__name__}"
+                break
+            aliases.extend(rows)
+            inventory_unread.difference_update(row["kb"] for row in rows)
+            coverage.update(coverage=following.get("coverage"), page=following.get("page"))
+            coverage.pop("next_lookup", None)
+            if next_page.get("snapshot") and type(offset) is int:
+                coverage["next_lookup"] = dict(tool="list_kbs", arguments=dict(
+                    inventory_query, offset=offset, snapshot=next_page["snapshot"]))
+            if following.get("diagnostic"):
+                coverage["diagnostic"] = following["diagnostic"]
+            if not coverage.get("next_lookup") and not coverage.get("diagnostic"):
+                inventory_unread.clear()
     if "evidence_requirements" in contract:
         recall_required(call, contract, aliases, result, inventory_unread=inventory_unread)
         aliases = result["aliases"]
@@ -1770,7 +1801,8 @@ def evidence(contract, data, *, project=None, store=None, procedure_revision=Non
                 None, query, project=project, session_id=owner.session, warm_models=False) as (direct, _):
             reader = ScopedReader(owner, lambda name, args: direct(None, name, args), primary, fallback)
             try:
-                catalogue_evidence(lambda _, name, args: reader(name, args), contract, data, result, optional)
+                catalogue_evidence(lambda _, name, args: reader(name, args), contract, data, result, optional,
+                                   follow_inventory=True)
             finally:
                 result["knowledge_reads"] = reader.receipts
     except CATALOGUE_ERRORS as exc:
