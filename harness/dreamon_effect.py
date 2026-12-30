@@ -273,7 +273,9 @@ def verify_earlier(store, row, ident, earlier):
     require(back or any(dreamon.git(store, "cat-file", "-e", f"{commit}^:{name}").returncode == 0 for name in named & set(files)),
             "the named commit adds the file of the finding, so no earlier commit holds the bug. A patch that puts the bug back can prove the test")
     folder = custody.local_path(store.project, f"tmp/{ident}")
-    tests = [name for name in files if any(improve.covers(place, name) for place in improve.TEST_FOLDERS)]
+    # The commit before the correction gets the test files of the correction. A commit of test files only corrected a test, so its
+    # test runs there as it was.
+    tests = [] if improve.tests_only(files) else [name for name in files if any(improve.covers(place, name) for place in improve.TEST_FOLDERS)]
     outcomes = {}
     try:
         for name, revision in (("before", "HEAD" if back else commit + "^"), ("after", "HEAD")):

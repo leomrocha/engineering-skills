@@ -299,6 +299,20 @@ class RunPermission(effects.Grants):
                 packet, = [new for run in reply["iterations"] for new in run.get("pending_assignments", ())]
                 self.assertIn(reason, packet["question"])
 
+    def test_an_earlier_correction_of_a_test_runs_the_old_test_on_the_commit_before(self):
+        old = engine_fixture.TESTS + engine_fixture.NEW_TEST.replace("assertTrue", "assertFalse")
+        self.update_baseline("harness/torque.py", engine_fixture.FIXED)
+        self.update_baseline("tests/test_torque.py", old)
+        self.update_baseline("tests/test_torque.py", engine_fixture.TESTS + engine_fixture.NEW_TEST)
+        try:
+            proof = dreamon_effect.verify_earlier(self.store, dict(self.row, component="tests/test_torque.py"), "0" * 64,
+                                                  dict(commit=self.head, test=effects.CHECKS["failure"]))
+        except ValueError as error:
+            if "sandbox is not available" in str(error):
+                self.skipTest("test sandbox is not available")
+            raise
+        self.assertEqual((proof["before"], proof["after"]), ("failure", "passed"))
+
     def test_an_error_of_the_test_alone_proves_no_earlier_correction(self):
         read = "\n\ndef read(text):\n    return float(text)\n"
         self.update_baseline("harness/torque.py", engine_fixture.CODE + read)
