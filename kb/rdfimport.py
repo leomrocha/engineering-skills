@@ -99,8 +99,6 @@ from rdflib.plugins.parsers.ntriples import ParseError, W3CNTriplesParser
 from rdflib.plugins.parsers.rdfxml import create_parser
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from checks import record_stop
-from collection_store import StoreFault, name_unread
 import ontology
 import passages
 import reasoning
@@ -1516,8 +1514,6 @@ def main(argv=None):
     if args.command == 'count':
         out = [count(f) for f in args.files]
     elif args.command == 'add':
-        if args.dry_run:
-            name_unread(args.db)
         out = add(args.db, args.file, args.section, args.run, args.domain, args.predicate, args.base, args.language,
                   args.name_facts, args.dry_run, args.mappings, args.url)
     elif args.command == 'remove-added':
@@ -1528,8 +1524,4 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    try:
-        main()
-    except StoreFault as error:     # the writer of the collection, before or under the lock
-        record_stop(error)
-        raise SystemExit(str(error)) from None
+    main()

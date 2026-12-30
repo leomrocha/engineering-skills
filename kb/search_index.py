@@ -114,9 +114,6 @@ def _fts_groups(groups):
 # rarest stored word of the question, selects no document alone. It still counts in the score of each match. The argument
 # common_documents of a search gives another count in the place of COMMON_DOCUMENTS, and 0 selects the documents of every word.
 COMMON_DOCUMENTS, COMMON_RATIO = 100_000, 10
-# The ranges of records that a search of a server collection reads after its time limit: the records of the first range, and the shares of the
-# time that the complete statements and each range can use. The next range has the size for its share.
-FIRST_RANGE, WHOLE_SHARE, RANGE_SHARE = 16, 0.1, 0.1
 
 
 def _documents_with(index, word, begins):
@@ -513,7 +510,7 @@ def name_rows(source, name, keys, ranges=()):
 
     None means that the index has no such rows for the present state of the source, for example an index of an earlier build.
     """
-    if source.in_transaction or hasattr(source,'open_index'): return None      # a server collection has an index on its table of the forms
+    if source.in_transaction: return None
     index,_=_open_index(source)
     if index is None: return None
     try:
@@ -714,7 +711,6 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None, f
 
 def _open_index(source: sqlite3.Connection, stale: bool=False):
     """Open the search index of a source. stale=True also returns an index that is older than its source."""
-    if hasattr(source,'open_index'): return source.open_index(),'ready'        # a server collection (kb/postgres_search.py)
     filename=source.execute("PRAGMA database_list").fetchone()[2]
     if not filename or filename==":memory:": return None,'missing'
     index=None
@@ -1146,8 +1142,6 @@ def _open_layers(source):
 
 def read_changes(source):
     """Read the changed records of a source with an older index, so that the next query finds them in memory."""
-    if hasattr(source, 'open_index'):       # the triggers of a server keep its index equal to its records
-        return
     index = _open_layers(source)[0]
     if index is not None:
         index.close()
@@ -1377,82 +1371,22 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
     The state names common_words when a question also holds a rarer word: a record that holds common words only is no match.
     When no record of the filters holds a rarer word, the common words select their records.
     args['common_documents'] sets the count of records above which a word is common, and 0 gives every match.
-    args['_page'] is the count of matches that the reply shows. A server collection then gives matches after the time limit too
-    (found_so_far), for the time rest_seconds of its profile.
     """
     started=time.monotonic()
     validate_annotation_filters(args.get('annotation_filters',{}))
     cancel_event=args.get('_cancel_event')
     stopped=lambda: bool((deadline is not None and time.monotonic()>deadline) or
                          (cancel_event is not None and cancel_event.is_set()))
-    try:
-        index,state,changed=_open_layers(source) if changes else (*_open_index(source),None)
-    except sqlite3.OperationalError as error:       # the time ended before a server collection of an earlier program had its word index
-        if str(error)!='interrupted' or not stopped(): raise
-        cancelled=cancel_event is not None and cancel_event.is_set()
-        return Hits(),dict(kb=alias,index='cancelled' if cancelled else 'deadline-exceeded',outcome='incomplete',count=0,has_more=False,
-                           reason='search cancelled' if cancelled else 'search deadline reached: the collection has no stored word index, and each call '
-                           'makes one. The next kb/collection_load.py load gives the collection its word index',elapsed_ms=(time.monotonic()-started)*1000)
+    index,state,changed=_open_layers(source) if changes else (*_open_index(source),None)
     if index is None:
         return Hits(),dict(kb=alias,index=state,count=0,reason='search index is '+state)
     rows=[];rules={};tokens={};steps=[];filters=[];params=[];filter_only=False;channel=mode=term=nearest=None
     def failed(reason=None):
         cancelled=cancel_event is not None and cancel_event.is_set()
-        if not cancelled and not reason and '_page' in args and '_records' not in args and hasattr(source,'index_part'):
-            return found_so_far()
         return Hits(),dict(kb=alias,index='cancelled' if cancelled else 'unavailable' if reason else 'deadline-exceeded',
                            outcome='incomplete',count=0,has_more=False,
                            reason='search cancelled' if cancelled else reason or 'search deadline reached',
                            elapsed_ms=(time.monotonic()-started)*1000)
-    def found_so_far():
-        """The matches that a server collection gives after the time limit, each one with the exact meaning of the mode.
-
-        First the complete statements get a small part of the time: the index of the server finds a rare word at once. Then the search reads the
-        records in ranges of their numbers, from the first one, until the page is full. Each range is a complete search in few records."""
-        source.begin_rest();rest=source.rest_seconds/2;begun=time.monotonic();end=begun+rest       # the other half stays for the records of the matches
-        order={rule:place for place,(rule,_) in enumerate(steps)}
-        found=[(order.get(rules.get(row[2:5]),0),*row) for row in rows or ()];own,held=dict(rules),dict(tokens)
-        inner={name:value for name,value in args.items() if name not in ('_page','_window','_counted')}
-        if mode=='typo':        # the words of the complete collection decide which word is the nearest one
-            index.set_progress_handler(lambda: int(time.monotonic()>end or cancel_event is not None and cancel_event.is_set()),1000)
-            try: inner['_typo']=nearest or _typo_query([lambda: nullcontext(index)],term,lambda: time.monotonic()>end)
-            except sqlite3.OperationalError as error:
-                if str(error)!='interrupted': raise
-            if not inner.get('_typo'): inner=None
-        read=last=0;size=FIRST_RANGE;total=None        # total: the count of all matches, when the complete statements ended
-        def ask(part,until,**more):
-            nonlocal held,total
-            with source.index_part(part): hits,state=match_keys(source,alias,{**inner,**more},until)
-            if state['index']!='ready': return False
-            for row in hits.rows:
-                if row[2:5] not in own: own[row[2:5]]=hits.rules.get(row[2:5])
-                found.append((order.get(own[row[2:5]],0),*row))
-            held={**held,**hits.tokens} if isinstance(hits.tokens,dict) else held or hits.tokens
-            if part is index: total=hits.total
-            return True
-        if inner and not found and not ask(index,min(end,begun+rest*WHOLE_SHARE),_window=args['_page']):
-            index.set_progress_handler(lambda: int(time.monotonic()>end or cancel_event is not None and cancel_event.is_set()),1000)
-            try: last=index.last_record()
-            except sqlite3.OperationalError as error:
-                if str(error)!='interrupted': raise
-            while read<last and len(found)<args['_page'] and time.monotonic()<end:
-                clock=time.monotonic()
-                if not ask(index.part_with(read,read+size),end): break
-                read+=size
-                size=max(1,int(size*min(4,max(.25,rest*RANGE_SHARE/max(time.monotonic()-clock,1e-3)))))
-            some={place for rule,place in order.items() if rule in (ANY,ANY_BEGINNING)}
-            if mode=='auto' and any(row[0] not in some for row in found): found[:]=[row for row in found if row[0] not in some]
-        found.sort(key=lambda row:(row[0],match_order(row[1:])))
-        some=[rule for rule in (ANY,ANY_BEGINNING) if rule in own.values()] if mode=='auto' else []
-        after=f' in the {rest:.3g} seconds after it' if rest<math.inf else ' after it'
-        if total is not None: reason=f'the word search ended{after} and found {total} matches'
-        else:
-            reason=f'the reply holds the {len(found)} matches found until the time limit and{after}'+(f', in {min(read,last)} of {last} records' if last else '')+', and their order is incomplete'
-            if some and found: reason+='. These records hold some of the words only'
-            total=len(found)
-        return Hits([row[1:] for row in found],mode,term,held or WORD.findall(_normalize(term)),{key:rule for key,rule in own.items() if rule},total),dict(
-            kb=alias,index='deadline-exceeded',outcome='incomplete',count=total,counted=total,has_more=total>len(found),elapsed_ms=(time.monotonic()-started)*1000,
-            reason=f'search deadline reached: {reason}')
     index.set_progress_handler(lambda: int(stopped()),1000)
     def reader(number):
         return changed.reader(stopped) if number else nullcontext(index)
@@ -1976,8 +1910,6 @@ def main(argv=None):
     build.add_argument('--every-document',action='store_true',
                        help='compare each document with the index. A refresh reads the rows with a new row time only, so it misses a row that a program changed without one.')
     args=parser.parse_args(argv)
-    from collection_store import name_unread
-    name_unread(args.db)
     result=build_index(args.db,args.index,args.format,args.every_document)
     # A knowledge server skips the check of the whole file when this command already ran it on the unchanged file.
     from mcp_catalog import store_file_check

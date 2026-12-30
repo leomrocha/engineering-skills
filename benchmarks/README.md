@@ -51,15 +51,7 @@ The tasks of the three levels have their [own description](cases/levels/README.m
 
 `uv run --offline --no-sync python -B benchmarks/grammar_reading.py` reads 16 sentences and expressions with versioned languages, and prints the fields, the checks and the problems. It uses invented examples from software, mechanical and electrical engineering. `--source DIRECTORY` selects another source tree, and `--commit COMMIT` the files of a commit.
 
-`uv run --offline --no-sync python -B benchmarks/collection_move.py` moves an invented knowledge base from a file to a PostgreSQL server and back, and prints the time of each step. `ENG_SK_TEST_POSTGRES` and `ENG_SK_TEST_POSTGRES_PASSWORD_FILE` name a disposable server. Without them the command shows the plan of the copy and a load into the file.
-
-`uv run --offline --no-sync python -B benchmarks/publication.py` publishes selected records of an invented project, activates a rule in a second project and refreshes its file. Without a server the command shows the release of a new collection.
-
 `uv run --offline --no-sync python -B benchmarks/project_loop.py` shows how the memory of a project improves in three invented projects, and which knowledge bases of a project the improvement loop takes. It counts the trials of a task without the memory and the calls of a second task with it. The tasks follow a fixed rule, and no model runs. `--source DIRECTORY` selects another source tree.
-
-`uv run --offline --no-sync python -B benchmarks/server_search.py` asks 36 questions with a known answer, and 25 further calls, to three invented files and to the same collections on that server. It prints the places of the right records, the median time and each reply that differs. Without the variables it asks the files only. `benchmarks/cases/storage/README.md` describes the cases.
-
-With `--file FILE --questions FILE` the command asks the questions of a real knowledge base to a copy of its file and to its collection on an existing server. `--collection` names the collection, and `--profile` the profile of `postgresql.json` of the user settings. It loads nothing. For each question it records: equal or another reply, equal or another order, complete or incomplete, the time, and the rank of the right record when the question file names it (`tests/software-engineering/search_questions.json`). `--report FILE` writes the results. `--earlier FILE` compares them with an earlier report and lists each question that got better or worse. A question that got worse gives exit code 1. A time gives no exit code. `--replies FOLDER` writes the complete replies.
 
 `uv run --offline --no-sync python -B benchmarks/search_replies.py` shows a search of invented records: the first full search beside a second larger file, the text of each reference, a request with typing errors, the records that depend on a passage, and two refusals. Exit code 0 means that each reply is the expected one, and `--source DIRECTORY` selects another source tree.
 

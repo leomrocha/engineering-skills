@@ -9,7 +9,6 @@ import os
 
 ROOT=Path(os.environ.get('ENGINEERING_SKILLS_RUNTIME', Path(__file__).resolve().parents[2])).resolve()
 sys.path.insert(0,str(ROOT/'kb'))
-from collection_store import name_unread
 from resources import query
 from resource_store import dbopen,parse_json,verify_common
 
@@ -55,7 +54,6 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--db',type=Path,required=True)
     a=p.parse_args()
-    name_unread(a.db)
     try:
         with contextlib.closing(dbopen(a.db)) as db:
             verify_common(db)

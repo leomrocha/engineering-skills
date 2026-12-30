@@ -94,9 +94,8 @@ class ProjectTargets(unittest.TestCase):
         (self.project / 'kb/link').symlink_to(self.base / 'neighbour/kb')
         self.catalogue({'own': 'kb/own.sqlite3', 'second': 'kb/own.sqlite3', 'theirs': '../neighbour/kb/theirs.sqlite3',
                         'linked': 'kb/link/theirs.sqlite3', 'gone': 'kb/gone.sqlite3', 'notes': 'kb/notes.sqlite3',
-                        'broken': 'kb/broken.sqlite3', 'served': 'kb/served.sqlite3'},
+                        'broken': 'kb/broken.sqlite3'},
                        download_root='got', inputs=['../neighbour'])
-        self.write('.engineering-skills/storage.json', dict(version=1, collections=dict(served=dict(route='postgresql', profile='shop'))))
         opened, connect = [], sqlite3.connect
         with patch.object(project_catalog.sqlite3, 'connect', side_effect=lambda name, **rest: opened.append(name) or connect(name, **rest)):
             names, left = self.names(self.found())
@@ -105,7 +104,7 @@ class ProjectTargets(unittest.TestCase):
         copied = next(name for name in left if name.startswith('project.copied.'))
         for name, words in {'second': 'the name own gives the same file', 'theirs': 'another project owns the file', 'linked': 'another project',
                             '../neighbour': 'another project', 'gone': 'absent', 'notes': 'no ontology tables', 'broken': 'cannot read',
-                            'served': 'server of the profile shop', copied: 'only downloaded'}.items():
+                            copied: 'only downloaded'}.items():
             self.assertIn(words, left.pop(name))
         self.assertEqual(left, {})
 

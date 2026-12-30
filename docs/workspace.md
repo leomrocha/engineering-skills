@@ -8,7 +8,7 @@ The work state of a project holds its tasks, stages, attempts, decisions, goals 
 
 Run the commands from the project directory with the launcher of the [subject libraries](libraries.md#commands): `harness/workspace.py` takes the place of `scripts/package.py library`. Without `--save`, a command writes nothing and gives `planned`.
 
-1. **Prepare the database.** The administrator runs [`kb/server_admin.py setup --kind work`](../kb/RESOURCES.md#choose-the-storage-of-a-project) with one `--writer` for the owner of the tables and one `--reader` for each person. The database holds no knowledge base.
+1. **Prepare the database.** The administrator runs [`kb/server_admin.py setup --kind work`](../kb/RESOURCES.md#prepare-a-postgresql-server) with one `--writer` for the owner of the tables and one `--reader` for each person. The database holds no knowledge base.
 2. **Make the tables.** The owner of the tables runs `harness/workspace.py install --profile OWNER --save`.
 3. **Make a workspace.** A person runs `harness/workspace.py create --profile NAME --workspace ID --save`. `--title` adds a title, and the command removes a title with private text and names it in `removed`. This person gets the rights `read`, `contribute`, `assign`, `publish` and `administer`.
 4. **Select the server.** In the folder of the new project, run `harness/workspace.py start --profile NAME --workspace ID --work-state postgresql --save`. The command writes the settings file of the project and names its path in `file`.
@@ -76,7 +76,7 @@ The board of a workspace holds tasks, decisions, handoffs and messages. A projec
 
 ### Texts that come from a knowledge collection
 
-A program gives a shared record with knowledge sources only after it read each source with the knowledge profile of the reader. Otherwise `held` names the record, its sender and the reason: the role has no right, the database does not answer, or the source names no complete record. An offline copy decides nothing. The sender reads its own record without this check.
+A program gives a shared record with knowledge sources only after it read each source with the knowledge profile of the reader. Otherwise `held` names the record, its sender and the reason: the role has no right, the database does not answer, or the source names no complete record. The sender reads its own record without this check.
 
 ### Copy for a hook and the end of a membership
 

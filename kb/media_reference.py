@@ -288,9 +288,6 @@ def _migrate_passage_provenance(db,create_sql):
 
 
 def _ensure_schema(db):
-    if getattr(db,'server',False):
-        if 'media_segment' not in db.tables: db.update_layer((Path(__file__).with_name('media_reference.sql')).read_text())
-        return
     script=(Path(__file__).with_name('media_reference.sql')).read_text()
     statements=list(_schema_statements(script))
     create_sql=next((statement for statement in statements
@@ -335,7 +332,7 @@ def add_reference(db,reference,media_root=None):
 
 
 def main(argv=None):
-    from collection_store import lock_option,require_writer
+    from collection_store import lock_option
     from one_database import open_writer
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--db',type=Path,required=True,help='Existing SQLite KB file; the command never creates a database')
@@ -346,7 +343,6 @@ def main(argv=None):
     args=parser.parse_args(argv)
     if args.db.is_symlink() or not args.db.is_file() or args.db.resolve()!=args.db.absolute():
         parser.error('--db must name a direct existing file without symlinks')
-    require_writer(args.db)
     with open_writer(args.db.resolve(strict=True),args.lock_seconds) as db:
         db.row_factory=sqlite3.Row
         db.execute('PRAGMA foreign_keys=ON')

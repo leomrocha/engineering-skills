@@ -49,7 +49,7 @@ import sys
 import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from collection_store import lock_wait, name_unread  # noqa: E402
+from collection_store import lock_wait  # noqa: E402
 import discovery  # noqa: E402
 
 SHORT_TEXT = 30
@@ -543,8 +543,6 @@ def main(argv=None):
     parser.add_argument('--jobs', type=int, default=os.cpu_count(), help='processes that write page files, without a model')
     parser.add_argument('--force', action='store_true', help='write each page file again')
     args = parser.parse_args(argv)
-    if args.database:
-        name_unread(args.database)
     rows = [row for row in read_sources(args.sources) if is_pdf(row)]
     log = args.log or args.out / 'logs/pdf-pages.jsonl'
     log.parent.mkdir(parents=True, exist_ok=True)

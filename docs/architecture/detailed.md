@@ -220,43 +220,13 @@ erDiagram
     }
 ```
 
-The ontology schema records entities, meanings, facts and rules. The discovery index helps a reader find candidate records. A separate owner-controlled SQLite store can hold private notes, observations, rules, decisions and improvements. Each private record has an ID, revision, access scope, kind and content. It can point to a common resource by ID, revision and snapshot. A project can select a PostgreSQL collection for a knowledge base, and each reply then names the copy that answered. The server searches and ranks this collection, and it compares the found records with the stored words of the rules. Its triggers keep the word index in the transaction of the records, and the writer keeps the words of the rules in the same transaction. A knowledge base has one database file: each program writes into it in one transaction. A server collection has one offline copy, and an export and a refresh write into this file. One store takes the changes of a collection, and with the route `parallel` the file and the server each take a write with one operation ID. A reader of this route joins the records of the two stores and names the store of each record. A change of the writer raises its generation, and each store refuses the writes of an earlier generation. A command with a file argument asks for the writer first, and a write asks again under the lock of the file: a write to an earlier file or to an offline copy stops, and a read names the store that it does not read. During an outage a verified offline copy answers, and each reply names its revision and age. [Knowledge interfaces](../../kb/RESOURCES.md) · [Source tables](../../kb/schema.sql) · [Resource tables](../../kb/resources.sql) · [Ontology](../../kb/ontology.sql) · [Discovery index](../../kb/discovery.sql)
+The ontology schema records entities, meanings, facts and rules. The discovery index helps a reader find candidate records. A separate owner-controlled SQLite store can hold private notes, observations, rules, decisions and improvements. Each private record has an ID, revision, access scope, kind and content. It can point to a common resource by ID, revision and snapshot. A knowledge base has one database file: each program writes into it in one transaction.
 
 ```mermaid
 flowchart LR
-    records["Records, sources and batches"] --> writer{"Present writer of the collection"}
-    writer -->|SQLite| file[("Database file")]
-    writer -->|PostgreSQL| server[("Collection on the server")]
-    writer -->|"parallel: file, then server"| both["Write with one operation ID and a journal"]
-    both --> file
-    both --> server
-    file -->|stage, compare, switch| server
-    server -->|export, refresh| offline[("Verified offline copy: one file, one transaction")]
-    offline -->|switch| writer
-    offline -->|answers during an outage| reader["Reply with the copy, its revision and age"]
-    server -->|answers| reader
-    command["Command with a file argument"] --> check{"Is this file the writer?"}
-    check -->|yes, a read| file
-    check -->|yes, a write| locked{"Is it still the writer under the lock?"}
-    locked -->|yes| file
-    locked -->|no| refusal
-    check -->|no, a write| refusal["Refusal with the command for the writer"]
-    check -->|no, a read| line["Answer from this file, and a line with the unread store"]
-```
-
-A project can publish selected records to a shared collection. The user reads the exact release first, and one transaction then writes the records, the rights and the receipt. A published rule answers in a project after its activation there. A refresh compares the original shared record, the present one and the local one. [Publish selected records](../../kb/RESOURCES.md#choose-the-storage-of-a-project)
-
-```mermaid
-flowchart LR
-    private["Private project: selected records and library members"] --> release["Release: content, sources, prerequisites, readers"]
-    release -->|a held member or a changed record| stop["No write: the reply names it"]
-    release -->|approved release, one transaction| shared[("Shared collection")]
-    shared -->|visible records| receiver["Second project"]
-    shared -->|published rules| candidate["Inactive candidates"]
-    candidate -->|activate| receiver
-    shared -->|refresh| compare{"Original, shared, local"}
-    compare -->|no local change| variant[("File of the local variant")]
-    compare -->|two changes| competing["Three values: the local record stays"]
+    records["Records, sources and batches"] --> writer["Command with a file argument"]
+    writer -->|one transaction| file[("Database file")]
+    file -->|answers| reader["Reply"]
 ```
 
 ## 5. Project observations, calculations and reports

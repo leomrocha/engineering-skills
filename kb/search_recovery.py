@@ -106,11 +106,6 @@ def state_causes(state):
     return found
 
 
-def server_stop(state):
-    """The reason of a server that ended the search of its collection, or None. A further search of the same collection meets the same limit."""
-    return state.get('reason') if state.get('cause') in ('server', 'outage') else None
-
-
 def shown_text(term):
     """The text of the request, or its length for a text that does not fit in a command."""
     return term if len(term) <= LONG_TERM else f'the typed text ({len(term)} characters)'
@@ -401,7 +396,7 @@ class _Search:
         self.deadline, self.cancelled = deadline, stopped
         self.known = set(known)
         self.steps, self.records = [], []
-        self.ended = {}         # {alias: the reason of the server that ended a search of this source}
+
 
     def stopped(self):
         return self.cancelled() or time.monotonic() >= self.deadline
@@ -424,17 +419,9 @@ class _Search:
             db.set_progress_handler(None, 0)
 
     def find(self, alias, text, mode, filters):
-        """The identities that the present search gives for one text. An incomplete search gives its reason too.
-
-        After a search that the server ended, the steps start no further search of this source."""
-        if alias in self.ended:
-            raise ValueError(self.ended[alias])
+        """The identities that the present search gives for one text. An incomplete search gives its reason too."""
         found = self.run(dict(filters, term=text, sources=[alias], mode=mode, _seconds=max(0, self.deadline - time.monotonic())))
         state = found['sources'][0]
-        if server_stop(state):
-            self.ended[alias] = server_stop(state)
-            if not found['identities']:
-                raise ValueError(self.ended[alias])
         reasons = [row['reason'] for row in state_causes(state) if row['cause'] in ('indexing-incomplete', 'catalogue-unavailable')
                    and state['outcome'] in ('incomplete', 'unavailable')]
         return found['identities'], self.fault() if reasons and self.stopped() else '; '.join(reasons)
@@ -634,13 +621,6 @@ def recover(databases, catalog, args, states, known, run, read, *, seconds, canc
         if alias not in databases:
             if not own and alias in PROVIDERS:
                 causes.append(dict(kb=alias, cause='insufficient-evidence', reason='the local edition holds no record with the text'))
-            elif not own and catalog.get(alias, {}).get('_server') is not None:
-                causes.append(dict(kb=alias, cause='insufficient-evidence', reason=(
-                    'the PostgreSQL copy holds no record with the words; the further steps of recovery read local files only')))
-            continue
-        if server_stop(state):
-            causes.append(dict(kb=alias, cause='indexing-incomplete', reason=(
-                'the server ended the search of this source, so recovery starts no further search of it. Name fewer kinds in the request, or set a larger statement_seconds in the profile')))
             continue
         first, count = len(search.steps), len(search.records)
         absent_kinds = sorted(set(filters.get('kinds', ())) - supported_kinds(catalog.get(alias, {})))

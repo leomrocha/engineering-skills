@@ -25,7 +25,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from checks import record_stop  # noqa: E402
-from collection_store import lock_wait, name_unread  # noqa: E402
+from collection_store import lock_wait  # noqa: E402
 import discovery  # noqa: E402
 import extract  # noqa: E402
 
@@ -465,7 +465,6 @@ def main(argv=None):
     transcription.add_argument("--text-file", required=True)
     transcription.add_argument("--output", required=True)
     args = parser.parse_args(argv)
-    name_unread(args.db)
     try:
         if args.command == "run":
             result = run_ocr(db_path=args.db, discovery_id=args.discovery_id, source_pdf=args.source,

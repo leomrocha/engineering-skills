@@ -74,8 +74,6 @@ Use `limit`, `nodes`, `work`, `examined`, `milliseconds`, `database_work`, `repl
 
 ## Copy of each source
 
-In a project that [chooses its storage](../kb/RESOURCES.md#choose-the-storage-of-a-project), each row of `sources` holds `copy` with the name of the copy, its revision and the reason. A source with the index `postgresql` takes each kind, each mode and each filter, and it gives the matches in the order of its file. Its matches lack a record that PostgreSQL refused at the load, and a record that the role of the profile cannot read. `kinds_not_supported` and `reason` name a kind when the role has no right on its table. When the server stops a statement at `statement_seconds`, the reply names the cause `server`, and `recovery` starts no further search of this source. [Choose the storage of a project](../kb/RESOURCES.md#choose-the-storage-of-a-project) describes the settings.
-
 ## Requests without a date
 
 `find_rules`, `impact`, the record kind `rule` of `search_kbs` and the added written forms of a page search take no date from the clock. With `as_of`, a reply holds the records that are valid on this date. Without it, `as_of` is null, each active record keeps its place, and an ended record shows `valid_until`. The reply then has three more fields when a shown record has a date: `validity` with `NO_DATE_IN_QUESTION`, `dated` with the ID, `valid_from` and `valid_until` of each such record, and `dated_text`, a sentence with the end dates. A record without a date gets none.

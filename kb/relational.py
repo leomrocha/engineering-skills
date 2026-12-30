@@ -4,10 +4,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 from uuid import uuid4
 
-import sqlite_forms
 from row_write import TIME_COLUMNS, add_time_columns, content_columns, write
 
 ROOT = Path(__file__).resolve().parent
@@ -36,6 +36,11 @@ def insert(db, table, values):
 KIND_COLUMNS = {'source_statement': 'statement_kind', 'kb_entity': 'kind', 'kb_meaning': 'definition_kind'}
 
 
+def with_empty_values(sql, column):
+    """The CREATE TABLE statement whose column takes an empty value and has no default value. The other words stay."""
+    return re.sub(rf"\b({re.escape(column)}\s+\w+)\s+NOT\s+NULL(\s+DEFAULT\s+(?:'\w+'|\d+))?", r'\1', sql, count=1)
+
+
 def allow_empty_kinds(db):
     """Let the columns of KIND_COLUMNS of a database of an earlier version hold null, with no default value. The step changes
     the declaration of the column only (https://www.sqlite.org/lang_altertable.html, section 8): each row, index and view
@@ -43,7 +48,7 @@ def allow_empty_kinds(db):
     changes = []
     for table, column in KIND_COLUMNS.items():
         row = db.execute("SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?", (table,)).fetchone()
-        sql = sqlite_forms.with_empty_values(row[0], column) if row else ''
+        sql = with_empty_values(row[0], column) if row else ''
         if row and sql != row[0]:
             changes.append((sql, table))
     if not changes:

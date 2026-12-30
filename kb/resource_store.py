@@ -92,7 +92,7 @@ ONTOLOGY_TABLES=('kb_namespace','src_source_passage','kb_domain','kb_entity','kb
 ONTOLOGY_TABLES += ('src_occurrence_review', 'src_edition_evidence', 'src_review_gap')
 ONTOLOGY_TABLES += ('src_document_item', 'src_passage_link')
 ONTOLOGY_TABLES += ('src_fact_passage',)
-# The original records of a local variant of a shared collection (kb/publication.py refresh).
+# A table of an earlier program. Its files stay readable.
 SHARED_BASE_TABLES=('kb_shared_base',)
 # Tables of an earlier ontology layer. `init` of kb/ontology.py drops them, so public_only accepts them.
 # Tables that older databases hold: the removed triage tables, the removed digest table and the ontology tables before the
@@ -111,11 +111,7 @@ MERGE_RECEIPT = """CREATE TABLE kb_merge_receipt(
 
 def merge_receipt_contract(db):
     row = db.execute("SELECT sql FROM sqlite_schema WHERE name='kb_merge_receipt' AND type='table'").fetchone()
-    if row is None or row[0] is not None:
-        return row is not None and row[0] == MERGE_RECEIPT
-    # A server collection gives no text of a table, so its columns decide.
-    columns = [part.split()[0] for part in MERGE_RECEIPT.partition('(')[2].split(',')]
-    return [column[1] for column in db.execute('PRAGMA table_info(kb_merge_receipt)')] == columns
+    return row is not None and row[0] == MERGE_RECEIPT
 
 
 def public_only(db):
@@ -138,16 +134,11 @@ def validate_discovery_layout(db, names):
     present={name for name in DISCOVERY_TABLES if name in names}
     if not present:
         return
-    # A server collection gives no text of a table, and kb/postgres_pages.py gives it the index and the triggers. A role without the right on one
-    # of its tables keeps the others.
-    server=db.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='source_statement'").fetchone()[0] is None
-    require(server or present==set(DISCOVERY_TABLES),'incomplete discovery search schema')
-    sql=None if server else db.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='discovery_fts'").fetchone()
+    require(present==set(DISCOVERY_TABLES),'incomplete discovery search schema')
+    sql=db.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='discovery_fts'").fetchone()
     for table,expected in DISCOVERY_COLUMNS.items():
-        if server and (table=='discovery_fts' or table not in present): continue
         actual=tuple(row[1] for row in db.execute(f'PRAGMA table_info({table})'))
         require(actual==expected,'unexpected discovery table columns: '+table)
-    if server: return
     expected_fts=("CREATE VIRTUAL TABLE discovery_fts USING fts5( title, metadata_text, content, ngram_text, "
                   "source_id UNINDEXED, edition_id UNINDEXED, content='discovery_record', "
                   "content_rowid='rowid', tokenize='unicode61 remove_diacritics 2' )")

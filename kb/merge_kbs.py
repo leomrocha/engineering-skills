@@ -84,7 +84,6 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from checks import record_stop  # noqa: E402
-from collection_store import name_unread  # noqa: E402
 import marks  # noqa: E402
 import one_database  # noqa: E402
 import ontology  # noqa: E402
@@ -457,7 +456,6 @@ def main(argv=None):
     parser.add_argument('--output', type=Path,
                         help='the file of --into; with another file the command writes no database and reports the result only')
     args = parser.parse_args(argv)
-    name_unread(args.source)
     result = merge(args.into, args.source, args.output)
     print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
 

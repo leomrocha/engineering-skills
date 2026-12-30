@@ -1,7 +1,7 @@
-"""The words of a search text. kb/search_index.py and the functions of a server collection (kb/postgres_search.py) use these rules.
+"""The words of a search text. kb/search_index.py uses these rules.
 
 FTS5 of SQLite, tokenizer unicode61, splits the texts of a file. Its classes come from another Unicode version than the classes of Python and
-of PostgreSQL, so SEPARATORS names each character that stands in no word. tests/test_postgres_search.py compares each character with FTS5."""
+of PostgreSQL, so SEPARATORS names each character that stands in no word."""
 from functools import cache
 import re
 import unicodedata
@@ -55,11 +55,6 @@ def separators():
 @cache
 def _split():
     return re.compile('[' + ''.join(f'{re.escape(chr(first))}-{re.escape(chr(last))}' for first, last in separators()) + ']+')
-
-
-def index_words(text):
-    """The words of a normalized text, in their order, as the word index of a file holds them."""
-    return [word for word in _split().split(text) if word]
 
 
 @cache

@@ -33,8 +33,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from checks import record_stop  # noqa: E402
-from collection_store import StoreFault, lock_option, require_writer  # noqa: E402
+from collection_store import lock_option  # noqa: E402
 import ontology  # noqa: E402
 import reasoning  # noqa: E402
 from row_write import has_times, write  # noqa: E402
@@ -229,7 +228,6 @@ def main(argv=None):
     parser.add_argument('--log', type=Path)
     lock_option(parser)
     args = parser.parse_args(argv)
-    require_writer(args.db)     # before the lock file
     items = json.loads(args.merges.read_text(encoding='utf-8'))
     with Path(str(args.db.resolve(strict=True)) + '.source-batch.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -246,8 +244,4 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    try:
-        raise SystemExit(main())
-    except StoreFault as error:     # the writer of the collection, before or under the lock
-        record_stop(error)
-        raise SystemExit(str(error)) from None
+    raise SystemExit(main())

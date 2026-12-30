@@ -21,7 +21,6 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'kb'))
-from collection_store import name_unread
 import consult
 import reasoning
 from rule_evaluation import ONE_VALUE_RULES
@@ -147,7 +146,6 @@ def main(argv=None):
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--reference', action='store_true')
     a = parser.parse_args(argv)
-    name_unread(a.db)
     result = compare(a.db, a.as_of, a.sets, a.seed, a.reference)
     print(json.dumps(result, ensure_ascii=False, indent=1))
     return int(bool(result['different']))

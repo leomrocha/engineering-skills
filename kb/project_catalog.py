@@ -138,7 +138,6 @@ def project_targets(project):
     kbs and targets hold each SQLite file inside the project with the ontology tables, one time. The alias of the catalogue
     names it, else the name of the discovery. left_out names each other alias with its reason. The aliases of the package stand
     in no list. The function writes nothing, contacts no server and opens no knowledge base outside the project."""
-    from collection_store import read_storage, routes
     from mcp_catalog import CANONICAL_FILE, mini_file, read_config
 
     project = Path(project).resolve(strict=True)
@@ -181,16 +180,9 @@ def project_targets(project):
                         files_dir=f'_local/sources/{name}'))
         targets.append(dict(name=name,kb=name,domain_id=described.get('domain'),label=described.get('domain_label') or name))
 
-    chosen = routes(read_storage(project),aliases,project=project)
-    for name,route in chosen.items():
-        if name in canonical:
-            continue
-        if route.fault:
-            leave(name,str(route.fault))
-        elif not route.local:
-            leave(name,f'the server of the profile {route.profile} holds the collection')
-        else:
-            add(name,Path(os.path.abspath(route.file)) if route.file else aliases[name])
+    for name,path in aliases.items():
+        if name not in canonical:
+            add(name,path)
     inside = []
     for place in data.get('inputs',[]):
         if (project/place).resolve().is_relative_to(project):

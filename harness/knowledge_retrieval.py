@@ -340,7 +340,6 @@ def reuse_context(store, row, query, authority):
 
 def _catalog(store, query, remaining, until, permit, primary=None, fallback_reason=None):
     from catalog_search import catalog_revision
-    from collection_store import Storage
     from mcp_catalog import CATALOG_TOOLS, catalog_dispatch, catalog_metadata, launch_paths, open_until
     from resource_mcp import validate_arguments
     from resources import query as resource_query
@@ -349,11 +348,8 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
     if binding and Path(binding).resolve().parent.parent != store.project:
         return dict(status="another project owns the current binding")
     configured, official = launch_paths(None, None)
-    storage = Storage(store.project)
-    metadata = catalog_metadata(configured, official, project=store.project, compact=True, storage=storage)
+    metadata = catalog_metadata(configured, official, project=store.project, compact=True)
     sources = query["sources"]
-    if storage.needs_list(set(sources), metadata[1]):       # a route of a server names collections that no local file has
-        storage.list_all(metadata[1])
     known = set(sources).intersection(metadata[1])
     state = [dict(kb=alias, status="source absent") for alias in sources if alias not in known]
     if not known:
@@ -369,7 +365,7 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
     with ExitStack() as stack:
         access = {}
         catalogue, databases = open_until(until, stack, official, project=store.project, selected=known,
-                                          metadata=metadata, storage=storage, access=access)
+                                          metadata=metadata, access=access)
         for alias in known:
             if alias not in databases:
                 status = "source access denied" if catalogue.get(alias, {}).get("_availability") == "denied" else (
@@ -489,7 +485,7 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
                     semantic = dict(status="unavailable", reason=type(error).__name__)
             else:
                 semantic = dict(status="unavailable", reason="term or time budget unavailable")
-        if launch_paths(None, None) != (configured, official) or Storage(store.project).text != storage.text:
+        if launch_paths(None, None) != (configured, official):
             return dict(status="catalogue configuration changed")
         if any(catalog_revision(db, catalogue[alias])[0] != before[alias] for alias, db in databases.items()):
             # A change in one alias invalidates its joined ranking. Independent recall

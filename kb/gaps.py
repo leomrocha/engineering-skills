@@ -33,7 +33,7 @@ from pathlib import Path
 import sqlite3
 import sys
 
-from collection_store import lock_wait, name_unread
+from collection_store import lock_wait
 import project_catalog
 import reasoning
 
@@ -203,8 +203,6 @@ def main(argv=None):
         if not entries:
             reason = next((f": {row['reason']}" for row in left_out if row['name'] == a.kb), '')
             parser.error(f'no knowledge base {a.kb} in {place}{reason}')
-    for entry in entries:
-        name_unread(root / entry['db'])
     json.dump([gaps(root, entry, a.limit) for entry in entries], sys.stdout, ensure_ascii=False, indent=1)
     print()
 

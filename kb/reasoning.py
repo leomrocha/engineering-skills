@@ -49,13 +49,6 @@ def run_select(db, sql, params=()):
 
 def validate(db, sql):
     """Check that a rule body is one read-only SELECT over active_fact with five or seven output columns."""
-    if getattr(db, 'server', False):
-        if ';' in sql.strip().rstrip(';'):
-            raise ValueError('a rule body is one statement')
-        if db.validate_rule(sql) not in (5, 7):
-            raise ValueError('a rule body returns subject, predicate, object, object_kind and premises, '
-                             'optionally followed by datatype and language')
-        return
     register(db)
     if ';' in sql.strip().rstrip(';'):
         raise ValueError('a rule body is one statement')
@@ -1067,8 +1060,6 @@ def changed_since_run(db):
     run = last_run(db)
     if run is None:
         return dict(state='no run', as_of=None, reasons=['no reasoning run'], facts=[], rules=[], withdrawals=[])
-    if getattr(db, 'limited', False):       # a server collection without the records that the server hides from this identity
-        return dict(state='unknown', as_of=run['as_of'], reasons=['the identity cannot open each record of the run'], facts=[], rules=[], withdrawals=[])
     later = {}
     for name, sql in (('facts', "SELECT fact_id FROM kb_fact WHERE origin='asserted' AND _last_updated_at>? ORDER BY 1"),
                       ('rules', 'SELECT rule_id,version FROM kb_inference_rule WHERE _last_updated_at>? ORDER BY 1,2'),

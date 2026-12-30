@@ -493,7 +493,6 @@ import time
 import benchmark
 import build
 from checks import record_stop
-from collection_store import name_unread
 import loop_custody
 import loop_sandbox
 import ontology
@@ -6377,8 +6376,6 @@ def run_files(a, root, out, steps, env):
         errors = check_run_config(config) + check_iteration_file(data, root)
         if errors:
             raise Refusal(errors)
-        for db in dict.fromkeys(repo_path(root, entry['db']) for entry in data['iterations']):
-            name_unread(db)
         position = round_position(root, data, out) if 'round' in data else None
         if position and position.get('finished'):
             print(f'target {position["target"]}: round {position["round"]} holds the progress line done of the '

@@ -33,7 +33,6 @@ import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from checks import record_stop  # noqa: E402
-from collection_store import name_unread  # noqa: E402
 import links  # noqa: E402
 from pdf_pages import write_atomic  # noqa: E402
 
@@ -176,7 +175,6 @@ def main(argv=None):
     links.common_arguments(parser)
     parser.add_argument('--db', type=Path, required=True, help='knowledge base, opened read-only')
     args = parser.parse_args(argv)
-    name_unread(args.db)
     with links.open_read(args.db) as db:
         forms, (meanings, written) = links.entity_forms(db), read_meanings(db)
 

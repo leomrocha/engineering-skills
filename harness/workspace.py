@@ -102,7 +102,7 @@ def place_of(profile, workspace):
 
 def open_session(profile, owner):
     """One connection for the work database. owner: the text that names the lock of its transactions."""
-    from postgres_writer import WriteSession
+    from postgres_store import WriteSession
     from collection_store import StoreFault
 
     class WorkSession(WriteSession):
@@ -118,7 +118,7 @@ def open_session(profile, owner):
 
     session = WorkSession(dict(profile), owner)
     try:
-        from postgres_writer import quoted, form
+        from postgres_store import quoted, form
         session.run(form("SET search_path TO {}, pg_temp", quoted(profile["schema"])))
     except BaseException:
         session.close()
@@ -636,7 +636,7 @@ def attachment(store, path):
 def source_reader(store):
     """Give a function that names the reason why this member cannot read each source of a text, or None.
 
-    The knowledge database checks the right of the role of this project. An offline copy decides nothing: the text stays back."""
+    The knowledge database checks the right of the role of this project."""
     from harness import operations
     known, call = {}, None
     with ExitStack() as stack:
@@ -646,13 +646,11 @@ def source_reader(store):
                 from mcp_catalog import coordinator
                 from resources import query
                 call = stack.enter_context(coordinator(None, query, project=store.project, session_id=store.session))[0]
-            alias, reason = alias_of(store, row["collection"]), "no record with this ID"
+            alias, reason = row["collection"], "no record with this ID"
             for tool in [tool for start, tool in READERS if row["record"].startswith(start)] or ["statement_source", "passage_source"]:
                 try:
                     pin = dict(rev=row["revision"]) if tool == "get" and type(row.get("revision")) is int else {}
                     reply = call(None, tool, {"kb": alias, "record_id" if tool == "discovery_record" else "id": row["record"], **pin})
-                    if type(reply) is dict and (reply.get("copy") or {}).get("name") == "offline_copy":
-                        return "its database does not answer, and an offline copy does not show the present right"
                     if reply:
                         return None
                 except (*operations.CATALOGUE_ERRORS, AttributeError) as error:
@@ -672,16 +670,6 @@ def source_reader(store):
             return None
 
         yield refused
-
-
-def alias_of(store, collection):
-    """The alias of this project for a collection ID. Without an entry in storage.json, the alias has the name of the collection."""
-    try:
-        from collection_store import read_storage
-        entries = read_storage(store.project).get("collections", {})
-        return next((alias for alias, row in entries.items() if row.get("collection") == collection), collection)
-    except (OSError, ValueError, AttributeError):
-        return collection
 
 
 ROWS = """SELECT * FROM (SELECT DISTINCT ON (kind, id) kind, id, version, member AS sender, origin, created_at AS at, operation, body::text AS body FROM record
@@ -827,7 +815,7 @@ def administer(profile):
 
 
 def install(args):
-    from postgres_writer import form, quoted
+    from postgres_store import form, quoted
     from server_admin import require_kind
     with administer(args.profile) as session:
         schema = session.profile["schema"]

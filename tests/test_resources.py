@@ -309,21 +309,6 @@ class Resources(unittest.TestCase):
         self.assertTrue(replies[3]['isError'])
         self.assertTrue(replies[4]['structuredContent']['result']['original_url'].startswith('https://'))
 
-    def test_the_server_on_an_earlier_file_names_the_unread_store_in_each_reply(self):
-        self.common.with_name('v1.sqlite3.writer.json').write_text(json.dumps(dict(
-            format='engineering-skills-writer',version=1,collection='fixture',writer='postgresql',generation=1,state='done')))
-        msgs=[dict(id=1,method='initialize',params=dict(protocolVersion='2025-06-18',capabilities={},clientInfo=dict(name='test',version='1'))),
-              dict(method='notifications/initialized')]
-        for i,name,a in ((2,'source',dict(id='FixtureProtocol')),(3,'discover',dict(term='fixture'))):
-            msgs.append(dict(id=i,method='tools/call',params=dict(name=name,arguments=a)))
-        done=subprocess.run([sys.executable,'-B',KB/'resources.py','--db',self.common,'mcp'],text=True,check=True,capture_output=True,
-             input=''.join(json.dumps(dict(jsonrpc='2.0',**m))+'\n' for m in msgs))
-        line=json.loads(done.stderr.splitlines()[0])
-        self.assertEqual((line['collection'],line['not_read']),('fixture','postgresql'))
-        record,rows=[json.loads(text)['result']['structuredContent'] for text in done.stdout.splitlines()[1:]]
-        self.assertEqual((record['result']['copy'],rows['copy']),(line,line))
-        self.assertTrue(rows['result'])
-
     def test_a_stored_seal_check_saves_the_digest_for_the_unchanged_file_only(self):
         sys.path.insert(0,str(KB))
         import mcp_catalog

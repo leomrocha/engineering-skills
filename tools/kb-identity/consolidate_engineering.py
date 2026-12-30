@@ -15,7 +15,6 @@ from in_place import checked_checkout, integrity, row_sha, schema, state
 from mcp_catalog import launch_paths
 from merge_interface import committed_evidence, pending_evidence
 from preflight import json_bytes
-from collection_store import require_writer
 from resource_store import BASE_TABLES, MERGE_RECEIPT, ONTOLOGY_TABLES, distribution_digest, verify_common
 from row_write import TIME_COLUMNS
 
@@ -271,15 +270,11 @@ def run(root, source_pin, target_pin, *, apply=False, plan_pin=None, checks_pin=
     if not apply and b.view.digest != target_pin:
         raise ValueError('destination differs from the comparison pin')
     mode = 'rw' if apply and b.view.digest == target_pin else 'ro'
-    if mode == 'rw':
-        require_writer(target)
     with closing(sqlite3.connect(target.as_uri()+'?mode='+mode, uri=True, isolation_level=None)) as db:
         db.execute("ATTACH DATABASE ? AS incoming", (source.as_uri()+'?mode=ro&immutable=1',))
         db.execute('PRAGMA foreign_keys=ON')
         db.execute('BEGIN IMMEDIATE' if mode == 'rw' else 'BEGIN')
         try:
-            if mode == 'rw':
-                require_writer(target)      # again under the lock
             a.revalidate(source)
             b.revalidate(target)
             if mode == 'ro' and apply:

@@ -638,20 +638,12 @@ def subject_of(kind, record, sequences=_subject_words):
 def related_rules(db, found, term, shown=(), stopped=lambda: False, limit=None):
     """The general rules that relate to the found records of one file: (rules, best first, the read state).
 
-    limit: the count of the first rules that the caller needs, and None for each rule. A server collection compares the rules on the
-    server and gives these rules only (kb/postgres_rules.py). The key relations of the state counts all of them.
-
     found holds (record kind, ID, record). shown holds the (kind, ID) of each record that the reply shows. A relation is a
     stored link, a term that the pattern of the rule reads, one passage, a pair of neighbouring words, or one word of the
     title of the rule document, in this order. Neighbouring words with a word of the term come before other ones.
     When no record has such a relation, one word of the rule counts.
     Shared words say that both texts name one subject, and not that the rule applies."""
-    if hasattr(db, 'relation'):
-        import postgres_rules
-        result = postgres_rules.related_rules(db, found, term, shown, stopped, limit)
-        if result is not None:
-            return result
-    known = file_value(db, 'general_rules', stored_general_rules, across_calls=True)
+    known = file_value(db, 'general_rules', stored_general_rules)
     rows, shown, best, count, read = known['rows'], set(shown), {}, collections.Counter(), 0
     shown |= {('statement', record['statement_id']) for kind, _, record in found
               if kind == 'passage' and record.get('statement_id') and record.get('summary')}
@@ -892,7 +884,6 @@ SHAPES = {'show': {'items': {'type': 'string', 'enum': list(STATES)}}, 'answers'
 # Seconds that a call waits for the first load of the model. After it, the order uses words only.
 MODEL_WAIT = 25
 VECTORS_OFF = 'off: the user can turn vector search on (eng_sk vectors)'
-COPY_VECTORS = 'off: the copy postgresql holds no vectors of the rules; the order uses the words'
 _READ = {}      # file -> (revision, date, model, state of the vector file) and the rules, vectors and groups of the last call
 
 
@@ -911,29 +902,18 @@ class _LoadedModel:
         return np.array(answer['vectors'], dtype=np.float32)
 
 
-INACTIVE = ('Published rules wait for the activation of this project, and they answer no question. kb/publication.py received --kb ALIAS lists them, and '
-            'kb/publication.py activate --kb ALIAS --publication ID --save activates them.')
-
-
-def withheld(db):
-    """The published rules that the project did not activate. A source without a publication gives none."""
-    from publication import withheld as found
-    return found(db)
-
-
 def _prepared(db, file, revision, day, model):
     """The rules, their vectors (or the reason of their absence) and their groups, kept for the next call.
 
     model is a value of choice()."""
-    waiting = str(withheld(db))
-    key = revision, day, model, waiting
+    key = revision, day, model
     if isinstance(model, dict):
         try:
             info = vector_file(file, model['key']).stat()
             state = info.st_ino, info.st_size, info.st_mtime_ns
         except OSError:
             state = None
-        key = revision, day, model['label'], model['digest'], state, waiting
+        key = revision, day, model['label'], model['digest'], state
     if _READ.get(file, (None,))[0] != key:
         rules, vectors = read_rules(db, day), VECTORS_OFF
         if isinstance(model, str):
@@ -958,17 +938,11 @@ def tool_query(db, args, revision):
     if offset < 0:
         raise ValueError('offset must be nonnegative')
     before, file = revision(), db.execute('PRAGMA database_list').fetchone()[2]
-    copy = hasattr(db, 'open_index')        # a server collection, which holds no vectors of the rules
-    if before is None or not (file or copy):
+    if before is None or not file:
         raise ValueError('database revision unavailable, repeat the call')
     deterministic = args.get('deterministic', False)
-    model = None if copy or deterministic else choice(file)
-    if copy:
-        from harness import local_models
-        rules, vectors = read_rules(db, day), COPY_VECTORS if not deterministic and local_models.settings()['vectors'] else VECTORS_OFF
-        groups = same_rules(rules, None, None)
-    else:
-        rules, vectors, groups = _prepared(db, file, before, day, model)
+    model = None if deterministic else choice(file)
+    rules, vectors, groups = _prepared(db, file, before, day, model)
     options = dict(answers=args.get('answers', ()), show=args.get('show') or STATES, order=args.get('order', 'task'),
                    start=offset + 1, page_size=limit)
     reason = vectors if isinstance(vectors, str) else 'on'
@@ -997,15 +971,12 @@ def tool_query(db, args, revision):
     entries = [dict(position=row['position'], state=row['state'], rules=[
         {key: rule[key] for key in keep if rule.get(key)} for rule in row['rules']]) for row in result['entries']]
     dates = dated_fields([dict(rule, id=rule['rule_id']) for row in entries for rule in row['rules']], day)
-    waiting = sum(kind == 'case' for *_, kind in withheld(db))
-    inactive = dict(inactive_candidates=waiting, inactive_note=INACTIVE) if waiting else {}
-    return dict(as_of=day, **dates, **outside_date(db, rules, day), **inactive, rules=result['rules'], questions=result['questions'], entries=entries, vectors=reason,
+    return dict(as_of=day, **dates, **outside_date(db, rules, day), rules=result['rules'], questions=result['questions'], entries=entries, vectors=reason,
                 page=dict(total=result['total'], offset=offset, limit=limit or 0, has_more=following is not None,
                           next_offset=following and following - 1, snapshot=snapshot))
 
 
 def main(argv=None):
-    from collection_store import name_unread
     from harness import local_models
     from ontology import open_db
 
@@ -1024,7 +995,6 @@ def main(argv=None):
     parser.add_argument('--order', choices=ORDERS, default='task',
                         help='special puts the general conditions last, for the rules that apply')
     a = parser.parse_args(argv)
-    name_unread(a.db)
     with closing(open_db(a.db, 'read')) as db:
         rules = read_rules(db, a.as_of)
         outside = outside_date(db, rules, a.as_of)

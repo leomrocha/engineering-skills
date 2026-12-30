@@ -23,7 +23,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from checks import record_stop  # noqa: E402
-from collection_store import lock_option, lock_wait, name_unread, require_writer  # noqa: E402
+from collection_store import lock_option, lock_wait  # noqa: E402
 import search_index  # noqa: E402
 
 # name: (table, columns, condition of a partial index or '', the statements that need the index)
@@ -194,7 +194,6 @@ def report(path, lock_seconds=None):
 def apply(path, lock_seconds=None):
     """Create the absent indexes and keep the ready derived files."""
     import ontology
-    require_writer(path)        # before the lock file
     result = report(path, lock_seconds)
     path = Path(result['database'])
     if not result['absent']:
@@ -235,8 +234,6 @@ def main(argv=None):
     lock_option(parser)
     args = parser.parse_args(argv)
     try:
-        if not args.apply:
-            name_unread(args.db)
         result = (apply if args.apply else report)(args.db, args.lock_seconds)
     except (OSError, ValueError, sqlite3.Error) as error:
         record_stop(error)

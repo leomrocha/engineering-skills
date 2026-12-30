@@ -137,7 +137,7 @@ def require_no_copy(path,file):
 
 
 def main():
-    from collection_store import lock_option,lock_wait,name_unread,require_writer
+    from collection_store import lock_option, lock_wait
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--db',type=Path,required=True,help='database file')
     sub=p.add_subparsers(dest='cmd',required=True)
@@ -152,10 +152,6 @@ def main():
     sub.add_parser('restore').add_argument('file',type=Path)
     lock_option(p)
     a=p.parse_args()
-    if a.cmd in ('restore','reindex'):
-        require_writer(a.db)
-    else:
-        name_unread(a.db)
     if a.cmd=='restore':
         from one_database import require_only
         require_only(a.db,command='kb/catalog.py --db {found} restore FILE')
@@ -231,11 +227,6 @@ def main():
 if __name__=='__main__':
     try:
         main()
-    except ValueError as exc:
-        from collection_store import StoreFault
-        if isinstance(exc,StoreFault):      # the writer of the collection, before or under the lock
-            raise SystemExit(str(exc)) from None
-        raise
     except sqlite3.OperationalError as exc:
         if 'no such module: fts5' in str(exc):
             raise SystemExit('SQLite FTS5 is required for BM25 indexing and ranked search.')

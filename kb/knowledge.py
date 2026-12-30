@@ -97,7 +97,7 @@ def infer(db, case, *, pinned_only=False):
 
 
 def main():
-    from collection_store import lock_option, lock_wait, name_unread, require_writer
+    from collection_store import lock_option, lock_wait
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--db', type=Path, required=True, help='database file')
     sub = parser.add_subparsers(dest='action',required=True)
@@ -113,12 +113,8 @@ def main():
     from settings import require_engineering_path
     require_engineering_path(args.db, allow_unified=args.action not in ('build','migrate-03'))
     if args.action in ('build','migrate-03'):
-        require_writer(args.db)
         from one_database import require_only
         require_only(args.db, command='kb/knowledge.py --db {found} build --seed FILE')
-    else:
-        name_unread(args.db)
-    if args.action in ('build','migrate-03'):
         from one_database import open_writer
         connection = open_writer(args.db, args.lock_seconds, create=True)
     else:

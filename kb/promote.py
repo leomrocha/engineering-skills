@@ -8,7 +8,7 @@ The fixed cases of tests/engineering/test_knowledge.py run with the rule version
 or with the first version of each rule when the selection holds no snapshot (KB_TEST_RULE_VERSIONS). changed_rules of the reply names each rule whose latest version gives another result for
 kb/example.json, with its new inputs. A changed rule does not stop the selection."""
 from catalog import TABLES
-from collection_store import lock_wait, name_unread
+from collection_store import lock_wait
 import one_database
 from knowledge import infer
 from relational import records
@@ -71,7 +71,6 @@ p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('candidate',type=Path)
 p.add_argument('selection',type=Path,help='local JSON pointer, outside the distribution')
 args = p.parse_args()
-name_unread(args.candidate)
 candidate = args.candidate.resolve(strict=True)
 def receipt(path):
     return dict(path=str(path),sha256=hashlib.sha256(path.read_bytes()).hexdigest())

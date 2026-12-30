@@ -137,7 +137,7 @@ import one_database
 import passages
 import paths
 from checks import check_warning, record_stop
-from collection_store import lock_option, lock_wait, name_unread, require_writer
+from collection_store import lock_option, lock_wait
 from passages import NO_DATE, check_options, spans as cut_spans, valid_as_of
 from relational import allow_empty_kinds, identity, insert as insert_legacy
 import reasoning
@@ -179,8 +179,8 @@ class OntologyConnection(one_database.OneConnection):
 
 
 def own_connection(db):
-    """True for a connection of open_db and for the connection of a server collection (postgres_writer.ServerConnection)."""
-    return isinstance(db, OntologyConnection) or getattr(db, 'server', False)
+    """True for a connection of open_db."""
+    return isinstance(db, OntologyConnection)
 
 
 # The key archive of the reply of an overwrite.
@@ -194,11 +194,10 @@ def file_digest(path):
 
 def _create_file(path, lock_seconds=None):
     """Create the database file at path from kb/schema.sql, and the ontology layer."""
-    require_writer(path)        # a collection of a server gets no file from this command
     one_database.require_only(path, command='kb/ontology.py --db {found} load FILE')
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(str(path), factory=OntologyConnection, timeout=lock_wait(lock_seconds))
-    db.writer_path = path
+    db.writes = True
     try:
         db.executescript((ROOT / 'schema.sql').read_text())
         create(db)
@@ -235,7 +234,6 @@ def open_db(path, mode='load', archive=None, lock_seconds=None):
     mode 'read': open an existing file with SQLite URI mode=ro. Persistent database writes are rejected by SQLite;
     connection-local temporary tables and views remain available. MCP and HTTP server readers additionally set
     PRAGMA query_only=ON in their server-specific openers.
-    A mode that writes gives a ValueError when the collection of the file has another writer (collection_store.require_writer).
     lock_seconds: the time that a call waits for the lock of another program (collection_store.lock_wait)."""
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}: use one of {", ".join(MODES)}')
@@ -251,13 +249,11 @@ def open_db(path, mode='load', archive=None, lock_seconds=None):
         return db
     if not path.is_file():
         raise ValueError(f'{path}: no such file')
-    if mode != 'read':
-        require_writer(path)
     uri = path.resolve().as_uri() + ('?mode=ro' if mode == 'read' else '?mode=rw')
     db = sqlite3.connect(uri, uri=True, factory=OntologyConnection, timeout=lock_wait(lock_seconds))
     db.execute('PRAGMA foreign_keys=ON')
     db.write_mode = None if mode == 'read' else 'load' if mode == 'overwrite' else mode
-    db.writer_path = None if mode == 'read' else path
+    db.writes = mode != 'read'
     if mode == 'overwrite':
         try:
             _replace_content(db, path)
@@ -1274,15 +1270,6 @@ def create(db, sources=None):
     None: the languages of sources.jsonl in the folder of the database file (folder_source_languages)."""
     if sources is None:
         sources = folder_source_languages(db)
-    if getattr(db, 'server', False):
-        with db:
-            db.update_layer()
-        fill_definitions(db, sources)
-        fill_definition_languages(db, sources)
-        retag_definitions(db, sources)
-        with db:
-            _general_records(db)
-        return None
     new = not has_layer(db)
     upgraded = upgrade(db, sources)
     db.executescript((ROOT / 'ontology.sql').read_text())
@@ -4496,7 +4483,6 @@ def main():
             raise ValueError('gate takes no option --as-of: the key as_of of checks.json gives the as-of date')
         if a.out is None:
             raise ValueError('gate needs --out DIR')
-        name_unread(a.db)
         roots = {}
         for item in a.map_root:
             name, sep, folder = item.partition('=')
@@ -4561,13 +4547,10 @@ def main():
         # SQLite changes this mode outside of a transaction. A change of the writer holds the same lock file.
         with Path(str(Path(a.db).resolve()) + '.source-batch.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            db.ask_writer()
             journal_mode = db.execute('PRAGMA journal_mode=WAL').fetchone()[0]
         if journal_mode.casefold() != 'wal':
             # TODO: the code after this check must handle the missing value
             check_warning(False, f'could not set SQLite journal mode to WAL; SQLite returned {journal_mode!r}')
-    if not writes:
-        name_unread(a.db)
     given = {'set-definition-languages': getattr(a, 'input', None), 'retag-definitions': data}.get(a.action, getattr(a, 'file', None))
     inputs = [given] if isinstance(given, Path) and given.is_file() else []
     with (logged_write('ontology.' + a.action, a.db, inputs, a.overwrite) if writes else nullcontext()) as logged:

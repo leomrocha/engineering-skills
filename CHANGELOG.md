@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Knowledge bases use SQLite only. The search, the load and the publication of a collection on a PostgreSQL server are out, with the commands `kb/collection_load.py`, `kb/publication.py`, `kb/resources.py storage`, and `backup` and `restore` of `kb/server_admin.py`. The team workspace and the work state keep [their PostgreSQL database](kb/RESOURCES.md#prepare-a-postgresql-server).
+
 - Recognize explicit physical modeling increments and physical model creation in delegation permission checks.
 
 - Carry explicitly requested project-document, helper and procedure candidates in delegated assignments.
@@ -15,8 +17,8 @@
 - The [command hook](docs/harness.md#command-hook) reads each shell command of an agent in this checkout before it runs. It warns at `git stash`, `git add -A` and similar commands. It stops `git push`, `sudo` and the loss of a knowledge base file or of the project log, and the second try asks the owner.
 - A new project can keep its [work state on a PostgreSQL server](docs/workspace.md): tasks, decisions, goals and reported work. An existing project keeps its local file, and each private record stays on the computer.
 - A [team workspace](docs/workspace.md#share-work-in-the-workspace) shares tasks, decisions, handoffs and messages between members with separate rights. `eng_sk recall` and `eng_sk_workspace` read them, and the default shares nothing.
-- `kb/server_admin.py` [sets up a PostgreSQL server](kb/RESOURCES.md#choose-the-storage-of-a-project), makes a backup and restores it. `kb/collection_load.py rights` gives and removes the right to read or write a collection, and `storage check` reports the state of each server database.
-- PostgreSQL [searches and ranks a server collection](kb/RESOURCES.md#choose-the-storage-of-a-project). The knowledge server keeps no copy of its tables. A search that reaches `time_limit` gives matches of its mode for up to `rest_seconds` more, and row rules cover the word index and the vectors. The next `load` of `kb/collection_load.py` gives an earlier collection its word index.
+- `kb/server_admin.py` [sets up a PostgreSQL server](kb/RESOURCES.md#prepare-a-postgresql-server), makes a backup and restores it. `kb/collection_load.py rights` gives and removes the right to read or write a collection, and `storage check` reports the state of each server database.
+- PostgreSQL [searches and ranks a server collection](kb/RESOURCES.md#prepare-a-postgresql-server). The knowledge server keeps no copy of its tables. A search that reaches `time_limit` gives matches of its mode for up to `rest_seconds` more, and row rules cover the word index and the vectors. The next `load` of `kb/collection_load.py` gives an earlier collection its word index.
 - Install [one commit with one command](installers/native/README.md#install-one-commit). The installed version names the commit, and `--return` installs the version that was active before.
 - Set no hook time limit of this package in a [Claude Code build](installers/native/README.md).
 - DreamOn searches the local evidence of a finding before it asks a helper, gives the helper the readable evidence and checks the source of each typed answer field. A [plain DreamOn run](docs/harness.md) examines each eligible finding, stores an incomplete finding and continues.

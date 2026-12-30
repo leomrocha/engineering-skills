@@ -72,7 +72,7 @@ END $$;
 CREATE TRIGGER first_member AFTER INSERT ON {0}.workspace FOR EACH ROW EXECUTE FUNCTION {0}.first_member();
 
 -- One transaction at a time writes the board events of a workspace, so a reader of the last number misses no event that commits later.
--- WriteSession of kb/postgres_writer.py takes the same lock for each command of the board, and this function covers another program.
+-- WriteSession of kb/postgres_store.py takes the same lock for each command of the board, and this function covers another program.
 CREATE FUNCTION {0}.in_order(changed_workspace text) RETURNS void LANGUAGE sql SET search_path = pg_catalog, pg_temp AS $$
   SELECT pg_advisory_xact_lock(hashtextextended((SELECT nspname FROM pg_namespace WHERE oid = '{0}'::regnamespace) || ' workspace ' || changed_workspace, 0)) $$;
 

@@ -77,21 +77,8 @@ def store(target, content):
         part.unlink(missing_ok=True)
 
 
-def file_value(db, name, make, across_calls=False):
-    """Return make(db), and keep the result under name until the file changes. Callers must not change the result.
-
-    The values of a server collection (postgres_store.ServerReader) end with the call. With across_calls the process keeps this one value
-    until the revision, the rights or the activated rules change. A reader with a row rule keeps none."""
-    own = getattr(db, 'values', None)
-    if own is not None and not db.in_transaction:
-        if name not in own:
-            kept = across_calls and db.kept_mark
-            with _LOCK:
-                known = _VALUES.get((kept[0], name)) if kept else None
-            own[name] = known[1] if known is not None and known[0] == kept[1] else make(db)
-            if kept:
-                _keep_value(kept[0], name, kept[1], own[name])
-        return own[name]
+def file_value(db, name, make):
+    """Return make(db), and keep the result under name until the file changes. Callers must not change the result."""
     before = file_stamp(db)
     if before is None:
         return make(db)

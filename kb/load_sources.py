@@ -79,7 +79,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acquire  # noqa: E402
 import error_document  # noqa: E402
 from checks import record_stop  # noqa: E402
-from collection_store import require_writer  # noqa: E402
 import ontology  # noqa: E402
 import passages  # noqa: E402
 import paths  # noqa: E402
@@ -1797,7 +1796,6 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
     if kb_revision != manifest.get('kb_revision'):
         raise ValueError('coordinator KB revision does not match the batch provenance')
     db_path = Path(db_path).resolve()
-    require_writer(db_path)     # before the lock file
     lock_path = Path(str(db_path) + '.source-batch.lock')
     lock_fd = os.open(lock_path, os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
     try:

@@ -66,12 +66,6 @@ REASONS = {
     'read_error': 'SQLite refuses the statement',
 }
 
-# The reasons of a project with a storage setting. The result of another project does not hold them.
-COPY_REASONS = {
-    'server_copy': 'the collection comes from PostgreSQL, and this count needs a file',
-    'no_copy': 'no copy of the collection answers; the key copy names the cause',
-}
-
 GROUPS = {'identity': 'Identity and status', 'storage': 'Storage', 'sources': 'Sources', 'knowledge': 'Knowledge',
           'quality': 'Coverage and quality', 'search': 'Search and NLP'}
 Metric = namedtuple('Metric', 'id group definition relation where key distinct by value')
@@ -417,7 +411,7 @@ def definitions():
 
 class StoreError(Exception):
     def __init__(self, code):
-        super().__init__({**REASONS, **COPY_REASONS}[code])
+        super().__init__(REASONS[code])
         self.code = code
 
 

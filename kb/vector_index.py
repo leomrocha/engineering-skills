@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
 
 from checks import record_stop
-from collection_store import lock_wait, name_unread
+from collection_store import lock_wait
 import embedding
 import search_index
 from annotation_schema import public_annotations
@@ -755,8 +755,6 @@ def main(argv=None):
     command.add_argument('--images', type=Path, help='folder of the picture files, for a model of text and images')
     command.add_argument('--seconds', type=float, help='stop after this time; the next call continues')
     args = parser.parse_args(argv)
-    if args.db:
-        name_unread(args.db)
     if args.command == 'models' and args.model and not args.db:
         parser.error('models --model needs --db')
     if args.command == 'get-model' and args.name and args.db:

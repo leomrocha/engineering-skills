@@ -31,8 +31,6 @@ def main(db,workers):
         print(json.dumps(dict(status='no case',pattern=str(pattern),replayed_twice=0),sort_keys=True))
         print(f'no case replayed: the files {pattern} hold no case',file=sys.stderr)
         return 3
-    from collection_store import name_unread    # a copy of this file alone gives the two earlier replies
-    name_unread(db)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         outcomes=Counter(pool.map(lambda c:evaluate(db,c),rows))
     print(json.dumps(dict(status='replayed',replayed_twice=len(rows),outcomes=outcomes),sort_keys=True))

@@ -1,8 +1,7 @@
-"""Invented knowledge bases for the storage tests: SQLite files, the same rows on a PostgreSQL test server, and one client.
+"""Invented knowledge bases, a disposable project, and the connection to a PostgreSQL test server.
 
 The server tests need ENG_SK_TEST_POSTGRES (HOST:PORT) and ENG_SK_TEST_POSTGRES_PASSWORD_FILE of a disposable server, and
-psycopg 3 on the path. Each run creates its own database and roles, and removes them. Server.load writes rows without the
-product code: it is the independent writer for the tests of the reader.
+psycopg 3 on the path.
 
 ENG_SK_TEST_SECONDS sets each time limit of these tests: 30 by default for a connection and for a statement, and 40 times this
 value for a process or a thread. 0 sets no limit. The counts and the replies decide a test, and its elapsed time decides nothing.
@@ -13,7 +12,6 @@ import json
 import math
 import os
 from pathlib import Path
-import secrets
 import socket
 import sqlite3
 import subprocess
@@ -52,24 +50,6 @@ cli.main(words)
 '''
 
 
-# A program, and a command after its first check of the writer. The check gave the permission, and the program did not ask for the lock yet.
-BETWEEN = '''
-import json, runpy, subprocess, sys
-command, script = json.loads(sys.argv[1]), sys.argv[2]
-sys.argv[:] = sys.argv[2:]
-sys.path.insert(0, script.rpartition('/')[0])
-import collection_store
-check, done = collection_store.require_writer, []
-def first(*values, **options):
-    check(*values, **options)
-    if not done:
-        done.append(True)
-        subprocess.run(command, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-collection_store.require_writer = first
-runpy.run_path(script, run_name='__main__')
-'''
-
-
 def knowledge_base(path, subject, rows):
     """One ontology file with a statement, a passage and a fact for each row (key, statement, fact object)."""
     import ontology
@@ -91,12 +71,6 @@ def knowledge_base(path, subject, rows):
     return path
 
 
-def offline_receipt(path, alias, **changes):
-    row = dict(format='engineering-skills-offline-copy', version=1, collection=alias, revision='copy-7',
-               refreshed_at='2026-01-02T03:04:05+00:00', coverage='complete', bytes=path.stat().st_size)
-    path.with_name(path.name + '.copy.json').write_text(json.dumps({**row, **changes}))
-
-
 class Project:
     """A disposable project, a data checkout and the user folders of one computer. No call reads the settings of this checkout."""
 
@@ -114,9 +88,6 @@ class Project:
         models = self.home / 'config/engineering-skills/local-models.json'
         models.parent.mkdir(parents=True)
         models.write_text(json.dumps(dict(classifier=False, vectors=False)))
-
-    def storage(self, **settings):
-        self.settings.write_text(json.dumps(dict(version=1, **settings)))
 
     def profiles(self, **profiles):
         file = self.home / 'config/engineering-skills/postgresql.json'
@@ -136,16 +107,6 @@ class Project:
         return subprocess.run([sys.executable, '-B', str(ROOT / script), *args], cwd=self.root, env=self.environment(**environment),
                               text=True, capture_output=True, timeout=LIMIT)
 
-    def between(self, command, script, *args, **environment):
-        """A process of the script that runs the command between its first check of the writer and its first lock. See BETWEEN."""
-        return subprocess.Popen([sys.executable, '-B', '-c', BETWEEN, json.dumps(command), str(ROOT / script), *args], cwd=self.root,
-                                env=self.environment(**environment), text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-
-    def command(self, *args, **environment):
-        """The object that kb/resources.py storage prints."""
-        done = self.run('kb/resources.py', 'storage', *args, *(self.places() if args[0] in ('show', 'check') else []), **environment)
-        return json.loads(done.stdout) if done.returncode == 0 else done.stderr.strip()
-
     def recall(self, text, *options, **environment):
         """The reply of eng_sk recall in a fresh process of this project.
 
@@ -154,10 +115,6 @@ class Project:
             subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
         done = subprocess.run([sys.executable, '-B', '-c', RECALL, str(ROOT), str(self.catalog), str(self.data), 'recall', text, *options],
                               cwd=self.root, env=self.environment(**environment), text=True, capture_output=True, timeout=LIMIT)
-        return json.loads(done.stdout)
-
-    def statistics(self, **environment):
-        done = self.run('kb/kb_stats.py', '--no-save', '--json', '--project', str(self.root), *self.places(), **environment)
         return json.loads(done.stdout)
 
     def session(self, **environment):
@@ -256,28 +213,6 @@ def waiting_lines(listener):
     return count
 
 
-class SilentRelay(Relay):
-    """A relay that forwards nothing more, in both directions, after a client message with the mark. Its lines stay open."""
-
-    def __init__(self, target, mark):
-        self.mark, self.silent = mark, threading.Event()
-        self.unheard = []       # the client messages after the silence
-        super().__init__(target)
-
-    def forward(self, source, sink):
-        try:
-            while part := source.recv(65536):
-                if self.silent.is_set():
-                    if source.getpeername() != self.target:
-                        self.unheard.append(part)
-                    continue
-                sink.sendall(part)
-                if self.mark in part:
-                    self.silent.set()
-        except OSError:
-            pass
-
-
 class Door(Relay):
     """A relay that shuts and opens again at one port, so the profile stays the same.
 
@@ -361,83 +296,3 @@ def server_reason():
             'outage': 'gives no answer', 'authentication': 'refuses the login'}.get(cause, f'refuses the connection (cause: {cause})')
     return None
 
-
-class Server:
-    """One database of the test server with a schema for the list of collections, and the roles of this run."""
-
-    prefix = 'pg_01'
-
-    def __init__(self):
-        self.word, self.mark = secrets.token_hex(12), secrets.token_hex(4)
-        self.database = f'{self.prefix}_{self.mark}'
-        self.host, _, port = ADDRESS.rpartition(':')
-        self.port, self.roles = int(port), []
-        self.admin = connect()
-        self.admin.execute(f'CREATE DATABASE {self.database}')
-        self.db = connect(self.database)
-        self.db.execute('CREATE SCHEMA engineering_skills; CREATE TABLE engineering_skills.kb_collection(collection_id text PRIMARY KEY, '
-                        'schema_name text NOT NULL, revision text NOT NULL, title text)')
-
-    def close(self):
-        self.db.close()
-        self.admin.execute(f'DROP DATABASE IF EXISTS {self.database} WITH (FORCE)')
-        for role in self.roles:
-            self.admin.execute(f'DROP ROLE IF EXISTS {role}')
-        self.admin.close()
-
-    def role(self, name):
-        """A login role that can read the list of collections and no collection."""
-        role = f'es_{self.prefix}_{self.mark}_{name}'
-        self.admin.execute(f"CREATE ROLE {role} LOGIN PASSWORD '{self.word}'")
-        self.roles.append(role)
-        self.db.execute(f'GRANT USAGE ON SCHEMA engineering_skills TO {role}; GRANT SELECT ON engineering_skills.kb_collection TO {role}')
-        return role
-
-    def writer(self, name='writer'):
-        """A login role that can create collections: it owns the schema of the profile and its list."""
-        role = self.role(name)
-        self.db.execute(f'GRANT CREATE ON DATABASE {self.database} TO {role}; ALTER SCHEMA engineering_skills OWNER TO {role}; '
-                        f'ALTER TABLE engineering_skills.kb_collection OWNER TO {role}')
-        return role
-
-    def allow(self, role, schema):
-        self.db.execute(f'GRANT USAGE ON SCHEMA {schema} TO {role}; GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {role}')
-
-    def load(self, path, collection, schema, revision='r1', search=True):
-        """Copy the rows of one file into a schema."""
-        import mcp_catalog
-        from annotation_schema import public_annotations
-        from search_index import _normalize
-        self.db.execute(f'CREATE SCHEMA {schema}')
-        with closing(sqlite3.connect(path)) as source:
-            for table, names in TABLES.items():
-                self.db.execute(f"CREATE TABLE {schema}.{table}({','.join(name + (' integer' if name == 'ordinal' else ' text') for name in names.split())})")
-                rows = source.execute(f"SELECT {names.replace(' ', ',')} FROM {table}").fetchall()
-                if rows:
-                    with self.db.cursor() as cursor:
-                        cursor.executemany(f"INSERT INTO {schema}.{table} VALUES({','.join(['%s'] * len(names.split()))})", rows)
-            if search:
-                self.db.execute(f'CREATE TABLE {schema}.kb_search_text(kind text, id text, field text, text text)')
-                texts = []
-                for kind, table, key, tool in (('statement', 'source_statement', 'statement_id', 'statements'),
-                                               ('passage', 'src_source_passage', 'passage_id', 'passages'), ('fact', 'kb_fact', 'fact_id', 'facts')):
-                    for field in (name.rpartition('.')[2] for name in mcp_catalog.SEARCH[tool][2]):
-                        texts += [(kind, ident, field, _normalize(value)) for ident, value in source.execute(f'SELECT {key},{field} FROM {table}') if value]
-                for kind, table, key, field in (('statement', 'source_statement', 'statement_id', 'statement_kind'),
-                                                ('statement', 'source_statement', 'statement_id', 'scope'),
-                                                ('statement', 'source_statement', 'statement_id', 'limits')):
-                    texts += [(kind, ident, field, _normalize(value)) for ident, value in source.execute(f'SELECT {key},{field} FROM {table}') if value]
-                texts += [('statement', ident, 'alias', _normalize(label)) for label, ident in source.execute('SELECT label,statement_id FROM term_alias')]
-                texts += [('fact', ident, 'annotations', _normalize(' '.join(str(value) for _, value in sorted(public_annotations(raw).items()))))
-                          for ident, raw in source.execute('SELECT fact_id,annotations FROM kb_fact') if raw and public_annotations(raw)]
-                with self.db.cursor() as cursor:
-                    cursor.executemany(f'INSERT INTO {schema}.kb_search_text VALUES(%s,%s,%s,%s)', texts)
-        self.db.execute('INSERT INTO engineering_skills.kb_collection VALUES(%s,%s,%s,%s)', (collection, schema, revision, None))
-
-    def profile(self, folder, role, **changes):
-        """The settings of a profile for a role, with its password file."""
-        secret = Path(folder) / f'{role}.password'
-        secret.write_text(self.word + '\n')
-        secret.chmod(0o600)
-        return {**dict(host=self.host, port=self.port, database=self.database, user=role, sslmode='disable', password=dict(file=str(secret)),
-                       connect_seconds=SECONDS, statement_seconds=SECONDS), **changes}

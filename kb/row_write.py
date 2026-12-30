@@ -140,7 +140,7 @@ def add_time_columns(db, schema='main'):
 
 
 def main(argv=None):
-    from collection_store import lock_option, require_writer     # this module imports row_write
+    from collection_store import lock_option  # this module imports row_write
     from one_database import open_writer
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -151,7 +151,6 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not args.db.is_file():
         raise ValueError(f'{args.db}: no such file')
-    require_writer(args.db)
     with open_writer(args.db, args.lock_seconds) as db:
         db.execute('BEGIN IMMEDIATE')
         changed = add_time_columns(db)

@@ -24,10 +24,6 @@ TASK = dict(object="feed pump", goal="measure the seal", status="open", artifact
 MAIL = "person" + "@example.org"
 
 
-class Knowledge(fixture.Server):
-    prefix = "pg_s08_kb"
-
-
 class Board(WorkCase):
     def setUp(self):
         super().setUp()
@@ -308,41 +304,6 @@ class Board(WorkCase):
                 self.assertFalse(found.done(), "the reader does not wait for the open change")
                 session.run("COMMIT")
                 self.assertEqual(found.result(), (["two"], True))
-
-    def test_a_text_goes_to_the_readers_of_its_sources_only(self):
-        server = Knowledge()
-        self.addCleanup(server.close)
-        file = fixture.knowledge_base(self.folder / "seals.sqlite3", "software", fixture.SOFTWARE)
-        server.load(file, "seals", "seals")
-        roles = {name: server.role(name) for name in ("reader", "guest")}
-        server.allow(roles["reader"], "seals")
-        source = dict(collection="seals", record=f"st-{fixture.SOFTWARE[0][0]}", revision="r1")
-        first = self.desk("first")
-        workspace.send(first, "decision", dict(id="derived", decision="use seal B", reasons=["the source"], sources=[source]), save=True)
-        opened = workspace.send(first, "decision", dict(id="open", decision="use seal C", reasons=["a test"], sources=["report 7"]), save=True)
-        self.assertEqual([name for name in opened["missing"] if "sources" in name], ["sources[0].collection", "sources[0].record", "sources[0].revision"])
-        named = workspace.send(first, "decision", dict(id="text", decision="use seal B too", sources=[f"seals/statement/{source['record']}"]), save=True)
-        self.assertEqual([name for name in named["missing"] if "sources" in name], ["sources[0].revision"])
-        for role, shown, held in (("reader", ["derived", "open", "text"], []), ("guest", ["open"], ["derived", "text"]),
-                                  ("lost", ["open"], ["derived", "text"]), ("offline", ["open"], ["derived", "text"])):
-            with self.subTest(role):
-                project = self.project("second", *SHARE)
-                profiles = json.loads((project.home / "config/engineering-skills/postgresql.json").read_bytes())["profiles"]
-                kb = server.profile(project.home, roles.get(role, roles["reader"]), **(dict(port=1) if role in ("lost", "offline") else {}))
-                project.profiles(**profiles, kb=kb)
-                route = dict(route="postgresql")
-                if role == "offline":
-                    copy = project.root / "seals.sqlite3"
-                    copy.write_bytes(file.read_bytes())
-                    fixture.offline_receipt(copy, "seals")
-                    route = dict(route="postgresql-or-offline-copy", offline_copy="seals.sqlite3")
-                project.storage(collections={"notes": dict(route, profile="kb", collection="seals")})
-                store = self.store(project)
-                found = workspace.board(store)
-                self.assertEqual((sorted(row["id"] for row in found["rows"]), sorted(row["id"] for row in found["held"])), (shown, held), found)
-                self.assertEqual("use seal B" in (store.base / workspace.BOARD).read_text(), role == "reader")
-                if held:
-                    self.assertIn("seals/", found["held"][0]["reason"])
 
 
 if __name__ == "__main__":

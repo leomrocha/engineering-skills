@@ -18,7 +18,6 @@ import sys
 import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from collection_store import name_unread  # noqa: E402
 import detect_languages  # noqa: E402
 import discovery  # noqa: E402
 import pdf_pages  # noqa: E402
@@ -94,8 +93,6 @@ def main(argv=None):
     parser.add_argument('--threshold', type=float, default=.9, help='smallest similarity of the second list')
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args(argv)
-    if args.database:
-        name_unread(args.database)
     rows, unread = pdf_pages.read_sources(args.sources), []
     for row in rows:
         try:

@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acquire  # noqa: E402
 from catalog_ranking import UNSPACED_SCRIPT  # noqa: E402
-from collection_store import lock_wait, name_unread, require_writer  # noqa: E402
+from collection_store import lock_wait  # noqa: E402
 from file_cache import file_value, list_rows, list_total  # noqa: E402
 from settings import count_limit  # noqa: E402
 
@@ -1490,11 +1490,9 @@ def remove_source(db_path, source_id, edition_id, *, confirm=None):
     from contextlib import ExitStack
     with ExitStack() as stack:
         if confirm is not None:
-            require_writer(path)     # before the lock file
             fd = os.open(str(path) + '.source-batch.lock', os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
             stack.callback(os.close, fd)
             fcntl.flock(fd, fcntl.LOCK_EX)
-            require_writer(path)     # a change of the writer holds the same lock
         db = stack.enter_context(closing(sqlite3.connect(f'{path.as_uri()}?mode={mode}', uri=True, timeout=lock_wait())))
         db.execute('PRAGMA foreign_keys=ON')
         db.execute('BEGIN' if confirm is None else 'BEGIN IMMEDIATE')
@@ -1897,14 +1895,12 @@ def _import_validated_batch(db, manifest, rows):
 def import_batch(db_path, batch):
     """Explicit offline, single-writer, atomic import into the canonical database file."""
     db_path = Path(db_path).resolve(strict=True)
-    require_writer(db_path)
     batch = Path(batch).resolve(strict=True)
     completion = _validated_ocr_completion(batch) if (batch / 'ocr-completion.json').is_file() else None
     manifest, rows = (None, None) if completion else _validated_batch(batch)
     lock_path = Path(str(db_path) + '.source-batch.lock')
     with lock_path.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        require_writer(db_path)      # before the schema step, which writes too
         with closing(sqlite3.connect(db_path, timeout=lock_wait())) as db:
             _prepare_import(db, db_path)
             if completion:
@@ -1954,7 +1950,6 @@ def _import_selection(db_path, selection_path, *, limit=100, restore_missing=Fal
     if type(limit) is not int or not 1 <= limit <= 1000:
         raise ValueError('import limit must be from 1 to 1000')
     db_path = Path(db_path).resolve(strict=True)
-    require_writer(db_path)
     selection_path = Path(selection_path).resolve(strict=True)
     selection = json.loads(selection_path.read_text(encoding='utf-8'))
     if selection.get('schema') != 'engineering-skills-discovery-selection/1':
@@ -1969,7 +1964,6 @@ def _import_selection(db_path, selection_path, *, limit=100, restore_missing=Fal
     lock_path = Path(str(db_path) + '.source-batch.lock')
     with lock_path.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        require_writer(db_path)      # one refusal of the command, not one failure for each source
         meta = db_path.stat()
         target = hashlib.sha256(_json([str(db_path), meta.st_dev, meta.st_ino]).encode()).hexdigest()
         # Detect a new file at the same destination without sharing receipts across different paths.
@@ -2906,9 +2900,6 @@ def get_discovery(db, source_id, edition_id=None, page=None, limit=None, offset=
         absent = {'status': 'record-missing', 'reason': (
             f'this edition of the source is present and holds no {name}; a new load can give other records, for example '
             'the parts of a long text; the call without record_id and page lists the present records')}
-        if hasattr(db, 'open_index'):       # a role of the readers has no right on the list of the refused records
-            absent['reason'] += ('. This copy is on a PostgreSQL server, which refuses a record with a NUL character at the load, so the file of the collection '
-                                 'can hold the record. The route sqlite reads the file, and the owner of the collection reads the refused records with kb/collection_load.py status')
     parts = {**shorten(selected, 'metadata'), **shorten(selected, 'evidence')}
     return {**parts,
             'source_id': source_id, 'edition_id': selected['edition_id'], 'source_sha256': selected['source_sha256'],
@@ -2985,8 +2976,6 @@ def main(argv=None):
                                   native_page_receipts=args.native_page_receipts,
                                   language_overrides=args.language_overrides, resume=args.resume)
         elif args.command == 'remove-source':
-            if args.confirm is None:
-                name_unread(args.db)
             result = remove_source(args.db, args.source_id, args.edition_id, confirm=args.confirm)
         elif args.command == 'import-batch':
             result = import_batch(args.db, args.batch)

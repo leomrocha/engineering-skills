@@ -4,7 +4,6 @@ The command reads. It starts no model, no import and no index build, and it writ
 kb/kb_stats_readers.py holds the definition of each count. docs/kb-stats.md describes the options and the result.
 """
 import argparse
-from contextlib import closing
 import csv
 from datetime import date, datetime, timezone
 import hashlib
@@ -23,8 +22,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
 
 from checks import check_warning, record_stop
-from collection_store import Attempt, Storage, StoreFault
-from catalog_search import file_token
 import kb_stats_readers as readers
 import mcp_catalog
 import one_database
@@ -43,13 +40,9 @@ SMALL_GROUP = 5
 
 def scope_of(project=None, config=None, data_root=None):
     """The catalog files of one authorized scope: options, then the bound launcher, then a project, then the checkout."""
-    # A folder with a storage setting is a project, also without data.json and without an option for it.
-    own = Path.cwd().resolve()
-    if project is not None or not os.path.lexists(own / '.engineering-skills' / 'storage.json'):
-        own = None
     if config is not None or data_root is not None:
         config, data_root = mcp_catalog.launch_paths(config, data_root)
-        return dict(source='options', project=project or own, config=config, data_root=data_root)
+        return dict(source='options', project=project, config=config, data_root=data_root)
     binding = os.environ.get('ENGINEERING_SKILLS_BINDING')
     if binding and project is None:
         config, data_root = mcp_catalog.launch_paths(None, None)
@@ -62,110 +55,27 @@ def scope_of(project=None, config=None, data_root=None):
                     config=project / spec['catalog'] if 'catalog' in spec else None,
                     data_root=(project / spec['data_root']) if 'data_root' in spec else None)
     config, data_root = mcp_catalog.launch_paths(None, None)
-    return dict(source='checkout', project=own, config=config, data_root=data_root)
+    return dict(source='checkout', project=None, config=config, data_root=data_root)
 
 
-def inventory(scope, db=None):
-    """Each advertised name with its path and group. The list also holds missing, refused and external entries.
-
-    In a project with a storage setting, each entry of db (None: each one) holds the copy that answers. An entry of a server
-    collection also holds its observation, so no connection stays open during the read of the files."""
-    storage = Storage(scope['project'])
+def inventory(scope):
+    """Each advertised name with its path and group. The list also holds missing, refused and external entries."""
     canonical, paths, _, discoveries, data = mcp_catalog.catalog_metadata(
-        scope['config'], scope['data_root'], project=scope['project'], storage=storage)
-    if storage.needs_list(db, paths):
-        storage.list_all(paths)
+        scope['config'], scope['data_root'], project=scope['project'])
     entries = []
     for alias, path in paths.items():
-        copy, store = observed(storage, alias, path) if storage and (db is None or alias in db) else (None, None)
-        if copy is not None and (copy.server is not None or copy.fault is not None):
-            entries.append(dict(alias=alias, group='server' if alias not in canonical else 'canonical', path=None, file=path,
-                                copy=copy, code='no_copy', store=store))
-            continue
-        path = copy.path if copy is not None else path
         _, group, error = discoveries.get(alias, (None, 'canonical' if alias in canonical else 'configured', None))
         code = None
         if path is None:
             code = 'missing'
         elif error:
             code = 'adapter' if 'adapter' in error else 'missing' if 'unavailable' in error else 'refused'
-        entries.append(dict(alias=alias, group=group, path=path, copy=copy, code=code or readers.regular(path)))
+        entries.append(dict(alias=alias, group=group, path=path, code=code or readers.regular(path)))
     if scope['project'] is not None and data.get('providers'):
         for name, item in registered_sources(scope['project'], data['providers']).items():
             entries.append(dict(alias=name, group='external', path=item['path'],
                                 code=readers.regular(item['path']) or 'adapter'))
     return entries
-
-
-def observed(storage, alias, path):
-    """(copy, observation of a server collection or None). A line that ends during the counts starts them again."""
-    storage.attempt = Attempt()
-    while True:
-        copy, store = storage.resolve(alias, path), None
-        if copy.server is not None:
-            with closing(copy.server):
-                store = server_store(copy)
-        following = storage.attempt.next()
-        if following is None:
-            return copy, store
-        storage.attempt = following
-
-
-def file_copy(entry, store):
-    """The key copy of a file row. store is the observation of the file, or None for a file without one."""
-    copy = entry['copy']
-    code = entry['code'] or (store or {}).get('reason')
-    if entry['code'] is not None or store is not None and not store['revision']:
-        copy.refuse(readers.REASONS.get(code, code), {'missing': 'absent', 'unreadable': 'permission', 'denied': 'permission'}.get(code, 'schema'))
-    try:
-        return copy.public(file_token(copy.path) if copy.name else None)
-    except OSError:
-        return copy.public()
-
-
-class ServerCounts(readers.Reader):
-    """A server collection as the reader of kb_stats_readers.read_metric."""
-
-    def __init__(self, server):
-        self.db, self.as_of = server.copy(), None
-        self.types = dict.fromkeys(server.fields, 'table')
-
-    def rows(self, sql, values=None):
-        return self.db.execute(sql, values or {}).fetchall()
-
-
-# The counts of the pages, the media and the resources name one of these tables only.
-SERVER_COUNTS = re.compile(r'\{(?:discovery|media|resource)_\w+\}')
-
-
-def further_counts(server):
-    """The counts of the pages, the media and the resources of a server collection. A count without its table is absent."""
-    found, reader = {}, ServerCounts(server)
-    for item in readers.METRICS:
-        if SERVER_COUNTS.search(item.relation):
-            try:
-                found[item.id] = readers.read_metric(reader, item, 'exact', False)
-            except (readers.StoreError, sqlite3.Error):
-                continue
-    return found
-
-
-def server_store(copy):
-    """The observation of a server collection: six row counts, the counts of the pages, the media and the resources, and the reason server_copy for
-    each other count."""
-    started = time.monotonic()
-    revision = copy.server.token
-    metrics = {name: readers.unavailable('server_copy', revision) for name in readers.definitions()}
-    reason = 'server_copy'
-    try:
-        metrics.update({name: dict(value=value, status='exact', revision=revision) for name, value in copy.server.counts().items()})
-        metrics.update({name: dict(record, revision=revision) for name, record in further_counts(copy.server).items()})
-    except StoreFault as fault:
-        copy.refuse(fault, fault.cause)
-        reason = 'no_copy'
-    return dict(state='partial', reason=reason, consistent=reason == 'server_copy', observed_at=readers.utc(time.time()),
-                revision=revision, schema=None, schema_state=None, layers=list(copy.server.layers), tools=copy.server.tools, layers_error=None,
-                identity={}, metrics=metrics, indexes={}, proof={}, ratios=readers.ratios(metrics), seconds=round(time.monotonic() - started, 3))
 
 
 def leftover_files(known):
@@ -220,7 +130,7 @@ def collect(*, mode='fast', db=None, paths=(), project=None, config=None, data_r
     scope, entries = None, []
     if db or not explicit:
         scope = scope_of(project, config, data_root)
-        entries = inventory(scope, db)
+        entries = inventory(scope)
     names = {entry['alias'] for entry in entries}
     unknown = sorted(set(db or ()) - names)
     selected = [entry for entry in entries if db is None or entry['alias'] in db] + explicit
@@ -237,15 +147,7 @@ def collect(*, mode='fast', db=None, paths=(), project=None, config=None, data_r
                    location=None if path is None else locator(scope['project'], path)
                    if scope and scope['project'] else str(path))
         collections.append(row)
-        copy = entry.get('copy')
-        if entry.get('store'):
-            key = f'store-{len(stores) + 1}'
-            stores[key] = dict(entry['store'], aliases=[entry['alias']])
-            row.update(state='partial', reason=stores[key]['reason'], store=key, copy=copy.public())
-            continue
         if code is not None:
-            if copy is not None:
-                row['copy'] = copy.public() if copy.fault is not None else file_copy(entry, None)
             continue
         try:
             info = os.stat(path)
@@ -256,8 +158,7 @@ def collect(*, mode='fast', db=None, paths=(), project=None, config=None, data_r
         if identity in identities:
             store = stores[identities[identity]]
             store['aliases'].append(entry['alias'])
-            row.update(state=store['state'], reason=store['reason'], store=identities[identity], **(
-                {'copy': file_copy(entry, store)} if copy is not None else {}))
+            row.update(state=store['state'], reason=store['reason'], store=identities[identity])
             continue
         key = f'store-{len(stores) + 1}'
         identities[identity] = key
@@ -282,7 +183,7 @@ def collect(*, mode='fast', db=None, paths=(), project=None, config=None, data_r
                 store = dict(state='partial', reason='interrupted', metrics={}, ratios={}, indexes={}, proof={}, schema=None)
         store['aliases'] = [entry['alias']]
         stores[key] = store
-        row.update(state=store['state'], reason=store['reason'], store=key, **({'copy': file_copy(entry, store)} if copy is not None else {}))
+        row.update(state=store['state'], reason=store['reason'], store=key)
 
     after = usage()
     observed = list(stores.values())
@@ -294,7 +195,7 @@ def collect(*, mode='fast', db=None, paths=(), project=None, config=None, data_r
         collections=collections, stores=stores, totals=totals(collections, observed), overlap=overlap(stores, digests),
         index_leftovers=index_leftovers([path for path in (entry['path'] or entry.get('file') for entry in entries + explicit) if path is not None]),
         definitions=readers.definitions(),
-        reasons={**readers.REASONS, **readers.COPY_REASONS} if any('copy' in row for row in collections) else readers.REASONS,
+        reasons=readers.REASONS,
         cost=dict(seconds=round(time.monotonic() - started, 3), user_seconds=round(after['user'] - before['user'], 3),
                   system_seconds=round(after['system'] - before['system'], 3), process_peak_bytes=after['peak'],
                   process_peak_before_bytes=before['peak'], block_reads=after['read_blocks'] - before['read_blocks'],
@@ -492,7 +393,7 @@ def public_projection(result, *, small_group=SMALL_GROUP):
             continue
         store = result['stores'].get(row['store'])
         item = collections[row['alias']] = dict(
-            state=row['state'], reason=row['reason'] if row['reason'] in {**readers.REASONS, **readers.COPY_REASONS} else None)
+            state=row['state'], reason=row['reason'] if row['reason'] in readers.REASONS else None)
         if store is None or not store['metrics']:
             continue
         item.update({key: store.get(key) for key in ('consistent', 'observed_at', 'revision', 'schema_state')})
@@ -581,8 +482,7 @@ def markdown(result):
              f"{result['cost']['system_seconds']} s system CPU, process peak memory "
              f"{size(result['cost']['process_peak_bytes'])}.",
              '- A large knowledge base does not prove correct answers.',
-             *[f"- {cell(row['alias'])}: copy {row['copy']['name'] or 'none'}, revision {cell(row['copy']['revision'])}. {cell(row['copy']['reason'])}"
-               for row in result['collections'] if 'copy' in row], '', '## Collections', '',
+             '', '## Collections', '',
              '| Collection | Group | State | Reason | Store | Schema | Unchanged | Seconds |', '|---|---|---|---|---|---|---|---|']
     for row in result['collections']:
         store = result['stores'].get(row['store'], {})

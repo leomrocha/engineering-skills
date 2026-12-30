@@ -470,7 +470,7 @@ class RefusalTests(Host):
         apply.assert_not_called()
 
     def test_an_operation_outside_the_library_gives_its_reason(self):
-        for name in ("menu", "hook", "mcp", "benchmark", "kb-stats", "resources.storage", "pi.view"):
+        for name in ("menu", "hook", "mcp", "benchmark", "kb-stats", "pi.view"):
             self.assertIn(interface.known()[name]["interfaces"]["library"]["absent"], self.refused(name))
         self.assertIn("eng_sk contract", self.refused("nonsense"))
 
@@ -695,8 +695,6 @@ class ContractTests(Host):
         self.assertTrue(interface.tool_schema("recall")["properties"]["limit"]["anyOf"])
 
     def test_the_rows_agree_with_the_other_parsers(self):
-        from resources import command_parser
-
         sys.path.insert(0, str(ROOT / "scripts"))
         self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
         sys.path.insert(0, str(ROOT / "installers/multiclient/adapter"))
@@ -714,7 +712,6 @@ class ContractTests(Host):
             return next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction)).choices
 
         parsers = {"procedure." + name: parser for name, parser in commands_of(caught.exception.value).items()}
-        parsers["resources.storage"] = commands_of(command_parser(["storage"]))["storage"]
         parsers["pi.view"] = pi_view.command_parser()
         rows = interface.known()
         self.assertEqual({name for name in rows if "." in name}, parsers.keys())

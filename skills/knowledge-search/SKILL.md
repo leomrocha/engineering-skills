@@ -38,10 +38,6 @@ The command stores a reference in the project's `.engineering-skills/data.json`.
 
 Owner-only private files inside an authorized project directory can offer `private_records`. This operation returns matching records and their stored resource links. The catalog rejects private paths outside the project and rechecks access before reading. Keep private receipts with their project.
 
-### Read which copy answers
-
-A project can hold `.engineering-skills/storage.json`. Each reply then holds `copy`: the complete file, the sample file, the PostgreSQL collection or the offline copy, with its revision and the reason. Name the copy in the answer when it is a sample or an offline copy: an empty result of a sample tells nothing about the complete collection. For an offline copy, state its `revision` and `age_hours`, and name `pending_writes` and an `age_state` of `older`. `returned` tells that the server answers again. A `copy` with a null `name` means that the collection did not answer. Report its `cause`. Read another collection in its place only when the answer names this change. With the route `parallel`, a reply joins the records of the file and of the server: `store` names the store of a record, and `result` with `CONFLICT` marks a record with two contents in `versions`. Give both versions in the answer. `kb/resources.py storage show` lists the choice of each alias.
-
 ### Select the knowledge operation version
 
 Read `tools/list` for the supported operation version and required fields. Use the [version and continuation contract](../../docs/kb-search-interface.md#select-a-catalogue-operation-version) for versioned searches, exact reads and impact. Follow the returned cursor on the same permitted reader. If an older reader exposes only `next_offset` and `snapshot`, keep that pair and report an incomplete result if either is unusable. A missing KB publication leaves the [bundled terminology](../../docs/terminology.md) available within its own scope.
