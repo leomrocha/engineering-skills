@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DreamOn [counts the stops and the warnings of each function](docs/harness.md) and takes the function with the most stops first. No run takes a permitted stop, such as a missing permission. A log entry ends the count of a function. A refused call of the knowledge server, a refused command of the project log and a file type without a reader count too.
+
 - The project log [stores an entry with a wrong field](skills/verified-improvement/SKILL.md). The value stands in the text as `field NAME: VALUE`, and the reply names each such field. An entry without text or without a valid kind still stops.
 
 - One wrong record stops less work: `consult_case` and `answer_goal` [name a wrong observation in `missing`](kb/RESOURCES.md) and go on, a rule with an incomplete exception loads as kind `case`, and a wrong name in a project catalogue gives a warning. A redirect to another publisher still stops the download of this source, and its record [names the new address](kb/EXTRACT.md).

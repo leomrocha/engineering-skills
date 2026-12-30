@@ -26,5 +26,5 @@ except ImportError:
     def collected_warnings():
         return nullcontext([])
 
-    def record_stop(error):
+    def record_stop(error, reason=None):
         """This folder holds no log to write."""

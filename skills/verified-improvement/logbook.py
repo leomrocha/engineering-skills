@@ -1899,6 +1899,19 @@ def create(root,config,kb=None,limits=None):
         return store.state
 
 
+def record_refusal(error):
+    """Write one event of the refusal into the event file. The project log gets no entry, so no refusal follows from it."""
+    package=Path(__file__).resolve().parents[2]
+    if not (package/'harness/checks.py').is_file():       # the skill also works without the other parts of the package
+        return
+    sys.path.append(str(package))
+    try:
+        from harness.checks import record_stop
+        record_stop(error)
+    except Exception as fault:
+        print(f'WARNING: the refusal left no event: {type(fault).__name__}: {fault}',file=sys.stderr)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('root',type=Path)
@@ -1982,5 +1995,6 @@ if __name__=='__main__':
     try:
         print(json.dumps(main(),sort_keys=True))
     except (OSError,ValueError,KeyError,TypeError,IndexError,EOFError) as error:
-        print(json.dumps(dict(error=str(error))),file=sys.stderr)
+        print(json.dumps(dict(error=str(error))),file=sys.stderr,flush=True)
+        record_refusal(error)
         sys.exit(2)

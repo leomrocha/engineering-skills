@@ -69,6 +69,7 @@ class ChecksTest(unittest.TestCase):
             self.failed("second")
         self.assertEqual([(row["kind"], row["reason"]) for row in events()], [("check.warning", "first\\nline")])
         self.assertRegex(events()[0]["place"], r"^tests/test_checks\.py:\d+$")
+        self.assertEqual(events()[0]["function"], "ChecksTest.failed")
 
     def test_a_final_reply_leaves_one_event_with_the_place_of_the_check(self):
         store, events = self.project()
@@ -80,6 +81,22 @@ class ChecksTest(unittest.TestCase):
         row, = events()
         self.assertEqual((row["kind"], row["reason"], row["error_type"]), ("check.stop", "expected text", "ValueError"))
         self.assertRegex(row["place"], r"^harness/state\.py:\d+$")
+        self.assertEqual((row["function"], row["permitted"]), ("text", False))
+
+    def test_the_type_of_the_error_marks_a_permitted_stop(self):
+        class Other(Exception):
+            pass
+
+        Other.__name__ = Other.__qualname__ = "Stopped"     # kb/engine_loop.py has such a class with another meaning
+        store, events = self.project()
+        with mock.patch.object(incidents, "_bound_store", return_value=store):
+            for error in (PermissionError("no right"), FileNotFoundError("no file"), checks.Stopped("off"), Other("off"), ValueError("off")):
+                checks.record_stop(error)
+            checks.record_stop(ValueError("complete input"), "short reason")
+        self.assertEqual([row["permitted"] for row in events()], [True, True, True, False, False, False])
+        self.assertEqual(events()[-1]["reason"], "short reason")
+        # An error that no code raised has the place of the caller.
+        self.assertEqual({row["function"] for row in events()}, {"ChecksTest.test_the_type_of_the_error_marks_a_permitted_stop"})
 
     def test_a_failure_of_the_log_stops_no_work(self):
         with mock.patch.object(incidents, "_bound_store", side_effect=RuntimeError("no log")):
@@ -173,6 +190,26 @@ class ChecksTest(unittest.TestCase):
             reply = checks.marked(dict(status=word, rows=[1]), gaps)
             self.assertEqual((reply["status"], reply["information"], reply["rows"]), (expected, "INCOMPLETE", [1]))
             self.assertEqual([(row["field"], row["reason"]) for row in reply["missing"]], [("rows[1]", "KeyError: 'value'")])
+
+    def test_a_refused_tool_leaves_one_event_without_the_argument_texts(self):
+        sys.path.insert(0, str(ROOT / "kb"))
+        self.addCleanup(sys.path.remove, str(ROOT / "kb"))
+        import resource_mcp
+
+        def query(db, name, arguments):
+            raise ValueError(f"no record {arguments['ids'][0]!r} of the patient")
+
+        schema = next(iter(resource_mcp.SCHEMAS))
+        lines = [dict(id=1, method="initialize", params=dict(protocolVersion="1")), dict(method="notifications/initialized"),
+                 dict(id=2, method="tools/call", params=dict(name=schema, arguments=dict(ids=["private\nrecord"])))]
+        store, events = self.project()
+        output = io.StringIO()
+        with mock.patch.object(resource_mcp, "validate_arguments"), mock.patch.object(incidents, "_bound_store", return_value=store):
+            resource_mcp.serve(None, query, io.StringIO("".join(json.dumps(dict(jsonrpc="2.0", **row)) + "\n" for row in lines)), output)
+        self.assertIn("private", json.loads(output.getvalue().splitlines()[-1])["result"]["content"][0]["text"])
+        row, = events()
+        self.assertEqual((row["kind"], row["reason"]), ("check.stop", f"{schema}: no record 'VALUE' of the patient"))
+        self.assertEqual(row["function"], "ChecksTest.test_a_refused_tool_leaves_one_event_without_the_argument_texts.query")
 
     def test_a_server_reply_holds_the_warnings_of_its_call(self):
         sys.path.insert(0, str(ROOT / "kb"))

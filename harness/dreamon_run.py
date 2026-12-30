@@ -404,7 +404,8 @@ def log_correction(store, row, ident, kind, result, errors):
         short = " ".join((row.get("cause") or "").split())
         with dreamon.open_log(store) as (book, log):
             own = [record for ref, record in log.after(None) if ref in (row.get("refs") or ())]
-            case = next((record["case"] for record in own if record.get("case")), None)
+            case = next((record["case"] for record in own if record.get("case")),
+                        row["id"] if row.get("check") in capture.CHECK_KINDS else None)
             # DreamOn compact shortens the cause of a finding. The log record holds the complete text.
             cause = next((record["text"] for record in own if short and " ".join((record.get("text") or "").split()).startswith(short)),
                          short or "not stated")
@@ -600,6 +601,8 @@ def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, ac
         queue += f" {_plural(kinds['content'], 'finding')} about knowledge base content wait for the owner's analysis. No run takes them."
     if kinds["note"]:
         queue += f" {_plural(kinds['note'], 'note')} of reports state no bug."
+    if kinds["permitted"]:
+        queue += f" {_plural(kinds['permitted'], 'function')} stopped in a permitted case. No run takes them."
     helpers = (f"{_plural(waiting['waiting'], 'helper assignment')} without a start, {waiting['open']} started without an "
                f"answer, {waiting['answered']} answered and not read.")
     if waiting["off"]:
@@ -916,7 +919,8 @@ def ordinary_findings(store, state, errors):
         errors.extend(diagnostics)
     try:
         # The program of a check knows no session, so each session of the project counts.
-        checks = capture.check_findings(r for r in events if r.get("project") == store.key)
+        checks = [r for r in events if r.get("project") == store.key and r.get("kind") in capture.CHECK_KINDS]
+        checks = capture.check_findings(checks, capture.check_ends(store)) if checks else []
     except Exception as exc:        # The other findings go on.
         errors.append(f"stops and warnings: {type(exc).__name__}: {exc}")
         checks = []
@@ -1318,7 +1322,7 @@ def read_inputs(db, store, areas, compact, errors, permission=None, tools=None):
                     break
                 key = (area, row["id"])
                 previous = db.execute("SELECT revision,position FROM work WHERE area=? AND id=?", key).fetchone()
-                kind = documented_kind(store, row)
+                kind = "permitted" if row.get("permitted") is True else documented_kind(store, row)
                 if kind and previous and previous[0] == row["revision"]:
                     if previous[1] != DOCUMENTED:
                         db.execute("UPDATE work SET position=?, trigger_seen=1, body=json_set(body,'$.documented',?) "

@@ -52,21 +52,33 @@ def check_warning(condition, reason):
         _print(f"WARNING: {place}: {reason}")
     if place not in _RECORDED:
         _RECORDED.add(place)        # before the write, because the event log runs checks too
-        _record("check.warning", place, reason)
+        _record("check.warning", place, reason, function=_function(caller.f_code))
     return False
 
 
-def record_stop(error):
-    """Write one `check.stop` event for an error that a program gives as its final reply. The program gives the reply itself."""
-    trace, place = error.__traceback__, ""
+def record_stop(error, reason=None):
+    """Write one `check.stop` event for an error that a program gives as its final reply. The program gives the reply itself.
+
+    An error that no code raised gets the place of the caller. `reason` replaces the text of the error in the event.
+    `permitted` marks a stop of the four cases that its type proves: an `OSError`, also a `PermissionError`, or `Stopped`."""
+    trace, place, function = error.__traceback__, "", ""
+    if trace is None:
+        caller = sys._getframe(1)
+        place, function = _place(caller.f_code.co_filename, caller.f_lineno), _function(caller.f_code)
     while trace is not None:
         code = trace.tb_frame.f_code
         found = _place(code.co_filename, trace.tb_lineno)
         # The place is the last line of this package that is no function of RAISERS.
         if not place or "/" in found and code.co_name not in RAISERS:
-            place = found
+            place, function = found, _function(code)
         trace = trace.tb_next
-    _record("check.stop", place, str(error), error_type=type(error).__name__)
+    _record("check.stop", place, str(error) if reason is None else reason, error_type=type(error).__name__, function=function,
+            permitted=isinstance(error, (OSError, Stopped)))
+
+
+def _function(code):
+    """The name of the function with its classes and outer functions, or an empty text for the module level."""
+    return ".".join(part for part in code.co_qualname.split(".") if not part.startswith("<"))
 
 
 def _place(name, line):

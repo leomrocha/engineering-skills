@@ -11,7 +11,7 @@ import sys
 from threading import Lock
 import traceback
 
-from checks import collected_warnings, marked, usable
+from checks import collected_warnings, marked, record_stop, usable
 from collection_store import open_collection
 from resource_store import parse_json, read_json
 
@@ -408,6 +408,21 @@ def refusal_fields(error, **scope):
     return refusal(error, **scope)
 
 
+def without_values(text, requested):
+    """The text with the word VALUE in place of each argument text of the call, because an event holds no input."""
+    waiting, values = [requested], set()
+    while waiting:
+        value = waiting.pop()
+        if isinstance(value, str):
+            values |= {value, repr(value)[1:-1]}
+        elif isinstance(value, (dict, list)):
+            waiting.extend(value.values() if isinstance(value, dict) else value)
+    for value in sorted(values, key=len, reverse=True):
+        if len(value) > 3 and value in text:        # a shorter value can stand in each word of the reason
+            text = text.replace(value, 'VALUE')
+    return text
+
+
 def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,package=None,negotiation=None,boundary=None):
     package=package or PackageFiles()
     inp=instream or sys.stdin
@@ -434,6 +449,7 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
 
     def refused_tool(exc, tool, requested):
         reason = package.reason(exc, tool)
+        record_stop(exc, f'{tool}: {without_values(reason, requested)}')
         if (negotiation and tool in negotiation.CAPABILITIES and isinstance(requested, dict)
                 and 'operation_version' in requested):
             version = negotiation.VERSION if requested['operation_version'] == negotiation.VERSION else None

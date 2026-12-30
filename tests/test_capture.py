@@ -1,4 +1,5 @@
 """The event capture through its terminal command, in a separate project with its own home folder."""
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -495,22 +496,13 @@ for _ in range(5):
 for value in ("", "", None):
     stop(lambda: state.text(value))
 """
-        subprocess.run([sys.executable, "-B", "-c", program, str(self.root)], cwd=PACKAGE, env=self.env, check=True, capture_output=True)
+        self.program(program)
         self.launcher("/eng_sk_dreamon", "consolidate")
-        code = ("import json, sys; from harness import dreamon_run as d; from harness.state import Store; "
-                "from harness.dreamon_levels import rank; from kb.dreamon_analysis import rank_inputs; store = Store(sys.argv[1]); "
-                "db = d.database(store, False); print(json.dumps(rank_inputs(rank(store.snapshot(), d.pending(db, d.AREAS), {}))))")
-
-        def found():
-            done = subprocess.run([sys.executable, "-B", "-c", code, str(self.root)], cwd=PACKAGE, env=self.env, check=True,
-                                  text=True, capture_output=True)
-            return [row for row in json.loads(done.stdout) if row["id"].startswith("check:")]
-
-        first = found()
+        first = self.queue()
         self.assertEqual([(row["check"], row["component"], row["occurrences"]) for row in first],
                          [("check.stop", "harness/state.py", 3), ("check.stop", "harness/capture.py", 1), ("check.warning", "<string>", 5)])
         self.assertEqual(first[0]["cause"], "text in harness/state.py stops the work.")
-        self.assertEqual(first[0]["text"], "Stops: 3. Reasons: expected text (3)")
+        self.assertTrue(first[0]["text"].startswith("Stops: 3. Reasons: expected text (3). Read the place first."), first[0]["text"])
         self.assertEqual(self.entries(), [])        # The count needs no log entry.
         # A further stop at another line of the same function adds to the count.
         lines = (PACKAGE / "harness/state.py").read_text().splitlines()
@@ -518,15 +510,139 @@ for value in ("", "", None):
         self.add(kind="check.stop", event_id="later", place=f"harness/state.py:{place}", reason="another reason")
         self.add(kind="check.stop", event_id="bad", place=7)
         self.launcher("/eng_sk_dreamon", "consolidate")
-        second = found()
+        second = self.queue()
         self.assertEqual((second[0]["id"], second[0]["occurrences"], len(second)), (first[0]["id"], 4, 4))
         self.assertIn("another reason (1)", second[0]["text"])
+
+    def program(self, text):
+        done = subprocess.run([sys.executable, "-B", "-c", text, str(self.root)], cwd=PACKAGE, env=self.env, text=True, capture_output=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def queue(self):
+        """The stops and warnings that a DreamOn run takes, in its order."""
+        return [row for row in json.loads(self.program(
+            "import json, sys; from harness import dreamon_run as d; from harness.state import Store; "
+            "from harness.dreamon_levels import rank; from kb.dreamon_analysis import rank_inputs; store = Store(sys.argv[1]); "
+            "db = d.database(store, False); print(json.dumps(rank_inputs(rank(store.snapshot(), d.pending(db, d.AREAS), {}))))"))
+            if row["id"].startswith("check:")]
+
+    def end(self, ident, outcome):
+        self.script(LOGBOOK, "_local/project-log", "append", text=json.dumps(dict(
+            kind="finding", author="agent", case=ident, outcome=outcome, text=f"The stop has the state {outcome}.")))
+        self.launcher("/eng_sk_dreamon", "consolidate")
+
+    def test_no_run_takes_a_permitted_stop(self):
+        self.launcher("capture", "on")
+        self.program("""
+import sys
+from harness import checks, incidents
+from harness.state import Store
+store = Store(sys.argv[1])
+incidents._bound_store = lambda: store
+
+exec(compile('''
+def absent_file(): raise FileNotFoundError(2, "No such file or directory")
+def permission(): raise PermissionError("the owner gave no permission")
+def defect(): raise ValueError("a real defect")
+''', checks.PACKAGE / "harness/example.py", "exec"))
+
+for call, count in ((absent_file, 40), (permission, 30), (defect, 2)):
+    for _ in range(count):
+        try:
+            call()
+        except Exception as error:
+            checks.record_stop(error)
+""")
+        self.launcher("/eng_sk_dreamon", "consolidate")
+        self.assertEqual([(row["cause"], row["occurrences"]) for row in self.queue()], [("defect in harness/example.py stops the work.", 2)])
+        kept = self.launcher("/eng_sk_dreamon", "review", "--documented")["documented"]
+        self.assertEqual([(row["documented"], row["occurrences"]) for row in kept], [("permitted", 40), ("permitted", 30)])
+        self.assertIn("2 functions stopped in a permitted case. No run takes them.", self.launcher("/eng_sk_dreamon", "status")["text"])
+        reply = self.launcher("/eng_sk_dreamon", "run", "--helpers", "0")
+        self.assertEqual((reply["examined"], reply["total"]), (1, 1))
+
+    def test_a_log_entry_ends_the_count_of_a_function(self):
+        self.launcher("capture", "on")
+        now = lambda: datetime.now(timezone.utc).isoformat()
+
+        def stop(ident, reason, name="load"):
+            self.add(kind="check.stop", event_id=ident, place="kb/none.py:3", function=name, reason=reason, captured_at=now())
+
+        def found():
+            self.launcher("/eng_sk_dreamon", "consolidate")
+            return {row["id"]: row["occurrences"] for row in self.queue()}
+
+        stop("1", "no permission for 'a.txt'")
+        stop("2", "no permission for 'b.txt'")
+        ident, = found()
+        self.end(ident, "obsolete")
+        self.assertEqual(found(), {})
+        # The same stop comes back: no run reads it again. A stop with another reason opens the finding with its own count.
+        stop("3", "no permission for 'c.txt'")
+        self.assertEqual(found(), {})
+        row, = self.launcher("/eng_sk_dreamon", "review", "--documented")["documented"]
+        self.assertEqual((row["documented"], row["occurrences"]), ("permitted", 1))
+        stop("4", "the unit is wrong")
+        self.assertEqual(found(), {ident: 1})
+        self.end(ident, "fixed")
+        self.assertEqual(found(), {})
+        stop("5", "no permission for 'd.txt'")
+        self.assertEqual(found(), {})
+        # A stop after a correction opens the finding again.
+        stop("6", "the unit is wrong")
+        self.assertEqual(found(), {ident: 1})
+
+    def test_a_correction_by_dreamon_ends_the_count(self):
+        self.launcher("capture", "on")
+        self.add(kind="check.stop", event_id="1", place="kb/none.py:3", function="load", reason="the unit is wrong")
+        self.launcher("/eng_sk_dreamon", "consolidate")
+        self.assertEqual(self.program("""
+import sys
+from harness import dreamon_run as d
+from harness.state import Store
+store, errors = Store(sys.argv[1]), []
+row, = d.capture.check_findings(d.incidents.events(store)[0])
+for kind in ("test", "correction"):
+    d.log_correction(store, row, "a", kind, "Proof: one test", errors)
+    print(errors, len(d.capture.check_findings(d.incidents.events(store)[0], d.capture.check_ends(store))))
+"""), "[] 1\n[] 0\n")
+
+    def test_a_refused_entry_and_a_type_without_a_reader_leave_events(self):
+        self.launcher("capture", "on")
+        wrapper = self.root / "wrapper.py"
+        wrapper.write_text("import os, runpy, sys\nsys.path.insert(0, sys.argv.pop(1))\nfrom harness import incidents\n"
+                           "from harness.state import Store\nstore = Store(os.getcwd())\nincidents._bound_store = lambda: store\n"
+                           "del sys.argv[0]\nsys.path.insert(0, os.path.dirname(sys.argv[0]))\n"
+                           "runpy.run_path(sys.argv[0], run_name='__main__')\n")
+
+        def run(*words, text=None):
+            return subprocess.run([sys.executable, "-B", str(wrapper), str(PACKAGE), *map(str, words)], cwd=self.root, env=self.env,
+                                  input=text, text=True, capture_output=True)
+
+        done = run(LOGBOOK, "_local/project-log", "append", text=json.dumps(dict(kind="bug", author="A", text="private words")))
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("bad kind", json.loads(done.stderr)["error"])
+        row, = [row for row in self.rows() if row["kind"] == "check.stop"]
+        self.assertEqual(row["function"], "storable")
+        self.assertNotIn("private words", json.dumps(row))
+        self.assertEqual(self.entries(), [])
+        rows = []
+        for name in ("a.zip", "b.zip", "c.xyz"):
+            (self.root / name).write_bytes(b"PK")
+            rows.append(json.dumps(dict(id=name[0], path=name)))
+        (self.root / "list.jsonl").write_text("\n".join(rows) + "\n")
+        done = run(PACKAGE / "kb/extract.py", "extract", "--source-list", "list.jsonl", "--out", "out")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([(row["function"], row["reason"]) for row in self.rows() if row["kind"] == "check.stop"][1:],
+                         [("_extract_run", "no reader of the suffix .xyz (1 of 3 sources)"),
+                          ("_extract_run", "no reader of the suffix .zip (2 of 3 sources)")])
 
     def test_a_failure_of_the_count_keeps_the_other_findings(self):
         self.launcher("capture", "on")
         self.add(kind="check.stop", event_id="stop", place="harness/state.py:1", reason="absent")
         program = ("import sys; from harness import capture, dreamon_run as d; from harness.state import Store; store = Store(sys.argv[1]); "
-                   "capture.check_findings = lambda events: 1 / 0; errors = []; "
+                   "capture.check_findings = lambda *given: 1 / 0; errors = []; "
                    "d.workflow_usage._completion_findings = lambda rows: [dict(event_id='kept', finding='omission')]; "
                    "print([row['id'] for row in d.ordinary_findings(store, store.snapshot(), errors)], errors)")
         done = subprocess.run([sys.executable, "-B", "-c", program, str(self.root)], cwd=PACKAGE, env=self.env, text=True, capture_output=True)

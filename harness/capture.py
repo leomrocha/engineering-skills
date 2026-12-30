@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import sqlite3
 import stat
@@ -25,6 +26,9 @@ SETTLE_SECONDS = 60     # A submission without its route event can still get a s
 _SIGNAL_KINDS = (("correction", incidents.CORRECTION_SIGNALS),
                  ("repetition", {"repeat_order"}), ("frustration", {"frustration", "rage", "insult"}))
 CHECK_KINDS = {"check.stop": ("stops the work", "Stops"), "check.warning": ("gives a warning", "Processes with this warning")}
+FOUR_CASES = (" Read the place first. A stop is right in four cases: a write that damages data, a missing permission of the owner or a "
+              "function that is off, an input that the program cannot read, a real external error. When this stop is one of them, change no "
+              "program and append a log entry with the `case` `{0}` and the `outcome` `obsolete`. After a correction, the `outcome` is `fixed`.")
 REASONS = 100           # Different reasons in the text of one place. The text states the total, and `evidence` names each event.
 
 
@@ -519,36 +523,88 @@ def _functions(path):
     return found
 
 
-def check_findings(events):
+def _form(reason):
+    """The reason without its quoted texts, numbers and paths, so equal refusals of different inputs have one form."""
+    return re.sub(r"""(?<!\w)'[^']*'(?!\w)|"[^"]*"|\S*[\d/\\]\S*""", "#", reason)
+
+
+def _time(text):
+    try:
+        found = datetime.fromisoformat(text)
+        return found if found.tzinfo else found.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def check_ends(store):
+    """Return the time and the outcome of each log entry that ends a finding of `check_findings`. Its `case` is the ID."""
+    from . import dreamon
+
+    if not (dreamon.log_folder(store) / "state.json").is_file():
+        return {}
+    ends = {}
+    with dreamon.open_log(store) as (book, log):
+        for _, row in log.after(None):
+            if str(row.get("case")).startswith("check:") and (state := book.defect_state(row)) in book.ENDED:
+                ends.setdefault(row["case"], []).append((_time(row["date"]), state))
+    return ends
+
+
+def _open_events(found, ends):
+    """Split the events after the last end of a finding into open ones and permitted ones.
+
+    An `obsolete` entry says that the stop is right. A later event with a reason of the same form is permitted too."""
+    forms, start = set(), None
+    for end, state in ends:
+        if state == "obsolete":
+            forms |= {_form(str(event.get("reason"))) for event in found
+                      if (at := _time(event.get("captured_at"))) and at <= end and (start is None or at > start)}
+        start = end
+    later = [event for event in found if start is None or not (at := _time(event.get("captured_at"))) or at > start]
+    split = [], []
+    for event in later:
+        split[event.get("permitted") is True or _form(str(event.get("reason"))) in forms].append(event)
+    return split
+
+
+def check_findings(events, ends=None):
     """Return one finding for each function whose check stopped or warned, with the count of its events. The highest count comes first.
 
-    An event holds the file and the line. The present program gives the function of the line."""
+    An event holds the function. An earlier event holds the line only, and the present program gives the function of the line.
+    `ends` holds the log entries of `check_ends`. The permitted stops of a function are a finding of their own that no run takes."""
     programs, places = {}, {}
     for event in events:
         if event.get("kind") not in CHECK_KINDS:
             continue
-        place = str(event.get("place") or "unknown place")
+        place, name = str(event.get("place") or "unknown place"), event.get("function")
         file, _, line = place.rpartition(":")
-        if file and line.isdecimal():
+        if name is None and file and line.isdecimal():
             if file not in programs:
                 programs[file] = _functions(PACKAGE / file)
-            names = [name for first, last, name in programs[file] if first <= int(line) <= last]
-            place = f"{names[-1]} in {file}" if names else place
-        places.setdefault((event["kind"], file or place, place), {}).setdefault(event["event_id"], str(event.get("reason")))
+            name = next((name for first, last, name in reversed(programs[file]) if first <= int(line) <= last), None)
+        if file and name is not None:
+            place = f"{name} in {file}" if name else file
+        places.setdefault((event["kind"], file or place, place), {}).setdefault(event["event_id"], event)
     rows = []
     for (kind, file, place), found in places.items():
-        verb, counted = CHECK_KINDS[kind]
-        reasons = Counter(found.values())
-        text = f"{counted}: {len(found)}. Reasons: " + "; ".join(
-            f"{reason} ({count})" for reason, count in reasons.most_common(REASONS))
-        if len(reasons) > REASONS:
-            text += f". The text shows {REASONS} of {len(reasons)} reasons. The events of `evidence` hold each one"
         ident = "check:" + digest([kind, place])
-        # A warning lets the work go on, so its priority puts it after each stop.
-        rows.append(dict(id=ident, item=ident, check=kind, kb=None, kind="failure", component=file, cause=f"{place} {verb}.",
-                         text=text, occurrences=len(found), priority=-1 if kind == "check.warning" else 0, refs=[],
-                         evidence=list(found)))
-    return sorted(rows, key=lambda row: (-row["priority"], -row["occurrences"]))
+        verb, counted = CHECK_KINDS[kind]
+        for permitted, group in zip((False, True), _open_events(list(found.values()), (ends or {}).get(ident, ()))):
+            if not group:
+                continue
+            reasons = Counter(str(event.get("reason")) for event in group)
+            text = f"{counted}: {len(group)}. Reasons: " + "; ".join(
+                f"{reason} ({count})" for reason, count in reasons.most_common(REASONS)) + "."
+            if len(reasons) > REASONS:
+                text += f" The text shows {REASONS} of {len(reasons)} reasons. The events of `evidence` hold each one."
+            if kind == "check.stop" and not permitted:
+                text += FOUR_CASES.format(ident)
+            # A warning lets the work go on, so its priority puts it after each stop.
+            key = ident + ":permitted" if permitted else ident
+            rows.append(dict(id=key, item=key, check=kind, kb=None, kind="failure", component=file, cause=f"{place} {verb}.",
+                             text=text, occurrences=len(group), priority=-1 if kind == "check.warning" else 0, refs=[],
+                             evidence=[event["event_id"] for event in group], **({"permitted": True} if permitted else {})))
+    return sorted(rows, key=lambda row: ("permitted" in row, -row["priority"], -row["occurrences"]))
 
 
 def orders(setting):

@@ -210,6 +210,7 @@ import sqlite3
 import sys
 import tempfile
 import textwrap
+from collections import Counter
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timezone
 from datetime import time as dt_time
@@ -3003,6 +3004,10 @@ def _extract_run(source_list, out_dir, extractions=None, pdf_route="windows"):
         add_entry(entry, item)
         extracted.append(item["id"])
         log_extracted(out_dir, entry, src, run)
+    no_reader = Counter(Path(entry["file"]).suffix.lower() or "(none)" for entry in files
+                        if entry["class"] == "unsupported" and not entry.get("class_reason"))
+    for suffix, count in sorted(no_reader.items()):
+        record_stop(ValueError(f"no reader of the suffix {suffix} ({count} of {len(files)} sources)"))
     manifest = {"run_date": date.today().isoformat(), "run": run, "extracted": extracted, "kept": kept,
                 "files": files}
     if not_read:
