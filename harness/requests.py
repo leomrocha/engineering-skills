@@ -379,7 +379,7 @@ _NEGATION = re.compile(
     r"|" + _NOT_ALLOWED + r"|don['’]?t\s+you\s+dare\b(?:\s+to\b)?|do\s+not\b|don['’]?t\b|never\b|avoid\b|no\b|without\b|not\s+to\b|not(?=\s+(?:an?|the)\s)|ne\b|n['’]|sans\b|[ée]vite[rz]?(?:\s+de)?)\s*(?:(?:ever|even|pas|jamais|rien|\w+ly)\s+)?", re.I)
 _INLINE_NEGATION = re.compile(
     r"(?:(?:^|[,:(]\s*|\s+(?:and|but|et|mais)\s+)(?=(?:(?:i|we)\s+(?:do\s+not|don['’]?t)\s+(?:want|need)|you\s+(?:must|should|may|can|shall)\s*(?:not|n['’]?t)\b|you\s+cannot\b|" + _NOT_ALLOWED + r"|do\s+not\b|don['’]?t\b|never\b"
-    r"|no\s|not\s+(?:to|an?|the)\s|ne\s+\w|n['’]\w|[ée]vite|avoid\b))|\s+(?=(?:without|sans)\s))", re.I)
+    r"|no\s|not\s+(?:to|an?|the)\s|ne\s+\w|n['’]\w|[ée]vite|avoid\b))|\s+(?=(?:without|sans)\s)|(?<!\s)(?<!\bare)(?<!\bwere)(?<!\bbe)\s+(?=no\s+edits\.?\s*$))", re.I)
 _LIMIT_END = re.compile(r",\s*(?!(?:or|nor|ni|ou)\b)|\s+(?:but|then|mais|puis)\s+|[()]", re.I)
 _CHANGE_NOUN = r"(?:corrections?|fix(?:es)?|repairs?|changes?|updates?|modifications?|edits?|patch(?:es)?|changements?)\b"
 # "Do not write any file", "no new files": the restriction also concerns a file that does not exist yet.

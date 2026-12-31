@@ -208,6 +208,38 @@ class HookTests(unittest.TestCase):
         with redirect_stderr(io.StringIO()):
             return cli.prompt_hook(self.store, dict(hook_event_name="UserPromptSubmit", prompt=prompt))
 
+    def hook_work(self, prompt):
+        observed = []
+        original = operations.request_work
+
+        def record(*args, **kwargs):
+            result = original(*args, **kwargs)
+            observed.append(result)
+            return result
+
+        with patch.object(operations, "request_work", side_effect=record):
+            self.hook(prompt)
+        self.assertTrue(observed)
+        return [row["permissions"]["edit"] for row in observed]
+
+    def test_hook_preserves_final_edit_restrictions_and_quotation_scope(self):
+        for count in (1, 1800):
+            for separator in ("", ". ", "\n"):
+                prompt = "Explain this " + "detail é " * count + separator + "No edits."
+                with self.subTest(count=count, separator=separator):
+                    self.assertTrue(any(row["state"] == "refused" for row in self.hook_work(prompt)))
+        for ending in ("NO EDITS.", "no   edits."):
+            with self.subTest(ending=ending):
+                self.assertTrue(any(row["state"] == "refused" for row in self.hook_work("Explain this " + ending)))
+        for prompt in ('Explain this "No edits."', "Explain why there are no edits.",
+                       "Explain why there are NO EDITS.", "Explain why there are  no edits."):
+            with self.subTest(prompt=prompt):
+                self.assertTrue(all(row["state"] == "not_stated" for row in self.hook_work(prompt)))
+        permission = self.hook_work("Edit the report and explain it No edits.")[0]
+        self.assertEqual(permission["state"], "limited")
+        self.assertTrue(permission["requested"])
+        self.assertTrue(permission["refused"])
+
     def test_hook_adds_the_suggestion_and_blocks_nothing(self):
         prompt = "Why does the gearbox run 30 degrees hotter since the rebuild?"
         reply = self.hook(prompt)
