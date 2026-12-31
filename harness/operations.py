@@ -1112,6 +1112,27 @@ def source_gap(name, aliases):
 
 def catalogue_evidence(call, contract, data, result, optional=False, *, follow_inventory=False):
     lookup = result["lookup"]
+    retrieval = contract.get("retrieval")
+    search_requested = ("evidence_requirements" not in contract and not contract.get("resource")
+                        or contract.get("require_search") or retrieval)
+    expand_inventory = follow_inventory and (
+        "evidence_requirements" in contract or retrieval or contract.get("resource") or contract.get("require_search")
+    )
+
+    def search(arguments):
+        try:
+            return call(None, "search_kbs", arguments)
+        except CATALOGUE_ERRORS as exc:
+            if optional:
+                missing_lookup(result, f"knowledge search: {type(exc).__name__}: {exc}")
+                if contract.get("require_search"):
+                    result["catalog_gaps"].append(str(exc))
+            else:
+                result["catalog_gaps"].append(str(exc))
+            result.setdefault("failed_searches", []).append(dict(
+                arguments=arguments, failure=type(exc).__name__, reason=str(exc)))
+            return dict(outcome="incomplete", sources=[], matches=[])
+
     inventory_query = dict(detail="references", aliases=lookup["sources"], limit=8, reply_bytes=8_192)
     listed = call(None, "list_kbs", inventory_query)
     aliases = listed["aliases"] if isinstance(listed, dict) else listed
@@ -1120,6 +1141,11 @@ def catalogue_evidence(call, contract, data, result, optional=False, *, follow_i
     aliases = [row for row in aliases if row.get("kb") in lookup["sources"]]
     require(len(aliases) == len({row["kb"] for row in aliases}), "ambiguous alias inventory")
     result["aliases"] = aliases
+    initial_known = {row["kb"] for row in aliases if row.get("availability", "available") == "available"}
+    initial_sources = list(dict.fromkeys(alias for alias in lookup["sources"] if alias in initial_known))[:8]
+    initial_search = dict(lookup, sources=initial_sources)
+    if search_requested and initial_sources:
+        result["search"] = search(initial_search)
     inventory_unread = set()
     if isinstance(listed, dict):
         page = listed.get("page") or {}
@@ -1135,7 +1161,7 @@ def catalogue_evidence(call, contract, data, result, optional=False, *, follow_i
             coverage["diagnostic"] = listed["diagnostic"]
         if coverage.get("next_lookup") or coverage.get("diagnostic"):
             inventory_unread = set(lookup["sources"]) - {row["kb"] for row in aliases}
-        while follow_inventory and inventory_unread and coverage.get("next_lookup"):
+        while expand_inventory and inventory_unread and coverage.get("next_lookup"):
             continuation = coverage["next_lookup"]
             arguments = continuation["arguments"]
             try:
@@ -1174,7 +1200,6 @@ def catalogue_evidence(call, contract, data, result, optional=False, *, follow_i
     if inventory_unread:
         result["catalog_gaps"].append(
             "compact inventory did not return these aliases: " + ", ".join(sorted(inventory_unread)))
-    retrieval = contract.get("retrieval")
     if retrieval:
         for alias in dict.fromkeys(lookup["sources"]):
             if alias not in known and alias not in inventory_unread:
@@ -1190,21 +1215,31 @@ def catalogue_evidence(call, contract, data, result, optional=False, *, follow_i
     elif not retrieval and "evidence_requirements" not in contract and not available["sources"] and not inventory_unread:
         raise ValueError("; ".join(f"{row['kb']}: {source_cause(row)}" for row in aliases if source_cause(row))
                          or "unknown or unavailable knowledge source")
-    if available["sources"] and (
-        "evidence_requirements" not in contract and not contract.get("resource")
-        or contract.get("require_search") or retrieval
-    ):
-        try:
-            result["search"] = call(None, "search_kbs", available)
-        except CATALOGUE_ERRORS as exc:
-            if optional:
-                missing_lookup(result, f"knowledge search: {type(exc).__name__}: {exc}")
-            elif not retrieval:
-                raise
-            if contract.get("require_search"):
-                result["catalog_gaps"].append(str(exc))
-        if retrieval:
-            inspect_pages(call, result, retrieval, available, data)
+    if search_requested:
+        later = list(dict.fromkeys(alias for alias in available["sources"] if alias not in initial_sources))
+        if later:
+            result["additional_searches"] = []
+            for offset in range(0, len(later), 8):
+                arguments = dict(lookup, sources=later[offset:offset + 8])
+                result["additional_searches"].append(dict(arguments=arguments, result=search(arguments)))
+        search_incomplete = bool(inventory_unread or result.get("failed_searches"))
+        if search_incomplete or later:
+            result["search_scope"] = dict(initial_sources=initial_sources,
+                                          additional_sources=later, unprobed_sources=sorted(inventory_unread),
+                                          status="partial" if search_incomplete else "separate")
+        if inventory_unread:
+            inventory = result.get("inventory_coverage", {})
+            result["search_scope"].update({
+                key: inventory[key] for key in ("next_lookup", "restart_lookup", "continuation_scope")
+                if key in inventory
+            })
+            if not expand_inventory and result.get("search"):
+                result["search"] = dict(result["search"], batch_outcome=result["search"]["outcome"],
+                                        outcome="incomplete", inventory_coverage=result["search_scope"])
+        if result.get("failed_searches") and result.get("evidence_status") not in {"CONFLICT", "FAIL"}:
+            result["evidence_status"] = "UNKNOWN"
+        if retrieval and available["sources"]:
+            inspect_pages(call, result, retrieval, available, data, initial_search=initial_search)
     if contract.get("resource"):
         pin = contract["resource"]
         args = dict(
@@ -1596,7 +1631,7 @@ def catalogue_method(call, hit, scope, data):
     ), decision["evaluation"]
 
 
-def inspect_pages(call, result, retrieval, available, data):
+def inspect_pages(call, result, retrieval, available, data, *, initial_search=None):
     subject = text(retrieval["subject"])
     scope = text(retrieval["scope"])
     subjects = [subject, *retrieval.get("subject_aliases", [])]
@@ -1620,7 +1655,7 @@ def inspect_pages(call, result, retrieval, available, data):
                 reply = (
                     result["search"]
                     if offset == 0
-                    and lookup == available
+                    and lookup == (initial_search if initial_search is not None else available)
                     and result["search"].get("page")
                     else call(None, "search_kbs", args)
                 )
@@ -1949,11 +1984,15 @@ def evidence_pins(contract, result, form=2):
             pins["resource_state"] = result["resource_state"]
     if contract.get("require_search"):
         search = result["search"]
+        additional = result.get("additional_searches", [])
+        searches = ([search] if not additional or result["search_scope"]["initial_sources"] else [])
+        searches += [batch["result"] for batch in additional]
+        matches = [row for batch in searches if batch for row in batch.get("matches", [])]
         require(
-            search["outcome"] == "complete" and search.get("matches"),
+            all(batch and batch["outcome"] == "complete" for batch in searches) and matches,
             "knowledge search incomplete or empty",
         )
-        sources = {r["kb"]: r.get("revision") for r in search["sources"]}
+        sources = {r["kb"]: r.get("revision") for batch in searches for r in batch["sources"]}
         require(
             all(sources.get(alias) for alias in result["lookup"]["sources"]),
             "missing required source revision",
@@ -1961,17 +2000,22 @@ def evidence_pins(contract, result, form=2):
         if form == 2:
             pins["search"] = dict(
                 term=result["lookup"].get("term"), sources=result["lookup"]["sources"],
-                matches=unordered(map(match_pin, search["matches"])),
-                revisions=sources if any(not row.get("record_sha256") for row in search["matches"]) else {},
+                matches=unordered(map(match_pin, matches)),
+                revisions=sources if any(not row.get("record_sha256") for row in matches) else {},
             )
         else:
             pins["search"] = dict(
                 lookup=result["lookup"],
                 revisions=sources,
-                matches=search["matches"],
+                matches=matches,
                 linked=search.get("linked"),
                 page=search.get("page"),
             )
+            if additional:
+                pins["search"]["additional_pages"] = [
+                    dict(arguments=batch["arguments"], page=batch["result"].get("page"),
+                         linked=batch["result"].get("linked")) for batch in additional
+                ]
     retrieval = contract.get("retrieval")
     if retrieval or contract.get("require_method"):
         require(retrieval, "method requirements need a subject and scope")
@@ -2009,15 +2053,24 @@ def required_pins(contract, result, form=2):
     return digest(evidence_pins(contract, result, form))
 
 
+def evidence_search_batches(result):
+    """Yield the initial and additional search results without combining cursors."""
+    yield result.get("search") or {}
+    for batch in result.get("additional_searches", ()):
+        if batch.get("result"):
+            yield batch["result"]
+
+
 def depended_records(contract, result, *, every=False):
     """Give ((kind, ID, source), content, state of its source, record digest) for each record that a result depends on.
 
     `every` adds the provisions that a requirement only compares with its named record.
     """
     if contract.get("require_search"):
-        for row in result.get("search", {}).get("matches") or ():
-            if {"kind", "id", "kb"} <= row.keys():
-                yield (row["kind"], row["id"], row["kb"]), match_pin(without(row, "record_state")), row.get("record_state"), None
+        for batch in evidence_search_batches(result):
+            for row in batch.get("matches") or ():
+                if {"kind", "id", "kb"} <= row.keys():
+                    yield (row["kind"], row["id"], row["kb"]), match_pin(without(row, "record_state")), row.get("record_state"), None
     if obligations_needed(contract):
         for item in result.get("required_evidence") or ():
             for row in item.get("provisions", ()) if every else named_provisions(contract, item):
@@ -2078,8 +2131,16 @@ def evidence_changes(contract, earlier, current, *, every=False):
     before, after = (evidence_records(contract, row, every=every) for row in (earlier, current))
     read = {row.get("kb") for row in current.get("aliases", ()) if isinstance(row, dict)
             and row.get("availability", "available") == "available"}
-    if contract.get("require_search") and current.get("search", {}).get("outcome") != "complete":
-        read = set()
+    if contract.get("require_search"):
+        if current.get("additional_searches") or current.get("search_scope", {}).get("status") == "partial":
+            read.intersection_update(
+                row["kb"] for batch in evidence_search_batches(current)
+                if batch.get("outcome") == "complete" and not (batch.get("page") or {}).get("has_more")
+                for row in batch.get("sources", ())
+                if row.get("outcome", "").startswith("complete") and not row.get("has_more")
+            )
+        elif current.get("search", {}).get("outcome") != "complete":
+            read = set()
     rejected = set()
     for row in current.get("required_evidence") or ():
         rejected.update((item["identity"][1], item["identity"][2], item["identity"][0]) for item in row.get("rejected", ()))
@@ -8062,6 +8123,8 @@ def prepare(store, op, request):
                     *found["catalog_gaps"],
                     *[row for row in found["coverage"] if not row["complete"]],
                 ]
+                if search.get("inventory_coverage"):
+                    job["knowledge_gaps"].append(search["inventory_coverage"])
                 outcome = found["relevance"]["outcome"]
                 if outcome == "applicable":
                     job["next"] = "inspect the cited procedures for this decision"

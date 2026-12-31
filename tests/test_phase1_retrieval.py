@@ -339,6 +339,94 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(self.state(), before)
         print(f"I4 collector result bytes: inventory={inventory_size} search={search_size}", flush=True)
 
+    def test_launcher_bounds_initial_aliases_and_recovers_later_required_search(self):
+        names = [f"source-{number}" for number in range(9)]
+        paths = {name: self.database(name) for name in names}
+        for path in paths.values():
+            self.assertEqual(build_index(path)["status"], "ready")
+        self.catalog(paths)
+        before = self.state()
+        for aliases in (names[:8], names):
+            with self.subTest(aliases=len(aliases)):
+                plain, calls = self.measured_evidence("search", None, aliases=aliases, extras={"term": "needle"})
+                self.assertEqual([tool for tool, _, _ in calls], ["list_kbs", "search_kbs"])
+                self.assertEqual(calls[1][1]["sources"], names[:8])
+                coverage = plain["inventory_coverage"]
+                if aliases == names:
+                    self.assertEqual(plain["search_scope"]["status"], "partial")
+                    self.assertEqual(coverage["next_lookup"], dict(tool="list_kbs", arguments=dict(
+                        calls[0][1], offset=8, snapshot=coverage["page"]["snapshot"])))
+                    visible = plain["search"]["inventory_coverage"]
+                    self.assertEqual(plain["search"]["outcome"], "incomplete")
+                    self.assertEqual(plain["search"]["batch_outcome"], "complete")
+                    self.assertEqual(visible["unprobed_sources"], names[-1:])
+                    for field in ("next_lookup", "restart_lookup", "continuation_scope"):
+                        self.assertEqual(visible[field], coverage[field])
+                else:
+                    self.assertNotIn("next_lookup", coverage)
+
+        specs = {"source-scope": self.item(kb=names[-1], record_id="item-000", matching={"scope": "fixture"}),
+                 "independent": self.item(kb=names[0], record_id="item-000", matching={"scope": "fixture"})}
+        extras = {"term": "needle", "require_search": True}
+        raw_coordinator = mcp_catalog.coordinator
+
+        @contextmanager
+        def interrupted(*args, **kwargs):
+            with raw_coordinator(*args, **kwargs) as (call, proof):
+                def checked(context, tool, parameters):
+                    if tool == "search_kbs" and parameters.get("sources") == names[-1:] and parameters["term"] == "needle":
+                        raise ValueError("synthetic later search failure")
+                    return call(context, tool, parameters)
+                yield checked, proof
+
+        with patch.object(mcp_catalog, "coordinator", side_effect=interrupted):
+            failed, failed_calls = self.measured_evidence("search", specs, aliases=names, extras=extras)
+        self.assertTrue(failed_calls[1][2]["matches"])
+        contract = extras | {"evidence_requirements": specs}
+        with self.assertRaisesRegex(ValueError, "^required evidence did not pass$"):
+            operations.required_pins(contract, failed)
+        self.assertEqual(failed["evidence_status"], "UNKNOWN")
+        self.assertEqual(failed["search_scope"]["status"], "partial")
+        self.assertIn("synthetic later search failure", failed["catalog_gaps"])
+        self.assertEqual(failed["additional_searches"][0]["arguments"]["sources"], names[-1:])
+        self.assertEqual(failed["additional_searches"][0]["result"],
+                         {"outcome": "incomplete", "sources": [], "matches": []})
+        self.assertEqual(next(row for row in failed["required_evidence"] if row["id"] == "independent")["status"], "PASS")
+        recovered, calls = self.measured_evidence("search", specs, aliases=names, extras=extras)
+        self.assertEqual([tool for tool, _, _ in calls[:3]], ["list_kbs", "search_kbs", "list_kbs"])
+        self.assertEqual(calls[1][1]["sources"], names[:8])
+        self.assertEqual(calls[2][1]["offset"], 8)
+        self.assertEqual(recovered["search"]["outcome"], "complete")
+        self.assertTrue(operations.required_pins(contract, recovered))
+        self.assertEqual(recovered["additional_searches"][0]["arguments"]["sources"], names[-1:])
+        later, = recovered["additional_searches"]
+        complete = later["result"]
+        self.assertEqual(complete["outcome"], "complete")
+        without_revision = dict(complete, sources=[
+            dict(source, revision=None) if source["kb"] == names[-1] else source
+            for source in complete["sources"]
+        ])
+        unpinned = dict(recovered, additional_searches=[dict(later, result=without_revision)])
+        with self.assertRaisesRegex(ValueError, "^missing required source revision$"):
+            operations.required_pins(contract, unpinned)
+        match, = complete["matches"]
+        search_contract = {"require_search": True}
+        label = f"{match['kind']} {match['id']} of {names[-1]}"
+        changed_match = dict(match, record_sha256="b" * 64)
+        changed = dict(recovered, additional_searches=[dict(later, result=dict(complete, matches=[changed_match]))])
+        self.assertIn(f"{label}: content", operations.evidence_changes(search_contract, recovered, changed))
+        removed = dict(recovered, additional_searches=[dict(later, result=dict(complete, matches=[]))])
+        self.assertIn(f"{label}: no longer found", operations.evidence_changes(search_contract, recovered, removed))
+        incomplete = dict(recovered, additional_searches=[dict(later, result=dict(complete, matches=[], outcome="incomplete"))])
+        self.assertNotIn(f"{label}: no longer found", operations.evidence_changes(search_contract, recovered, incomplete))
+        updated_state = dict(match, record_state={"superseded_by": "later-fixture"})
+        with_state = dict(recovered, additional_searches=[dict(later, result=dict(complete, matches=[updated_state]))])
+        self.assertIn(dict(kind=match["kind"], id=match["id"], kb=names[-1], superseded_by="later-fixture"),
+                      operations.source_state(search_contract, with_state))
+        self.assertEqual({row["id"]: row["provisions"][0]["pin"]["kb"] for row in recovered["required_evidence"]},
+                         {"source-scope": names[-1], "independent": names[0]})
+        self.assertEqual(self.state(), before)
+
     def test_lazy_inventory_and_exact_alias_independent_of_growth(self):
         records = {f"alias-{n:03}": self.database(f"alias-{n:03}") for n in range(127)}
         records["target-final"] = self.database("target-final", body="unique required clause")
