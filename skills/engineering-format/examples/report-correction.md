@@ -36,7 +36,7 @@ What result can we report if nobody ran the check?
 
 **Answer**
 
-I don't know:
+I don't know. These flags describe the search check:
 
 - UNDETERMINED results
 - CHECK NOT RUN

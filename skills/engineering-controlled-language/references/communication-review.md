@@ -57,12 +57,13 @@ Remove contrasts that repeat the answer.
 Cite the source beside each claim. Explain what the evidence establishes.
 State what the search could not find.
 
+Follow explicit formatting instructions first. Otherwise, use tables for comparisons, lookups and execution reports. Use lists for independent facts and ordered actions. Preserve the requested columns and their order.
+
 Use a list for each enumeration. Put one fact on each line.
-Introduce the list inside the answer with a sentence that explains its contents.
-End that sentence with a colon. Never use a heading in its place.
+Introduce every list with a complete sentence that explicitly identifies its contents. End the sentence with a colon when the host permits it. Otherwise, end the sentence with a period. Keep the same sentence in both cases. A heading alone never replaces the sentence.
 Number the steps in a sequence. Use bullets for independent items.
 
-Use tables for comparisons and lookups. Keep one item per row.
+Keep one item per table row.
 Use one property and one type of value per column.
 Use a separate column for each field that applies:
 

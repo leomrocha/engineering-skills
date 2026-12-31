@@ -49,10 +49,10 @@ When the client has not installed `engineering-controlled-language` and cannot r
 1. Give each subject a numbered heading when several subjects need explanation. Put the number and bold title on one line. Leave exactly two empty lines before every numbered title, including the first title after a Markdown heading, and exactly one empty line between the numbered title and its body.
 2. Put each enumerated fact, action or option on its own list line. Nest details under the point they support.
 3. Split enumerations buried in sentences, paragraphs or table cells into visible lists. Use short prose for a single explanation.
-4. Use tables only when requested. Use cells for comparable fields and put detailed reasoning with its own numbered item.
+4. Choose tables and lists according to Communication review. Use cells for comparable fields and put detailed reasoning with its own numbered item.
 5. Preserve every in-scope detail when revising format. Keep the existing order and identifiers where they carry meaning.
 6. Use **Why** for the reason an action is needed. State the decision, requirement or problem that makes it necessary.
-7. Put a label line before each list. The label names the content of the list.
+7. Introduce every list according to Communication review. A label line does not replace the required sentence.
 8. Explain an item with new sentences, with no copy of the file text: what exists, what changes, what follows, and one example. Quote only the line under discussion from a file that the reader has. For a change of a text or a format, show the line before and after the change.
 9. Keep the format of the last reply that the project owner accepted. On a request to resend, resend the complete text.
 
