@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Engineering Writing, Controlled Language and Format provide a shared communication review, report examples and BMAD document guidance in the package.
+
 - The DreamOn database of each project stands in `_local/statistics/dreamon.sqlite3` of the project. No program reads the earlier file in the state folder, so move an existing file to the new place.
 
 - `eng_sk recall --source helpers` also gives the [programs of the computer](reference/client-setup.md#find-the-programs-of-the-computer) and the libraries of `pyproject.toml`. Project setup names each absent program of the new table of `pyproject.toml` with its installation command, and `eng_sk programs` repeats the check.

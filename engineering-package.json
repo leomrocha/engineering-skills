@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "9e1b5eb979cf7f525d5890b5ae7543fef5aa2a8a407b24baf459a69470f075e3"
+    "sha256": "43606c6b2a533438b4c06e3ffc1d6fe00f0feb2272577310cfb5cadcea7a59ec"
   },
   "libraries": [
     "libraries/controlled-language-grammars.json",
@@ -2654,6 +2654,7 @@
     "skills/engineering-controlled-language/SKILL.md",
     "skills/engineering-controlled-language/audit.py",
     "skills/engineering-controlled-language/check.py",
+    "skills/engineering-controlled-language/references/communication-review.md",
     "skills/engineering-discussion/SKILL.md",
     "skills/engineering-discussion/references/building-programming.md",
     "skills/engineering-discussion/references/change-impact.md",
@@ -2672,7 +2673,20 @@
     "skills/engineering-format/templates/fr/execution-status.md",
     "skills/engineering-format/templates/requirement.md",
     "skills/engineering-format/templates/verification.md",
+    "skills/engineering-format/examples/report-correction.md",
+    "skills/engineering-format/references/bmad/CONTRIBUTING.md",
+    "skills/engineering-format/references/bmad/CONTRIBUTORS.md",
+    "skills/engineering-format/references/bmad/LICENSE.md",
+    "skills/engineering-format/references/bmad/README.md",
+    "skills/engineering-format/references/bmad/TRADEMARK.md",
+    "skills/engineering-format/references/bmad/guidance-method.md",
+    "skills/engineering-format/references/bmad/rubric-architecture.md",
+    "skills/engineering-format/references/bmad/rubric-planning.md",
+    "skills/engineering-format/references/bmad/template-decision-record.md",
+    "skills/engineering-format/references/bmad/template-solution-design.md",
+    "skills/engineering-format/references/document-guidance.md",
     "skills/engineering-writing/SKILL.md",
+    "skills/engineering-writing/references/plan-review.md",
     "skills/feature-tolerances/SKILL.md",
     "skills/feature-tolerances/scripts/assess.py",
     "skills/knowledge-curation/SKILL.md",

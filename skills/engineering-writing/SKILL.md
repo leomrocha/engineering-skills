@@ -19,6 +19,8 @@ Apply coherence checks during live composition. Use a bounded check for drafts a
 
 ## Select an opening for the reader
 
+Use [Communication review](../engineering-controlled-language/references/communication-review.md) when drafting or reviewing an answer or document. Apply the same procedure to plan reviews and to every message the prompt hook generates. Review each item once in context. Correct each defect and check the correction before delivery.
+
 At first glance, identify the object, the purpose of the work and the supported result in that order. Give a direct fact directly. For a report, use the requested audience, purpose, stage, scope and medium. A project may choose several forms. Use its adopted example for this use or inspect applicable reporting guidance through Knowledge Search before drafting. Compare what each alternative shows, needs and omits. Keep trials separate from adopted choices. Preserve mandatory forms and the owner's wording.
 
 Explain each result where the reader encounters it. Keep the condition, supporting observation, consequence, uncertainty and next check together when relevant. Group equivalent observations and keep distinct locations and exceptions. Use a trace, diagram, source passage or measured value when it helps locate a claim. Never require a particular illustration across domains. Keep report prose independent of the order of storage fields.
@@ -134,6 +136,10 @@ Do not repeat unchanged task history. For a script-determined next action, run t
 9. Distinguish completed work, checks that required no change and unfinished work. Name the file or the check for each. Adapt the form to the reader and task.
 
 ## Check before delivery
+
+For a review of an existing plan, use [Review an existing plan](references/plan-review.md).
+
+Use [Communication review](../engineering-controlled-language/references/communication-review.md) when drafting or reviewing an answer or document. Apply the same procedure to plan reviews and to every message the prompt hook generates. Review each item once in context. Correct each defect and check the correction before delivery.
 
 1. Compare the output with the request and its source material. Restore relevant facts, actions, inputs, conditions, alternatives and checks lost during editing.
 2. Scan paragraphs and table cells for hidden lists. Split them into numbered items or subitems.

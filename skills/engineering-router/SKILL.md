@@ -7,6 +7,8 @@ description: Load before other Engineering Skills for engineering decisions, rev
 
 Choose the discipline and operation that match the requested decision. A profile-only request acknowledges the role and waits. Use Engineering Discussion for technical decisions, Knowledge Search for required evidence, and Engineering Writing for engineering documents. Before a plan, a workflow script or a brief for an agent, apply the sections "Write a plan or proposal" and "Write a brief for delegated work" of Engineering Writing.
 
+Use [Communication review](../engineering-controlled-language/references/communication-review.md) when drafting or reviewing an answer or document. Apply the same procedure to plan reviews and to every message the prompt hook generates. Review each item once in context. Correct each defect and check the correction before delivery.
+
 Follow a trusted compact prompt route and its mandatory obligations. The field `work` and the line `Work instructions:` give the text of each obligation for the kind of work, and the state of each permission. They grant nothing. Run the command in `more` when a text is absent. Use its skill references for the operation, and verify each referenced section against its revision, path, byte bounds, and digest. Never use a missing, stale, untrusted, or inaccessible reference: get its verified section another way, or finish the work that does not depend on it and name the rest.
 
 Read each routed goal's concept ID and revision against the [bundled vocabulary](../../docs/terminology.md). Keep a declared software architecture responsibility under the software engineer profile. If the definition is unavailable, preserve the original wording, scope and restrictions. Check authority separately before each effect.
