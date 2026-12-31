@@ -427,6 +427,79 @@ class Phase1Retrieval(unittest.TestCase):
                          {"source-scope": names[-1], "independent": names[0]})
         self.assertEqual(self.state(), before)
 
+    def test_launcher_restarts_after_inventory_reports_changed_source(self):
+        names = [f"source-{number}" for number in range(9)]
+        paths = {name: self.database(name) for name in names}
+        for path in paths.values():
+            self.assertEqual(build_index(path)["status"], "ready")
+        self.catalog(paths)
+        contract = dict(term="needle", require_search=True)
+        original, _ = self.measured_evidence("search", None, aliases=names, extras=contract)
+        original_pins = operations.required_pins(contract, original)
+        raw_coordinator = mcp_catalog.coordinator
+
+        for marker in ("changed_during_call", "changed_after_an_earlier_page"):
+            with self.subTest(marker=marker):
+                mutations = []
+
+                @contextmanager
+                def changed(*args, **kwargs):
+                    with raw_coordinator(*args, **kwargs) as (call, proof):
+                        def checked(context, tool, parameters):
+                            reply = call(context, tool, parameters)
+                            if marker == "changed_during_call" and tool == "list_kbs" and not parameters.get("offset"):
+                                return dict(reply, changed_during_call=names[:1])
+                            if (marker == "changed_after_an_earlier_page" and tool == "search_kbs"
+                                    and parameters.get("sources") == names[:8] and not mutations):
+                                self.assertIn(names[0], {row["kb"] for row in reply["matches"]})
+                                rules = [dict(kb=alias, id=f"rule-{alias}", condition="fixture applies",
+                                              action="Inspect fixture") for alias in names[:2]]
+                                gaps = [dict(kb=alias, reason="fixture record unavailable")
+                                        for alias in names[:2]]
+                                reply = dict(reply, gaps=[*gaps, {"reason": "unscoped gap"}],
+                                             related_rules=dict(information="INCOMPLETE", rules=rules,
+                                                                gaps=gaps, total=len(rules),
+                                                                page={"snapshot": "synthetic-rule-page",
+                                                                      "next_offset": 2}))
+                                with closing(sqlite3.connect(paths[names[0]])) as db:
+                                    db.execute("UPDATE source_statement SET statement_text='fixture needle updated'")
+                                    db.commit()
+                                mutations.append(names[0])
+                            return reply
+                        yield checked, proof
+
+                with patch.object(mcp_catalog, "coordinator", side_effect=changed):
+                    failed, calls = self.measured_evidence("search", None, aliases=names, extras=contract)
+                self.assertIn(names[:1], [reply.get(marker) for tool, _, reply in calls if tool == "list_kbs"])
+                self.assertEqual(failed["search_scope"]["stale_sources"], names[:1])
+                self.assertEqual(failed["search_scope"]["status"], "partial")
+                self.assertNotIn(names[0], {row["kb"] for row in failed["search"]["matches"]})
+                self.assertIn(names[1], {row["kb"] for row in failed["search"]["matches"]})
+                if marker == "changed_after_an_earlier_page":
+                    partial = failed["search"]
+                    self.assertNotIn("page", partial)
+                    self.assertEqual(partial["gaps"], [dict(kb=names[1], reason="fixture record unavailable")])
+                    self.assertEqual(partial["related_rules"], dict(
+                        information="INCOMPLETE",
+                        rules=[dict(kb=names[1], id=f"rule-{names[1]}", condition="fixture applies",
+                                    action="Inspect fixture")],
+                        gaps=[dict(kb=names[1], reason="fixture record unavailable")]))
+                inventory = failed["inventory_coverage"]
+                self.assertIsNone(inventory["page"]["snapshot"])
+                self.assertNotIn("next_lookup", inventory)
+                self.assertEqual(inventory["restart_lookup"], dict(tool="list_kbs",
+                                 arguments=dict(calls[0][1], offset=0)))
+                with self.assertRaises(ValueError):
+                    operations.required_pins(contract, failed)
+                self.assertFalse(any("no longer found" in row for row in operations.evidence_changes(
+                    contract, original, failed)))
+
+        self.assertEqual(build_index(paths[names[0]])["status"], "ready")
+        recovered, calls = self.measured_evidence("search", None, aliases=names, extras=contract)
+        self.assertEqual(calls[0][1].get("offset", 0), 0)
+        self.assertEqual(recovered["search"]["outcome"], "complete")
+        self.assertNotEqual(operations.required_pins(contract, recovered), original_pins)
+
     def test_lazy_inventory_and_exact_alias_independent_of_growth(self):
         records = {f"alias-{n:03}": self.database(f"alias-{n:03}") for n in range(127)}
         records["target-final"] = self.database("target-final", body="unique required clause")

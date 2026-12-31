@@ -633,6 +633,10 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
     resolved_spec = dict(spec, kb=kb)
     if kb in inventory_unread:
         coverage = inventory_coverage or {}
+        if kb in coverage.get("stale_aliases", ()):
+            return dict(receipt, reason=f"inventory source changed: {kb}", lookup_status="alias_stale",
+                        requested_alias=requested_kb, selected_alias=kb,
+                        restart_lookup=coverage.get("restart_lookup"))
         return dict(receipt, reason=f"compact inventory did not return this required alias: {kb}",
                     lookup_status="alias_unprobed", requested_alias=requested_kb, selected_alias=kb,
                     next_lookup=coverage.get("next_lookup"), restart_lookup=coverage.get("restart_lookup"))
@@ -1141,7 +1145,16 @@ def catalogue_evidence(call, contract, data, result, optional=False, *, follow_i
     aliases = [row for row in aliases if row.get("kb") in lookup["sources"]]
     require(len(aliases) == len({row["kb"] for row in aliases}), "ambiguous alias inventory")
     result["aliases"] = aliases
-    initial_known = {row["kb"] for row in aliases if row.get("availability", "available") == "available"}
+    stale_aliases = set()
+
+    def inventory_changes(reply):
+        return {alias for key in ("changed_during_call", "changed_after_an_earlier_page")
+                for alias in reply.get(key, ()) if alias in lookup["sources"]}
+
+    if isinstance(listed, dict):
+        stale_aliases.update(inventory_changes(listed))
+    initial_known = {row["kb"] for row in aliases if row.get("availability", "available") == "available"
+                     and row["kb"] not in stale_aliases}
     initial_sources = list(dict.fromkeys(alias for alias in lookup["sources"] if alias in initial_known))[:8]
     initial_search = dict(lookup, sources=initial_sources)
     if search_requested and initial_sources:
@@ -1161,7 +1174,7 @@ def catalogue_evidence(call, contract, data, result, optional=False, *, follow_i
             coverage["diagnostic"] = listed["diagnostic"]
         if coverage.get("next_lookup") or coverage.get("diagnostic"):
             inventory_unread = set(lookup["sources"]) - {row["kb"] for row in aliases}
-        while expand_inventory and inventory_unread and coverage.get("next_lookup"):
+        while expand_inventory and inventory_unread and coverage.get("next_lookup") and not stale_aliases:
             continuation = coverage["next_lookup"]
             arguments = continuation["arguments"]
             try:
@@ -1182,6 +1195,7 @@ def catalogue_evidence(call, contract, data, result, optional=False, *, follow_i
                 coverage["diagnostic"] = f"inventory continuation failed: {type(exc).__name__}"
                 break
             aliases.extend(rows)
+            stale_aliases.update(inventory_changes(following))
             inventory_unread.difference_update(row["kb"] for row in rows)
             coverage.update(coverage=following.get("coverage"), page=following.get("page"))
             coverage.pop("next_lookup", None)
@@ -1192,14 +1206,40 @@ def catalogue_evidence(call, contract, data, result, optional=False, *, follow_i
                 coverage["diagnostic"] = following["diagnostic"]
             if not coverage.get("next_lookup") and not coverage.get("diagnostic"):
                 inventory_unread.clear()
+        if stale_aliases:
+            coverage.update(stale_aliases=sorted(stale_aliases), diagnostic="inventory source changed",
+                            restart_lookup=dict(tool="list_kbs", arguments=dict(inventory_query, offset=0)))
+            coverage.pop("next_lookup", None)
+            coverage.pop("continuation_scope", None)
+            coverage["page"] = dict(coverage["page"] or {}, snapshot=None, next_offset=None,
+                                    continuation="unavailable")
+            inventory_unread.update(stale_aliases)
+            aliases[:] = [row for row in aliases if row["kb"] not in stale_aliases]
+            result["catalog_gaps"].append("inventory sources changed: " + ", ".join(sorted(stale_aliases)))
+            if stale_aliases.intersection(initial_sources):
+                first = result.get("search", {})
+                unaffected = set(initial_sources) - stale_aliases
+                partial = result["search"] = dict(
+                    outcome="incomplete",
+                    sources=[row for row in first.get("sources", ()) if row.get("kb") in unaffected],
+                    matches=[row for row in first.get("matches", ()) if row.get("kb") in unaffected],
+                )
+                gaps = [row for row in first.get("gaps", ()) if row.get("kb") in unaffected]
+                if gaps:
+                    partial["gaps"] = gaps
+                related = first.get("related_rules") or {}
+                rules = [row for row in related.get("rules", ()) if row.get("kb") in unaffected]
+                rule_gaps = [row for row in related.get("gaps", ()) if row.get("kb") in unaffected]
+                if rules or rule_gaps:
+                    partial["related_rules"] = dict(information="INCOMPLETE", rules=rules, gaps=rule_gaps)
     if "evidence_requirements" in contract:
         recall_required(call, contract, aliases, result, inventory_unread=inventory_unread)
         aliases = result["aliases"]
     known = {a["kb"] for a in aliases if a.get("availability", "available") == "available"}
     inventory_unread.difference_update(row["kb"] for row in aliases)
-    if inventory_unread:
+    if inventory_unread - stale_aliases:
         result["catalog_gaps"].append(
-            "compact inventory did not return these aliases: " + ", ".join(sorted(inventory_unread)))
+            "compact inventory did not return these aliases: " + ", ".join(sorted(inventory_unread - stale_aliases)))
     if retrieval:
         for alias in dict.fromkeys(lookup["sources"]):
             if alias not in known and alias not in inventory_unread:
@@ -1225,8 +1265,10 @@ def catalogue_evidence(call, contract, data, result, optional=False, *, follow_i
         search_incomplete = bool(inventory_unread or result.get("failed_searches"))
         if search_incomplete or later:
             result["search_scope"] = dict(initial_sources=initial_sources,
-                                          additional_sources=later, unprobed_sources=sorted(inventory_unread),
+                                          additional_sources=later, unprobed_sources=sorted(inventory_unread - stale_aliases),
                                           status="partial" if search_incomplete else "separate")
+            if stale_aliases:
+                result["search_scope"]["stale_sources"] = sorted(stale_aliases)
         if inventory_unread:
             inventory = result.get("inventory_coverage", {})
             result["search_scope"].update({
@@ -1242,6 +1284,8 @@ def catalogue_evidence(call, contract, data, result, optional=False, *, follow_i
             inspect_pages(call, result, retrieval, available, data, initial_search=initial_search)
     if contract.get("resource"):
         pin = contract["resource"]
+        if pin["kb"] in stale_aliases:
+            return
         args = dict(
             kb=pin["kb"], id=pin["id"], rev=pin["rev"], snapshot=pin["snapshot"]
         )
