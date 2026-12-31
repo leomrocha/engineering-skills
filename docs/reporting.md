@@ -102,6 +102,8 @@ The operator can provide visibility rules in the request's `visibility` array, t
 
 The reporter applies rules in this order: global owner rules, project rules, the selected report's rules, and request rules. A later layer takes precedence. A rule names a registered field or group, uses `show` or `hide`, and can include `when` with a registered enum field and exact value. Within one layer, an exact leaf rule takes precedence over a group rule; the last rule at equal specificity takes precedence. The renderer hides an empty assessment group when `assessment.status` is `OPEN` and an empty tolerance group when `tolerance.status` is `UNDEFINED`. An explicit request for a registered field restores it. The renderer keeps fields required to interpret the requested conclusion, including applicable scope, units, source evidence and material uncertainty.
 
+When a decision report hides `alternatives`, the reporter retains each evidence-backed option ID with its supporting and competing source IDs, but omits option descriptions and options without evidence. An explicit request for `alternatives` restores the full supplied alternatives.
+
 ```json
 {
   "version": 1,

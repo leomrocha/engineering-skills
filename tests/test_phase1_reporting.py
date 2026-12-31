@@ -141,6 +141,8 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertEqual(result["gaps"][0]["section"], 1)
         self.assertIn("Before", result["markdown"])
         self.assertIn("After", result["markdown"])
+        self.assertLess(result["markdown"].index("Before"), result["markdown"].index("After"))
+        self.assertTrue(result["gaps"][0]["reason"])
         self.assertEqual(result["sections"][1]["markdown"], "")
 
     def test_scoped_consequence_tables_and_multiple_registered_details(self):
@@ -472,6 +474,7 @@ class ReportProjectionTests(unittest.TestCase):
         denied = self.report(affected, code=1)
         self.assertEqual(denied.stdout.count("First support"), 1)
         self.assertEqual(denied.stdout.count("Independent support"), 1)
+        self.assertLess(denied.stdout.index("First support"), denied.stdout.index("Independent support"))
         self.assertNotIn("Dependent contact", denied.stdout)
         self.assertIn("Section 2", denied.stderr)
         self.assertIn("required-feature-evidence", denied.stderr)
@@ -741,6 +744,8 @@ class ReportProjectionTests(unittest.TestCase):
                                   source=expected_source), finding="The neighbor check passes.")
         rendered = self.report(request(section("inspection", data), view="inspection")).stdout
         self.assertIn("conditions: observed 'stage A', expected 'stage B'", rendered)
+        for value in ("3 px", "27 px", "observed-view", "expected-view", "View 1", "View 2", "neighbor check"):
+            self.assertIn(value, rendered)
         self.assertNotIn("The neighbor check passes.", rendered)
 
     def test_legacy_comparison_failure_keeps_discrepancy_in_body(self):
@@ -983,14 +988,87 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertIn("option-A", decision)
         self.assertIn("alternative", decision)
         self.assertIn("Move bracket", decision)
+        self.assertIn("Review limit", decision)
+
+    def test_progress_keeps_mixed_stage_check_and_approval_states(self):
+        complete = section("progress", dict(receipt_id="installed-1", stage="installation",
+                                            stage_state="DONE", check_state="VERIFIED", approval_state="UNKNOWN"))
+        active = section("progress", dict(receipt_id="layout-2", stage="layout",
+                                          stage_state="RUNNING", check_state="FAILED", approval_state="PENDING"))
+        shown = self.report(request(complete, active, view="progress")).stdout
+        earlier, later = shown.split("Receipt id — layout-2")
+        for field in ("installed-1", "Stage state — DONE", "Check state — VERIFIED", "Approval state — UNKNOWN"):
+            self.assertIn(field, earlier)
+        for field in ("Stage state — RUNNING", "Check state — FAILED", "Approval state — PENDING"):
+            self.assertIn(field, later)
+
+    def test_decision_visibility_preserves_competing_sources_and_intervention(self):
+        decision = section("decision", dict(
+            alternatives=[
+                dict(id="option-A", description="Retain member", supporting_evidence=[pointer("survey")],
+                     competing_evidence=[pointer("second-survey", locator="Sheet B")]),
+                dict(id="option-B", description="Review member", supporting_evidence=[pointer("drawing")]),
+                dict(id="option-C", description="Inspect fastener"),
+            ],
+            owner_decision="Review both sources", authorized_changes=["Inspect bracket"],
+            model_interpretation="Model indicates a gap.", next_intervention="Review limit",
+            material_uncertainty="Survey control point uncertainty remains unresolved.",
+        ))
+        before = self.file_bytes()
+        shown = self.report(request(decision, view="decision")).stdout
+        for value in ("option-A", "option-B", "survey", "second-survey", "Sheet B", "drawing",
+                      "Review both sources", "Inspect bracket", "Model interpretation", "Review limit"):
+            self.assertIn(value, shown)
+        self.assertEqual(self.file_bytes(), before)
+        hidden = request(decision, view="decision",
+                         visibility=[rule("alternatives", "hide"), rule("material_uncertainty", "hide")])
+        restored = dict(hidden, requested_fields=["alternatives"])
+        for data, visible, omitted in (
+            (hidden, ("option-A", "Supporting evidence — survey", "Competing evidence — second-survey", "Sheet B",
+                      "option-B", "Supporting evidence — drawing"),
+             ("Retain member", "Review member", "option-C", "Inspect fastener")),
+            (restored, ("option-A", "Retain member", "second-survey", "option-B", "Review member", "drawing",
+                        "option-C", "Inspect fastener"), ()),
+        ):
+            with self.subTest(explicit="requested_fields" in data):
+                original = deepcopy(data)
+                path = self.project / "decision-report.json"
+                self.write(path, data)
+                before = self.file_bytes()
+                launcher = self.report(data)
+                standalone = self.run_process(RENDERER, "report", path.name)
+                self.assertEqual(launcher.stdout, standalone.stdout)
+                self.assertEqual(launcher.stderr, "")
+                self.assertEqual(standalone.stderr, "")
+                self.assertIn("Survey control point uncertainty remains unresolved.", launcher.stdout)
+                for value in visible:
+                    self.assertIn(value, launcher.stdout)
+                for value in omitted:
+                    self.assertNotIn(value, launcher.stdout)
+                self.assertEqual(data, original)
+                self.assertEqual(self.file_bytes(), before)
+
+    def test_failed_diagnostic_retains_recovery_and_independent_result(self):
+        failure = section("diagnostic", dict(affected_input="fixture-2", failure_code="SOURCE_UNAVAILABLE",
+                                             recovery_reference=pointer("restart-2", locator="Stage 7"),
+                                             unaffected=["fixture-1"]))
+        incomplete = section("diagnostic", dict(affected_input="fixture-3", failure_code="INVALID_SOURCE",
+                                                recovery_reference="not a source pointer"))
+        data = request(incomplete, failure, view="diagnostic")
+        shown = self.report(data, code=1)
+        self.assertIn("Section 1", shown.stderr)
+        self.assertIn("recovery_reference", shown.stderr)
+        for value in ("fixture-2", "SOURCE_UNAVAILABLE", "restart-2", "Stage 7", "fixture-1"):
+            self.assertIn(value, shown.stdout)
 
     def test_bad_inputs_enum_rules_and_settings_use_expected_channels(self):
         command = (LAUNCHER, "report", "--view", "markdown")
         for raw in ("{broken", "[]", json.dumps(request(view="wrong")), json.dumps(request(view="result") | {"sections": {}})):
-            with self.subTest(raw=raw):
-                result = self.run_process(*command, raw=raw, code=2)
-                self.assertEqual(result.stdout, "")
-                self.assertTrue(result.stderr)
+            for arguments in (command, (LAUNCHER, "report", "--view", "json")):
+                with self.subTest(raw=raw, view=arguments[-1]):
+                    result = self.run_process(*arguments, raw=raw, code=2)
+                    self.assertEqual(result.stdout, "")
+                    self.assertTrue(result.stderr)
         invalid_cli = self.run_process(LAUNCHER, "report", "--view", "text", code=2)
         self.assertEqual(invalid_cli.stdout, "")
         for malformed in (
@@ -1076,7 +1154,8 @@ class ReportProjectionTests(unittest.TestCase):
                             competing_evidence=[pointer("opposing-evidence")])
         first["vocabulary"] = {"roof support": "roof bearing"}
         second = measurement()
-        data = request(first, second, view="result", visibility=[HIDE_OPEN, HIDE_UNDEFINED])
+        data = request(first, second, view="result",
+                       visibility=[HIDE_OPEN, HIDE_UNDEFINED, rule("competing_evidence", "hide")])
         rendered = self.report(data).stdout
         self.assertIn("Four roof bearing contacts differ", rendered)
         self.assertIn("> Four roof support contacts.", rendered)

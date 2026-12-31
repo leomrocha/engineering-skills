@@ -2093,6 +2093,15 @@ def render_typed(view, data, fields, layers, requested, vocabulary, locator):
             if at(data, f"{group}.status") == state:
                 hidden.update(key for key in fields if key.startswith(f"{group}."))
     visible = project_fields(data, fields, layers, selected, protected, hidden=hidden)
+    if view == "decision" and "alternatives" in data and "alternatives" not in visible:
+        evidence_options = [
+            {"id": option["id"], **{name: option[name] for name in ("supporting_evidence", "competing_evidence")
+                                    if option.get(name)}}
+            for option in data["alternatives"]
+            if option.get("supporting_evidence") or option.get("competing_evidence")
+        ]
+        if evidence_options:
+            visible["alternatives"] = evidence_options
     if view == "result":
         rendered, gap = measurement_markdown(data, visible, requested, vocabulary)
     else:
