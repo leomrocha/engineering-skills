@@ -42,6 +42,71 @@ def identities(rows):
 
 
 class Phase1Retrieval(unittest.TestCase):
+    def test_missing_alias_refresh_follows_pages_and_stops_on_nonprogress(self):
+        names = ["first", "second", "third"]
+        contract = dict(evidence_requirements={name: {"kb": name} for name in names})
+
+        for stalled in (False, True):
+            calls = []
+            result = dict(lookup=dict(sources=names), evidence_policy=dict(required=names, supporting=[]))
+
+            def call(_context, tool, args):
+                self.assertEqual(tool, "list_kbs")
+                calls.append(dict(args))
+                offset = args.get("offset", 0)
+                if offset == 0:
+                    return dict(aliases=[dict(kb="first", availability="available", revision="r1")],
+                                page=dict(snapshot="fixture", next_offset=1, has_more=True))
+                if stalled:
+                    return dict(aliases=[dict(kb="second", availability="available", revision="r1")],
+                                page=dict(snapshot="fixture", next_offset=1, has_more=True))
+                return dict(aliases=[dict(kb=name, availability="available", revision="r1")
+                                     for name in names[1:]],
+                            page=dict(snapshot="fixture", next_offset=None, has_more=False))
+
+            def evaluate(_call, key, _spec, available, *_args, **_kwargs):
+                return dict(id=key, status="PASS" if key in available else "UNKNOWN")
+
+            with self.subTest(stalled=stalled), patch.object(operations, "recall_required_item", side_effect=evaluate):
+                operations.recall_required(call, contract, [], result)
+                self.assertEqual([args.get("offset", 0) for args in calls], [0, 1])
+                self.assertEqual(result["inventory_recovery"]["restored"], names[:2] if stalled else names)
+                self.assertEqual([row["status"] for row in result["required_evidence"]],
+                                 ["PASS", "PASS", "UNKNOWN"] if stalled else ["PASS"] * 3)
+                if stalled:
+                    self.assertEqual(result["inventory_recovery"]["failure"], "ValueError")
+                    self.assertEqual(result["inventory_recovery"]["next_lookup"]["arguments"]["offset"], 1)
+
+    def test_launcher_follows_inventory_pages_and_preserves_search_constraints(self):
+        names = [f"source-{number}" for number in range(81)]
+        lookup = dict(term="needle", sources=names, page_size=3, detail="references", reply_bytes=4096)
+        calls = []
+
+        def call(_context, tool, args):
+            calls.append((tool, dict(args)))
+            if tool == "list_kbs":
+                offset = args.get("offset", 0)
+                end = min(offset + 80, len(names))
+                return dict(aliases=[dict(kb=name, availability="available", revision="r1")
+                                     for name in names[offset:end]],
+                            page=dict(snapshot="fixture", next_offset=end if end < len(names) else None,
+                                      has_more=end < len(names)))
+            self.assertEqual(tool, "search_kbs")
+            return dict(outcome="complete", sources=[dict(kb=name, revision="r1", outcome="complete")
+                                                       for name in args["sources"]], matches=[])
+
+        result = dict(lookup=lookup, catalog_gaps=[])
+        operations.catalogue_evidence(call, {}, {}, result, follow_inventory=True)
+        inventory = [args for tool, args in calls if tool == "list_kbs"]
+        self.assertEqual([args.get("offset", 0) for args in inventory], [0, 80])
+        self.assertTrue(all("limit" not in args and args["reply_bytes"] == 0 for args in inventory))
+        searches = [args for tool, args in calls if tool == "search_kbs"]
+        searched = [name for args in searches for name in args["sources"]]
+        self.assertEqual(searched, names)
+        self.assertEqual(len(searched), len(set(searched)))
+        self.assertTrue(all(args["page_size"] == 3 and args["reply_bytes"] == 4096 for args in searches))
+        self.assertEqual([row["kb"] for row in result["aliases"]], names)
+
     def test_discovery_lead_expands_after_literal_miss_without_becoming_evidence(self):
         calls = []
         def call(_context, tool, args):
@@ -286,7 +351,7 @@ class Phase1Retrieval(unittest.TestCase):
               f"full_search={whole[1]} controlled_hook={len(hook)}", flush=True)
 
     def test_collector_compact_budgets_and_inventory_continuation(self):
-        names = [f"source-{number}" for number in range(9)]
+        names = [f"source-{number:03}" for number in range(81)]
         self.catalog({name: self.database(name) for name in names})
         before = self.state()
         calls = []
@@ -296,8 +361,8 @@ class Phase1Retrieval(unittest.TestCase):
         requirement = self.item(kb=names[-1], record_id="item-000",
                                 matching={"scope": "fixture", "edition_id": "edition"})
         contract = dict(evidence_requirements={"target": requirement}, require_search=True)
-        initial = dict(detail="references", aliases=names, limit=8, reply_bytes=INVENTORY_LIMIT)
-        search = dict(lookup, sources=names[:8])
+        initial = dict(detail="references", aliases=names, reply_bytes=0)
+        search = dict(lookup, sources=names[:80])
         with self.coordinator() as dispatch:
             def call(_context, tool, args):
                 calls.append((tool, args))
@@ -318,7 +383,7 @@ class Phase1Retrieval(unittest.TestCase):
             self.assertEqual(required["restart_lookup"], restart)
             self.assertNotIn("inventory_recovery", result)
             remaining = call(None, cursor["tool"], cursor["arguments"])
-            self.assertEqual([row["kb"] for row in remaining["aliases"]], names[8:])
+            self.assertEqual([row["kb"] for row in remaining["aliases"]], names[80:])
         with self.coordinator() as dispatch:
             with self.assertRaisesRegex(ValueError, "inventory snapshot mismatch"):
                 dispatch(cursor["tool"], **cursor["arguments"])
@@ -327,41 +392,38 @@ class Phase1Retrieval(unittest.TestCase):
             self.assertEqual(restarted_page["offset"], 0)
             next_page = dispatch("list_kbs", **dict(
                 initial, snapshot=restarted_page["snapshot"], offset=restarted_page["next_offset"]))
-            self.assertEqual([row["kb"] for row in next_page["aliases"]], names[8:])
+            self.assertEqual([row["kb"] for row in next_page["aliases"]], names[80:])
             verified = operations.recall_required_item(
                 lambda _context, tool, args: dispatch(tool, **args), "target", requirement,
                 {row["kb"]: row for row in next_page["aliases"]},
             )
             self.assertEqual(verified["status"], "PASS")
         ((_, inventory_size), (_, search_size)) = self.public(calls[:2])
-        self.assertLessEqual(inventory_size, INVENTORY_LIMIT)
+        self.assertGreater(inventory_size, 0)
         self.assertLessEqual(search_size, SEARCH_LIMIT)
         self.assertEqual(self.state(), before)
         print(f"I4 collector result bytes: inventory={inventory_size} search={search_size}", flush=True)
 
     def test_launcher_bounds_initial_aliases_and_recovers_later_required_search(self):
-        names = [f"source-{number}" for number in range(9)]
+        names = [f"source-{number:03}" for number in range(81)]
         paths = {name: self.database(name) for name in names}
         for path in paths.values():
             self.assertEqual(build_index(path)["status"], "ready")
         self.catalog(paths)
         before = self.state()
-        for aliases in (names[:8], names):
+        for aliases in (names[:80], names):
             with self.subTest(aliases=len(aliases)):
                 plain, calls = self.measured_evidence("search", None, aliases=aliases, extras={"term": "needle"})
-                self.assertEqual([tool for tool, _, _ in calls], ["list_kbs", "search_kbs"])
-                self.assertEqual(calls[1][1]["sources"], names[:8])
+                expected = (["list_kbs", "search_kbs", "list_kbs", "search_kbs"]
+                            if aliases == names else ["list_kbs", "search_kbs"])
+                self.assertEqual([tool for tool, _, _ in calls], expected)
+                self.assertEqual(calls[1][1]["sources"], names[:80])
                 coverage = plain["inventory_coverage"]
                 if aliases == names:
-                    self.assertEqual(plain["search_scope"]["status"], "partial")
-                    self.assertEqual(coverage["next_lookup"], dict(tool="list_kbs", arguments=dict(
-                        calls[0][1], offset=8, snapshot=coverage["page"]["snapshot"])))
-                    visible = plain["search"]["inventory_coverage"]
-                    self.assertEqual(plain["search"]["outcome"], "incomplete")
-                    self.assertEqual(plain["search"]["batch_outcome"], "complete")
-                    self.assertEqual(visible["unprobed_sources"], names[-1:])
-                    for field in ("next_lookup", "restart_lookup", "continuation_scope"):
-                        self.assertEqual(visible[field], coverage[field])
+                    self.assertEqual(plain["search_scope"]["status"], "separate")
+                    self.assertEqual(calls[2][1]["offset"], 80)
+                    self.assertEqual(calls[3][1]["sources"], names[-1:])
+                    self.assertNotIn("next_lookup", coverage)
                 else:
                     self.assertNotIn("next_lookup", coverage)
 
@@ -394,8 +456,8 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(next(row for row in failed["required_evidence"] if row["id"] == "independent")["status"], "PASS")
         recovered, calls = self.measured_evidence("search", specs, aliases=names, extras=extras)
         self.assertEqual([tool for tool, _, _ in calls[:3]], ["list_kbs", "search_kbs", "list_kbs"])
-        self.assertEqual(calls[1][1]["sources"], names[:8])
-        self.assertEqual(calls[2][1]["offset"], 8)
+        self.assertEqual(calls[1][1]["sources"], names[:80])
+        self.assertEqual(calls[2][1]["offset"], 80)
         self.assertEqual(recovered["search"]["outcome"], "complete")
         self.assertTrue(operations.required_pins(contract, recovered))
         self.assertEqual(recovered["additional_searches"][0]["arguments"]["sources"], names[-1:])
@@ -428,7 +490,7 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(self.state(), before)
 
     def test_launcher_restarts_after_inventory_reports_changed_source(self):
-        names = [f"source-{number}" for number in range(9)]
+        names = [f"source-{number:03}" for number in range(81)]
         paths = {name: self.database(name) for name in names}
         for path in paths.values():
             self.assertEqual(build_index(path)["status"], "ready")
@@ -450,7 +512,7 @@ class Phase1Retrieval(unittest.TestCase):
                             if marker == "changed_during_call" and tool == "list_kbs" and not parameters.get("offset"):
                                 return dict(reply, changed_during_call=names[:1])
                             if (marker == "changed_after_an_earlier_page" and tool == "search_kbs"
-                                    and parameters.get("sources") == names[:8] and not mutations):
+                                    and parameters.get("sources") == names[:80] and not mutations):
                                 self.assertIn(names[0], {row["kb"] for row in reply["matches"]})
                                 rules = [dict(kb=alias, id=f"rule-{alias}", condition="fixture applies",
                                               action="Inspect fixture") for alias in names[:2]]
@@ -1611,8 +1673,7 @@ class Phase1Retrieval(unittest.TestCase):
                                   provision["pin"]["locator"]), (identifier, "edition", "Section 2"))
                 self.assertTrue(provision["content"])
                 self.assertEqual([tool for tool, _, _ in calls[:2]], ["list_kbs", "search_kbs"])
-                self.assertEqual(calls[0][1], dict(detail="references", aliases=["fixture"], limit=8,
-                                                   reply_bytes=INVENTORY_LIMIT))
+                self.assertEqual(calls[0][1], dict(detail="references", aliases=["fixture"], reply_bytes=0))
                 self.assertEqual(sum(tool == "search_kbs" for tool, _, _ in calls), len(methods))
                 self.assertEqual(calls[-1][0], "statement_source")
                 self.assertIn("optional", result["supporting_evidence"])
@@ -2119,7 +2180,7 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(result["next_lookup"], {
             "tool": "search_kbs",
             "arguments": {"detail": "references", "sources": ["fixture"], "term": "missing",
-                          "kind": "statement", "mode": "exact", "page_size": 10, "reply_bytes": SEARCH_LIMIT,
+                          "kind": "statement", "mode": "exact", "page_size": 10, "reply_bytes": 0,
                           "offset": 17, "snapshot": "snapshot-a"},
         })
         self.assertEqual(len(calls), 2)
@@ -2285,7 +2346,7 @@ class Phase1Retrieval(unittest.TestCase):
                 self.assertEqual(result["status"], "UNKNOWN")
                 self.assertEqual(result["next_lookup"]["arguments"], {
                     "detail": "references", "sources": ["fixture"], "term": "missing",
-                    "kind": "statement", "mode": "exact", "page_size": 10, "reply_bytes": SEARCH_LIMIT,
+                    "kind": "statement", "mode": "exact", "page_size": 10, "reply_bytes": 0,
                 })
                 self.assertEqual(len(calls), 1)
 
@@ -2350,8 +2411,7 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(len(searches), 3)
         self.assertEqual([args.get("offset", 0) for args in searches], [0, 10, 20])
         self.assertEqual([args.get("snapshot") for args in searches], [None, "snapshot-a", "snapshot-a"])
-        self.assertEqual(calls.count(("list_kbs", dict(detail="references", aliases=["fixture"], limit=8,
-                                                      reply_bytes=INVENTORY_LIMIT))), 4)
+        self.assertEqual(calls.count(("list_kbs", dict(detail="references", aliases=["fixture"], reply_bytes=0))), 4)
         self.assertEqual(fourth["evidence"], valid_evidence)
         self.assertIn("prior receipt retained", fourth["gap"])
         self.assertNotIn("private inventory", fourth["gap"])

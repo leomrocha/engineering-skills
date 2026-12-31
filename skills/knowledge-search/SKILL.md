@@ -7,7 +7,7 @@ description: Find versioned engineering resources, follow protocols and checklis
 
 ## Follow a compact retrieval route
 
-The launcher starts with `list_kbs` using `detail="references"`, `limit=8` and `reply_bytes=8192`. It searches the available page aliases with `page_size=10` and `reply_bytes=16384`. On the same catalog connection, use `next_lookup` with its snapshot and offset for remaining aliases. After a reconnect or snapshot mismatch, use `restart_lookup` at offset zero without the old snapshot. Count further evidence reads separately.
+The launcher calls `list_kbs` with `detail="references"` and follows advancing inventory pages on the same snapshot. It searches available aliases from the first page and records later searches separately. The launcher uses `reply_bytes=0` for catalogue calls and keeps the search page size of 10. Callers can specify their own reply budgets. Count further evidence reads separately.
 
 When a trusted active prompt hook selects `local-retrieval`, satisfy the returned `obligation_ids` and read its `evidence_obligation`, `reason`, and `next_action`. Resolve only the listed Knowledge Search sections required by that route, using the project helper command `scripts/package.py resolve-section SKILL_ID SECTION --sha256 DIGEST`. Check the returned skill ID, section, package revision, source path, byte bounds, and digest before using the text.
 

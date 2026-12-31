@@ -1817,7 +1817,7 @@ class SourceRecallTests(RecallProject):
         self.assertEqual(provision["content_sha256"], digest(text))
 
     def test_failed_inventory_continuation_retains_provision_and_recovers(self):
-        names = [f"base{number:02}" for number in range(9)]
+        names = [f"base{number:02}" for number in range(81)]
         self.knowledge(names, 1)
         contract = dict(aliases=names, term="DP-3", source="fixture",
                         evidence_requirements={
@@ -1831,7 +1831,7 @@ class SourceRecallTests(RecallProject):
             def bound_call(context, tool, parameters):
                 if tool == "list_kbs":
                     inventory_calls.append(parameters)
-                    if parameters.get("offset") == 8:
+                    if parameters.get("offset") == 80:
                         raise ValueError("fixture continuation failure")
                 return call(context, tool, parameters)
 
@@ -1839,7 +1839,7 @@ class SourceRecallTests(RecallProject):
 
         with patch.object(operations, "catalogue_evidence", side_effect=fail_second_page):
             partial = operations.evidence(contract, {}, store=self.store)
-        self.assertEqual([row["kb"] for row in partial["aliases"]], names[:8])
+        self.assertEqual([row["kb"] for row in partial["aliases"]], names[:80])
         first, last = partial["required_evidence"]
         self.assertEqual(first["status"], "PASS")
         self.assertEqual((last["status"], last["lookup_status"]), ("UNKNOWN", "alias_unprobed"))
@@ -1848,7 +1848,7 @@ class SourceRecallTests(RecallProject):
         self.assertEqual(last["next_lookup"], coverage["next_lookup"])
         self.assertEqual(last["restart_lookup"], coverage["restart_lookup"])
         self.assertEqual(inventory_calls, [
-            dict(detail="references", aliases=names, limit=8, reply_bytes=8192),
+            dict(detail="references", aliases=names, reply_bytes=0),
             last["next_lookup"]["arguments"],
         ])
         self.assertNotIn("inventory_recovery", partial)

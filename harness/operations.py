@@ -771,7 +771,7 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
                 not_run.append(dict(method=method, term=term, reason=source_gap or "a direct term found an eligible provision"))
                 continue
         args = dict(detail="references", sources=[kb], term=term, kind=spec["kind"],
-                    mode="phrase" if method == "fts" else "exact", page_size=10, reply_bytes=16_384)
+                    mode="phrase" if method == "fts" else "exact", page_size=10, reply_bytes=0)
         continued_from = None
         if next_page is not None:
             args.update(next_page)
@@ -782,17 +782,25 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
             source_revision = prior_lookup.get("source_revision")
             expected = dict(previous_args or {})
             offset, snapshot = expected.pop("offset", None), expected.pop("snapshot", None)
+            previous_reply_bytes = expected.pop("reply_bytes", None)
+            current_query = {key: value for key, value in args.items() if key != "reply_bytes"}
             next_offset = page.get("next_offset") if isinstance(page, dict) else None
-            if (source_revision == allowed["revision"] and expected == args
+            if (source_revision == allowed["revision"] and expected == current_query
                     and isinstance(snapshot, str) and snapshot
                     and type(offset) is int and type(next_offset) is int and offset == next_offset
                     and offset > page.get("offset", -1)
                     and page.get("has_more") is True):
+                if previous_reply_bytes is None:
+                    args.pop("reply_bytes", None)
+                else:
+                    args["reply_bytes"] = previous_reply_bytes
                 args.update(offset=offset, snapshot=snapshot)
                 continued_from = prior_lookup.get("request_id")
         completed_phase = next((phase for phase in prior_lookup.get("completed", ())
                                 if phase.get("method") == method
-                                and phase.get("arguments") == args
+                                and isinstance(phase.get("arguments"), dict)
+                                and {key: value for key, value in phase["arguments"].items() if key != "reply_bytes"}
+                                == {key: value for key, value in args.items() if key != "reply_bytes"}
                                 and phase.get("source_revision") == allowed["revision"]
                                 and phase.get("coverage_complete") is True), None) if isinstance(prior_lookup, dict) else None
         if completed_phase:
@@ -1015,6 +1023,7 @@ def recover_original(call, identity, spec, aliases, shared_call, receipt):
 
 
 def recall_required(call, contract, aliases, result, *, inventory_unread=()):
+    inventory_unread = set(inventory_unread)
     specifications = contract["evidence_requirements"]
     require(type(specifications) is dict, "expected evidence requirements by ID")
     declared = result["evidence_policy"]
@@ -1040,21 +1049,63 @@ def recall_required(call, contract, aliases, result, *, inventory_unread=()):
                     and text(target) not in inventory_unread):
                 missing.add(target)
     if missing:
-        args = dict(detail="references", aliases=sorted(missing), limit=8, reply_bytes=8_192)
+        args = dict(detail="references", aliases=sorted(missing), reply_bytes=0)
         recovery = result["inventory_recovery"] = dict(arguments=args, missing=sorted(missing), restored=[])
         try:
-            inventory = call(None, "list_kbs", args)
-            listed = inventory["aliases"] if isinstance(inventory, dict) else inventory
-            require(isinstance(listed, list), "invalid alias inventory")
-            for target in missing:
-                candidates = [row for row in listed if isinstance(row, dict) and row.get("kb") == target]
-                if (len(candidates) == 1 and candidates[0].get("availability") == "available"
-                        and candidates[0].get("revision")):
-                    available[target] = candidates[0]
+            query = args
+            seen = set()
+            while True:
+                inventory = call(None, "list_kbs", query)
+                listed = inventory["aliases"] if isinstance(inventory, dict) else inventory
+                require(isinstance(listed, list), "invalid alias inventory")
+                changed = ({alias for key in ("changed_during_call", "changed_after_an_earlier_page")
+                            for alias in inventory.get(key, ()) if alias in missing}
+                           if isinstance(inventory, dict) else set())
+                if changed:
+                    for target in changed:
+                        available.pop(target, None)
+                    inventory_unread.update(changed)
+                    recovery["stale_aliases"] = sorted(changed)
+                    recovery["restart_lookup"] = dict(tool="list_kbs", arguments=args)
+                    break
+                for row in listed:
+                    if not isinstance(row, dict) or row.get("kb") not in missing:
+                        continue
+                    target = row["kb"]
+                    require(target not in seen, "ambiguous alias inventory")
+                    seen.add(target)
+                    if row.get("availability") == "available" and row.get("revision"):
+                        available[target] = row
+                if not isinstance(inventory, dict):
+                    break
+                page = inventory.get("page") or {}
+                offset, snapshot = page.get("next_offset"), page.get("snapshot")
+                if inventory.get("diagnostic"):
+                    recovery["diagnostic"] = inventory["diagnostic"]
+                if offset is None:
+                    if page.get("has_more"):
+                        recovery["diagnostic"] = recovery.get("diagnostic", "inventory continuation unavailable")
+                    else:
+                        recovery.pop("next_lookup", None)
+                    break
+                require(snapshot and type(offset) is int and offset > query.get("offset", 0),
+                        "inventory continuation did not advance")
+                if query.get("snapshot"):
+                    require(snapshot == query["snapshot"], "inventory snapshot mismatch")
+                query = dict(args, offset=offset, snapshot=snapshot)
+                recovery["next_lookup"] = dict(tool="list_kbs", arguments=query)
             recovery["restored"] = sorted(missing.intersection(available))
             result["aliases"] = list(available.values())
         except CATALOGUE_ERRORS as exc:
             recovery["failure"] = type(exc).__name__
+            recovery["restored"] = sorted(missing.intersection(available))
+            result["aliases"] = list(available.values())
+        if recovery.get("failure") or recovery.get("diagnostic") or recovery.get("stale_aliases"):
+            inventory_unread.update(missing - set(available))
+            coverage = result.setdefault("inventory_coverage", {})
+            for name in ("next_lookup", "restart_lookup", "stale_aliases"):
+                if name in recovery:
+                    coverage[name] = recovery[name]
     records = []
     pinned_reads = {}
 
@@ -1119,9 +1170,7 @@ def catalogue_evidence(call, contract, data, result, optional=False, *, follow_i
     retrieval = contract.get("retrieval")
     search_requested = ("evidence_requirements" not in contract and not contract.get("resource")
                         or contract.get("require_search") or retrieval)
-    expand_inventory = follow_inventory and (
-        "evidence_requirements" in contract or retrieval or contract.get("resource") or contract.get("require_search")
-    )
+    expand_inventory = follow_inventory
 
     def search(arguments):
         try:
@@ -1137,7 +1186,7 @@ def catalogue_evidence(call, contract, data, result, optional=False, *, follow_i
                 arguments=arguments, failure=type(exc).__name__, reason=str(exc)))
             return dict(outcome="incomplete", sources=[], matches=[])
 
-    inventory_query = dict(detail="references", aliases=lookup["sources"], limit=8, reply_bytes=8_192)
+    inventory_query = dict(detail="references", aliases=lookup["sources"], reply_bytes=0)
     listed = call(None, "list_kbs", inventory_query)
     aliases = listed["aliases"] if isinstance(listed, dict) else listed
     require(isinstance(aliases, list) and all(isinstance(row, dict) for row in aliases),
@@ -1155,7 +1204,7 @@ def catalogue_evidence(call, contract, data, result, optional=False, *, follow_i
         stale_aliases.update(inventory_changes(listed))
     initial_known = {row["kb"] for row in aliases if row.get("availability", "available") == "available"
                      and row["kb"] not in stale_aliases}
-    initial_sources = list(dict.fromkeys(alias for alias in lookup["sources"] if alias in initial_known))[:8]
+    initial_sources = list(dict.fromkeys(alias for alias in lookup["sources"] if alias in initial_known))
     initial_search = dict(lookup, sources=initial_sources)
     if search_requested and initial_sources:
         result["search"] = search(initial_search)
@@ -1165,10 +1214,13 @@ def catalogue_evidence(call, contract, data, result, optional=False, *, follow_i
         coverage = result["inventory_coverage"] = {
             "coverage": listed.get("coverage"), "page": listed.get("page"),
         }
-        if page.get("snapshot") and type(page.get("next_offset")) is int:
+        if page.get("snapshot") and type(page.get("next_offset")) is int and page["next_offset"] > 0:
             coverage["next_lookup"] = dict(tool="list_kbs", arguments=dict(
                 inventory_query, offset=page["next_offset"], snapshot=page["snapshot"]))
             coverage["continuation_scope"] = "current catalogue coordinator connection"
+            coverage["restart_lookup"] = dict(tool="list_kbs", arguments=dict(inventory_query, offset=0))
+        elif page.get("has_more") or page.get("next_offset") is not None:
+            coverage["diagnostic"] = "inventory continuation unavailable or did not advance"
             coverage["restart_lookup"] = dict(tool="list_kbs", arguments=dict(inventory_query, offset=0))
         if listed.get("diagnostic"):
             coverage["diagnostic"] = listed["diagnostic"]
@@ -1204,6 +1256,8 @@ def catalogue_evidence(call, contract, data, result, optional=False, *, follow_i
                     inventory_query, offset=offset, snapshot=next_page["snapshot"]))
             if following.get("diagnostic"):
                 coverage["diagnostic"] = following["diagnostic"]
+            if next_page.get("has_more") and not coverage.get("next_lookup"):
+                coverage["diagnostic"] = "inventory continuation unavailable"
             if not coverage.get("next_lookup") and not coverage.get("diagnostic"):
                 inventory_unread.clear()
         if stale_aliases:
@@ -1259,8 +1313,8 @@ def catalogue_evidence(call, contract, data, result, optional=False, *, follow_i
         later = list(dict.fromkeys(alias for alias in available["sources"] if alias not in initial_sources))
         if later:
             result["additional_searches"] = []
-            for offset in range(0, len(later), 8):
-                arguments = dict(lookup, sources=later[offset:offset + 8])
+            for alias in later:
+                arguments = dict(lookup, sources=[alias])
                 result["additional_searches"].append(dict(arguments=arguments, result=search(arguments)))
         search_incomplete = bool(inventory_unread or result.get("failed_searches"))
         if search_incomplete or later:
@@ -1819,7 +1873,7 @@ def evidence(contract, data, *, project=None, store=None, procedure_revision=Non
         sources=contract.get("aliases", ["engineering"]),
         page_size=10,
         detail="references",
-        reply_bytes=16_384,
+        reply_bytes=0,
     )
     result = dict(
         aliases=[],
