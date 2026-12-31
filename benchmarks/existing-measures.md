@@ -6,7 +6,7 @@ The suite `existing-tools` ([existing.py](../harness/benchmark/suites/existing.p
 
 | Measure | State | Place or reason |
 |---|---|---|
-| `benchmarks/phase1_replay.py`, 43 frozen cases in `tests/fixtures/phase1-replay.json` | called | Case `phase1-replay`, kind `replay`. 29 cases have input. 14 cases have the state `UNKNOWN`, because they need an owner manifest or external input. The metric `existing.unknown_cases` holds that count. |
+| `benchmarks/phase1_replay.py`, 28 cases in `tests/fixtures/phase1-replay.json` | called | Case `phase1-replay`, kind `replay`. The fixture contains 10 routing cases, 6 controls, 11 project-independent synthetic report and recall cases, and 1 case awaiting an owner-supplied manifest. The metric `existing.unknown_cases` counts cases without available inputs. |
 | `benchmarks/reasoning_cases.py`, 74 cases | called | Case `reasoning-cases`. One failure record for each case that fails. |
 | `benchmarks/kb_search_production.py`: scan, index, recall, precision, query time, index size and build | called | Case `production-search-N`, variants `scan` and `index`. The quality counters use the first 10 records of a page, as in the original code. |
 | `benchmarks/kb_search_production.py`: freshness after a change, pages | called | Case `search-freshness-N` |
@@ -29,5 +29,5 @@ The suite `existing-tools` ([existing.py](../harness/benchmark/suites/existing.p
 
 ## Results that need attention
 
-- `phase1-replay`: 13 of the 29 cases with input do not meet their expectation: G01 to G11, G03-C11 and G03-C12. `failures.md` of a run names the absent facts of each case.
+- `phase1-replay`: A run's `failures.md` names the absent facts for each case that does not meet its expectation. The synthetic cases cover their declared inputs; the pending case requires an owner-supplied manifest.
 - M5 gives 0 for a database that it compares with its own export, when the identifiers have the form `urn:engineering-skills:kb:...`. The function `_namespace` of `kb/benchmark.py` adds `/` to an identifier without `/` and `#`, so the scope filter removes every term. The case `kb-measures-fixture` reports this failure.

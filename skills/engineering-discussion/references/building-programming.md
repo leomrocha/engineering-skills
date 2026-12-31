@@ -18,19 +18,13 @@ For the published Happy Valley Children’s Museum entry group, replay `R-ARCH-W
 
 For a Canadian building project using the RAIC Canadian Handbook of Practice for Architects, Third Edition, consult chapter 6.1 during predesign. Compare the owner’s need with the existing conditions, document alternatives, and keep the estimate basis separate from the owner’s budget. Report missing alternatives or cost evidence before recommending the owner’s next decision. At schematic design, use chapter 6.2 to review the current program revision, survey and planning basis, assumptions, meeting record, and written client approval. If the program changes, take the affected decision back to the client and retain the previous approval against its original revision. These handbook checks address professional practice. Check jurisdiction-specific statutory requirements using their own sources.
 
-For a comparison with a named historical building, search the inventory by catalogue ID. The French regional inventory records IA42002152 at Mérigneux, Lézigneux, and IA42003356 at La Grange Froide, Magneux-Haute-Rive. Preserve each dossier’s language, location, date or period, materials, source and rights statement. A successful attribution check supports the record citation. A present-day condition assessment or site visit requires independent evidence or permission.
 
-For an English National Heritage List legacy building entry, inspect the Details section and keep its record date and source. If the description omits an interior feature, record its presence as undetermined. An absence claim needs separate evidence. The description alone does not resolve designation extent, site access, or current physical condition.
 
 For an adopted Canadian building-program handoff, compare the current functional program ID and revision with both the written owner approval and the revision sent to the design team. If either revision differs, reopen the affected handoff with the owner. If two approval records conflict, retain both and request a disposition. A successful field comparison confirms the documented handoff only.
 
-For CISA's Vincenzo Scamozzi work list, identify each villa by the listed name, place and date. An exhibition date describes the exhibition; use the work list for the villa's date. For UNESCO property 1321, the publisher’s Brief synthesis associates Cité Frugès with Purism and the Marseille Unité d’habitation with Brutalism. Keep the association attached to its cited component and publisher. A new building needs its own evidence.
 
-For the Canadian Register entry 6727, record the Churchill station construction period, formal recognition date and register listing date as separate events. Cite each date with its label. Request an unobserved date before completing the chronology.
 
-For Völklingen Ironworks, preserve the label on each area. UNESCO gives approximately 6 ha in its description and 7.46 ha in its property metadata. The management section describes conservation inspections. Refer a current structural condition or capacity question to a qualified project inspection with its own evidence.
 
-For Curzon Street Station, use the Science Museum Group parent archive to establish the collection scope and item records for the drawing attribution. CZNST/1 depicts basement walls and CZNST/6 depicts roof trusses and ceiling timbers. Check the item date and signatures on each record. The catalogue date range, access policy and drawing rights are separate fields. Establish as-built dimensions and current condition from independent project evidence.
 
 For an architectural inventory comparison, pin each individual site or item and cite the issuer’s record and locator. Record what the source actually describes, its date and reuse terms. Ask for a field observation when the decision requires current condition. Catalogue descriptions support attribution within their source scope.
 
