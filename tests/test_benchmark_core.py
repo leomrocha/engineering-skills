@@ -262,13 +262,6 @@ class Adapters(unittest.TestCase):
         self.assertTrue(self.score('reasoning-cases', rows[:1]).passed)
         self.assertFalse(self.score('reasoning-cases', []).passed)
 
-    def test_unknown_replay_cases_are_no_success(self):
-        rows = [dict(case_id='a', state='DONE', failure_kind=None), dict(case_id='b', state='UNKNOWN', failure_kind='x')]
-        verdict = self.score('phase1-replay', rows)
-        self.assertEqual([(row.metric, row.value) for row in verdict.observations],
-                         [('outcome.correct_answers', 1.0), ('existing.unknown_cases', 1)])
-        self.assertFalse(self.score('phase1-replay', rows[1:]).passed)
-
     def test_absent_measures_are_null_with_a_reason(self):
         verdict = self.score('kb-measures-fixture', dict(version=9, measures={}))
         self.assertFalse(verdict.passed)

@@ -1016,8 +1016,8 @@ class Reports(unittest.TestCase):
         self.assertEqual((found["decisions"][0]["owner"], found["complete"]), (None, False))
         self.assertIn("- Owner: not recorded", found["markdown"])
 
-    def test_the_expectations_of_the_replay_stay_equal(self):
-        data = json.loads((ROOT / "tests/fixtures/phase1-replay.json").read_text())
+    def test_the_workflow_regression_expectations_stay_equal(self):
+        data = json.loads((ROOT / "tests/fixtures/workflow_regression.json").read_text())
         self.assertEqual(hashlib.sha256(json.dumps(data["expectations"], sort_keys=True).encode()).hexdigest(),
                          "167cf8ac9f9559db1bc166f523578ac0c652da09d8646dfb14c1004e6d998e36")
 

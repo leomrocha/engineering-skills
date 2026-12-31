@@ -15,7 +15,6 @@ from harness.benchmark.suite import ROOT, Suite
 from kb.database import open_database
 
 ROWS = {'standard': 5000, 'full': 100000}
-REVISION = '0' * 40       # phase1_replay needs a commit text; the run record holds the real revision
 SOURCE = dict(license='project license', revision='files of this package version')
 # code: identifier, title of kb/benchmark.py, metric kind, direction, unit, reason that a run without a model omits it
 MEASURES = {
@@ -53,9 +52,6 @@ METRICS = [metric(f'kb-measure.{name}', f'{code}: {title}', f'What does the meas
                   direction, unit, 'numerator of the tool', 'denominator of the tool', 'see the text of kb/benchmark.py',
                   f'function {code} of kb/benchmark.py, unchanged', 'kb/benchmark.py')
            for code, (name, title, kind, direction, unit, _) in MEASURES.items()] + [
-    metric('existing.unknown_cases', 'Cases that the tool leaves unknown', 'How many cases of the tool have no input here?',
-           'count', 'lower', 'cases', 'cases with the state UNKNOWN', 'not applicable',
-           'the cases need private or external input', 'count', 'benchmarks/phase1_replay.py'),
     metric('existing.index_bytes', 'Size of the search index', 'How many bytes does the search index use?', 'size', 'lower',
            'bytes', 'bytes of the index file', 'not applicable', 'synthetic rows are shorter than most source statements',
            'file size', 'benchmarks/kb_search_production.py')]
@@ -77,6 +73,7 @@ def case(ident, title, purpose, task, expected, scoring, reason, source, **field
 
 class Existing(Suite):
     id = 'existing-tools'
+    version = 2
     title = 'Measures that existed before this benchmark'
     question = 'Which results do the existing measures of this project give for this version?'
     variants = (Variant('tool', 'Existing tool', 'Call the existing measure with its own scoring.'),
@@ -98,12 +95,6 @@ class Existing(Suite):
                  'Each case function returns true. A case that fails is one failure record.',
                  'The cases have a known answer and cover contradiction, comparison and decision.',
                  'benchmarks/reasoning_cases.py', profiles=fixed),
-            case('phase1-replay', 'Replay of the frozen workflow cases', 'Keep the behavior checks of phase1_replay.py.',
-                 'Replay each case of tests/fixtures/phase1-replay.json.', dict(state='DONE for each case with input'),
-                 'Required, permitted and forbidden behavior of each case agree with its own expectation. UNKNOWN is '
-                 'counted apart and is no success.', 'The cases check visible facts and effects of the launcher and hooks.',
-                 'tests/fixtures/phase1-replay.json', kind='replay', profiles=fixed,
-                 known_bias='A replay measures the replay. It gives no token count and no human effort.'),
             case('workflow-usage', 'Counters of workflow usage', 'Check harness/workflow_usage.py on a known sequence.',
                  'Record one failure, one retry that succeeds, one submission and one signal; read the report.',
                  dict(attempts=2, retries=1, recoveries=1, observed_s=3.5, submissions=1, interactions=1,
@@ -156,7 +147,6 @@ class Existing(Suite):
 
     def prerequisites(self, case, variant):
         needed = {'reasoning-cases': ['benchmarks/reasoning_cases.py', 'tests/test_reasoner.py', 'tests/test_planning.py'],
-                  'phase1-replay': ['benchmarks/phase1_replay.py', 'tests/fixtures/phase1-replay.json'],
                   'kb-measures-fixture': ['tests/fixtures/ontology_defects.json']}.get(case.id, [])
         needed = [*needed, *([case.input['database']] if 'database' in case.input else []),
                   *(['benchmarks/kb_search_production.py'] if 'rows' in case.input else [])]
@@ -186,17 +176,6 @@ class Existing(Suite):
     def run(self, ctx, case, variant, state):
         if case.id == 'reasoning-cases':
             return tool('reasoning_cases', 'benchmarks').run()
-        if case.id == 'phase1-replay':
-            replay = tool('phase1_replay', 'benchmarks')
-            cases, expected = replay.load_manifest(ROOT / 'tests/fixtures/phase1-replay.json')
-            rows = [replay.replay_case(row, expected[row['case_id']], REVISION) for row in cases]
-            ctx.observe('context.bytes', sum(layer['bytes'] for row in rows for layer in row['bytes_by_layer'].values()),
-                        method='phase1_replay')
-            ctx.observe('work.tool_calls', sum(len(row['actual_calls']) for row in rows), method='phase1_replay')
-            for name in ('tokens.input', 'tokens.output'):
-                ctx.missing(name, 'a replay starts no model, so no usage record exists')
-            return [{name: row.get(name) for name in ('case_id', 'state', 'failure_kind', 'reason', 'scores', 'retries',
-                                                      'prerequisite')} for row in rows]
         if case.id == 'workflow-usage':
             return usage_report(ctx.folder)
         if case.id.startswith('kb-measures'):
@@ -222,9 +201,6 @@ class Existing(Suite):
             return score_search(output)
         if case.id == 'reasoning-cases':
             checks = [(row['name'], row['passed'], row['error'] or 'wrong result') for row in output]
-        elif case.id == 'phase1-replay':
-            checks = [(row['case_id'], row['state'] == 'DONE', replay_reason(row)) for row in output
-                      if row['state'] != 'UNKNOWN']
         elif case.id == 'workflow-usage':
             checks = [(name, output[name] == value, f'observed {output[name]}') for name, value in case.expected.items()]
         else:
@@ -240,23 +216,7 @@ class Existing(Suite):
         good = len(checks) - len(failures)
         rows = [Observation('outcome.correct_answers', good / len(checks), 'computed', numerator=good,
                             denominator=len(checks), method='scoring of the tool')] if checks else []
-        if case.id == 'phase1-replay':
-            rows.append(Observation('existing.unknown_cases', len(output) - len(checks), method='phase1_replay',
-                                    reason='these cases need an owner manifest or external input'))
         return Score(bool(checks) and not failures, 'wrong' if failures else 'correct', rows, failures)
-
-
-def replay_reason(row):
-    """Differences that the tool found: absent, forbidden and other behavior in each category."""
-    if not row.get('scores'):
-        return row.get('reason') or row['failure_kind']
-    parts = []
-    for name, value in row['scores'].items():
-        other = [item for item in value['O'] if item not in value['E'] and item not in value['P']]
-        for title, items in (('absent', value['missing']), ('forbidden', value['forbidden']), ('not permitted', other)):
-            if items:
-                parts.append(f'{name} {title}: {", ".join(items)}')
-    return '; '.join(parts) or row['failure_kind']
 
 
 def usage_report(folder):

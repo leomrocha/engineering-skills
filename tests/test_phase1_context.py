@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from benchmarks import phase1_replay
+from workflow_fixtures import choose_route
 from harness import cli, disclosure, operations, session_start
 from harness.state import RelatedObjects, Store
 from installers.native import activate_local
@@ -1151,7 +1151,7 @@ class ProjectContext(test_phase1_recall.RecallProject):
 
     def test_a_failure_gives_its_cause_and_the_stages_that_wait(self):
         with patch.object(sys, "stdin", io.StringIO("")):
-            route = phase1_replay.choose_route(self.store, [], {
+            route = choose_route(self.store, [], {
                 "measure": [], "design": ["measure"], "report": ["design"], "survey": []}, scope="Bay 04")
         ref = dict(route, stage_id="measure", authorization_event_id="none")
         with self.store.transaction() as state:

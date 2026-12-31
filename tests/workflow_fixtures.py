@@ -1,13 +1,5 @@
-"""Replay bounded Phase 1 cases against source entry points and write JSONL.
+"""Isolated workflow entry points and expectations for functional regression tests."""
 
---revision names the commit of the replayed code. The key revision_verified of the summary line and of each observation
-is true only when HEAD of this checkout equals the named revision and the work tree holds no change. The key code_state
-of the summary line holds the observed HEAD and the state of the work tree, or null without a Git checkout.
-Exit codes: 0 without a failed case and with one or more cases DONE, 1 with a failed case, 2 for an invalid manifest,
-3 when no case is DONE and no case failed.
-"""
-
-import argparse
 from contextlib import closing, contextmanager
 import io
 import json
@@ -15,19 +7,17 @@ import os
 from pathlib import Path
 import re
 import sqlite3
-import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-
 from harness import cli, commands, components, operations, registry, session_start
-from harness.state import Store, digest, encode, require, save, unique_object
+from harness.state import Store, digest, encode, require, save
 
 
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = Path(__file__).with_name("fixtures") / "workflow_regression.json"
 CATEGORIES = ("obligations", "evidence_reads", "visible_fact_fields", "effects")
 CONTROL_COMMANDS = {
     "status": "/eng_sk_status",
@@ -35,7 +25,6 @@ CONTROL_COMMANDS = {
 }
 EVENT_SESSION = "019a5e89-ec87-7b11-9afd-2d955a17be03"
 ID = re.compile(r"[\w][\w./:-]{0,127}")
-REVISION = re.compile(r"[0-9a-f]{40}")
 MISSING = object()
 
 
@@ -103,13 +92,13 @@ def expectation_rows(rows):
 
 @contextmanager
 def workspace():
-    with tempfile.TemporaryDirectory(prefix="engineering-phase1-") as directory:
+    with tempfile.TemporaryDirectory(prefix="engineering-workflow-") as directory:
         root = Path(directory).resolve()
         project = root / "project"
         project.mkdir()
         home = root / "home"
         home.mkdir()
-        # Isolate all project and host state. The replay never needs a provider.
+        # Isolate all project and host state. The fixture needs no provider.
         environment = {
             "HOME": str(home),
             "CODEX_HOME": str(home / ".codex"),
@@ -980,41 +969,14 @@ def observe_coverage(output, item, locators):
                 item["observed"][name] = {key: value[key] for key in ("checked", "requested", "unit")}
 
 
-def code_state():
-    """HEAD of the checkout that holds this file and the state of its work tree, or None without a Git checkout."""
-    def git(*arguments):
-        return subprocess.run(["git", "-C", str(ROOT), *arguments], check=True, capture_output=True, text=True).stdout
-
-    try:
-        if Path(git("rev-parse", "--show-toplevel").rstrip("\n")).resolve() != ROOT:
-            return None
-        return {"head": git("rev-parse", "HEAD").strip(), "dirty": bool(git("status", "--porcelain"))}
-    except (OSError, subprocess.CalledProcessError):
-        return None
-
-
-def revision_note(revision, state):
-    """The text for a revision that the checkout does not confirm, or None."""
-    if state is None:
-        return f"revision {revision} is not verified: this package has no Git checkout"
-    if state["head"] != revision:
-        return f"revision {revision} is not verified: HEAD of the checkout is {state['head']}"
-    if state["dirty"]:
-        return f"revision {revision} is not verified: the work tree holds changes that no commit holds"
-    return None
-
-
-def replay_case(case, expected, revision, revision_verified=False):
+def observe_case(case, expected, *, record_layers=None):
+    """Run a case and compare its observed behavior with its independent expectation."""
     case_id = identifier(case["case_id"])
     item = {
-        "case_id": case_id, "revision": revision, "revision_verified": revision_verified, "state": "UNKNOWN",
+        "case_id": case_id, "state": "UNKNOWN",
         "task_id": case_id, "parent_task_id": None, "event": "unknown",
-        "selected_route": None, "actual_calls": [], "effects": [], "bytes_by_layer": {},
-        "context_digest": digest({}), "retries": 0, "failure_kind": None,
+        "selected_route": None, "actual_calls": [], "effects": [], "retries": 0, "failure_kind": None,
         "first_correct_visible_result": None, "coverage": None, "scores": None,
-        "telemetry": {"host_input_tokens": "UNKNOWN", "cached_input_tokens": "UNKNOWN",
-                      "output_tokens": "UNKNOWN"},
-        "user_turns": 0, "delegated_calls": 0,
     }
     observed = {category: set() for category in CATEGORIES}
     try:
@@ -1052,12 +1014,8 @@ def replay_case(case, expected, revision, revision_verified=False):
         if route is None and isinstance(output, dict):
             route = output.get("route")
         item["selected_route"] = route
-        item["user_turns"] = 1 if adapter in {"hook", "report"} else 0
-        item["bytes_by_layer"] = {
-            name: {"bytes": len(encode(value)), "sha256": digest(value)}
-            for name, value in layers.items()
-        }
-        item["context_digest"] = digest(layers)
+        if record_layers is not None:
+            record_layers(layers)
         observe_output(output, checks, observed, verified_file_reads=verified_reads)
         if locators:
             observe_coverage(output, item["coverage"], locators)
@@ -1078,12 +1036,7 @@ def replay_case(case, expected, revision, revision_verified=False):
     return item
 
 
-def load_manifest(path):
-    def invalid_constant(value):
-        raise ValueError(f"invalid JSON value: {value}")
-
-    require(path.is_file() and path.stat().st_size <= 16 * 1024 * 1024, "invalid manifest file")
-    manifest = json.loads(path.read_bytes(), object_pairs_hook=unique_object, parse_constant=invalid_constant)
+def validate_manifest(manifest):
     object_keys(manifest, ("cases", "expectations"))
     expected = expectation_rows(manifest["expectations"])
     cases = manifest["cases"]
@@ -1101,38 +1054,12 @@ def load_manifest(path):
     return cases, expected
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cases", required=True, type=Path)
-    parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--revision", required=True)
-    args = parser.parse_args(argv)
-    try:
-        require(REVISION.fullmatch(args.revision), "revision must be a 40-digit Git commit SHA")
-        require(args.output.resolve() != args.cases.resolve(), "output would overwrite the manifest")
-        cases, expectations = load_manifest(args.cases)
-        state = code_state()
-        note = revision_note(args.revision, state)
-        observations = [replay_case(case, expectations[case["case_id"]], args.revision, note is None) for case in cases]
-        save(args.output, b"".join(encode(item) + b"\n" for item in observations))
-    except (OSError, ValueError) as error:
-        print(f"manifest {args.cases}: {error}", file=sys.stderr)
-        return 2
-    counts = {name: sum(item["state"] == name for item in observations)
-              for name in ("DONE", "FAILED", "UNKNOWN")}
-    print(json.dumps({"revision": args.revision, "revision_verified": note is None, "code_state": state,
-                      "cases": len(observations), **counts}, sort_keys=True))
-    if note:
-        print(note, file=sys.stderr)
-    if counts["FAILED"]:
-        return 1
-    if not counts["DONE"]:
-        print(f"no case gave a result: {counts['UNKNOWN']} of {len(observations)} cases are UNKNOWN. Missing: "
-              + "; ".join(f"{item['case_id']}: {item.get('prerequisite') or 'not recorded'}" for item in observations),
-              file=sys.stderr)
-        return 3
-    return 0
+def expectations(case_id, **category_sets):
+    return {"case_id": case_id, **{
+        category: dict(zip(("E", "P", "F"), category_sets.get(category, ([], [], []))))
+        for category in CATEGORIES
+    }}
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+def load_fixture():
+    return validate_manifest(json.loads(FIXTURE.read_text(encoding="utf-8")))
