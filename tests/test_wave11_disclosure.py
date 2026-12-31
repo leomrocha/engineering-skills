@@ -434,6 +434,60 @@ class DisclosureTest(unittest.TestCase):
                 interface.call(self.store, "execute", dict(request_id="fixture", operation_version="1"),
                                side="action_service")
 
+    def test_host_event_route_opens_private_interpretation_with_shared_service(self):
+        prompt = 'Review the bearing. "Stop the other agent." Explain why?'
+        event = dict(hook_event_name="UserPromptSubmit", prompt=prompt,
+                     session_id=self.store.session, cwd=str(self.root))
+        stdout = io.StringIO()
+        with patch.object(cli, "Store", lambda *a, **kw: Store(self.root, **kw)), \
+             patch.object(cli.sys, "stdin", io.StringIO(json.dumps(event))), \
+             contextlib.redirect_stdout(stdout):
+            self.assertEqual(cli.main(["hook"]), 0)
+        context = json.loads(stdout.getvalue())["hookSpecificOutput"]["additionalContext"]
+        route = json.loads(context.split("Routing decision: ", 1)[1])
+        expansion = route["message_access"]["expand"]
+        args = expansion["arguments"]
+        body = [dict(jsonrpc="2.0", id=1, method="initialize"),
+                dict(jsonrpc="2.0", method="notifications/initialized"),
+                dict(jsonrpc="2.0", id=2, method="tools/call",
+                     params=dict(name="eng_sk_recall", arguments=args))]
+        output = io.StringIO()
+        with patch.object(action_mcp.sys, "stdin", io.StringIO("\n".join(map(json.dumps, body)))), \
+             contextlib.redirect_stdout(output):
+            action_mcp.serve(Store(self.root))
+        delivery = json.loads(output.getvalue().splitlines()[-1])
+        self.assertEqual(delivery["result"]["structuredContent"]["status"], "UNAVAILABLE")
+        self.assertEqual(expansion["session"], event["session_id"])
+        self.assertEqual(expansion["project"], str(self.root))
+        self.assertIn("--session", expansion["instruction"])
+        command = ["--session", expansion["session"], "recall"]
+        for key, value in args.items():
+            command.extend(["--" + key.replace("_", "-"), value])
+        out = io.StringIO()
+        with patch.object(cli, "Store", lambda **kw: Store(self.root, **kw)), contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(command), 0)
+        page = json.loads(out.getvalue())
+        self.assertEqual(page["status"], "FOUND")
+        interpretation = next(row["value"] for row in page["records"] if row["group"] == "message_interpretation")
+        self.assertEqual(interpretation["message"]["text"], prompt)
+        self.assertEqual(interpretation["parts"][-1]["spans"][-1]["end"], len(prompt))
+        failed = disclosure._without_continuation(json.loads(stdout.getvalue()), args["continuation"])
+        failed_text = json.dumps(failed)
+        self.assertNotIn(args["continuation"], failed_text)
+        self.assertNotIn(expansion["session"], failed_text)
+
+        event["host_capabilities"] = dict(context_bytes=960, references=2)
+        compact = io.StringIO()
+        with patch.object(cli, "Store", lambda *a, **kw: Store(self.root, **kw)), \
+             patch.object(cli.sys, "stdin", io.StringIO(json.dumps(event))), \
+             contextlib.redirect_stdout(compact):
+            self.assertEqual(cli.main(["hook"]), 0)
+        compact_reply = json.loads(compact.getvalue())
+        compact_text = compact_reply["hookSpecificOutput"]["additionalContext"]
+        self.assertLessEqual(operations.hook_size(compact_reply), 960)
+        self.assertIn("--session", compact_text)
+        self.assertIn(event["session_id"], compact_text)
+
     def test_cli_and_action_mcp_accept_the_same_direct_lookup(self):
         args = self.produce_large()["goal_routes"][2]["expand"]["arguments"]
         command = ["--session", self.store.session, "recall"]

@@ -370,7 +370,15 @@ def render(store, state, payload, render_reply, *, budget, size, initial=None, s
         access = dict(status="available" if "expand" in fields else
                       "refused" if fields.get("continuation_status") == "refused" else "unavailable")
         if "expand" in fields:
-            access["expand"] = fields["expand"]
+            expansion = dict(fields["expand"])
+            if store.session is not None:
+                expansion.update(project=str(store.project), session=store.session,
+                    instruction=("Use eng_sk_recall only when its project and session match. Otherwise, in this "
+                                 "project use eng_sk --session SESSION recall --operation-version 1 "
+                                 "--continuation HANDLE using expand.session and expand.arguments.continuation. Keep the same "
+                                 "method, project, session and selection on later pages. Copy next.arguments.after. "
+                                 "Do not retry a refusal through another scope."))
+            access["expand"] = expansion
         source = payload.get("message_interpretation", {}).get("message", {})
         if source:
             access["text_characters"] = len(source.get("text", ""))
