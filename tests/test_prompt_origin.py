@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from harness import cli, incidents, operations
+from harness import cli, disclosure, incidents, operations
 from harness.state import Store
 
 DUTY = "Order of work. Your workflow stays yours: you start, stop and correct its steps."
@@ -63,6 +63,49 @@ class PromptOriginTests(unittest.TestCase):
     def test_tag_name_in_a_sentence_stays_user_text(self):
         for prompt in ("Stop the run that prints <task-notification> twice", "<task-notification> is wrong, stop the run"):
             self.assertEqual(incidents.user_text(prompt), prompt)
+
+    def test_client_removal_retains_original_character_positions(self):
+        prompt = message("Stop the run") + "\nReview software architecture"
+        text, offsets = incidents.user_text_with_offsets(prompt)
+        self.assertEqual(text, "Review software architecture")
+        self.assertEqual(prompt[offsets[0]:offsets[-1] + 1], text)
+        reply = self.hook(prompt)
+        route = json.loads(reply["hookSpecificOutput"]["additionalContext"].split("Routing decision: ", 1)[1])
+        self.assertEqual(route["message_access"]["source_spans"],
+                         [dict(start=offsets[0], end=offsets[-1] + 1)])
+
+    def test_discontinuous_user_text_and_question_keep_original_spans(self):
+        prompt = "Review the bearing.\n" + notification("Stop every task") + "\nExplain why?"
+        text, offsets = incidents.user_text_with_offsets(prompt)
+        with tempfile.TemporaryDirectory() as volatile:
+            path = Path(volatile) / "scope.json"
+            with patch.object(disclosure, "_runtime", side_effect=lambda _store, create=False: path):
+                reply = self.hook(prompt)
+                route = json.loads(reply["hookSpecificOutput"]["additionalContext"].split("Routing decision: ", 1)[1])
+                access = route["message_access"]
+                self.assertEqual("".join(prompt[row["start"]:row["end"]] for row in access["source_spans"]), text)
+                result = disclosure.recall(self.store, self.store.snapshot(),
+                                           **access["expand"]["arguments"], group="message_interpretation")
+                self.assertEqual(result["status"], "FOUND")
+                parts = result["records"][0]["value"]["parts"]
+                questions = [row for row in parts if "question" in row["intents"]]
+                self.assertTrue(any("?" in "".join(prompt[span["start"]:span["end"]] for span in row["spans"])
+                                    for row in questions))
+
+    def test_command_alias_passes_the_original_prefix_span_to_its_caller(self):
+        prompt = "/engineering-skills:eng_sk_status"
+        observed = []
+        original = cli.prompt_reply
+        def capture(store, event):
+            observed.append(dict(event))
+            return original(store, event)
+        with patch.object(cli, "prompt_reply", capture):
+            alias = self.hook(prompt)
+        direct = self.hook("/eng_sk_status")
+        self.assertEqual(alias, direct)
+        self.assertEqual(observed[0]["_source_prefix_span"],
+                         (0, len("/engineering-skills:eng_sk_")))
+        self.assertEqual(observed[0]["prompt"], "/eng_sk_status")
 
     def test_foreign_correction_gives_no_signal(self):
         text = "No, that is wrong. I told you to use metres."

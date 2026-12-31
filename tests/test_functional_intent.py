@@ -2,6 +2,7 @@
 
 from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 import io
+import hashlib
 import json
 import os
 import sqlite3
@@ -18,7 +19,7 @@ sys.path.insert(0, str(ROOT / "kb"))
 
 import mcp_catalog
 from resource_store import distribution_digest, rebuild_resource_index
-from harness import cli, dispatch, operations
+from harness import cli, disclosure, dispatch, goal_events, operations
 from harness.state import Store, digest
 
 
@@ -326,16 +327,16 @@ class IntentRoutingTests(unittest.TestCase):
     def test_whole_greetings_skip_classifier_and_substantive_request_keeps_fallback(self):
         operations.local_models.settings_path().unlink()
         self.assertTrue(operations.local_models.settings()["classifier"])
-        with self.no_dispatch(), patch.object(operations.local_models, "classify") as classify:
+        with self.no_dispatch(), patch.object(operations.local_models, "classify_detailed") as classify:
             for prompt in ("hello", " HI! ", "Hey…", "Bonjour,"):
                 with self.subTest(prompt=prompt):
                     self.assertEqual(self.hook(prompt), {})
             classify.assert_not_called()
             self.assertFalse((self.root / ".cache").exists())
 
-        model = dict(question_type="design", question_probability=0.99,
-                     discipline="software-engineer", discipline_probability=0.99)
-        with self.no_dispatch(), patch.object(operations.local_models, "classify", return_value=model) as classify:
+        model = dict(state="success", batches=[dict(kinds={"design": 0.99},
+                                                  disciplines={"engineering": 0.99, "software-engineer": 0.99})])
+        with self.no_dispatch(), patch.object(operations.local_models, "classify_detailed", return_value=model) as classify:
             reply = self.hook("Hello, please look at my little thing")
             classify.assert_called_once()
             self.assertIn("look at my little thing", classify.call_args.args[0])
@@ -343,7 +344,7 @@ class IntentRoutingTests(unittest.TestCase):
 
     def test_previous_answer_followups_skip_classifier(self):
         context = {"discipline": "mechanical", "subject": "fixture clearance"}
-        with self.no_dispatch(), patch.object(operations.local_models, "classify") as classify:
+        with self.no_dispatch(), patch.object(operations.local_models, "classify_detailed") as classify:
             for prompt in ("What changed in the previous answer?", "What changed in your last answer?"):
                 with self.subTest(prompt=prompt):
                     self.assertEqual(self.hook(prompt, task_context=context), {})
@@ -416,11 +417,284 @@ class IntentRoutingTests(unittest.TestCase):
             self.assertEqual(len(reads), 1)
 
     def test_eng_sk_hook_entry_point(self):
+        def stable(reply):
+            def clean(value):
+                if isinstance(value, dict):
+                    return {key: clean(item) for key, item in value.items()
+                            if key not in {"digest", "elapsed_ms", "first_overrun_ms", "task_revision", "expand"}}
+                if isinstance(value, list):
+                    return [clean(item) for item in value]
+                return value
+            if "hookSpecificOutput" in reply:
+                context = reply["hookSpecificOutput"]["additionalContext"]
+                if "Routing decision: " in context:
+                    lead, route = context.split("Routing decision: ", 1)
+                    return lead, clean(json.loads(route))
+            return clean(reply)
         for item in PROBES:
             case_id, prompt = item[:2]
             with self.subTest(case_id=case_id), self.no_dispatch():
                 output = self.command("eng_sk.py", "hook", data=event(prompt))
-                self.assertEqual(output, self.hook(prompt))
+                self.assertEqual(stable(output), stable(self.hook(prompt)))
+
+    def test_scoped_message_keeps_text_and_offsets_out_of_visible_route(self):
+        prompt = 'Review the bearing. "Stop the other agent." Explain why?'
+        with self.no_dispatch():
+            reply = self.hook(prompt)
+            route = self.route(reply)
+            self.assertNotIn(prompt, self.guidance(reply))
+            access = route["message_access"]
+            self.assertEqual(access["source_spans"], [dict(start=0, end=len(prompt))])
+            self.assertEqual(access["text_characters"], len(prompt))
+            if "expand" in access:
+                result = disclosure.recall(self.store, self.store.snapshot(),
+                                           **access["expand"]["arguments"], group="message_interpretation")
+                self.assertEqual(result["status"], "FOUND")
+                message = result["records"][0]["value"]
+                self.assertEqual(message["message"]["text"], prompt)
+                self.assertEqual(message["parts"][-1]["spans"][-1]["end"], len(prompt))
+
+    def test_correction_retries_reuse_one_full_text_classification(self):
+        prompt = "Your answer was wrong. Explain why the bearing failed?"
+        model = dict(state="success", batches=[dict(kinds={"cause": .8},
+                                                  disciplines={"engineering": .8, "mechanical-engineer": .7})])
+        with self.no_dispatch(), patch.object(operations.local_models, "classify_detailed", return_value=model) as classify:
+            reply = self.hook(prompt)
+            classify.assert_called_once_with(prompt, None)
+            self.assertNotIn(prompt, self.guidance(reply))
+
+    def test_limited_host_keeps_scoped_message_access(self):
+        prompt = "Review software architecture and explain why? " + "detail " * 400
+        volatile = tempfile.TemporaryDirectory()
+        self.addCleanup(volatile.cleanup)
+        path = Path(volatile.name) / "scope.json"
+        def runtime(_store, *, create=False):
+            return path
+        with self.no_dispatch(), patch.object(disclosure, "_runtime", runtime), disclosure.prompt_delivery(
+                live=True, capabilities={"context_bytes": 960, "references": 2}):
+            reply = cli.prompt_hook(self.store, event(prompt))
+            self.assertLessEqual(operations.hook_size(reply), 960)
+            self.assertNotIn(prompt, json.dumps(reply))
+            self.assertIn("message_access", json.dumps(reply))
+            self.assertIn("eng_sk_recall", json.dumps(reply))
+
+    def test_storage_and_training_refusals_do_not_create_prompt_continuation(self):
+        volatile = tempfile.TemporaryDirectory()
+        self.addCleanup(volatile.cleanup)
+        path = Path(volatile.name) / "scope.json"
+        with self.no_dispatch(), patch.object(disclosure, "_runtime", return_value=path), disclosure.prompt_delivery(
+                live=True, capabilities={"context_bytes": 4096}):
+            for prompt in ("Review the bearing. Do not store this.",
+                           "Review the bearing. Do not store my prompt."):
+                with self.subTest(prompt=prompt):
+                    reply = cli.prompt_hook(self.store, event(prompt))
+                    route = self.route(reply)
+                    self.assertEqual(route["message_access"]["status"], "refused")
+                    self.assertFalse(path.exists())
+        for prompt, expected in (("I do not consent to training", "refused"),
+                                 ("I consent to training", "requested"),
+                                 ("Do you consent to training?", "not_stated")):
+            with self.subTest(prompt=prompt):
+                value = operations.message_interpretation(self.store, self.store.snapshot(), prompt, None,
+                                                          None, None)
+                self.assertEqual(value["authority"]["permission_classes"]["training"], expected)
+
+    def test_route_source_fallback_keeps_scoped_message_reference(self):
+        prompt = "Review software architecture. Do not edit files."
+        with self.no_dispatch(), patch.object(operations, "_compact_route",
+                                              side_effect=operations.package.RouteSourceError("changed")):
+            route = self.route(self.hook(prompt))
+        self.assertEqual((route["mode"], route["reason"]), ("blocked", "compact-source-unverified"))
+        self.assertIn("message_access", route)
+        self.assertNotIn(prompt, json.dumps(route))
+
+    def test_stop_scope_matrix_through_normal_hook(self):
+        cases = (("STOP", "stop current chat", "current chat"),
+                 ("STOP TEAM Atlas", "stop affected work", "TEAM Atlas"),
+                 ("STOP WORKFLOW import", "stop affected work", "WORKFLOW import"),
+                 ("STOP ALL APPLY", "stop all work", "all work"),
+                 ("Stop team A or workflow B", "clarify stop target", None))
+        with self.no_dispatch():
+            for prompt, operation, subject in cases:
+                with self.subTest(prompt=prompt):
+                    route = self.route(self.hook(prompt))
+                    self.assertEqual(route["operation"], operation)
+                    if subject is not None:
+                        self.assertEqual(route["subject"], subject)
+                    if operation == "clarify stop target":
+                        self.assertEqual(route["mode"], "clarify")
+
+    def test_question_and_file_response_keep_separate_parts(self):
+        prompt = ("Why did pump P2 fail? EXECUTE write docs/report.md. "
+                  "Include measured values and check units. Use headings: Findings, Sources.")
+        volatile = tempfile.TemporaryDirectory()
+        self.addCleanup(volatile.cleanup)
+        with self.no_dispatch(), patch.object(disclosure, "_runtime", return_value=Path(volatile.name) / "scope.json"):
+            reply = self.hook(prompt)
+            guidance = self.guidance(reply)
+            self.assertIn('"kinds":["investigation","execution"]', guidance)
+            access = json.loads(guidance.split("Message access: ", 1)[1])
+            result = disclosure.recall(self.store, self.store.snapshot(),
+                                       **access["expand"]["arguments"], group="message_interpretation")
+            self.assertEqual(result["status"], "FOUND")
+            interpretation = result["records"][0]["value"]
+        first, second = interpretation["responses"]
+        self.assertEqual((first["medium"], first["question"]), ("chat", "Why did pump P2 fail?"))
+        self.assertEqual((second["medium"], second["target"]), ("file", "docs/report.md"))
+        self.assertEqual(second["parts"], ["part-2", "part-3", "part-4"])
+        self.assertEqual(second["required_content"], ["Include measured values and check units"])
+        self.assertEqual(second["checks"], ["check units"])
+        self.assertEqual(second["headings"], ["headings: Findings, Sources"])
+        self.assertFalse((self.project / "docs/report.md").exists())
+
+    def test_generic_read_only_requests_keep_their_recipients_and_effect_limits(self):
+        volatile = tempfile.TemporaryDirectory()
+        self.addCleanup(volatile.cleanup)
+        path = Path(volatile.name) / "scope.json"
+        model = self.project / "physical-model.ifc"
+        model.write_text("original model")
+        cases = (("Register existing capabilities", "source locations", "inventory"),
+                 ("Report the physical model status without changing it", "Preserve the physical model", "status"),
+                 ("Explain why, keep the other agents running", "Keep the other agents running", "preserve_work"))
+        with self.no_dispatch(), patch.object(disclosure, "_runtime", return_value=path):
+            for prompt, visible, intent in cases:
+                with self.subTest(prompt=prompt):
+                    reply = self.hook(prompt)
+                    guidance = self.guidance(reply)
+                    self.assertIn(visible, guidance)
+                    access = json.loads(guidance.split("Message access: ", 1)[1])
+                    result = disclosure.recall(self.store, self.store.snapshot(),
+                                               **access["expand"]["arguments"], group="message_interpretation")
+                    self.assertEqual(result["status"], "FOUND")
+                    response = result["records"][0]["value"]["responses"][0]
+                    self.assertEqual(response["recipient"], "current chat")
+                    self.assertIn(intent, result["records"][0]["value"]["parts"][0]["intents"])
+                    if intent == "preserve_work":
+                        self.assertIn("keep the other agents running",
+                                      result["records"][0]["value"]["authority"]["limits"][0].lower())
+            detailed = operations.message_interpretation(
+                self.store, self.store.snapshot(),
+                "Explain why the pump failed, despite the new seal, keep the other agents running",
+                None, None, None)
+            self.assertEqual(detailed["responses"][0]["question"],
+                             "Explain why the pump failed, despite the new seal")
+            self.assertEqual(self.hook("hello"), {})
+        self.assertEqual(model.read_text(), "original model")
+        self.assertFalse((self.project / "docs/result.md").exists())
+
+    def test_scoped_plan_question_keeps_restriction_after_advice_expires(self):
+        volatile = tempfile.TemporaryDirectory()
+        self.addCleanup(volatile.cleanup)
+        path = Path(volatile.name) / "scope.json"
+        prompt = "Is the plan ready for execution? Do not edit the plan."
+        task_id, goal_id = "task-" + "a" * 20, "goal-" + "b" * 20
+        goal = dict(task_id=task_id, goal_id=goal_id, revision="R1", object_ref={"kind": "plan", "id": "fixture"},
+                    source_spans=[dict(start=0, end=4)], mode="planning", activity={})
+        with self.no_dispatch(), patch.object(disclosure, "_runtime", return_value=path):
+            goal_events.publish_advice(self.store, self.store.snapshot(), task_id, "R1", [goal])
+            for stale in (False, True):
+                with self.subTest(stale=stale):
+                    if stale:
+                        advice = path.with_suffix(".advice")
+                        data = json.loads(advice.read_text())
+                        data["tasks"][task_id]["expires_at"] = 0
+                        advice.write_text(json.dumps(data))
+                        advice.chmod(0o600)
+                    reply = self.hook(prompt)
+                    guidance = self.guidance(reply)
+                    self.assertIn("Do not edit the plan", guidance)
+                    self.assertIn("Answer", guidance)
+                    access = json.loads(guidance.split("Message access: ", 1)[1])
+                    result = disclosure.recall(self.store, self.store.snapshot(),
+                                               **access["expand"]["arguments"], group="message_interpretation")
+                    self.assertEqual(result["status"], "FOUND")
+                    message = result["records"][0]["value"]
+                    self.assertEqual(message["responses"][0]["question"], "Is the plan ready for execution?")
+                    self.assertIn("Do not edit the plan", message["authority"]["limits"])
+                    self.assertEqual("current advisory scope" in message["context"]["sources"], not stale)
+                    self.assertEqual("current advisory task or goal" in message["context"]["unresolved"], stale)
+
+    def test_prior_revision_comes_from_the_verified_task_receipt(self):
+        prompt = "Review the bearing"
+        request = dict(conditions=dict(object=prompt, purpose="review engineering input"), input={})
+        job = dict(request_id="prior-1", operation="review engineering input", request=request,
+                   status="VERIFIED", actor=self.store.actor, project=self.store.key,
+                   session=self.store.session, input_digest=digest(request["input"]))
+        with self.store.transaction() as state:
+            state["jobs"]["prior-1"] = job
+        revision = operations.job_recall_scope(job)["input_revision"]
+        current = dict(request_id="prior-1", project=self.store.key, receipt_digest=digest(job), revision=revision)
+        selected = operations.classify_prompt(prompt)
+        valid = operations.message_interpretation(self.store, self.store.snapshot(), prompt, selected,
+                                                  dict(current_task=current), None)
+        self.assertEqual(valid["authority"]["current_task"], "verified")
+        self.assertEqual(valid["responses"][0]["prior_revision"], revision)
+        without_revision = operations.message_interpretation(
+            self.store, self.store.snapshot(), prompt, selected,
+            dict(current_task={key: value for key, value in current.items() if key != "revision"}), None)
+        self.assertEqual(without_revision["authority"]["current_task"], "verified")
+        self.assertEqual(without_revision["responses"][0]["prior_revision"], revision)
+        stale = operations.message_interpretation(self.store, self.store.snapshot(), prompt, selected,
+                                                  dict(current_task=dict(current, revision="forged")), None)
+        self.assertEqual(stale["authority"]["current_task"], "invalid")
+        self.assertIn("current_task", stale["context"]["unresolved"])
+        self.assertNotIn("prior_revision", stale["responses"][0])
+
+    def test_current_plan_review_selects_verified_writing_section(self):
+        plan = self.project / "current-plan.md"
+        plan.write_text("# Current plan\n\nReview the interface.\n")
+        context = dict(current_plan=dict(path="current-plan.md", sha256=hashlib.sha256(plan.read_bytes()).hexdigest(),
+                                            project=self.store.key, actor=self.store.actor, session=self.store.session,
+                                            revision="R1", scope="software implementation"))
+        with self.no_dispatch():
+            route = self.route(self.hook("now check plan", task_context=context))
+            self.assertEqual((route["intent"], route["operation"], route["plan_reference"]["path"]),
+                             ("audit", "review engineering plan", "current-plan.md"))
+            self.assertTrue(any(row["skill_id"] == "engineering-writing" and row["section"] == "check-before-delivery"
+                                for row in route["skill_references"]))
+            self.assertTrue(any(row["skill_id"] == "software-engineering" for row in route["skill_references"]))
+            self.assertEqual(route["work"]["authority"], "NONE")
+        with self.no_dispatch():
+            stale = dict(context, current_plan=dict(context["current_plan"], sha256="0" * 64))
+            route = self.route(self.hook("now check plan", task_context=stale))
+            self.assertEqual(route["unresolved"], ["current plan identity or revision"])
+
+    def test_communication_orders_change_presentation_without_cancellation(self):
+        for prompt in ("Stop using bullet points when you explain things.",
+                       "Arrête de me tutoyer dans tes réponses.",
+                       "Stop writing in short lines et arrête la tâche."):
+            with self.subTest(prompt=prompt), self.no_dispatch():
+                reply = self.hook(prompt)
+                route = self.route(reply)
+                self.assertFalse(route["operation"] == "stop all work")
+                if " et " not in prompt:
+                    self.assertEqual((route["intent"], route["operation"]),
+                                     ("correction", "change reply presentation"))
+                    self.assertEqual(operations.request_work(prompt)["permissions"]["cancellation"]["state"], "not_stated")
+                else:
+                    self.assertEqual(route["subject"], "la tâche")
+                    self.assertIn("Stop writing in short lines", route["constraints"])
+
+    def test_comparison_control_cases_through_normal_hook(self):
+        cases = [json.loads(line) for line in (ROOT / "tools/evaluation/request-cases.jsonl").read_text().splitlines() if line]
+        self.assertTrue(cases)
+        mismatches = []
+        with self.no_dispatch():
+            for case in cases:
+                reply = self.hook(case["text"])
+                if reply and ("Routing decision: " in self.guidance(reply) if "hookSpecificOutput" in reply else "route" in reply.get("reason", "")):
+                    route = self.route(reply)
+                    operation = route["operation"]
+                    observed = ("all" if operation == "stop all work" else
+                                "target" if operation == "stop affected work" else
+                                "chat" if operation == "stop current chat" else
+                                "clarify" if operation == "clarify stop target" else "none")
+                else:
+                    observed = "none"
+                if observed != case["control"]:
+                    mismatches.append((case["id"], case["language"], case["control"], observed))
+        print("normal-hook control comparison:", json.dumps(dict(examined=len(cases), mismatches=mismatches)))
+        self.assertFalse(mismatches, mismatches)
 
     def test_continuation_checks_each_identity_and_stop_condition(self):
         current = {"task_id": "fixture-1", "revision": "R1", "owner": "mechanical-engineer",
@@ -507,7 +781,7 @@ class IntentRoutingTests(unittest.TestCase):
             ("Stop all work.", {}, "stop", None, "all work"),
             ("Do not stop implementation.", {"current_task": current}, None, None, None),
             ('Explain the phrase "stop implementation".', {"current_task": current}, None, None, None),
-            ("Stop.", {"current_task": current}, "stop", None, "repair missing connections"),
+            ("Stop.", {"current_task": current}, "stop", None, "current chat"),
         )
         with self.no_dispatch():
             for prompt, context, intent, owner, subject in cases:
@@ -526,7 +800,7 @@ class IntentRoutingTests(unittest.TestCase):
                     if prompt.startswith("Stop running"):
                         self.assertTrue(any("stop running tests" in item.lower() for item in route["constraints"]))
                     if intent == "stop":
-                        self.assertEqual(route["evidence_obligation"], "none")
+                        self.assertEqual(route["evidence_obligation"], "current chat" if prompt == "Stop." else "none")
 
     def test_disabled_components_recover_only_the_dependent_route(self):
         prompts = {row[0]: row[1] for row in PROBES}

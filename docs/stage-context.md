@@ -2,6 +2,8 @@
 
 A project caller can supply a short request with an existing stage reference. The [prepare operation](harness.md) looks up the current route and checks the stage identity. The caller still supplies the request ID, operation inputs and any permissions that the procedure requires.
 
+For a prompt route, the caller can supply `task_context.current_task` with a current request ID, project and receipt digest. The caller can also supply a revision. The hook checks the project, actor, session, recorded task, subject and operation against the current journal before it links the prompt to that task. The hook rejects a supplied revision that conflicts with the journal and takes a response's prior revision from the journal. A stale or conflicting reference appears in `message_interpretation.context.unresolved`; it grants no permission. A `plan_reference` also needs the current project, actor, session, path and file digest. The hook uses the verified plan for a request such as “now check plan” and marks a changed plan unresolved. The caller can recover by sending the current reference in a later prompt. The hook preserves independent questions and restrictions while one reference remains unresolved.
+
 For example, a test stage can use the interface from its measurement prerequisite, the function from its own observation and the occurrence from a common record. A separate inspection can use another function on the same route. A different function in that inspection does not change the test.
 
 ```mermaid

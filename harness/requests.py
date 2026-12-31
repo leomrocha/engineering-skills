@@ -248,20 +248,20 @@ def question_type(text):
     return "cause" if _SYMPTOM.search(text) else None
 
 
-def suggest(text, limit=MAX_TEXT):
+def suggest(text, limit=MAX_TEXT, *, complete=False):
     """Suggest from the words of a request. limit=None reads the whole text.
 
     Return question_type and up to two disciplines, or None for a request without technical terms. For a longer text the
     result is never None: it states the characters read and the total."""
     if limit is not None and (type(limit) is not int or limit < 1):
         raise ValueError("limit must be a positive integer or None")
-    found = _suggest(text if limit is None else text[:limit])
+    found = _suggest(text if limit is None else text[:limit], complete=complete)
     if limit is None or len(text) <= limit:
         return found
     return dict(found or dict(question_type=None, disciplines=[]), characters_read=limit, characters_total=len(text))
 
 
-def _suggest(text):
+def _suggest(text, *, complete=False):
     text = text.replace("’", "'")
     found = disciplines(text)
     if _ORDINARY.search(text):
@@ -274,10 +274,10 @@ def _suggest(text):
             weak.search(text) or strong.search(text) for strong, weak in _DISCIPLINES.values())
     if not found and not other:
         return None
-    close = [row for row in found if row["score"] >= found[0]["score"] - 1][:2] if found else []
+    close = (found if complete else [row for row in found if row["score"] >= found[0]["score"] - 1][:2]) if found else []
     if kind is None and not close:
         return None
-    return dict(question_type=kind, disciplines=[dict(id=row["id"], terms=row["terms"][:4]) for row in close])
+    return dict(question_type=kind, disciplines=[dict(id=row["id"], terms=row["terms"] if complete else row["terms"][:4]) for row in close])
 
 
 # Kind of work, permissions and obligations of a request. The functions read words. They select nothing and grant nothing.

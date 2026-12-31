@@ -70,26 +70,30 @@ class SuggestionTests(unittest.TestCase):
                 result = suggest("hello " * (length // 6) + question)
                 self.assertEqual((result["question_type"], "characters_total" in result), ("cause", False))
 
-    def test_the_hook_names_the_part_of_a_long_request_that_it_read(self):
+    def test_the_hook_reads_the_final_question_of_a_long_request(self):
         with tempfile.TemporaryDirectory() as work, patch.dict(os.environ, XDG_STATE_HOME=str(Path(work).resolve() / "state")):
             project = Path(work).resolve() / "project"
             project.mkdir()
             store = Store(project)
-            text = operations.request_suggestion(store, "word " * 9000 + "Why does the shaft break?")
-            self.assertIn("It reads the first 40000 of 45024 characters.", text)
-            self.assertNotIn("Possible disciplines", text)
-            self.assertNotIn("characters", operations.request_suggestion(store, "word " * 900 + "Why does the shaft break?"))
+            with patch.object(operations.local_models, 'classify_detailed', return_value={'batches': []}):
+                text = operations.request_suggestion(store, "word " * 9000 + "Why does the shaft break?")
+                self.assertIn("Possible disciplines: mechanical-engineer", text)
+                self.assertIn("Question type: cause", text)
+                self.assertNotIn("reads the first", text)
 
     def test_a_request_in_another_language_names_the_languages_of_the_stop_patterns(self):
         with tempfile.TemporaryDirectory() as work, patch.dict(os.environ, XDG_STATE_HOME=str(Path(work).resolve() / "state")):
             project = Path(work).resolve() / "project"
             project.mkdir()
             store = Store(project)
-            for prompt in ("Det\u00e9n todo el trabajo ahora mismo", "Pare tudo", "H\u00f6r auf", "Ferma subito tutto il lavoro", "Interrompi il lavoro"):
+            for prompt in ("Pare tudo", "H\u00f6r auf", "Ferma subito tutto il lavoro", "Interrompi il lavoro"):
                 with self.subTest(prompt=prompt):
-                    self.assertEqual(operations.request_suggestion(store, prompt), operations.LANGUAGE_NOTICE)
-                    self.assertEqual(operations.prompt_route(store, prompt)["hookSpecificOutput"]["additionalContext"],
-                                     operations.LANGUAGE_NOTICE)
+                    self.assertTrue(operations.request_suggestion(store, prompt).startswith(operations.LANGUAGE_NOTICE))
+                    self.assertTrue(operations.prompt_route(store, prompt)["hookSpecificOutput"]["additionalContext"]
+                                    .startswith(operations.LANGUAGE_NOTICE))
+            spanish = operations.prompt_route(store, "Detén todo el trabajo ahora mismo")
+            route = json.loads(spanish["hookSpecificOutput"]["additionalContext"].split("Routing decision: ", 1)[1])
+            self.assertEqual(route["operation"], "stop all work")
             for prompt in ("Go ahead", "Commit changes", "Bon travail", "Tr\u00e8s bien", "Undo", "harness/cli.py", "Merci beaucoup", "ok", "42", "Continuez", "Il pleut"):
                 with self.subTest(prompt=prompt):
                     self.assertIsNone(operations.request_suggestion(store, prompt))
@@ -127,6 +131,19 @@ class SuggestionTests(unittest.TestCase):
             with self.subTest(prompt=prompt):
                 self.assertEqual(operations.classify_prompt(prompt)["intent"], "stop")
 
+    def test_explicit_chat_and_global_stop_scopes(self):
+        chat = operations.classify_prompt("STOP", {"current_task": {"scope": "goal other"}})
+        self.assertEqual((chat["operation"], chat["subject"]), ("stop current chat", "current chat"))
+        global_stop = operations.classify_prompt("STOP ALL APPLY")
+        self.assertEqual((global_stop["operation"], global_stop["subject"]), ("stop all work", "all work"))
+
+    def test_usage_restriction_stays_with_an_independent_stop(self):
+        for separator in (". ", " and "):
+            with self.subTest(separator=separator):
+                route = operations.classify_prompt("Stop using the cache" + separator + "stop the job.")
+                self.assertEqual(route["subject"], "the job")
+                self.assertIn("Stop using the cache", route["constraints"])
+
     def test_stop_order_with_a_reason_stays_a_stop_order(self):
         for prompt in ("Stoppe la migration. Je dois vérifier la sauvegarde.", "Please halt the refactor. I want to look first.",
                        "Could you pause what you're doing for now, thanks", "ok that's enough, put the pencil down",
@@ -137,10 +154,38 @@ class SuggestionTests(unittest.TestCase):
 
     def test_words_that_are_no_stop_order(self):
         for prompt in ("Drop the ball in the garden", "Cancel culture in the media", "Laisse tomber une balle de 2 m",
-                       "Ne t'arrête pas.", "Do not stop."):
+                       "Ne t'arrête pas.", "Do not stop.", "Stop using abbreviations", "Stop using the cache",
+                       "Arrête d'utiliser des abréviations", "Cesse d'utiliser le cache"):
             with self.subTest(prompt=prompt):
                 route = operations.classify_prompt(prompt)
                 self.assertTrue(route is None or route["intent"] not in {"stop", "ambiguous"}, route)
+
+    def test_work_stop_orders_in_four_more_languages_and_independent_counterexamples(self):
+        cases = (
+            ("Detén el proceso de importación.", "stop affected work"),
+            ("Cancela todos los trabajos.", "stop all work"),
+            ("全てのタスクを停止してください。", "stop all work"),
+            ("この処理を中止してください。", "stop affected work"),
+            ("Зупини всі процеси.", "stop all work"),
+            ("Скасуйте завдання перевірки.", "stop affected work"),
+            ("停止渲染任务。", "stop affected work"),
+            ("取消所有任务。", "stop all work"),
+        )
+        for prompt, operation in cases:
+            with self.subTest(prompt=prompt):
+                self.assertEqual(operations.classify_prompt(prompt)["operation"], operation)
+                self.assertEqual(operations.request_work(prompt)["permissions"]["cancellation"]["state"], "requested")
+        for prompt in ("No detengas el proceso de importación.", "No canceles la cultura.",
+                       "「全てのタスクを停止してください」", "この作業を停止しないでください。",
+                       "Не зупиняй процес.", "不要停止任务。", "“停止渲染任务”",
+                       "¿Cancela la tarea de importación?", "停止渲染任务？"):
+            with self.subTest(prompt=prompt):
+                route = operations.classify_prompt(prompt)
+                self.assertNotEqual((route or {}).get("intent"), "stop")
+        for prompt in ("Cancela todas las tareas del equipo A.", "チームAの全ての作業を停止してください。",
+                       "Зупини всі процеси команди А.", "停止整个导入任务。", "取消所有运行任务。"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(operations.classify_prompt(prompt)["operation"], "stop affected work")
 
     def test_french_negation_is_a_constraint(self):
         clauses, constraints, _ = operations.active_clauses("Ne modifie rien. Corrige le schéma.")
@@ -170,10 +215,23 @@ class HookTests(unittest.TestCase):
         self.assertNotIn("decision", reply)
         for part in ("mechanical-engineer", "Question type: cause", "grants no permission", "The owner decides"):
             self.assertIn(part, text)
+        summary, annotation = text.split(" Message access: ", 1)
         self.assertNotIn(prompt, text)
-        work, suggestion = text.split("\n", 1)
+        access = json.loads(annotation)
+        self.assertEqual(access["text_characters"], len(prompt))
+        self.assertEqual(access["source_spans"], [dict(start=0, end=len(prompt))])
+        work, suggestion = summary.split("\n", 1)
         self.assertTrue(work.startswith("Work instructions: "))
         self.assertLess(operations.hook_size(operations.hook_context(suggestion)), 700)
+
+    def test_normal_hook_reads_final_question_with_classifier_missing(self):
+        prompt = "word " * 9000 + "Why does the shaft break?"
+        with patch.object(operations.local_models, 'classify_detailed',
+                          return_value={'state': 'missing', 'batches': []}) as model:
+            reply = self.hook(prompt)
+        self.assertIn('Question type: cause', reply['hookSpecificOutput']['additionalContext'])
+        self.assertEqual(model.call_args.args[0], prompt)
+        self.assertNotIn('decision', reply)
 
     def test_hook_switch_removes_the_suggestion(self):
         cli.control(self.store, "/eng_sk_hook off")

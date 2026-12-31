@@ -12,8 +12,10 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
+import re
 import shlex
 import socket
 import subprocess
@@ -25,7 +27,9 @@ from .vector_models import cache_folder, declared, further, missing_files, regis
 from kb.database import open_database
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULTS = {'classifier': True, 'vectors': False, 'model': None, 'size': None, 'full_size': None}
+DEFAULTS = {'classifier': True, 'vectors': False, 'model': None, 'size': None, 'full_size': None,
+            'discipline_results': 3, 'template_results': 3, 'input_characters': 40000, 'timeout_ms': 250}
+INTEGER_SETTINGS = ('discipline_results', 'template_results', 'input_characters', 'timeout_ms')
 DISABLED_DEFAULTS = {**DEFAULTS, 'classifier': False, 'vectors': False}
 OPTIONS = ('classifier', 'vectors')
 CLASSIFIER_FILES = ('kb/request_model.py', 'kb/request-examples.jsonl')
@@ -33,7 +37,7 @@ CODE = ('harness/local_models.py', 'harness/vector_models.py', 'kb/model_worker.
         'kb/vector_index.py', *CLASSIFIER_FILES)
 # Package copies with one PROTOCOL and equal library versions share the vector process. Raise the number with each change
 # of a message, of the calculation of a vector or of the list CODE.
-PROTOCOL = 2
+PROTOCOL = 3
 LIBRARIES = {'classifier': ('spacy',), 'vectors': ('numpy', 'tokenizers', 'safetensors', 'torch', 'transformers')}
 # The socket of the versions before PROTOCOL 2.
 EARLIER_SOCKET = 'models.sock'
@@ -67,16 +71,26 @@ def settings():
     if not isinstance(value, dict):
         return dict(DISABLED_DEFAULTS, error='the settings file holds no JSON object')
     for key in DEFAULTS:
-        if key in value and (key not in OPTIONS or type(value[key]) is bool):
+        if key in INTEGER_SETTINGS and key in value and (type(value[key]) is not int or value[key] < 1):
+            result.setdefault('invalid_settings', {})[key] = dict(value=value[key], fallback=DEFAULTS[key])
+        elif key in value and (key not in OPTIONS or type(value[key]) is bool):
             result[key] = value[key]
     return result
 
 
 def change(**values):
     """Write the changed settings with one rename, and return all settings."""
+    for key in INTEGER_SETTINGS:
+        if key in values and (type(values[key]) is not int or values[key] < 1):
+            raise ValueError(f'{key} must be a positive integer')
     path = settings_path()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    result = {key: value for key, value in {**settings(), **values}.items() if key in DEFAULTS}
+    try:
+        original = json.loads(path.read_text(encoding='utf-8'))
+        original = original if isinstance(original, dict) else {}
+    except (OSError, ValueError):
+        original = {}
+    result = {**original, **{key: value for key, value in {**settings(), **values}.items() if key in DEFAULTS}}
     handle, name = tempfile.mkstemp(dir=path.parent, prefix='.local-models-')
     try:
         with os.fdopen(handle, 'w', encoding='utf-8') as stream:
@@ -86,7 +100,7 @@ def change(**values):
     except BaseException:
         Path(name).unlink(missing_ok=True)
         raise
-    return result
+    return settings()
 
 
 def vector_index_path(source, key=None):
@@ -361,7 +375,10 @@ def request(operation, timeout=0.5, wait=False, *, option=None, loading=None, mi
     message = dict(fields, operation=operation, version=code_version())
     while True:
         try:
-            answer = exchange(socket_path(option), message, max(0.05, end - time.monotonic()))
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                return None
+            answer = exchange(socket_path(option), message, remaining)
             state = answer.get('state')
             if state not in ('other-version', 'loading'):
                 if answer.get('error') or state == 'missing' and not missing:
@@ -379,7 +396,7 @@ def request(operation, timeout=0.5, wait=False, *, option=None, loading=None, mi
                 return None
         if not wait or time.monotonic() >= load_end:
             return None
-        time.sleep(0.05)
+        time.sleep(min(0.05, max(0, load_end - time.monotonic())))
 
 
 def warm(sources):
@@ -462,6 +479,134 @@ def classify(text, timeout=0.25):
         return request('classify', timeout, text=text)
     except ValueError:
         return None
+
+
+def classify_detailed(text, context=None, *, timeout=None, offset=0, continuation=None):
+    """Classify transport-safe batches and return their scores and exact character coverage.
+
+    Context is advisory and separate from the text. An incomplete result carries an offset for the same text and context.
+    The operation never trains weights and grants no authority.
+    """
+    if not isinstance(text, str) or type(offset) is not int or not 0 <= offset <= len(text):
+        raise ValueError('expected text and a valid character offset')
+    value = settings()
+    started = time.monotonic()
+    wait = value['timeout_ms'] / 1000 if timeout is None else timeout
+    if not isinstance(wait, (int, float)) or isinstance(wait, bool) or wait <= 0:
+        raise ValueError('timeout must be positive')
+    deadline = started + wait
+    context = {} if context is None else context
+    if not isinstance(context, dict):
+        raise ValueError('context must be an object')
+    try:
+        context_bytes = json.dumps(context, ensure_ascii=False, sort_keys=True).encode()
+    except (TypeError, ValueError) as error:
+        raise ValueError('context must contain JSON values') from error
+    text_digest = hashlib.sha256(text.encode()).hexdigest()
+    context_digest = hashlib.sha256(context_bytes).hexdigest()
+    revision = code_version()
+    pinned_weight = None
+    if continuation is not None:
+        if (not isinstance(continuation, dict) or continuation.get('text_sha256') != text_digest
+                or continuation.get('context_sha256') != context_digest
+                or continuation.get('worker_revision') != revision
+                or type(continuation.get('offset')) is not int or not 0 <= continuation['offset'] <= len(text)):
+            raise ValueError('continuation does not match the text, context and worker revision')
+        offset = continuation['offset']
+        pinned_weight = continuation.get('weight_identity')
+    elif offset:
+        raise ValueError('continuation pins are required for a nonzero offset')
+    rows, split_terms, position, state, reason, first_overrun = [], [], offset, 'success', None, None
+    def frame(chunk):
+        return dict(operation='classify_v2', inference_version=2, version=revision, text=chunk, context=context)
+    def fits(chunk):
+        message = dict(frame(chunk), root=str(ROOT))
+        return len(json.dumps(message, ensure_ascii=False).encode()) + 1 <= (1 << 20)
+    if not value['classifier']:
+        state, reason = 'disabled', value.get('error', 'classifier is off')
+    elif not fits(''):
+        state, reason = 'failure', 'context and framing exceed the worker envelope'
+    while state == 'success' and position < len(text):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            state, reason = 'timeout', 'classification wait elapsed'
+            first_overrun = round((time.monotonic() - started) * 1000, 3)
+            break
+        end = min(len(text), position + value['input_characters'])
+        if not fits(text[position:end]):
+            low, high = position, end
+            while low < high:
+                mid = (low + high + 1) // 2
+                if fits(text[position:mid]):
+                    low = mid
+                else:
+                    high = mid - 1
+            end = low
+        if end < len(text) and end > position and not text[end - 1].isspace() and not text[end].isspace():
+            boundary = end
+            while boundary > position and not text[boundary - 1].isspace():
+                boundary -= 1
+            if boundary > position:
+                end = boundary
+            else:
+                next_space = re.search(r'\s', text[end:])
+                term_end = end + next_space.start() if next_space else len(text)
+                if fits(text[position:term_end]):
+                    end = term_end
+                else:
+                    split_terms.append(dict(start=position, end=term_end, split_at=end))
+        if end == position:
+            state, reason = 'failure', 'one term exceeds the configured batch or transport envelope'
+            break
+        try:
+            answer = exchange(socket_path('classifier'), frame(text[position:end]), remaining)
+        except (FileNotFoundError, ConnectionError):
+            try:
+                start('classifier')
+                state, reason = 'loading', 'classifier worker started; retry the same continuation'
+            except OSError as error:
+                state, reason = 'failure', str(error)
+            break
+        except TimeoutError:
+            state, reason = 'timeout', 'classifier did not answer before the deadline'
+            first_overrun = round((time.monotonic() - started) * 1000, 3)
+            break
+        except (OSError, ValueError) as error:
+            state, reason = 'failure', str(error)
+            break
+        if time.monotonic() > deadline:
+            state, reason = 'timeout', 'classifier answer arrived after the deadline'
+            first_overrun = round((time.monotonic() - started) * 1000, 3)
+            break
+        status = answer.get('state')
+        if status != 'ready' or answer.get('inference_version') != 2:
+            state = {'loading': 'loading', 'missing': 'missing', 'other-version': 'incompatible',
+                     'ready': 'incompatible'}.get(status, 'failure')
+            reason = answer.get('reason') or answer.get('error') or f'worker state: {status}'
+            break
+        scores = (answer.get('kinds'), answer.get('disciplines'))
+        if not all(isinstance(group, dict) and all(isinstance(name, str) and type(score) in (int, float)
+                       and math.isfinite(score) and 0 <= score <= 1 for name, score in group.items()) for group in scores):
+            state, reason = 'failure', 'worker returned invalid classification scores'
+            break
+        weight = answer.get('weight_identity')
+        if not isinstance(weight, str) or not weight or pinned_weight is not None and weight != pinned_weight:
+            state, reason = 'incompatible', 'classifier weight identity changed during the request'
+            break
+        pinned_weight = weight
+        rows.append(dict(start=position, end=end, weight_identity=answer.get('weight_identity'),
+                         kinds=answer.get('kinds', {}), disciplines=answer.get('disciplines', {})))
+        position = end
+    elapsed = round((time.monotonic() - started) * 1000, 3)
+    if first_overrun is None and elapsed > wait * 1000:
+        first_overrun = elapsed
+    next_batch = None if position == len(text) else dict(offset=position, text_sha256=text_digest, context_sha256=context_digest,
+                                                         worker_revision=revision, weight_identity=pinned_weight)
+    return dict(inference_version=2, state=state, reason=reason, batches=rows,
+                coverage=dict(start=offset, examined_end=position, total=len(text),
+                              complete=position == len(text), whole_terms=not split_terms,
+                              split_terms=split_terms, continuation=next_batch),
+                elapsed_ms=elapsed, first_overrun_ms=first_overrun, worker_revision=revision)
 
 
 def classify_loaded(text, timeout=0.25):

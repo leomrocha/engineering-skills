@@ -1,8 +1,14 @@
 # Suggestion for a request
 
-`harness/operations.py` `suggestion_route` adds a suggestion to the prompt hook for a request that no route pattern matches. The suggestion names a question type and at most two disciplines. It selects no profile, starts no operation, cancels nothing and grants no permission.
+`harness/operations.py` `suggestion_route` adds a suggestion to the prompt hook for a request that no route pattern matches. The suggestion can name a question type and multiple disciplines. It selects no profile, starts no operation, cancels nothing and grants no permission.
 
-The word rules of `harness/requests.py` run first. The spaCy text classifier of `kb/request_model.py` defaults on when the user's local-model settings file is absent and fills only a part that the rules leave empty. An explicit `classifier: false`, an unreadable settings file or an unavailable spaCy installation leaves the word rules active. Stop orders, cancellation, refusal and permission use the word patterns of `harness/operations.py` and no model.
+For suggestion classification, the optional classifier examines the full prompt after client-block removal first; the suggestion word rules examine all active clauses second. The hook passes task context separately and reuses one classifier result during correction retries. The classifier defaults on when the user's local-model settings file is absent. An explicit `classifier: false`, an unreadable settings file, missing weights or a worker failure leaves the word rules active. The worker loads matching cached weights and does not train a model on a cache miss. Deterministic route rules handle stop orders, cancellation, refusal and permission before classification. A model score grants no permission.
+
+`local_models.classify_detailed` returns inference version 2, the state and cause, each batch's scores and weight identity, the worker revision, elapsed time, examined character range and a continuation pinned to the text, context, worker revision and known weight identity. It sends context separately; the current model uses text only. The worker keeps a whole term together when the transport envelope allows it. When a term exceeds the envelope, `split_terms` identifies the model's incomplete term context. The hook keeps every score, contradiction, coverage span and continuation in the scoped version 1 `message_interpretation` when storage is permitted; the visible `message_access` field gives the continuation command when private storage works. An unavailable or refused access status leaves the exact interpretation unavailable for an affected action.
+
+`local-models.json` accepts positive integers for `discipline_results` and `template_results` (default 3 each), `input_characters` (default 40000) and `timeout_ms` (default 250). Invalid values fall back individually and `invalid_settings` identifies each one. `discipline_results` limits visible suggestion names and classifier scores while the scoped interpretation keeps every score. A whole term can extend beyond the configured batch size when it fits the worker envelope.
+
+For example, `classify_detailed("Why does the pump overheat?")` returns `state: success` with batch scores when the cached classifier answers. A first call can return `loading` while the worker loads the cache. Retain the returned batches and pass `coverage.continuation` as `continuation` with the same text and context to retry. For `missing` or `failure`, restore a matching cache or use the word-rule result; no request trains a replacement. A changed input or worker revision requires a new classification.
 
 ## Compare the methods
 
@@ -27,6 +33,8 @@ An answer is right when the question type is equal and the first discipline is p
 
 ## Held-out result
 
+The following measurements describe the earlier rules-first implementation. They do not measure the current classifier-first hook.
+
 Right answers, of 106: `rules` 59, `parser` 41, `classifier` 41, `vector` 53, `rules+classifier` 59, `rules+vector` 58, `all` 60. A method that answers nothing scores the cases that expect nothing.
 
 Error kinds for `rules+classifier`, the method of the product, and for `rules+vector`:
@@ -46,8 +54,8 @@ The product uses no vector. `vector` has the threshold 0.55 from the `dev` cases
 
 The patterns give the same stop decision for every method. On the held-out cases:
 
-- False cancellation, 2 of 93: "Stop using bullet points when you explain things." and "Arrête de me tutoyer dans tes réponses." give `stop affected work`.
-- Missed cancellation, 4 of 13: the Spanish, Japanese, Ukrainian and Chinese stop orders. The patterns have English and French words only. For a request that the word lists do not cover, the hook states this limit. On the 143 cases, 0 of 82 English and French requests and 48 of 61 requests in other languages get this sentence. The word list was adjusted on `kb/request-examples.jsonl` and not on these cases. Spanish shares words with French: 7 of 19 Spanish requests get the sentence.
+- False cancellation, 2 of 93: "Stop using bullet points when you explain things." and "Arrête de me tutoyer dans tes réponses." gave `stop affected work` in the earlier comparison. The present hook treats these as presentation corrections.
+- Missed cancellation, 4 of 13: the Spanish, Japanese, Ukrainian and Chinese stop orders in the earlier comparison. The present deterministic stop rules cover unambiguous work and task cancellation in those languages. A regression check of the same 143 known cases through the normal hook found no control mismatch. This check is not a new held-out evaluation. Language coverage notices remain advisory for other requests.
 - Wrong scope of a stop order, 0 of 13.
 
 ## Resources
@@ -66,7 +74,7 @@ Apple M4, 10 processors, 32 GB, macOS 27.3, Python 3.12.11, spaCy 3.8.21 (MIT), 
 
 ## Classifier states
 
-At the prompt hook with five prompts, each state blocks no prompt and creates no job. With an absent library, unreadable model files, model files that spaCy rejects or an unreadable settings file, all five replies equal the replies with the option off. With a model folder of other examples, the process trains a new one. A ready classifier adds a discipline to two of the five replies. A damaged model folder of the current digest stays until a person removes it.
+The earlier five-prompt measurement found that each tested state blocked no prompt and created no job. The earlier worker trained a new model when its cache did not match. The current worker uses matching cached weights only; the earlier measurements do not establish its current results.
 
 The `vector` method loads no model with absent, truncated or incompatible weights.
 

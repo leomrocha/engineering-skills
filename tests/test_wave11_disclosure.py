@@ -367,6 +367,15 @@ class DisclosureTest(unittest.TestCase):
         self.assertEqual(self.receive(invalid)["status"], "UNAVAILABLE")
         self.assertEqual(self.receive(args)["status"], "FOUND")
 
+    def test_failed_publication_removes_message_access_token(self):
+        token = "a" * 48
+        access = dict(status="available", expand=disclosure._expand(token))
+        reply = operations.hook_context("Work instructions: {} Message access: " + encode(access).decode())
+        failed = disclosure._without_continuation(reply, token)
+        text = failed["hookSpecificOutput"]["additionalContext"]
+        self.assertIn('"status":"unavailable"', text)
+        self.assertNotIn(token, text)
+
     def test_volatile_store_failure_returns_gate_without_persisting(self):
         with patch.object(disclosure, "_runtime", side_effect=OSError):
             initial = self.produce_large()

@@ -44,6 +44,155 @@ class Folders(unittest.TestCase):
 
 
 class Settings(Folders):
+    def test_classifier_counts_validate_and_preserve_unrelated_settings(self):
+        path = local_models.settings_path()
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({'classifier': False, 'unrelated': {'choice': 7},
+                                    'discipline_results': 0, 'template_results': True,
+                                    'input_characters': 12, 'timeout_ms': 4}))
+        value = local_models.settings()
+        self.assertFalse(value['classifier'])
+        self.assertEqual((value['discipline_results'], value['template_results'],
+                          value['input_characters'], value['timeout_ms']), (3, 3, 12, 4))
+        self.assertEqual(set(value['invalid_settings']), {'discipline_results', 'template_results'})
+        for key in local_models.INTEGER_SETTINGS:
+            for bad in (0, -1, True, '3'):
+                with self.subTest(key=key, bad=bad), self.assertRaises(ValueError):
+                    local_models.change(**{key: bad})
+        local_models.change(input_characters=80000, timeout_ms=1)
+        self.assertEqual(json.loads(path.read_text())['unrelated'], {'choice': 7})
+        self.assertFalse(local_models.settings()['classifier'])
+        self.assertEqual((local_models.settings()['input_characters'], local_models.settings()['timeout_ms']), (80000, 1))
+
+    def test_classifier_batches_keep_words_and_allow_pinned_continuation(self):
+        local_models.change(input_characters=3, timeout_ms=1000)
+        calls = []
+        def exchange(_path, message, _timeout):
+            calls.append(message['text'])
+            if len(calls) == 2:
+                return {'state': 'loading'}
+            return {'state': 'ready', 'inference_version': 2, 'weight_identity': 'weights',
+                    'kinds': {'cause': .8}, 'disciplines': {'engineering': .9, 'mechanical-engineer': .8,
+                                                               'electrical-engineer': .7}}
+        text = 'pump bearing question finale'
+        with patch.object(local_models, 'exchange', side_effect=exchange), patch.object(local_models, 'code_version', return_value='v'):
+            first = local_models.classify_detailed(text, {'task': 'x'})
+            self.assertEqual(first['state'], 'loading')
+            self.assertEqual(calls[0], 'pump')
+            self.assertEqual(first['coverage']['examined_end'], 4)
+            continuation = first['coverage']['continuation']
+            with self.assertRaises(ValueError):
+                local_models.classify_detailed(text + 'x', {'task': 'x'}, continuation=continuation)
+            rest = local_models.classify_detailed(text, {'task': 'x'}, continuation=continuation)
+            with patch.object(local_models, 'code_version', return_value='other'), self.assertRaises(ValueError):
+                local_models.classify_detailed(text, {'task': 'x'}, continuation=continuation)
+        self.assertTrue(rest['coverage']['complete'])
+        self.assertTrue(rest['coverage']['whole_terms'])
+        self.assertEqual(''.join(calls[2:]), text[4:])
+        self.assertEqual(rest['batches'][0]['disciplines']['electrical-engineer'], .7)
+
+    def test_classifier_disabled_timeout_missing_and_incompatible_keep_continuation(self):
+        local_models.change(classifier=False)
+        with patch.object(local_models, 'exchange') as call:
+            result = local_models.classify_detailed('word')
+        self.assertEqual(result['state'], 'disabled')
+        call.assert_not_called()
+        local_models.change(classifier=True)
+        for reply, state in (({'state': 'missing', 'reason': 'no weights'}, 'missing'),
+                             ({'state': 'other-version'}, 'incompatible'), (TimeoutError(), 'timeout')):
+            with self.subTest(state=state), patch.object(local_models, 'exchange', side_effect=reply if isinstance(reply, Exception) else None,
+                                                       return_value=None if isinstance(reply, Exception) else reply):
+                result = local_models.classify_detailed('word')
+            self.assertEqual(result['state'], state)
+            self.assertEqual(result['coverage']['continuation']['offset'], 0)
+
+    def test_classifier_wait_below_50_ms_and_retry_after_missing(self):
+        local_models.change(timeout_ms=20)
+        waits = []
+        def missing(_path, _message, timeout):
+            waits.append(timeout)
+            return {'state': 'missing', 'reason': 'no weights'}
+        ready = {'state': 'ready', 'inference_version': 2, 'weight_identity': 'weights',
+                 'kinds': {'cause': .8}, 'disciplines': {'engineering': .9}}
+        with patch.object(local_models, 'code_version', return_value='v'), \
+                patch.object(local_models, 'exchange', side_effect=missing):
+            first = local_models.classify_detailed('word')
+        self.assertEqual(first['state'], 'missing')
+        self.assertEqual(len(waits), 1)
+        self.assertGreater(waits[0], 0)
+        self.assertLessEqual(waits[0], .020)
+        with patch.object(local_models, 'code_version', return_value='v'), \
+                patch.object(local_models, 'exchange', return_value=ready):
+            second = local_models.classify_detailed('word', continuation=first['coverage']['continuation'])
+        self.assertEqual(second['state'], 'success')
+        self.assertTrue(second['coverage']['complete'])
+
+    def test_worker_missing_cache_does_not_train(self):
+        import model_worker
+        worker = model_worker.Worker()
+        with patch.object(local_models, 'cached_classifier_directory', side_effect=ValueError('no matching cache')), \
+                patch('request_model.train') as train:
+            answer = worker.answer({'operation': 'classify_v2', 'text': 'a'})
+        self.assertEqual(answer['state'], 'missing')
+        train.assert_not_called()
+
+    def test_classifier_batches_fit_encoded_envelope_and_report_split_terms(self):
+        local_models.change(input_characters=400000, timeout_ms=10000)
+        messages = []
+        def exchange(_path, message, _timeout):
+            messages.append(message)
+            self.assertLessEqual(len(json.dumps(dict(message, root=str(local_models.ROOT)), ensure_ascii=False).encode()) + 1,
+                                 1 << 20)
+            return {'state': 'ready', 'inference_version': 2, 'weight_identity': 'weights',
+                    'kinds': {}, 'disciplines': {}}
+        text = 'é' * 550000 + ' final'
+        with patch.object(local_models, 'exchange', side_effect=exchange), patch.object(local_models, 'code_version', return_value='v'):
+            answer = local_models.classify_detailed(text)
+        self.assertTrue(answer['coverage']['complete'])
+        self.assertFalse(answer['coverage']['whole_terms'])
+        self.assertGreater(len(answer['coverage']['split_terms']), 0)
+        self.assertEqual(''.join(message['text'] for message in messages), text)
+
+    def test_worker_returns_each_model_score_without_training(self):
+        import model_worker
+        from contextlib import nullcontext
+        class Part:
+            def __init__(self, scores):
+                self.scores = scores
+            def memory_zone(self):
+                return nullcontext()
+            def __call__(self, _text):
+                return type('Answer', (), {'cats': self.scores})()
+        model = type('Model', (), {'kinds': Part({'cause': .7, 'design': .3}),
+                                   'roles': Part({'engineering': .9, 'a': .7, 'b': .6})})()
+        worker = model_worker.Worker()
+        with patch.object(local_models, 'cached_classifier_directory', return_value=Path('request-test')), \
+                patch.object(worker, 'cached_classifier', return_value=model):
+            answer = worker.answer({'operation': 'classify_v2', 'text': 'one'})
+        self.assertEqual(answer['disciplines'], {'engineering': .9, 'a': .7, 'b': .6})
+        self.assertEqual(answer['kinds'], {'cause': .7, 'design': .3})
+
+    def test_existing_cached_classifier_and_loaded_caller(self):
+        source = os.environ.get('ENGINEERING_SKILLS_TEST_CLASSIFIER_CACHE')
+        if not source:
+            self.skipTest('no explicit classifier cache fixture')
+        source = Path(source)
+        target = local_models.cache_folder() / 'models' / source.name
+        target.parent.mkdir(parents=True)
+        shutil.copytree(source, target)
+        local_models.change(classifier=True, timeout_ms=1000)
+        end = time.monotonic() + 30
+        while time.monotonic() < end:
+            result = local_models.classify_detailed('Why does the pump bearing overheat?')
+            if result['state'] not in ('loading', 'timeout'):
+                break
+            time.sleep(.1)
+        self.assertEqual(result['state'], 'success', result)
+        self.assertEqual(result['batches'][0]['weight_identity'], source.name)
+        self.assertTrue(result['batches'][0]['kinds'])
+        self.assertTrue(result['batches'][0]['disciplines'])
+        self.assertIsNotNone(local_models.classify_loaded('Why does the pump bearing overheat?', timeout=2))
+
     def test_classifier_defaults_on_while_vectors_stay_off_without_a_file(self):
         self.assertEqual(local_models.settings(), local_models.DEFAULTS)
         self.assertTrue(local_models.settings()['classifier'])
@@ -206,26 +355,28 @@ class Settings(Folders):
 
 
 class Suggestion(unittest.TestCase):
-    ANSWER = dict(question_type='design', question_probability=.8, discipline='software-engineer',
-                  discipline_probability=.7)
+    ANSWER = dict(batches=[dict(kinds={'design': .8}, disciplines={'engineering': .9, 'software-engineer': .7,
+                                                                      'electrical-engineer': .6})])
 
     def route(self, prompt, answer):
         class Store:
             def snapshot(self):
                 return {}
-        with patch.object(local_models, 'classify', return_value=answer) as classify, \
+        with patch.object(local_models, 'classify_detailed', return_value=answer) as classify, \
                 patch.object(operations, 'resolve', return_value=dict(harness=True)), \
                 patch.object(operations.components, 'effective', return_value=True):
             return json.dumps(operations.suggestion_route(Store(), prompt)), classify.call_count
 
-    def test_the_model_fills_an_empty_part_only(self):
+    def test_the_model_precedes_words_and_keeps_each_matching_role(self):
         text, _ = self.route('please look at my little thing', self.ANSWER)
         self.assertIn('software-engineer', text)
-        self.assertIn('The local classifier gave: question type (probability 0.80), discipline', text)
+        self.assertIn('electrical-engineer', text)
+        self.assertIn('The local classifier gave: question type (probability 0.80), disciplines', text)
         self.assertEqual(self.route('please look at my little thing', None)[0], '{}')
         prompt = 'why does the unit test of the REST API and the database migration fail'
         with_model, calls = self.route(prompt, self.ANSWER)
-        self.assertEqual((with_model, calls), (self.route(prompt, None)[0], 0))
+        self.assertEqual(calls, 1)
+        self.assertNotEqual(with_model, self.route(prompt, None)[0])
 
 
 SUBJECTS = ('queue', 'broker', 'message', 'attente'), ('beam', 'steel', 'load', 'poutre')

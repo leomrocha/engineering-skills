@@ -99,11 +99,9 @@ class Worker:
         return Path(__file__).is_file() and Path(sys.executable).is_file() and self.home_stays()
 
     def classifier(self):
-        def make():
-            import request_model
-            with self.import_lock:
-                return request_model.load(local_models.cache_folder() / 'models')
-        return self.parts.get('classifier', make)
+        """Use matching cached weights; a request never trains a model."""
+        target = local_models.cached_classifier_directory()
+        return self.cached_classifier(target.name)
 
     def cached_classifier(self, cache_identity):
         target = local_models.cached_classifier_directory()
@@ -167,6 +165,21 @@ class Worker:
             if model is None:
                 return dict(state='loading')
             return dict(state='ready', **model(str(message['text'])))
+        if operation == 'classify_v2':
+            try:
+                target = local_models.cached_classifier_directory()
+            except (ValueError, OSError) as error:
+                return dict(state='missing', reason=str(error))
+            model = self.cached_classifier(target.name)
+            if model is None:
+                return dict(state='loading')
+            text = str(message['text']).lower()
+            with model.kinds.memory_zone():
+                kinds = dict(model.kinds(text).cats)
+            with model.roles.memory_zone():
+                roles = dict(model.roles(text).cats)
+            return dict(state='ready', inference_version=2, weight_identity=target.name,
+                        kinds=kinds, disciplines=roles)
         if operation == 'search':
             searcher = self.searcher()
             result = None if searcher is None else searcher.search(

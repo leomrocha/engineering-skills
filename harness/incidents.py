@@ -815,6 +815,26 @@ def user_text(prompt):
     return _CLIENT_BLOCK.sub("", prompt).strip() if _CLIENT_BLOCK.search(prompt) else prompt
 
 
+def user_text_with_offsets(prompt):
+    """Return user text and its character positions in the submitted prompt."""
+    if not _CLIENT_BLOCK.search(prompt):
+        return prompt, range(len(prompt))
+    kept = []
+    previous = 0
+    for block in _CLIENT_BLOCK.finditer(prompt):
+        kept.extend(range(previous, block.start()))
+        previous = block.end()
+    kept.extend(range(previous, len(prompt)))
+    left = 0
+    right = len(kept)
+    while left < right and prompt[kept[left]].isspace():
+        left += 1
+    while right > left and prompt[kept[right - 1]].isspace():
+        right -= 1
+    offsets = tuple(kept[left:right])
+    return "".join(prompt[index] for index in offsets), offsets
+
+
 @lru_cache(maxsize=None)
 def _signal_patterns():
     # Each space of a rule accepts each white space. A look-behind needs its fixed width.

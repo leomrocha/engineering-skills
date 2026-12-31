@@ -95,8 +95,12 @@ def _without_continuation(reply, token):
                 copied.pop("expand", None)
                 if copied.get("status") == "resolution_required":
                     copied["status"] = "unavailable"
+                elif copied.get("status") == "available":
+                    copied["status"] = "unavailable"
                 elif "task_revision" in copied:
                     copied["continuation_status"] = "unavailable"
+            if "digest" in copied and "owner_profile" in copied and "operation" in copied:
+                copied["digest"] = digest({key: item for key, item in copied.items() if key != "digest"})
             return copied
         return [remove(item) for item in value] if isinstance(value, list) else value
 
@@ -114,10 +118,12 @@ def _without_continuation(reply, token):
     if "hookSpecificOutput" in reply:
         output = dict(reply["hookSpecificOutput"])
         text = output.get("additionalContext", "")
-        for marker in ("Routing decision: ", "Earlier work: "):
+        for marker in ("Routing decision: ", "Earlier work: ", "Message access: "):
             if marker in text:
-                output["additionalContext"] = rewrite(text, marker)
-                return dict(reply, hookSpecificOutput=output)
+                text = rewrite(text, marker)
+        if text != output.get("additionalContext", ""):
+            output["additionalContext"] = text
+            return dict(reply, hookSpecificOutput=output)
     if isinstance(reply.get("reason"), str):
         return dict(reply, reason=rewrite(reply["reason"], ""))
     return remove(reply)
@@ -246,6 +252,10 @@ def retain(store, state, payload, scope, *, required, token=None):
     """Store the exact continuation in verified volatile storage."""
     token = token or secrets.token_hex(24)
     revision = digest(payload)
+    interpretation = payload.get("message_interpretation", {})
+    if interpretation.get("authority", {}).get("permission_classes", {}).get("storage") == "refused":
+        return None, dict(continuation_status="refused", required_before_dependent_action=required,
+                          operation_version=VERSION, task_revision=revision)
     path, saved = None, None
     if live_prompt():
         try:
@@ -343,10 +353,89 @@ def _progressive_reply(store, state, payload, render_reply, scope):
     return render_reply(summary)
 
 
-def render(store, state, payload, render_reply, *, budget, size, initial=None, scope=None):
+def render(store, state, payload, render_reply, *, budget, size, initial=None, scope=None, private_groups=()):
     """Deliver a complete interpretation or a pinned, bounded continuation."""
     allowed_bytes, reference_limit = hook_limits()
     budget = min(budget, allowed_bytes)
+    if private_groups:
+        scope = decision_memory.continuation_scope(payload) if scope is None else scope
+        public = {key: value for key, value in payload.items() if key not in private_groups}
+        visible = dict(initial) if initial is not None and progressive(payload) else dict(public)
+        _, fields = retain(store, state, payload, scope, required=bool(
+            scope["effects"] or isinstance(initial, dict) and initial.get("required_before_dependent_action")))
+        if initial is not None and "expand" in initial:
+            initial = {key: value for key, value in initial.items() if key not in {
+                "expand", "task_revision", "continuation_status", "required_before_dependent_action", "operation_version"}}
+            initial.update(fields)
+        access = dict(status="available" if "expand" in fields else
+                      "refused" if fields.get("continuation_status") == "refused" else "unavailable")
+        if "expand" in fields:
+            access["expand"] = fields["expand"]
+        source = payload.get("message_interpretation", {}).get("message", {})
+        if source:
+            access["text_characters"] = len(source.get("text", ""))
+            access["source_spans"] = source.get("spans", [])
+        compact_access = {key: access[key] for key in ("status", "expand") if key in access}
+        reduced = {key: value for key, value in public.items() if key not in {
+            "detail", "package_version", "skill_references", "activity", "next_action", "reason",
+            "subject", "digest"}}
+        reduced_initial = {key: value for key, value in (initial or {}).items() if key not in {
+            "detail", "package_version", "skill_references", "activity", "next_action", "reason",
+            "subject", "digest"}}
+        reference_initial = {key: value for key, value in (initial or {}).items() if key not in {
+            "activity", "subject"}}
+        compact_work_initial = dict(reference_initial)
+        if isinstance(reference_initial.get("work"), dict):
+            work = dict(reference_initial["work"], obligations=[row for row in reference_initial["work"].get("obligations", ())
+                                                              if row.get("applies") != "route"])
+            work.setdefault("more", "eng_sk recall -")
+            if work["more"] == "eng_sk recall -":
+                work.setdefault("input", "supply the complete text of the request on standard input")
+            compact_work_initial["work"] = work
+        if "skill_references" in public:
+            reduced["skill_references_omitted"] = len(public["skill_references"])
+        summary_candidates = []
+        summary = public.get("summary")
+        if isinstance(summary, str) and "Earlier work: " in summary:
+            lead, raw = summary.split("Earlier work: ", 1)
+            try:
+                reading, end = json.JSONDecoder().raw_decode(raw)
+            except ValueError:
+                pass
+            else:
+                if isinstance(reading, dict):
+                    reading = dict(reading)
+                    for name in ("recall", "exclusions"):
+                        while reading.get(name):
+                            reading[name] = reading[name][:-1]
+                            if name == "recall":
+                                reading["more_references"] = True
+                            else:
+                                reading["recall_exclusions_omitted"] = reading.get("recall_exclusions_omitted", 0) + 1
+                            candidate = dict(summary=lead + "Earlier work: " + encode(reading).decode() + raw[end:],
+                                             message_access=access)
+                            summary_candidates.append(candidate)
+                            if _fits(candidate, render_reply, size, budget, reference_limit):
+                                break
+                        if summary_candidates and _fits(summary_candidates[-1], render_reply, size, budget, reference_limit):
+                            break
+        for candidate in (dict(visible, message_access=access),
+                          dict(public, message_access=access),
+                          dict(initial or {}, message_access=access),
+                          dict(public, message_access=compact_access),
+                          dict(initial or {}, message_access=compact_access),
+                          *summary_candidates,
+                          dict(reference_initial, message_access=access),
+                          dict(reference_initial, message_access=compact_access),
+                          dict(compact_work_initial, message_access=access),
+                          dict(compact_work_initial, message_access=compact_access),
+                          dict(reduced_initial, message_access=access),
+                          dict(reduced, message_access=access),
+                          {key: public[key] for key in ("owner_profile", "mode", "operation", "constraints") if key in public} | dict(message_access=access),
+                          dict(message_access=access)):
+            if _fits(candidate, render_reply, size, budget, reference_limit):
+                return render_reply(candidate)
+        return render_reply(dict(message_access={key: access[key] for key in ("status", "expand") if key in access}))
     fits_full = _fits(payload, render_reply, size, budget, reference_limit)
     scope = decision_memory.continuation_scope(payload) if scope is None else scope
     if progressive(payload) and allowed_bytes == budget:

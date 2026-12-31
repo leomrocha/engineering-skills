@@ -4,6 +4,7 @@ from collections import Counter
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 import itertools
+import hashlib
 import json
 import math
 import os
@@ -2600,7 +2601,7 @@ def discipline(prompt, context=None):
 INACTIVE_TEXT = re.compile(
     r"(?ms)^[ \t]*(?P<fence>`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]*(?P=fence)[ \t]*(?:\n|$)|\Z)"
     r"|^[ \t]*>[^\n]*"
-    r"|(?s:`[^`]*`|\"[^\"\n]*\"|“[^”]*”|‘[^’]*’|(?<!\w)'[^'\n]*'(?!\w))"
+    r"|(?s:`[^`]*`|\"[^\"\n]*\"|“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|(?<!\w)'[^'\n]*'(?!\w))"
 )
 CLAUSE_BREAK = re.compile(
     r"[!?;]+|\.(?=\s|$)|\n+"
@@ -2632,7 +2633,7 @@ ENOUGH = (r"(?:that['’]?s enough|enough(?: already)?|(?:leave|end|stop) it (?:
           r"|[çc]a suffit|assez|on (?:s['’]arr[êe]te|arr[êe]te)(?: (?:tout|l[àa]))?|(?:laisse[rz]?|annule[rz]?) (?:tomber|tout|[çc]a)|laisse[rz]? tomber)")
 STOP_TIME = r"(?:(?:right\s+)?now|immediately|at once|here|there|maintenant|tout de suite|imm[ée]diatement|ici|l[àa])"
 EVERYTHING = re.compile(
-    r"(?:all(?: (?:of )?(?:the |your )?(?:work|tasks|operations|jobs))?|everything|all of it"
+    r"(?:all apply|all(?: (?:of )?(?:the |your )?(?:work|tasks|operations|jobs))?|everything|all of it"
     r"|tout(?: (?:le travail|ce que tu fais|ce que vous faites|[çc]a))?|tou(?:te)?s (?:les|tes|vos) (?:travaux|t[âa]ches|op[ée]rations))"
     r"(?:,?\s+" + STOP_TIME + r")?", re.I
 )
@@ -2667,6 +2668,12 @@ HANGING = re.compile(r"\bfrom\s+(?:the|a|an|two|three|four|\d+)\s+(?:\w+\s+)?(?:
 # "Stop writing to the database", "arr\u00eate d'\u00e9crire": the order names an action of the assistant.
 OWN_ACTION = re.compile(r"(?!(?:bearing|spring|housing|casing|ring|string|ceiling|piping|wiring|cladding|coupling|railing)\b)[a-z]{2,}ing\b"
                         r"|(?:de\s+|d['\u2019])[^\W\d_]+(?:er|ir|re)\b", re.I)
+USAGE_RESTRICTION = re.compile(
+    r"(?:using\b|(?:de\s+|d['’])utiliser\b|"
+    r"(?:writing|answering|responding|speaking|listing|citing|formatting)\s+(?:in|with|using)\b|"
+    r"(?:de\s+|d['’])(?:r[ée]pondre|parler|[ée]crire|lister|citer)\s+(?:en|avec)\b|"
+    r"(?:de\s+|d['’])(?:me|te|nous|vous)\s+[^\W\d_]+(?:er|ir|re)\b[^.!?]*\b(?:r[ée]ponses?|messages?|replies|responses|answers?)\b|"
+    r"[^\W\d_]+ing\b[^.!?]*\b(?:replies|responses|answers|messages)\b)", re.I)
 PREPOSITION = frozenset("at by for from in into of on over to under with within a au aux avec dans de des du en entre par pour sur".split())
 QUESTION_TAIL = r"\s*(?:what|which|who|why|when|where|how|is|are|does|do|should|can|quel(?:le)?s?|pourquoi|comment|qui|que|est-ce)\b"
 
@@ -2677,6 +2684,9 @@ def stop_request(clause):
     if match is None or ENGINEERING_VERB.fullmatch(match["verb"]) and HANGING.search(match["target"]):
         return None
     target = match["target"].strip(" .!?")
+    # A restriction on what the agent uses does not name a task to cancel.
+    if USAGE_RESTRICTION.match(target):
+        return None
     head = []
     for word in re.findall(r"[^\W_]+", RUN_PART.sub(" ", target))[:4]:
         if search_key(word) in PREPOSITION:
@@ -2690,6 +2700,40 @@ def stop_request(clause):
     return match if OWN_ACTION.match(target) or not re.search("[:;]" + QUESTION_TAIL, target, re.I) else None
 
 
+def foreign_stop_request(clause):
+    """Recognize an unambiguous work stop in four additional languages, without using model output."""
+    if clause.lstrip().startswith("¿") or clause.rstrip().endswith(("?", "？")):
+        return None
+    text = clause.strip().strip(" .!?。！？")
+    if not text or "\ufff0" in text:
+        return None
+    spanish = re.fullmatch(
+        r"(?:por\s+favor\s+)?(?:cancela|cancele|cancelad|det[ée]n|detenga|detened|suspende|suspenda|interrumpe|interrumpa)\s+(?P<target>.+)",
+        text, re.I)
+    if spanish and re.search(r"\b(?:tareas?|trabajos?|operaciones?|procesos?|ejecuciones?|migraciones?)\b", spanish["target"], re.I):
+        target = spanish["target"]
+        all_work = re.fullmatch(r"(?:todo el trabajo|todos los trabajos|todas las tareas|todas las operaciones|todos los procesos)"
+                                r"(?:\s+(?:ahora(?: mismo)?|inmediatamente))?", target, re.I)
+        return dict(scope="all" if all_work else "target", target=target)
+    ukrainian = re.fullmatch(r"(?:негайно\s+)?(?:припини|припиніть|зупини|зупиніть|скасуй|скасуйте)\s+(?P<target>.+)", text, re.I)
+    if ukrainian and re.search(r"\b(?:робот\w*|завдан\w*|операц\w*|процес\w*|виконан\w*)\b", ukrainian["target"], re.I):
+        target = ukrainian["target"]
+        all_work = re.fullmatch(r"(?:всю|усю)\s+роботу|(?:всі|усі)\s+(?:завдання|операції|процеси)", target, re.I)
+        return dict(scope="all" if all_work else "target", target=target)
+    japanese = re.fullmatch(
+        r"(?P<target>.+(?:作業|仕事|タスク|処理|実行))を?(?:今すぐ)?(?:中止|停止|キャンセル|やめて|止めて)(?:してください|しろ|して|する)?", text)
+    if japanese and not re.search(r"(?:しない|しなく|やめない|止めない)", text):
+        target = japanese["target"]
+        all_work = re.fullmatch(r"(?:すべて|全て|全部|一切)の?(?:作業|仕事|タスク|処理|実行)", target)
+        return dict(scope="all" if all_work else "target", target=target)
+    chinese = re.fullmatch(r"(?:请)?(?:取消|停止|终止|中止)(?P<target>.+)", text)
+    if chinese and re.search(r"(?:任务|工作|作业|流程|进程|操作|运行)", chinese["target"]):
+        target = chinese["target"]
+        all_work = re.fullmatch(r"(?:所有|全部|一切)(?:的)?(?:工作|任务|作业|操作|运行)", target)
+        return dict(scope="all" if all_work else "target", target=target)
+    return None
+
+
 def stop_parts(clause, source=None):
     """Split "review A and stop B" and "stop A and stop B" before each further stop order."""
     source = clause if source is None else source
@@ -2697,7 +2741,7 @@ def stop_parts(clause, source=None):
     for joined in STOP_JOINED.finditer(clause):
         described = STOP_DUTY.search(clause[start:joined.start()]) and (
             re.search(r"\w", joined[0]) or re.match(r"\w+\s+(?:and|or|et|ou)\s", clause[joined.end():], re.I))
-        if not described and stop_request(clause[joined.end():]):
+        if not described and (stop_request(clause[joined.end():]) or foreign_stop_request(clause[joined.end():])):
             parts.append(source[start:joined.start()].strip())
             start = joined.end()
     return [part for part in (*parts, source[start:].strip()) if part]
@@ -2822,7 +2866,7 @@ def active_clauses(prompt, *, offsets=None):
 
 ACTION = (r"(?:audit|carry on|check|compare|continue|correct|examine|execute|explain|find|fix|inspect|investigate|open|plan"
           r"|prepare|propose|read|repair|resume|review|show|summari[sz]e|test|verify|v[ée]rifie\w*|corrige\w*|r[ée]pare\w*)\b")
-STOP_JOINED = re.compile(r"(?:,\s*(?:(?:and|then|et|puis)\s+)?|\s+(?:and|then|et|puis)\s+)(?=" + STOP_WORDS + r"\s)", re.I)
+STOP_JOINED = re.compile(r"(?:,\s*(?:(?:and|then|et|puis|y|і)\s+)?|\s+(?:and|then|et|puis|y|і)\s+)(?=(?:" + STOP_WORDS + r"\s|cancela\b|cancele\b|det[ée]n\b|suspende\b|interrumpe\b|припини\b|зупини\b|скасуй\b|取消|停止|中止|すべて|全て|全部))", re.I)
 STOP_THEN = re.compile(
     r"\s+(?:and|et)\s+(?=(?:continue[rz]?|resume|carry on|reprends|reprenez|fix|repair|review|check|audit|explain|v[ée]rifie[rz]?)\b)", re.I
 )
@@ -3042,10 +3086,18 @@ def request_work(prompt, parts=None):
         return masked, value
 
     goals, limits = request_parts(prompt) if parts is None else parts
-    stops, clauses = [], []
+    stops, clauses, foreign_stops = [], [], []
+    foreign_question = prompt.rstrip().endswith(("?", "？")) and len(active_clauses(prompt)[0]) == 1
     for goal in goals:
         for part in stop_parts(pair(goal)[1]):
             masked, part = pair(part)
+            communication = STOP_REQUEST.fullmatch(masked.strip())
+            if communication and USAGE_RESTRICTION.match(communication["target"]):
+                # The order changes reply form; it grants no cancellation permission.
+                continue
+            if not foreign_question and foreign_stop_request(masked.strip()):
+                foreign_stops.append(part)
+                continue
             if STOP_ALONE.fullmatch(masked.strip()):
                 stops.append((masked, part))
                 continue
@@ -3063,7 +3115,12 @@ def request_work(prompt, parts=None):
                     continue
                 masked, part = masked[following.end():], part[following.end():]
             clauses.append((masked, part))
-    return work(clauses, [pair(value) for value in limits], stops)
+    result = work(clauses, [pair(value) for value in limits], stops)
+    if foreign_stops:
+        permission = result["permissions"]["cancellation"]
+        permission["requested"].extend(foreign_stops)
+        permission["state"] = "limited" if permission["refused"] else "requested"
+    return result
 
 
 # "Any", "each" and "every" state the reach of an order: "stop any further work", "without changing any file".
@@ -3292,11 +3349,27 @@ def classify_prompt(prompt, context=None, *, separate=True, _previous_goal=None)
         return None
 
     stop_clauses = []
+    presentation = []
     retained_clauses, retained_sources = [], []
     sources = (part for raw in original
                for part in stop_parts(INACTIVE_TEXT.sub(lambda item: _mask_instruction(item, delimiters=True), raw), raw))
     for raw in sources:
         part = INACTIVE_TEXT.sub(_mask_instruction, raw).strip()
+        foreign = None if len(clauses) == 1 and prompt.rstrip().endswith(("?", "？")) else foreign_stop_request(part)
+        if foreign:
+            if foreign["scope"] == "all":
+                return decision("stop", "stop all work", "stop", "none", "explicit-global-stop",
+                                "Stop all work immediately.", subject="all work")
+            stop_clauses.append(f"Stop {foreign['target']}")
+            continue
+        if re.fullmatch(r"\s*stop[.!?]*\s*", prompt, re.I):
+            return decision("stop", "stop current chat", "stop", "current chat", "explicit-chat-stop",
+                            "Stop the current chat agent immediately.", subject="current chat")
+        usage = STOP_REQUEST.fullmatch(part)
+        if usage and USAGE_RESTRICTION.match(usage["target"]):
+            constraints.append(raw)
+            presentation.append(raw)
+            continue
         alone = STOP_ALONE.fullmatch(part)
         match = None if alone else stop_request(part)
         if match and UNNAMED.fullmatch(match["target"].strip(" .!?")):
@@ -3335,14 +3408,20 @@ def classify_prompt(prompt, context=None, *, separate=True, _previous_goal=None)
     rest = classify_prompt(". ".join(retained_sources), context) if stop_clauses and retained_sources else None
     if stop_clauses and (rest is None or not others and rest["mode"] == "blocked"):
         constraints.extend(continued)
-        targets, unresolved = [], False
+        targets, unresolved, competing = [], False, False
         for clause in stop_clauses:
             match = None if STOP_ALONE.fullmatch(clause) else STOP_REQUEST.fullmatch(clause)
             target = match["target"].strip(" .!?") if match else ""
+            if re.search(r"\b(?:or|ou)\b", target, re.I) and re.search(
+                    r"\b(?:team|workflow|task|agent|[ée]quipe|t[âa]che)\b", target, re.I):
+                competing = True
             if not target or UNNAMED.fullmatch(target):
                 unresolved = True
             elif target not in targets:
                 targets.append(target)
+        if competing:
+            return decision("ambiguous", "clarify stop target", "clarify", "active task context",
+                            "competing-stop-targets", "Which active task or operation should stop?", subjects=targets)
         if targets:
             further = dict(subjects=targets) if len(targets) > 1 else {}
             if unresolved:
@@ -3358,11 +3437,28 @@ def classify_prompt(prompt, context=None, *, separate=True, _previous_goal=None)
         if rest and "goal_routes" in rest:
             return dict(rest, constraints=list(dict.fromkeys((*constraints, *rest["constraints"]))))
         clauses = retained_clauses
+    elif presentation:
+        clauses = retained_clauses
     if not clauses:
+        if presentation:
+            return decision("correction", "change reply presentation", "read-only", "current user text",
+                            "presentation-correction", "Apply the stated presentation restriction to the reply.",
+                            subject="current reply")
         return None
 
     active = ". ".join(clauses)
     start = re.sub(r",\s*please$", "", clauses[0], flags=re.I)
+    if re.fullmatch(r"(?:now\s+)?(?:check|review|verify|audit)\s+(?:(?:the|this|my|current)\s+)?plan[.!?]?", start, re.I):
+        plan = context.get("current_plan") if isinstance(context, dict) else None
+        named = plan.get("path") if isinstance(plan, dict) and isinstance(plan.get("path"), str) else None
+        scope = plan.get("scope") if isinstance(plan, dict) and isinstance(plan.get("scope"), str) else ""
+        software = bool(re.search(r"\b(?:software|code|implementation)\b", scope, re.I))
+        return decision("audit", "review engineering plan", "local-retrieval", "current plan revision and original request",
+                        "current-plan-review", "Apply the plan review procedure to the current plan revision. Do not edit the plan.",
+                        owner="software-engineer" if software else "independent-technical-reviewer",
+                        subject=named or "current plan", skills=("software-engineering",) if software else (),
+                        plan_reference=plan if named else None,
+                        unresolved=[] if named else ["current plan identity"])
     if re.match(r"^(?:please\s+)?(?:correction|correct (?:the )?wording)\b", start, re.I):
         return decision("correction", "correct wording", "read-only", "previous answer", "wording-correction",
                         "Apply the wording correction to the previous answer.")
@@ -3818,6 +3914,27 @@ def hook_fallback(selected, reason, *, permitted):
     }).decode())
 
 
+def scoped_hook_fallback(store, state, selected, reason, *, permitted, prompt, context=None,
+                         model_result=None, source_offsets=None, source_length=None):
+    """Keep the complete prompt interpretation accessible when a route source fails."""
+    from . import disclosure
+
+    interpretation = message_interpretation(store, state, prompt, selected, context, model_result,
+                                            source_offsets, source_length)
+    base = hook_fallback(selected, reason, permitted=permitted)
+    payload = dict(message_interpretation=interpretation)
+    scope = disclosure.decision_memory.continuation_scope(payload)
+
+    def render(row):
+        value = json.loads(base["reason"])
+        if "message_access" in row:
+            value["message_access"] = row["message_access"]
+        return dict(base, reason=encode(value).decode())
+
+    return disclosure.render(store, state, payload, render, budget=disclosure.hook_limits()[0],
+                             size=hook_size, scope=scope, private_groups=("message_interpretation",))
+
+
 def current_recall_task(store, state, selected, context):
     """Return the request ID of the supplied current task when its receipt, object and operation agree."""
     current = context.get("current_task") if isinstance(context, dict) else None
@@ -3829,7 +3946,8 @@ def current_recall_task(store, state, selected, context):
             or current.get("project") != store.key or current.get("receipt_digest") != digest(job)):
         return None
     recorded = job_recall_scope(job)
-    if recorded["object"] != selected["subject"]:
+    if recorded["object"] != selected["subject"] or (
+            "revision" in current and current["revision"] != recorded["input_revision"]):
         return None
     if selected["intent"] != "continuation" and recorded["purpose"] != selected["operation"]:
         return None
@@ -3916,7 +4034,8 @@ def _request_source_spans(prompt):
     return occurrences
 
 
-def render_goal_routes(store, state, selected, context=None, *, prompt=None):
+def render_goal_routes(store, state, selected, context=None, *, prompt=None,
+                       model_result=None, source_offsets=None, source_length=None):
     """Keep independent goals usable when a sibling needs a different or unavailable procedure."""
     constraints = selected["constraints"]
     actions = tuple(constraint_actions(constraints))
@@ -4001,6 +4120,9 @@ def render_goal_routes(store, state, selected, context=None, *, prompt=None):
     work = work_forms(request_work(combined), lead["obligation_ids"], combined, listed=True)[-1]
     payload = dict(lead, goal_routes=goals, goal_route_guidance=guidance, goal_version=2,
                    task_id=task_id, advisory_status=authority, goal_revision=revision, work=work, **HOOK_CORRECTION.get())
+    if prompt is not None:
+        payload["message_interpretation"] = message_interpretation(
+            store, state, prompt, selected, context, model_result, source_offsets, source_length)
     for field in ("unrouted_goals", "stopped_goals", "unavailable_goal_stops"):
         if selected.get(field):
             payload[field] = selected[field]
@@ -4011,6 +4133,8 @@ def render_goal_routes(store, state, selected, context=None, *, prompt=None):
         payload["goal_evidence_gaps"] = gaps
 
     def render(row):
+        row = dict(row)
+        row.pop("message_interpretation", None)
         refresh_route_digest(row)
         if lead["mode"] == "blocked":
             return dict(decision="block", reason=encode(dict(status="BLOCKED", reason=lead["reason"], route=row)).decode())
@@ -4039,7 +4163,8 @@ def render_goal_routes(store, state, selected, context=None, *, prompt=None):
                 activity, f"activity.{activity}")
             if revision := compiled["latest"].get(ident):
                 goal["activity_concept"] = dict(id=ident, revision=revision)
-    optional = {"detail", "digest", "package_version", "skill_references", "activity", "goal_route_guidance", "optional_evidence_order"}
+    optional = {"detail", "digest", "package_version", "skill_references", "activity", "goal_route_guidance", "optional_evidence_order",
+                "message_interpretation"}
     initial = {key: value for key, value in payload.items() if key not in optional}
     initial["goal_routes"] = [
         {key: value for key, value in goal.items() if key not in {
@@ -4061,18 +4186,25 @@ def render_goal_routes(store, state, selected, context=None, *, prompt=None):
         for row in initial["goal_routes"]:
             row.pop("task_id", None)
     scope = prompt_continuation_scope(store, state, payload, ((route, work) for _, route, work in routes), context)
-    return disclosure.render(store, state, payload, render, initial=initial, budget=budget, size=hook_size, scope=scope)
+    return disclosure.render(store, state, payload, render, initial=initial, budget=budget, size=hook_size,
+                             scope=scope, private_groups=("message_interpretation",))
 
 
 _UNCLASSIFIED = object()
 
 
-def prompt_route(store, prompt, context=None, *, state=None, _selection=_UNCLASSIFIED):
+def prompt_route(store, prompt, context=None, *, state=None, _selection=_UNCLASSIFIED,
+                 _source_offsets=None, _source_length=None, _model_result=_UNCLASSIFIED):
     """Public prompt route; the hook may pass its fresh classifier result internally."""
     selected = classify_prompt(prompt, context) if _selection is _UNCLASSIFIED else _selection
     if selected is None:
-        return suggestion_route(store, prompt)
-    return render_prompt_route(store, selected, context, state=state, prompt=prompt)
+        return suggestion_route(store, prompt, context, model_result=_model_result,
+                                source_offsets=_source_offsets, source_length=_source_length)
+    if _model_result is _UNCLASSIFIED and selected["intent"] != "stop":
+        _model_result = classify_request_model(prompt, context)
+    return render_prompt_route(store, selected, context, state=state, prompt=prompt,
+                               model_result=_model_result, source_offsets=_source_offsets,
+                               source_length=_source_length)
 
 
 def shortened(value, length=300):
@@ -4260,13 +4392,23 @@ def cause_order(rows, causes):
     return [*chosen, *((row, None, False) for row in others if id(row) not in used)], len(chosen)
 
 
-def suggestion_route(store, prompt):
+def suggestion_route(store, prompt, context=None, *, model_result=_UNCLASSIFIED,
+                     source_offsets=None, source_length=None):
     """Give the hook a suggestion and the earlier work for a request that no pattern routes. It selects nothing."""
     from . import disclosure
     from .requests import direct_question, engineering_subject, plan_only, reviews_object, suggest
 
+    if model_result is _UNCLASSIFIED:
+        model_result = classify_request_model(prompt, context)
     budget, references = disclosure.hook_limits()
     state, related, found = None, None, request_work(prompt)
+    neutral_guidance = ("List existing capabilities and their source locations. Perform no capability."
+                        if CAPABILITY_INVENTORY.match(prompt) else
+                        "Report the available status facts and sources. Preserve the physical model and its files."
+                        if STATUS_REPORT.match(prompt) and re.search(r"\b(?:physical|cad|3d)\b[^.!?\n]*\bmodel\b", prompt, re.I) else
+                        "Answer the reason first. Keep the other agents running."
+                        if REASON_FIRST.match(prompt) and KEEP_OTHERS_RUNNING.search(prompt) else "")
+    named_file_execution = "execution" in found["kinds"] and bool(FILE_NAME.search(prompt))
     # A restriction alone asks for no work. Ordinary conversation reads no journal.
     asks = bool(found["kinds"]) or any(row["requested"] for row in found["permissions"].values())
     if names_object(request_names(prompt)[0]):
@@ -4278,8 +4420,18 @@ def suggestion_route(store, prompt):
             related = related_recall(store, state, prompt)
         except (ValueError, KeyError, TypeError, AttributeError, OSError):
             related = None
+    if (neutral_guidance or named_file_execution) and state is None:
+        try:
+            state = store.snapshot()
+            if not resolve(store, state)["harness"] or not components.effective(store, state, "hook", components.HOOK):
+                return {}
+        except (ValueError, KeyError, TypeError, AttributeError, OSError):
+            state = None
     guidance = ""
-    if disclosure.live_prompt() and direct_question(prompt, found):
+    question_goals, question_limits = request_parts(prompt)
+    scoped_question = (len(question_goals) == 1 and bool(question_limits)
+                       and "?" in prompt and direct_question(prompt[:prompt.find("?") + 1], found))
+    if disclosure.live_prompt() and (direct_question(prompt, found) or scoped_question):
         from . import goal_events
 
         try:
@@ -4288,19 +4440,21 @@ def suggestion_route(store, prompt):
                 guidance = goal_events.question_context(store, state)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass  # A missing or unreadable advisory record cannot suppress the question.
+    if scoped_question and not guidance:
+        guidance = "Answer the complete question directly. Apply every stated restriction. Verify any prior task reference before dependent work."
     amendment = found["kinds"] == ["writing"] and plan_only(prompt)
     if amendment:
         guidance = "Revise only the plan. Preserve all other goals and restrictions. Do not execute the plan."
         state = state if state is not None else store.snapshot()
         if not resolve(store, state)["harness"] or not components.effective(store, state, "hook", components.HOOK):
             return {}
-    suggestion = guidance or request_suggestion(store, prompt, state)
+    suggestion = guidance or neutral_guidance or request_suggestion(store, prompt, state, context=context, model_result=model_result)
     # A rule alone does not make conversation a task. A rule on a named object has a match.
     matched = bool(related) and any("match" in row for row in related["references"])
 
     # The field `permissions` holds the restrictions on an edit or on another kind of work. Each other restriction stands here.
     refused = [value for row in found["permissions"].values() for value in row["refused"]]
-    limits = [value for value in request_parts(prompt)[1] if value not in refused]
+    limits = [value for value in request_parts(prompt)[1] if guidance or neutral_guidance or value not in refused]
     shorter = [f"{len(limits)} restrictions stand in the request; read them there"]
     additions = {}
     progressive_work = None
@@ -4317,6 +4471,40 @@ def suggestion_route(store, prompt):
             scope = prompt_continuation_scope(store, state, complete, [], None)
             _, additions = disclosure.retain(store, state, complete, scope, required=bool(limits or refused))
 
+    def finalize(reply):
+        if not reply or "hookSpecificOutput" not in reply:
+            return reply
+        if not all(hasattr(store, key) for key in ("key", "actor", "session")):
+            return reply  # A text-only caller has no project scope for a private continuation.
+        current = reply["hookSpecificOutput"].get("additionalContext", "")
+        snapshot = state if state is not None else store.snapshot()
+        interpretation = message_interpretation(store, snapshot, prompt, None, context, model_result,
+                                                source_offsets, source_length)
+        if scoped_question:
+            if guidance.startswith("Answer the question directly. The question grants no new assignment"):
+                interpretation["context"]["sources"].append("current advisory scope")
+            else:
+                interpretation["context"]["unresolved"].append("current advisory task or goal")
+        payload = dict(summary=current, message_interpretation=interpretation)
+        def render(row):
+            summary = row.get("summary", "")
+            if "message_access" in row and "Earlier work: " in summary:
+                lead, raw = summary.split("Earlier work: ", 1)
+                try:
+                    previous, end = json.JSONDecoder().raw_decode(raw)
+                except ValueError:
+                    pass
+                else:
+                    summary = lead + "Earlier work: " + encode(dict(previous, message_access=row["message_access"])).decode() + raw[end:]
+                    return hook_context(summary)
+            return hook_context(summary + (
+                " Message access: " + encode(row["message_access"]).decode()
+                if "message_access" in row else ""))
+        scope = disclosure.decision_memory.continuation_scope(payload)
+        return disclosure.render(store, snapshot, payload, render, budget=budget, size=hook_size,
+                                 initial=dict(summary=current), scope=scope,
+                                 private_groups=("message_interpretation",))
+
     def answer(work=None, limits=limits):
         lead = "Restrictions of the request: " + encode(limits).decode() + "\n" if limits and (work or suggestion or matched) else ""
         lead += "Work instructions: " + encode(work).decode() + "\n" if work else ""
@@ -4328,7 +4516,8 @@ def suggestion_route(store, prompt):
 
             if progressive_work is not None:
                 scope = prompt_continuation_scope(store, state, progressive_work, [], None)
-                response = disclosure.render(store, state, progressive_work, render, budget=budget, size=hook_size, scope=scope)
+                response = disclosure.render(store, state, progressive_work, render, budget=budget,
+                                             size=hook_size, scope=scope)
                 return response, ()
             return recall_fit(additions, related, render)
         response = hook_context(lead + (suggestion or "")) if lead or suggestion else {}
@@ -4345,22 +4534,26 @@ def suggestion_route(store, prompt):
         if disclosure.live_prompt():
             try:
                 if response := goal_events.amend_plan(store, state, prompt, render_change):
-                    return response
+                    return finalize(response)
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 pass  # Keep the requested writing scope when no revision can be safely linked.
-        return fit_work([dict(form, plan_amendment="UNLINKED") for form in forms], answer) or answer()[0] or {}
+        return finalize(fit_work([dict(form, plan_amendment="UNLINKED") for form in forms], answer) or answer()[0] or {})
 
-    if asks and not guidance and state is not None and (matched or engineering_subject(prompt) or (suggest(prompt) or {}).get("disciplines")
+    if asks and not guidance and state is not None and (matched or named_file_execution or engineering_subject(prompt) or (suggest(prompt, limit=None, complete=True) or {}).get("disciplines")
                                        or reviews_object(found["kinds"], request_names(prompt)[0])):
         forms = work_forms(found, route_obligations(None, found), prompt)
         response = fit_work(forms, answer) or limits and fit_work(forms, lambda work: answer(work, shorter))
         if response:
-            return response
-    return answer()[0] or limits and answer(limits=shorter)[0] or {}
+            return finalize(response)
+    return finalize(answer()[0] or limits and answer(limits=shorter)[0] or {})
 
 
 LANGUAGE_NOTICE = ("The stop patterns read English and French. They know no first word and fewer than one of four words of this "
                    "request, so a stop order in it has no route.")
+CAPABILITY_INVENTORY = re.compile(r"^\s*(?:register|list|catalog(?:ue)?|inventory)\b[^.!?\n]*\b(?:existing|current)\b[^.!?\n]*\b(?:capabilit\w*|features?|functions?)\b", re.I)
+STATUS_REPORT = re.compile(r"^\s*(?:report|summari[sz]e|describe)\b[^.!?\n]*\b(?:status|state)\b", re.I)
+REASON_FIRST = re.compile(r"^\s*(?:explain\s+why|why\b)", re.I)
+KEEP_OTHERS_RUNNING = re.compile(r"\b(?:keep|leave)\b[^.!?\n]*\b(?:other\s+)?(?:agents?|teams?|workflows?)\b[^.!?\n]*\b(?:running|active|going)\b", re.I)
 # Frequent words of short English and French prompts that name no object. They only show the language of a prompt.
 COMMON_WORDS = frozenset("""
 add ahead answer been better big build change changes clean code commit create data days delete didn doesn don done every example file files first follows
@@ -4391,7 +4584,239 @@ def language_covered(prompt):
     return known[0] or 4 * sum(known) >= len(words)
 
 
-def request_suggestion(store, prompt, state=None):
+def classify_request_model(prompt, context=None):
+    """Classify the full user text once after deterministic stop handling."""
+    if re.fullmatch(r"(?:hello|hi|hey|bonjour|what (?:has )?changed (?:in|since) (?:the|your) "
+                    r"(?:previous|last) (?:answer|reply|response))"
+                    r"[\s.!?,…]*", prompt.strip(), re.IGNORECASE):
+        return None
+    clauses, _, _ = active_clauses(prompt)
+    if not clauses:
+        return None
+    try:
+        return local_models.classify_detailed(prompt, context)
+    except (OSError, ValueError, TypeError) as error:
+        return dict(state="failure", reason=str(error), batches=[])
+
+
+def _original_spans(offsets, begin, end):
+    """Map one visible text interval to every contiguous original interval."""
+    spans = []
+    for position in offsets[begin:end]:
+        if spans and position == spans[-1]["end"]:
+            spans[-1]["end"] += 1
+        else:
+            spans.append(dict(start=position, end=position + 1))
+    return spans
+
+
+def message_interpretation(store, state, prompt, selected, context, model_result,
+                           source_offsets=None, source_length=None):
+    """Describe the full visible request without exposing removed client blocks or granting rights."""
+    from .requests import disciplines, question_type
+
+    offsets = range(len(prompt)) if source_offsets is None or len(source_offsets) != len(prompt) else source_offsets
+    original_length = len(prompt) if source_length is None else source_length
+    marks = [("active", 0)] * len(prompt)
+    cursor = group = 0
+    for boundary in CLAUSE_BREAK.finditer(prompt):
+        marks[cursor:boundary.start()] = [("active", group)] * (boundary.start() - cursor)
+        punctuation = bool(re.fullmatch(r"[!?;.]+", boundary[0]))
+        marks[boundary.start():boundary.end()] = [(("active" if punctuation else "boundary"), group)] * len(boundary[0])
+        cursor = boundary.end()
+        group += 1
+    marks[cursor:] = [("active", group)] * (len(prompt) - cursor)
+    for inactive in INACTIVE_TEXT.finditer(prompt):
+        marks[inactive.start():inactive.end()] = [("quoted", inactive.start())] * len(inactive[0])
+    parts = []
+    part_positions = {}
+    start = 0
+    for end in range(1, len(prompt) + 1):
+        if end != len(prompt) and marks[end] == marks[start]:
+            continue
+        kind = marks[start][0]
+        fragment = prompt[start:end]
+        if not fragment.strip() and kind == "active":
+            kind = "spacing"
+        intents = []
+        if kind == "active":
+            work = request_work(fragment)
+            intents = list(work["kinds"])
+            if stop_request(fragment.strip()) or STOP_ALONE.fullmatch(fragment.strip()):
+                intents.append("stop")
+            if USAGE_RESTRICTION.search(fragment) and re.search(STOP_WORDS, fragment, re.I):
+                intents.append("presentation")
+            if question_type(fragment) or "?" in fragment:
+                intents.append("question")
+            if CAPABILITY_INVENTORY.match(fragment):
+                intents.append("inventory")
+            if STATUS_REPORT.match(fragment):
+                intents.append("status")
+            if REASON_FIRST.match(fragment):
+                intents.append("question")
+            if KEEP_OTHERS_RUNNING.search(fragment):
+                intents.append("preserve_work")
+            if not intents and re.match(r"\s*(?:use|include|with|give|provide|report|answer)\b", fragment, re.I):
+                intents.append("instruction")
+        parts.append(dict(id=f"part-{len(parts) + 1}", kind=kind,
+                          spans=_original_spans(offsets, start, end), intents=list(dict.fromkeys(intents))))
+        part_positions[parts[-1]["id"]] = (start, end)
+        start = end
+    found = request_work(prompt)
+    active_fragments = [prompt[begin:end] for part in parts if part["kind"] == "active"
+                        for begin, end in (part_positions[part["id"]],)]
+    def permission_state(negative, positive):
+        if any(re.search(negative, fragment, re.I) for fragment in active_fragments):
+            return "refused"
+        if any(re.search(positive, fragment, re.I) and not re.search(r"\b(?:do not|don['’]t|never|no)\b", fragment, re.I)
+               and "?" not in fragment and "？" not in fragment
+               for fragment in active_fragments):
+            return "requested"
+        return "not_stated"
+    permission_classes = dict(
+        logging=permission_state(r"\b(?:do not|don['’]t|never|no)\s+(?:log|record)\b",
+                                 r"\b(?:log|record)\s+(?:this|my|the)\s+(?:message|request|prompt|text)\b"),
+        storage="refused" if found["permissions"]["memory"]["state"] == "refused" else permission_state(
+            r"\b(?:do not|don['’]t|never|no)\s+(?:store|save|retain|remember)\s+(?:this|my|the|any)\b"
+            r"(?:\s+(?:message|request|prompt|text|conversation|information))?",
+            r"\b(?:store|save|retain|remember)\s+(?:this|my|the)\s+(?:message|request|prompt|text)\b"),
+        training=permission_state(r"\b(?:do not|don['’]t|never|no)\s+(?:(?:consent|agree|allow|permit)\b[^.!?;\n]*\b)?train(?:ing)?\b"
+                                  r"|\b(?:do not|don['’]t|never|no)\s+(?:consent|agree|allow|permit)\b[^.!?;\n]*\btrain(?:ing)?\b",
+                                  r"\b(?:consent|agree|allow|permit)\b[^.!?;\n]*\btrain(?:ing)?\b"),
+        implementation=found["permissions"]["edit"]["state"])
+    words = ". ".join(active_clauses(prompt)[0])
+    word_scores = disciplines(words) if words else []
+    word_question = question_type(words) if words else None
+    model = model_result if isinstance(model_result, dict) else None
+    model_kinds = {}
+    if model:
+        for batch in model.get("batches", ()):
+            for name, score in batch.get("kinds", {}).items():
+                model_kinds[name] = max(score, model_kinds.get(name, 0))
+    conflicts = []
+    if word_question and model_kinds and max(model_kinds, key=model_kinds.get) not in {word_question, "none"}:
+        conflicts.append(dict(field="question_type", words=word_question,
+                              classifier=max(model_kinds, key=model_kinds.get)))
+    task = current_recall_task(store, state, selected, context) if selected else None
+    supplied_task = isinstance(context, dict) and isinstance(context.get("current_task"), dict)
+    routes = []
+    if selected and isinstance(selected.get("goal_routes"), list) and selected["goal_routes"] and isinstance(selected["goal_routes"][0], tuple):
+        used = {}
+        for request, route in selected["goal_routes"]:
+            position = prompt.find(request, used.get(request, 0))
+            if position >= 0:
+                routes.append((position, position + len(request), route))
+                used[request] = position + len(request)
+    elif selected:
+        routes.append((0, len(prompt), selected))
+    responses = []
+    all_limits = list(dict.fromkeys([*request_parts(prompt)[1], *(selected.get("constraints", ()) if selected else ()),
+                                     *([preserve[0]] if (preserve := KEEP_OTHERS_RUNNING.search(prompt)) else [])]))
+    restrictions = [value for value in all_limits if USAGE_RESTRICTION.search(value) or re.search(
+        r"\b(?:bullet|puces|format|style|language|langue|fran[çc]ais|anglais|sentence|phrase|words|mots)\b", value, re.I)]
+    lengths = [found[0] for found in re.finditer(
+        r"\b(?:\d+|one|two|une?|deux)\s+(?:sentences?|phrases?|words?|mots|paragraphs?|paragraphes?)\b", prompt, re.I)]
+    for part in parts:
+        if not part["intents"]:
+            continue
+        part_start, part_end = part_positions[part["id"]]
+        route = next((row for begin, end, row in routes if begin < part_end and part_start < end), None)
+        response = (responses[-1] if part["intents"] == ["instruction"] and responses else
+                    dict(parts=[], recipient=(route.get("owner_profile") or "current chat") if route else "current chat",
+                         purpose=route.get("operation") if route else "answer request", medium="chat"))
+        response["parts"].append(part["id"])
+        if route and route.get("evidence_obligation") not in (None, "none"):
+            response["evidence"] = route["evidence_obligation"]
+        if isinstance(context, dict) and isinstance(context.get("reader"), str):
+            response["reader"] = context["reader"]
+        if task:
+            response["prior_revision"] = job_recall_scope(state["jobs"][task])["input_revision"]
+        if restrictions:
+            response["presentation"] = restrictions
+        if lengths:
+            response["length"] = lengths
+        if route and isinstance(route.get("plan_reference"), dict):
+            response["document_revision"] = route["plan_reference"].get("revision") or route["plan_reference"]["sha256"]
+        if target := re.search(r"(?<!\w)[\w./-]+\.(?:md|py|json|txt|pdf|docx)\b", prompt[part_start:part_end], re.I):
+            response["target"] = target[0]
+            if "execution" in part["intents"] or request_work(prompt[part_start:part_end])["permissions"]["edit"]["state"] == "requested":
+                response["medium"] = "file"
+                if route is None:
+                    response["purpose"] = "write requested file"
+        if required := re.search(r"\b(?:include|cover|report|give|provide)\s+[^.!?;\n]+", prompt[part_start:part_end], re.I):
+            response.setdefault("required_content", []).append(required[0])
+        if checks := re.search(r"\b(?:check|verify|test)\s+[^.!?;\n]+", prompt[part_start:part_end], re.I):
+            response.setdefault("checks", []).append(checks[0])
+        if headings := re.search(r"\bheadings?\s*(?::|of|named|called)\s*[^.!?;\n]+", prompt[part_start:part_end], re.I):
+            response.setdefault("headings", []).append(headings[0])
+        if "question" in part["intents"]:
+            question = prompt[part_start:part_end]
+            if "preserve_work" in part["intents"] and (preserve := KEEP_OTHERS_RUNNING.search(question)):
+                question = question[:preserve.start()].rstrip(" ,;")
+            response["question"] = question
+        if "inventory" in part["intents"]:
+            response.setdefault("required_content", []).extend(["existing capabilities", "source locations"])
+        if "status" in part["intents"]:
+            response.setdefault("required_content", []).extend(["available status facts", "sources"])
+        if "preserve_work" in part["intents"]:
+            response.setdefault("required_content", []).append("reason first")
+        if not responses or responses[-1] is not response:
+            responses.append(response)
+    return dict(version=1, message=dict(text=prompt, source_length=original_length,
+                                         source_sha256=hashlib.sha256(prompt.encode()).hexdigest(),
+                                         spans=_original_spans(offsets, 0, len(prompt))),
+                classification=dict(intents=sorted({intent for part in parts for intent in part["intents"]}),
+                                    activity=selected.get("activity") if selected else None,
+                                    activity_basis=selected.get("reason") if selected else "word evidence",
+                                    available_model_labels=["question_type", "discipline"],
+                                    activity_model_label=None,
+                                    word_question=word_question, word_disciplines=word_scores,
+                                    classifier=model, contradictions=conflicts),
+                parts=parts,
+                authority=dict(existing_task=task, current_task="verified" if task else "invalid" if supplied_task else "absent",
+                               new_orders=found, limits=all_limits,
+                               permission_classes=permission_classes,
+                               exclusions=[selected["reason"]] if selected and selected.get("mode") == "blocked" else [],
+                               classifier_rights="NONE"),
+                context=dict(project_scope=digest(getattr(store, "key", None)),
+                             actor_scope=digest(getattr(store, "actor", None)),
+                             session_scope=digest(getattr(store, "session", None)), current_task=task,
+                             plan_reference=selected.get("plan_reference") if selected else None,
+                             sources=(["current task receipt"] if task else []) +
+                                     (["verified plan file"] if selected and selected.get("plan_reference") else []),
+                             unresolved=(["current_task"] if supplied_task and not task else []) +
+                                        (selected.get("unresolved", []) if selected else [])),
+                coverage=dict(text=dict(examined=_original_spans(offsets, 0, len(prompt)),
+                                        removed_client_and_edge_characters=original_length - len(prompt)),
+                              classifier=model.get("coverage") if model else None,
+                              continuation=model.get("coverage", {}).get("continuation") if model else None),
+                responses=responses)
+
+
+def checked_plan_reference(store, candidate):
+    """Use a plan reference only when its file and owner scope agree with the live project."""
+    if not isinstance(candidate, dict) or any(candidate.get(key) != expected for key, expected in (
+            ("project", store.key), ("actor", store.actor), ("session", store.session))):
+        return None
+    name, expected = candidate.get("path"), candidate.get("sha256")
+    if not isinstance(name, str) or not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        return None
+    relative = Path(name)
+    if relative.is_absolute() or ".." in relative.parts:
+        return None
+    path = store.project / relative
+    try:
+        if path.resolve(strict=True) != path or not path.is_file():
+            return None
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+    if actual != expected:
+        return None
+    return dict(path=name, sha256=actual, revision=candidate.get("revision") if isinstance(candidate.get("revision"), str) else None)
+
+
+def request_suggestion(store, prompt, state=None, *, context=None, model_result=_UNCLASSIFIED):
     """Return the text of the suggestion, or None."""
     from .requests import suggest
 
@@ -4401,19 +4826,41 @@ def request_suggestion(store, prompt, state=None):
         return None
     clauses, _, _ = active_clauses(prompt)
     request = ". ".join(clauses)
-    suggestion = suggest(request) if clauses else None
-    # The words decide first. The optional local classifier fills only a part that the words leave empty.
+    if model_result is _UNCLASSIFIED:
+        model_result = classify_request_model(prompt, context)
+    suggestion = suggest(request, limit=None, complete=True) if clauses else None
     model = {}
-    if clauses and not (suggestion and suggestion["question_type"] and suggestion["disciplines"]):
-        model = local_models.classify(request) or {}
+    if model_result and model_result['batches']:
+        kinds, roles = {}, {}
+        for batch in model_result['batches']:
+            for name, score in batch['kinds'].items():
+                kinds[name] = max(score, kinds.get(name, 0))
+            for name, score in batch['disciplines'].items():
+                roles[name] = max(score, roles.get(name, 0))
+        if kinds and roles.get('engineering', 0) >= .5:
+            name = max(kinds, key=kinds.get)
+            if name != 'none' and kinds[name] >= .5:
+                model.update(question_type=name, question_probability=kinds[name])
+            candidates = {name: score for name, score in roles.items() if name != 'engineering' and score >= .5}
+            if candidates:
+                model['disciplines'] = sorted(candidates.items(), key=lambda row: (-row[1], row[0]))
     suggestion = suggestion or dict(question_type=None, disciplines=[])
+    display_count = local_models.settings()["discipline_results"]
     added = []
-    if not suggestion["question_type"] and model.get("question_type"):
+    conflicts = []
+    if model.get("question_type"):
+        if suggestion['question_type'] and suggestion['question_type'] != model['question_type']:
+            conflicts.append(f"words: {suggestion['question_type']}; classifier: {model['question_type']}")
         suggestion["question_type"] = model["question_type"]
         added.append(f'question type (probability {model["question_probability"]:.2f})')
-    if not suggestion["disciplines"] and model.get("discipline"):
-        suggestion["disciplines"] = [dict(id=model["discipline"], terms=[])]
-        added.append(f'discipline (probability {model["discipline_probability"]:.2f})')
+    if model.get("disciplines"):
+        names = {name for name, _ in model['disciplines']}
+        word_terms = {row['id']: row['terms'] for row in suggestion['disciplines']}
+        suggestion["disciplines"] = [*(dict(id=name, terms=word_terms.get(name, [])) for name, _ in model['disciplines']),
+                                     *(row for row in suggestion["disciplines"] if row['id'] not in names)]
+        shown = model['disciplines'][:display_count]
+        added.append('disciplines (' + ', '.join(f'{name}: {score:.2f}' for name, score in shown) +
+                     (f'; {len(model["disciplines"])} total in message interpretation' if len(shown) < len(model['disciplines']) else '') + ')')
     cut = suggestion.get("characters_total")
     found = suggestion["question_type"] or suggestion["disciplines"]
     notice = None if found or language_covered(prompt) else LANGUAGE_NOTICE
@@ -4423,23 +4870,32 @@ def request_suggestion(store, prompt, state=None):
     if not resolve(store, state)["harness"] or not components.effective(store, state, "hook", components.HOOK):
         return None
     kind = suggestion["question_type"]
-    names = ", ".join(row["id"] for row in suggestion["disciplines"])
+    names = ", ".join(row["id"] for row in suggestion["disciplines"][:display_count])
+    omitted_disciplines = len(suggestion["disciplines"]) - min(display_count, len(suggestion["disciplines"]))
     parts = [notice] if notice else []
     if kind or names or cut:
         parts.append("Suggestion from words of the request. It selects no profile and grants no permission. Ignore it when it does not fit.")
     if names:
         parts.append(f"Possible disciplines: {names}.")
+    if omitted_disciplines:
+        parts.append(f"The display shows {display_count} of {len(suggestion['disciplines'])} matching disciplines; "
+                     "the message interpretation retains every match.")
     if kind:
         parts.append(f"Question type: {kind}. For two or more possible answers, use the section 'Weigh options, values and causes' "
                      "of the skill engineering-discussion: keep every claim, also the claims that disagree. The owner decides.")
     if added:
         parts.append("The local classifier gave: " + ", ".join(added) + ".")
+    if conflicts:
+        parts.append("Question type evidence conflicts: " + "; ".join(conflicts) + ".")
+    if model_result and model_result.get('state') not in (None, 'success'):
+        parts.append(f"Classifier {model_result['state']}: {model_result.get('reason') or 'no complete result'}. Word rules remain available.")
     if cut:
         parts.append(f"It reads the first {suggestion['characters_read']} of {cut} characters.")
     return " ".join(parts)
 
 
-def render_prompt_route(store, selected, context=None, *, state=None, prompt=None):
+def render_prompt_route(store, selected, context=None, *, state=None, prompt=None,
+                        model_result=None, source_offsets=None, source_length=None):
     """Render a route from a trusted local selection and one current snapshot."""
     if selected is None:
         return {}
@@ -4448,12 +4904,18 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
     if not effective["harness"]:
         return {}
     if "goal_routes" in selected:
-        return render_goal_routes(store, state, selected, context, prompt=prompt)
+        return render_goal_routes(store, state, selected, context, prompt=prompt,
+                                  model_result=model_result, source_offsets=source_offsets,
+                                  source_length=source_length)
     from . import disclosure
 
     budget, references = disclosure.hook_limits()
     role = selected["owner_profile"]
     mode = selected["mode"]
+    if selected["operation"] == "review engineering plan":
+        plan = checked_plan_reference(store, selected.get("plan_reference"))
+        selected = dict(selected, plan_reference=plan, subject=plan["path"] if plan else "current plan",
+                        unresolved=[] if plan else ["current plan identity or revision"])
     request = selected.get("subject") or "" if prompt is None else prompt
     found = request_work(request)
     if mode == "local-retrieval" and any(
@@ -4499,19 +4961,27 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
                 selected.update(detail="compact", package_version=manifest["version"], skill_references=section_references)
                 selected["digest"] = digest(selected)  # `render` computes it again with the final form of `work`
     except package.RouteSourceError:
-        return hook_fallback(selected, "compact-source-unverified", permitted=False)
+        return scoped_hook_fallback(store, state, selected, "compact-source-unverified", permitted=False,
+                                    prompt=prompt or "", context=context, model_result=model_result,
+                                    source_offsets=source_offsets, source_length=source_length)
     except package.RouteSectionError:
-        return hook_fallback(selected, "compact-index-unavailable", permitted=True)
+        return scoped_hook_fallback(store, state, selected, "compact-index-unavailable", permitted=True,
+                                    prompt=prompt or "", context=context, model_result=model_result,
+                                    source_offsets=source_offsets, source_length=source_length)
     except (ValueError, KeyError) as error:
         selected.update(mode="blocked", reason="required-component-unavailable",
                         next_action="Restore the required component before resuming the affected operation.")
         return blocked(str(error))
+    if prompt is not None:
+        selected["message_interpretation"] = message_interpretation(
+            store, state, prompt, selected, context, model_result, source_offsets, source_length)
     if mode == "blocked":
         return blocked(selected["reason"])
     fallback = dict(selected, work=forms[-1])
 
     def render(payload):
         payload = dict(payload, **HOOK_CORRECTION.get())
+        payload.pop("message_interpretation", None)
         refresh_route_digest(payload)
         return hook_context("Routing decision: " + encode(payload).decode())
 
@@ -4523,13 +4993,21 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
         if related["references"] or related["diagnostics"]:
             complete = recall_fit(dict(selected, work=forms[0]), related, dict, complete=True)
             scope = prompt_continuation_scope(store, state, complete, [(selected, found)], context)
+            compact = {key: complete[key] for key in (
+                "owner_profile", "mode", "intent", "operation", "subject", "constraints",
+                "obligation_ids", "recall_total", "recall_next", "recall_input") if key in complete}
+            if related.get("commands"):
+                compact.setdefault("recall_next", related["commands"][0])
+            compact["work"] = forms[-1]
             if disclosure.progressive(complete):
                 if commands := related.get("commands"):
                     command = commands[0]
                     complete.setdefault("recall_next", command)
                     if command == commands[-1]:
                         complete.setdefault("recall_input", RECALL_INPUT)
-                return disclosure.render(store, state, complete, render, budget=budget, size=hook_size, scope=scope)
+                return disclosure.render(store, state, complete, render, initial=compact,
+                                         budget=budget, size=hook_size, scope=scope,
+                                         private_groups=("message_interpretation",))
             skill_refs = selected.get("skill_references", ())
             recall_rows = len(complete["recall"])
             needs_continuation = len(skill_refs) + recall_rows > references or hook_size(render(complete)) > budget
@@ -4543,13 +5021,18 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
                 if len(skill_refs) > available:
                     display = dict(selected, skill_references=skill_refs[:available],
                                    skill_references_omitted=len(skill_refs) - available)
-            response = fit_work(forms, lambda work: recall_fit(dict(display, work=work, **additions), related, render))
+            response = fit_work(forms, lambda work: recall_fit(
+                dict(display, work=work, **additions), related, render))
             if response is None and len(selected["subject"]) > 400 and hook_size(render(fallback)) <= budget:
                 # A shorter display subject leaves space for the exact continuation and the ordinary read.
                 response = fit_recall(dict(display, work=forms[-1], subject=shortened(selected["subject"]),
                                            **additions), related, render)
             if response or related["references"]:
-                return response or disclosure.render(store, state, complete, render, budget=budget, size=hook_size, scope=scope)
+                display = (json.loads(response["hookSpecificOutput"]["additionalContext"].split("Routing decision: ", 1)[1])
+                           if response and "Routing decision: " in response["hookSpecificOutput"]["additionalContext"] else compact)
+                return disclosure.render(store, state, complete, render, initial=display,
+                                         budget=budget, size=hook_size, scope=scope,
+                                         private_groups=("message_interpretation",))
         elif related["other_sessions"]:
             selected = dict(selected, other_sessions=related["other_sessions"])
             # The command takes no place from the texts of `work`.
@@ -4569,7 +5052,10 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
 
     response = None if force_scoped else fit_work(forms, build)
     if response:
-        return response
+        display = json.loads(response["hookSpecificOutput"]["additionalContext"].split("Routing decision: ", 1)[1])
+        return disclosure.render(store, state, dict(selected, work=forms[0]), render, initial=display,
+                                 budget=budget, size=hook_size, scope=scope,
+                                 private_groups=("message_interpretation",))
     full = dict(selected, work=forms[0])
     reason = "compact-reference-limit" if len(selected.get("skill_references", ())) > references else "compact-byte-limit"
     if mode in package.ROUTE_MODES and role:
@@ -4580,8 +5066,11 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
                            expand=disclosure._expand("0" * 48))
         if hook_size(render(dict(initial, **provisional))) <= budget:
             _, bounds = disclosure.retain(store, state, full, scope, required=True)
-            return render(dict(initial, **bounds))
-    return disclosure.render(store, state, full, render, budget=budget, size=hook_size, scope=scope)
+            return disclosure.render(store, state, full, render, initial=dict(initial, **bounds),
+                                     budget=budget, size=hook_size, scope=scope,
+                                     private_groups=("message_interpretation",))
+    return disclosure.render(store, state, full, render, budget=budget, size=hook_size, scope=scope,
+                             private_groups=("message_interpretation",))
 
 
 def target(store, name):

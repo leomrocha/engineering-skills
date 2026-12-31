@@ -612,6 +612,8 @@ def compact_references(m, role, mode, skills, root=ROOT, *, operation=None, subj
                 sections = ('follow-a-compact-retrieval-route',)
             elif skill == 'engineering-discussion' and bounded_discussion:
                 sections = ('general-engineering-practice',)
+            elif skill == 'engineering-writing' and operation == 'review engineering plan':
+                sections = ('check-before-delivery',)
             elif skill == 'engineering-controlled-language' and bounded_answer and (direct_archive_answer or architecture or bounded_discussion):
                 sections = ('draft-and-review-in-english',)
             elif skill == 'engineering-writing' and bounded_answer and (direct_archive_answer or architecture or bounded_discussion):

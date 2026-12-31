@@ -764,6 +764,8 @@ def unblocked(reply):
         route["cause"] = value["reason"]
     if "vpn" in value:
         route["vpn"] = value["vpn"]
+    if "message_access" in value:
+        route["message_access"] = value["message_access"]
     operations.refresh_route_digest(route)
     context = operations.hook_context("Routing decision: " + operations.encode(route).decode())
     if operations.hook_size(context) <= operations.delivery_limits()[0]:
@@ -771,15 +773,23 @@ def unblocked(reply):
     return operations.hook_context(f"Engineering Skills gives no route for this prompt: {value['reason']}.")
 
 
+_HOOK_EVENT_TOKEN = object()
+
+
 def prompt_hook(store, event):
     """Answer one prompt of the live discussion. A VPN setting takes effect here, because the user gives it before a launch."""
     require(event["hook_event_name"] == "UserPromptSubmit", "expected direct prompt hook")
+    event = {key: value for key, value in event.items() if key not in {
+        "_internal_hook", "_model_result", "_model_checked", "_source_offsets", "_source_length",
+        "_source_prefix_span"}}
+    event["_internal_hook"] = _HOOK_EVENT_TOKEN
     prompt = event["prompt"]
     require(isinstance(prompt, str), "expected prompt text")
     # Text of another session or of a client notification gives no order, no setting and no goal of the user.
-    from .incidents import user_text
+    from .incidents import user_text_with_offsets
 
-    typed = user_text(prompt)
+    typed, source_offsets = user_text_with_offsets(prompt)
+    event = dict(event, _source_offsets=source_offsets, _source_length=len(prompt))
     if typed != prompt:
         if not typed:
             return {}
@@ -787,6 +797,8 @@ def prompt_hook(store, event):
     # A command skill of a Claude Code plugin reaches the hook as /engineering-skills:eng_sk_NAME.
     named = re.sub(r"\A/(?:engineering-skills:)?eng[-_]sk[-_]", "/eng_sk_", prompt)
     if named != prompt:
+        # A command alias still identifies the original prefix as one source span.
+        event["_source_prefix_span"] = (source_offsets[0], source_offsets[len(prompt) - len(named) + len("/eng_sk_") - 1] + 1)
         event, prompt = dict(event, prompt=named), named
     if any(event.get(flag) is True for flag in ("replay", "inspection", "simulation")):
         return unblocked(prompt_reply(store, event))
@@ -825,6 +837,8 @@ def prompt_hook(store, event):
 def prompt_reply(store, event):
     from .planning import prompt_argument
 
+    if event.get("_internal_hook") is not _HOOK_EVENT_TOKEN:
+        event = {key: value for key, value in event.items() if not key.startswith("_")}
     prompt = event["prompt"]
     if catalogue.recognized_family(prompt) == "plan":
         state = store.snapshot()
@@ -867,7 +881,12 @@ def prompt_reply(store, event):
                 _PROMPT_REFRESH_STOP.set(True)
             similar = catalogue.similar_control(prompt)
             if selected is None or similar:
-                reply = operations.prompt_route(store, prompt, context, _selection=selected)
+                if not event.get("_model_checked"):
+                    event["_model_result"] = operations.classify_request_model(prompt, context)
+                    event["_model_checked"] = True
+                reply = operations.prompt_route(store, prompt, context, _selection=selected,
+                                                _source_offsets=event.get("_source_offsets"),
+                                                _source_length=event.get("_source_length"), _model_result=event.get("_model_result"))
                 return operations.add_context(store, reply, similar) if similar else reply
             state = store.snapshot()
             if not components.effective(store, state, "hook", components.HOOK):
@@ -878,11 +897,24 @@ def prompt_reply(store, event):
             # The owner turned routing off. The stop of a goal above still applies.
             if not components.effective(store, state, "skills", components.ROUTER):
                 return {}
-            return operations.prompt_route(store, prompt, context, state=state, _selection=selected)
+            if selected["intent"] != "stop" and not event.get("_model_checked"):
+                event["_model_result"] = operations.classify_request_model(prompt, context)
+                event["_model_checked"] = True
+            return operations.prompt_route(store, prompt, context, state=state, _selection=selected,
+                                           _source_offsets=event.get("_source_offsets"),
+                                           _source_length=event.get("_source_length"),
+                                           _model_result=event.get("_model_result"))
         except (ValueError, KeyError, TypeError, OSError) as exc:
             # A failure blocks no prompt. Ordinary chat gets no text.
             if selected is None:
                 return {}
+            try:
+                return operations.scoped_hook_fallback(
+                    store, store.snapshot(), selected, "route-unavailable", permitted=False,
+                    prompt=prompt, context=event.get("task_context"), model_result=event.get("_model_result"),
+                    source_offsets=event.get("_source_offsets"), source_length=event.get("_source_length"))
+            except (ValueError, KeyError, TypeError, OSError):
+                pass
             return operations.hook_context(f"Engineering Skills gives no route for this prompt: {exc}. "
                                            "Resolve this before an action that depends on the route.")
     if command.dreamon_args is not None:
