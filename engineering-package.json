@@ -271,6 +271,7 @@
     "skills/eng_sk_dreamon/SKILL.md",
     "skills/eng_sk_dreamon/agents/openai.yaml",
     "skills/engineering-router/SKILL.md",
+    "skills/engineering-router/references/bug-candidates.md",
     "installers/multiclient/CANDIDATE.json",
     "installers/multiclient/DESIGN-CONTRACT.md",
     "installers/multiclient/README.md",
