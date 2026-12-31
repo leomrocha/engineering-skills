@@ -13400,6 +13400,48 @@ def job_action(store, action, ident, *, detail=None, since=None, reference=None,
             return chain(store, state, ident, PRIVATE_TEXT)
         if detail == "record":
             return stored_records(store, state, ident)
+        if detail == "task" and ident not in state["jobs"] and ident in state["decision_events"]:
+            event = state["decision_events"][ident]
+            record = event["record"]
+            require(event.get("actor") == store.actor and event.get("session") == store.session,
+                    "different decision operator or session")
+            require(record.get("disposition") in {"choose", "authorize"}, "stage choice or authorization required")
+            control = stage_operator(store, resolve(store, state))
+            require(event.get("authority") == control["journal"] and record.get("project") == control["project"],
+                    "different project or decision authority")
+            ref = {key: record[key] for key in STAGE_FIELDS if key in record}
+            route = route_record(state, control, ref)
+            check_current_case(store, control, route, ref["artifact_revision"])
+            stages = route["route"]["stages"]
+            if record["disposition"] == "authorize":
+                stages = [stage for stage in stages if stage["id"] == ref["stage_id"]]
+            rows = []
+            for stage in stages:
+                core = dict(ref, stage_id=stage["id"])
+                events = stage_events(state, core)
+                stopped = any(row["record"]["disposition"] == "stop" for row in events)
+                rows.append(dict(stage_id=stage["id"], scope=route["route"]["scope"],
+                                 stopped=stopped))
+            action_text = "review the recorded stage and its authority"
+            command = "eng_sk decide"
+            if any(row["stopped"] for row in rows):
+                action_text = "resolve the recorded stopped stage authority before continuing"
+            elif record["disposition"] == "authorize":
+                mode = control.get("governed_operations", {}).get(record["operation"])
+                try:
+                    stage_eligibility(store, state, resolve(store, state), record["operation"],
+                                      record["request_id"], record["input_digest"],
+                                      dict(ref, authorization_event_id=ident), mode=mode)
+                    if record["request_id"] in state["jobs"]:
+                        action_text = "inspect the existing request"
+                        command = shlex.join(["eng_sk", "status", record["request_id"], "--detail", "task"])
+                    else:
+                        action_text = "prepare the recorded authorized request"
+                        command = "eng_sk prepare"
+                except (KeyError, OSError, TypeError, ValueError):
+                    action_text = "resolve the recorded stage authority before continuing"
+            return dict(decision_id=ident, disposition=record["disposition"], stages=rows,
+                        control=dict(action=action_text, command=command), scope=route["route"]["scope"])
         require(ident in state["jobs"], "prepared job unavailable")
         job = state["jobs"][ident]
         require(job["session"] == store.session, "different session")

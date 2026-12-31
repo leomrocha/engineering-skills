@@ -713,6 +713,8 @@ When a message of the user corrects the assistant, the prompt hook adds the fiel
 
 ### Answer a proposal from repeated work
 
+The `plan` command returns proposals without writing a job or decision. The plan lists route IDs, affected scopes and stage IDs in `control.scope`. It includes `control.command` only when alternatives exist and no revision conflict prevents a choice. After `choose` or `authorize`, read the decision with `eng_sk status EVENT_ID --detail task`. After `prepare`, read the work request with `eng_sk status REQUEST_ID --detail task`. The event ID identifies the decision. The request ID identifies the prepared work.
+
 The reader separates explicit disciplines, protocol revisions and method identities. A complete group also requires the same object. Incomplete scope permits a text match for review only. `review_only` marks these cases. No group authorizes adoption. Earlier decisions retain their original proposal IDs. New IDs include scope, so check the evidence before carrying an earlier decision forward.
 
 `proposals` of `eng_sk workflow-usage` compares the records and the tasks of the session. It writes nothing and activates nothing.

@@ -1082,6 +1082,12 @@ def plan(request, *, store=None, state=None):
         revision_conflict=conflict,
         prior_route=prior_route,
         proposed_method=proposal,
+        control=dict(action=("review the proposed routes and record a choice with eng_sk decide"
+                             if alternatives and not conflict else "resolve the planning gap before choosing a route"),
+                     **({"command": "eng_sk decide"} if alternatives and not conflict else {}),
+                     scope=[dict(route_id=row["id"], scope=row["scope"],
+                                 stages=[stage["id"] for stage in row["stages"]]) for row in alternatives],
+                     reason="A planning proposal does not authorize execution."),
         source_guidance=[
             dict(
                 id="R-SEH-NTRS-DECISION-CRITERIA",

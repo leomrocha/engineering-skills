@@ -10,6 +10,7 @@ from harness import action_mcp, cli, interface, operations, planning, registry
 from harness import state as state_module
 from harness.state import digest, encode
 import test_stage_decisions as stage_fixtures
+from test_planning import pump
 
 
 class GuardTests(unittest.TestCase):
@@ -86,6 +87,104 @@ class GuardTests(unittest.TestCase):
         with patch("sys.stdin", io.StringIO(lines)), patch("sys.stdout", output):
             action_mcp.serve(self.store)
         return json.loads(output.getvalue().splitlines()[-1])
+
+    def test_public_controls_bind_current_stage_without_granting_authority(self):
+        fixture = stage_fixtures.StageDecisions()
+        self.addCleanup(fixture.doCleanups)
+        with patch.object(fixture, "cli"):
+            fixture.setUp()
+        journal = fixture.store.base / "state.json"
+        initial = journal.read_bytes() if journal.exists() else None
+        self.assertFalse(fixture.store.snapshot()["decision_events"])
+        with patch("sys.stdin", io.StringIO(json.dumps(fixture.request))):
+            proposal = cli.invoke(fixture.store, SimpleNamespace(action="plan", case=None))
+        self.assertEqual(journal.read_bytes() if journal.exists() else None, initial)
+        self.assertEqual(proposal["control"]["reason"], "A planning proposal does not authorize execution.")
+        self.assertEqual(proposal["control"]["scope"], [{
+            "route_id": "decision-route", "scope": fixture.scope,
+            "stages": ["layout", "entrance", "fixing", "model", "local", "end"],
+        }])
+        with self.subTest(state="proposed"):
+            self.assertEqual(proposal["control"].get("command"), "eng_sk decide")
+
+        fixture.cli("decide", fixture.choice)
+        event_id = fixture.choice["event_id"]
+        before = journal.read_bytes()
+        chosen = fixture.cli("status", None, event_id, "--detail", "task")
+        self.assertEqual(chosen["scope"], fixture.scope)
+        self.assertEqual(chosen["disposition"], "choose")
+        self.assertEqual(chosen["stages"], [
+            {"stage_id": stage, "scope": fixture.scope, "stopped": False}
+            for stage in ("layout", "entrance", "fixing", "model", "local", "end")
+        ])
+        self.assertEqual(journal.read_bytes(), before)
+        with self.subTest(state="chosen"):
+            self.assertEqual(chosen["control"].get("command"), "eng_sk decide")
+
+        ref = fixture.authorize("local", "measure", "control-job")
+        auth = ref["authorization_event_id"]
+        before = journal.read_bytes()
+        authorized = fixture.cli("status", None, auth, "--detail", "task")
+        self.assertEqual(authorized["scope"], fixture.scope)
+        self.assertEqual(authorized["stages"], [
+            {"stage_id": "local", "scope": fixture.scope, "stopped": False},
+        ])
+        self.assertEqual(authorized["disposition"], "authorize")
+        self.assertIn("prepared job unavailable", fixture.cli("status", None, auth, code=2)["reason"])
+        self.assertEqual(journal.read_bytes(), before)
+        with self.subTest(state="authorized"):
+            self.assertEqual(authorized["control"].get("command"), "eng_sk prepare")
+        with self.assertRaisesRegex(ValueError, "different decision operator or session"):
+            operations.job_action(stage_fixtures.Store(fixture.project, session="other"),
+                                  "status", auth, detail="task")
+
+        fixture.event("local", "withdraw-control", "withdraw", authorization_event_id=auth)
+        before = journal.read_bytes()
+        withdrawn = fixture.cli("status", None, auth, "--detail", "task")
+        self.assertEqual(withdrawn["scope"], fixture.scope)
+        self.assertEqual(journal.read_bytes(), before)
+        with self.subTest(state="withdrawn"):
+            self.assertEqual(withdrawn["control"].get("command"), "eng_sk decide")
+
+        ref = self.fixture.authorize("local", "measure", "control-job")
+        job = self.governed("control-job", ref, "control-job.json")
+        self.assertEqual(job["status"], "PENDING")
+        options = dict(request_id="control-job", detail="task", since=None, reference=None)
+        before = self.store.base.joinpath("state.json").read_bytes()
+        existing = self.invoke("status", **dict(options, request_id=ref["authorization_event_id"]))
+        self.assertEqual(existing["control"]["command"], "eng_sk status control-job --detail task")
+        self.assertEqual(existing["scope"], self.fixture.scope)
+        raw = self.invoke("status", **dict(options, detail=None))
+        prepared = self.invoke("status", **options)
+        self.assertEqual(prepared["control"]["command"], "eng_sk cancel control-job")
+        self.assertEqual(raw["status"], "PENDING")
+        self.assertNotIn("control", raw)
+        self.assertEqual(self.store.base.joinpath("state.json").read_bytes(), before)
+        self.fixture.event("local", "stop-control", "stop")
+        before = self.store.base.joinpath("state.json").read_bytes()
+        stopped = self.invoke("status", **options)
+        self.assertEqual(stopped["control"]["command"], "eng_sk decide")
+        self.assertEqual(stopped["control"]["affected_input"], "local")
+        self.assertEqual(self.store.base.joinpath("state.json").read_bytes(), before)
+
+    def test_unavailable_and_conflicting_plans_offer_no_choice_command(self):
+        absent = pump()
+        for route in absent["routes"]:
+            route["stages"][0]["prerequisites"] = ["missing-stage"]
+        conflict = pump()
+        conflict["routes"][0]["input_versions"] = {"drawing": "A"}
+        conflict["routes"][1]["input_versions"] = {"drawing": "B"}
+        conflict["edit"] = dict(route_id="section", previous_revision=1, merge=["solid"])
+        before = self.store.snapshot()
+        unavailable = self.invoke("plan", absent, case=None)
+        self.assertEqual(unavailable["alternatives"], [])
+        self.assertTrue(unavailable["unavailable"])
+        self.assertNotIn("command", unavailable["control"])
+        disputed = self.invoke("plan", conflict, case=None)
+        self.assertIn("incompatible revision for drawing", disputed["revision_conflict"])
+        self.assertTrue(disputed["alternatives"])
+        self.assertNotIn("command", disputed["control"])
+        self.assertEqual(self.store.snapshot(), before)
 
     def test_exact_write_permission_and_stopped_queue(self):
         target = self.project / "guarded.json"
