@@ -146,8 +146,10 @@ class Phase1Retrieval(unittest.TestCase):
                          {"source_id": "manual", "page": 7})
         self.assertEqual(result["source_ancestry"][0]["discovery_pin"]["id"], "page-7")
         self.assertEqual(result["source_ancestry"][0]["original_pin"]["id"], "P7")
-        self.assertEqual([args["kind"] for _, args in calls], ["statement", "discovery", "passage"])
-        self.assertEqual([args["term"] for _, args in calls], ["pressure port"] * 3)
+        self.assertEqual([(args["kind"], args["mode"]) for _, args in calls],
+                         [(kind, mode) for kind in ("statement", "discovery", "passage")
+                          for mode in ("exact", "phrase")])
+        self.assertEqual([args["term"] for _, args in calls], ["pressure port"] * 6)
 
     def test_functional_question_selection_uses_declared_duty_and_interface(self):
         request = {
@@ -1186,7 +1188,7 @@ class Phase1Retrieval(unittest.TestCase):
         # The page continues with the reference after the blocked one.
         self.assertEqual((result["page"]["next_offset"], result["page"]["snapshot"]), (3, "fixture"))
 
-    def evidence_fixture(self):
+    def evidence_fixture(self, *, extra_statements=()):
         path = self.database("fixture", 0)
         rows = [
             ("exact", "Exact source provision", "applicable"),
@@ -1204,7 +1206,8 @@ class Phase1Retrieval(unittest.TestCase):
             ("conflict alias", "conflict-b"),
         ]
         with closing(sqlite3.connect(path)) as db:
-            db.executemany(STATEMENT, [(key, "section", content, scope) for key, content, scope in rows])
+            db.executemany(STATEMENT, [(key, "section", content, scope)
+                                      for key, content, scope in [*rows, *extra_statements]])
             db.executemany("INSERT INTO term_alias(label,language,statement_id,source_section_id) "
                            "VALUES(?,'en',?,'section')", terms)
             db.commit()
@@ -1213,7 +1216,7 @@ class Phase1Retrieval(unittest.TestCase):
         return path
 
     def measured_evidence(self, operation, specifications, aliases=("fixture",), *, extras=None,
-                          procedure_revision=None):
+                          procedure_revision=None, search_pages=None):
         events = []
         raw_coordinator = mcp_catalog.coordinator
 
@@ -1221,7 +1224,20 @@ class Phase1Retrieval(unittest.TestCase):
         def observed(*args, **kwargs):
             with raw_coordinator(*args, **kwargs) as (call, proof):
                 def checked(context, tool, parameters):
-                    data = call(context, tool, parameters)
+                    key = (parameters.get("mode"), parameters.get("term"), parameters.get("offset", 0))
+                    if tool == "search_kbs" and search_pages is not None and key in search_pages:
+                        identifiers, next_offset = search_pages[key]
+                        alias, = parameters["sources"]
+                        revision = next(row["revision"] for row in events[0][2]["aliases"] if row["kb"] == alias)
+                        page = dict(offset=key[2], snapshot="review-pages", has_more=next_offset is not None)
+                        if next_offset is not None:
+                            page["next_offset"] = next_offset
+                        data = dict(outcome="complete", page=page,
+                                    sources=[dict(kb=alias, revision=revision, outcome="complete")],
+                                    matches=[dict(kb=alias, kind=parameters["kind"], id=identifier, revision=None,
+                                                  source_revision=revision) for identifier in identifiers])
+                    else:
+                        data = call(context, tool, parameters)
                     events.append((tool, parameters, data))
                     return data
                 yield checked, proof
@@ -1307,13 +1323,17 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(result["requested_alias"], "requested")
         self.assertEqual(calls, [])
 
-    def phase_lookup(self, answers, *, spec=None, prior=(), **fields):
+    def phase_lookup(self, answers, *, spec=None, prior=(), trace=None, **fields):
         """Look up one requirement. `answers` gives for each search mode the claims by record ID, or a page or an error."""
         calls = []
 
         def call(_context, tool, args):
-            calls.append(args["mode"] if args["term"] != "near term" else "related")
-            answer = answers.get(calls[-1], {})
+            calls.append("related" if (args["mode"], args["term"]) == ("exact", "near term") else args["mode"])
+            if trace is not None:
+                trace.append((tuple(args["sources"]), args["kind"], args["mode"], args["term"],
+                              args.get("offset", 0), args.get("snapshot")))
+            answer = answers.get((args["mode"], args["term"], args.get("offset", 0)),
+                                 answers.get(calls[-1], {}))
             if isinstance(answer, Exception):
                 raise answer
             page = answer if "matches" in answer else dict(matches=[
@@ -1322,17 +1342,49 @@ class Phase1Retrieval(unittest.TestCase):
                     "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}], **page}
 
         def read(_call, hit, _spec, _revision):
+            if trace is not None:
+                trace.append(("read", hit["id"], hit["revision"]))
             claim = next(rows[hit["id"]] for rows in answers.values() if isinstance(rows, dict) and hit["id"] in rows)
             if isinstance(claim, Exception):
                 raise claim
-            return dict(pin=dict(kb="fixture", kind="statement", id=hit["id"], revision=1, source_revision="r1",
+            return dict(pin=dict(kb="fixture", kind="statement", id=hit["id"], revision=hit["revision"], source_revision="r1",
                                  edition_id="edition", locator=hit["id"]), content="v", content_sha256="a" * 64, claim=claim)
 
         with patch.object(operations, "read_provision", side_effect=read):
             row = operations.recall_required_item(
-                call, "load", self.item(term="load", claim_field="value", **(spec or {})),
+                call, "load", self.item(**dict({"term": "load", "claim_field": "value"}, **(spec or {}))),
                 {"fixture": {"availability": "available", "revision": "r1"}}, prior=prior, **fields)
         return row, calls
+
+    def test_all_terms_reach_the_late_contrary_record_with_optional_pins(self):
+        contrary = dict(kb="fixture", kind="statement", id="B", revision=1, source_revision="r1")
+        for metadata in ([{"id": "terms", "revision": 2, "locator": "One"}],
+                         [{"id": "terms"}], []):
+            for value, expected_status in ((25, "CONFLICT"), (10, "PASS")):
+                with self.subTest(metadata=metadata, value=value):
+                    trace = []
+                    row, _ = self.phase_lookup({
+                        ("exact", "load", 0): {"A": 10},
+                        ("exact", "weight", 0): {"A": 10},
+                        ("exact", "payload", 0): {"C": 10},
+                        ("phrase", "force", 0): {"matches": [], "page": {
+                            "offset": 0, "snapshot": "s1", "has_more": True, "next_offset": 10}},
+                        ("phrase", "force", 10): {"matches": [contrary], "page": {
+                            "offset": 10, "snapshot": "s1", "has_more": False}},
+                        "claims": {"B": value},
+                    }, trace=trace, spec=dict(exact_aliases=["weight"], related_terms=["near term"],
+                        synonyms=[dict(term="payload", **({"pin": metadata[0]} if metadata else {})),
+                                  {"term": "force"}], follow_pages=True))
+                    self.assertEqual((row["status"], row["contradiction_coverage"]), (expected_status, "COMPLETE"))
+                    self.assertEqual([entry[3:] for entry in trace if entry[:3] == (("fixture",), "statement", "phrase")],
+                                     [(term, 0, None) for term in ("load", "weight", "near term", "payload", "force")]
+                                     + [("force", 10, "s1")])
+                    self.assertEqual([entry for entry in trace if entry[0] == "read"],
+                                     [("read", "A", 1), ("read", "C", 1), ("read", "B", 1)])
+                    self.assertEqual([(item["pin"]["id"], item["claim"]) for item in row["provisions"]],
+                                     [("A", 10), ("C", 10), ("B", value)])
+                    self.assertEqual([item["term"] for item in row["provisions"][0]["matched_terms"]],
+                                     ["weight", "load"])
 
     def test_a_later_phase_shows_a_contradiction_of_an_earlier_phase(self):
         row, calls = self.phase_lookup({"exact": {"A": 10}, "phrase": {"B": 25}})
@@ -1350,10 +1402,10 @@ class Phase1Retrieval(unittest.TestCase):
                 answers = {"exact": {key: 10}, "related": {key: 10}, "phrase": {"other": 25}}
                 row, calls = self.phase_lookup(answers, spec=spec)
                 self.assertEqual(row["status"], "PASS")
-                self.assertEqual(calls, ["exact"] if fallback == "related" else ["exact", "exact"])
+                self.assertEqual(calls, ["exact"])
                 missing = dict(spec, record_id="absent")
                 row, calls = self.phase_lookup(answers, spec=missing)
-                self.assertEqual((row["status"], calls), ("CONFLICT", ["exact", fallback, "phrase"]))
+                self.assertEqual((row["status"], calls), ("CONFLICT", ["exact", fallback, "phrase", "phrase"]))
                 row, calls = self.phase_lookup(dict(answers, phrase=OSError("missing")), spec=missing)
                 self.assertEqual((row["status"], row["contradiction_coverage"]), ("UNKNOWN", "OPEN"))
                 self.assertEqual([p["pin"]["id"] for p in row["provisions"]], [key])
@@ -1378,18 +1430,24 @@ class Phase1Retrieval(unittest.TestCase):
 
     def test_a_phase_that_did_not_run_has_a_name_and_a_reason(self):
         row, calls = self.phase_lookup({"exact": {"A": 10}}, spec=dict(related_terms=["near term"]))
-        self.assertEqual((row["status"], calls, row["contradiction_coverage"]), ("PASS", ["exact", "phrase"], "OPEN"))
-        self.assertEqual(row["phases_not_run"], [dict(method="related-term", term="near term",
-                                                       reason="a direct term found an eligible provision")])
+        self.assertEqual((row["status"], calls, row["contradiction_coverage"]),
+                         ("PASS", ["exact", "related", "phrase", "phrase"], "COMPLETE"))
+        self.assertNotIn("phases_not_run", row)
 
     def test_an_incomplete_phase_keeps_the_result_open_and_does_not_hide_a_contradiction(self):
         failed, unread = OSError("disk"), OSError("unreadable record")
+        incomplete_source = {"matches": [
+            dict(kb="fixture", kind="statement", id="A", revision=1, source_revision="r1")],
+            "sources": [{"kb": "fixture", "revision": "r1", "outcome": "incomplete"}]}
         for name, answers, status, claims, phase, reason in (
                 ("later search fails", {"exact": {"A": 10}, "phrase": failed}, "UNKNOWN", [10], "fts", "catalogue search read failed"),
                 ("first search fails", {"exact": failed, "phrase": {"B": 25}}, "UNKNOWN", [25], "authored-alias",
                  "catalogue search read failed"),
                 ("unreadable hit", {"exact": {"A": 10, "X": unread}, "phrase": {"B": 25}}, "CONFLICT", [10, 25], "authored-alias",
                  "applicable source coverage is incomplete"),
+                ("local source query incomplete", {"exact": incomplete_source, "claims": {"A": 10},
+                                                    "phrase": {"B": 25}},
+                 "CONFLICT", [10, 25], "authored-alias", "source coverage incomplete: fixture"),
                 ("page without an end", {"exact": {"matches": [], "page": {"offset": 0, "snapshot": "s1", "has_more": True,
                                                                            "next_offset": 10}}, "phrase": {"B": 25}},
                  "UNKNOWN", [25], "authored-alias", "applicable source coverage is incomplete")):
@@ -1414,7 +1472,7 @@ class Phase1Retrieval(unittest.TestCase):
                 kb="fixture", kind="statement", id="A", revision=1, source_revision="r1", edition_id="edition", locator="A"))], **fields)
 
         for fields, status, expected in (({}, "CONFLICT", ["exact", "phrase"]),
-                                         ({"contradiction_coverage": "COMPLETE"}, "PASS", [])):
+                                         ({"contradiction_coverage": "COMPLETE"}, "CONFLICT", ["exact", "phrase"])):
             prior = list(operations.prior_evidence(dict(evidence=dict(required_evidence=[earlier(**fields)]))))
             row, calls = self.phase_lookup({"exact": {"A": 10}, "phrase": {"B": 25}}, prior=prior)
             self.assertEqual((row["status"], calls), (status, expected))
@@ -1442,7 +1500,7 @@ class Phase1Retrieval(unittest.TestCase):
                 call, "method", spec, {"fixture": {"availability": "available", "revision": "r1"}},
             )
         self.assertEqual(result["status"], "PASS")
-        self.assertEqual([attempt["method"] for attempt in result["attempts"]], ["exact-id", "related-term"])
+        self.assertEqual([attempt["method"] for attempt in result["attempts"]], ["exact-id", "related-term", "fts"])
         self.assertEqual(calls[1][1]["term"], "bearing method")
 
     def test_project_reporting_lookup_recovers_original_and_applies_pinned_order(self):
@@ -1594,6 +1652,92 @@ class Phase1Retrieval(unittest.TestCase):
                 self.assertFalse(any(args.get("sources") != ["fixture"] for name, args, _ in calls
                                      if name == "search_kbs"))
 
+    def test_multiple_synonym_inputs_preserve_search_terms(self):
+        spec = dict(synonym={"term": "warm", "pin": {"id": "glossary"}},
+                    synonyms=[{"term": "cold"}, {"term": "hot"}])
+        phases = list(operations.requirement_phases(spec))
+        self.assertEqual([row[1] for row in phases if row[0] in ("synonym", "pinned-synonym")],
+                         ["warm", "cold", "hot"])
+
+    def test_synonym_input_diagnostics_and_distinct_pins(self):
+        terms, gaps, notices = operations.synonym_inputs(dict(
+            synonym={"term": "warm", "pin": {"id": "first"}},
+            synonyms=[{"term": "warm", "pin": {"locator": "second"}},
+                      {"term": "warm", "pin": {"id": "first"}},
+                      {}, {"term": "cold"}]))
+        self.assertEqual(list(terms), ["warm", "cold"])
+        self.assertEqual(terms["warm"], [{"id": "first"}, {"locator": "second"}])
+        self.assertEqual(terms["cold"], [])
+        self.assertEqual(gaps[0]["path"], "synonyms[2].term")
+        self.assertTrue(notices)
+        _, gaps, _ = operations.synonym_inputs({"synonym": [{"term": "wrong key"}]})
+        self.assertEqual(gaps[0]["path"], "synonym")
+
+    def test_multiple_terms_read_actual_provisions_and_isolate_invalid_inputs(self):
+        source = self.evidence_fixture(extra_statements=[
+            ("support", "10 N", "applicable"), ("alternate", "10 N", "applicable"),
+            ("contrary", "25 N", "applicable"), ("outside", "500 N", "other-scope"),
+        ])
+        terms = ["load", "weight", "near term", "payload", "force"]
+        pages = {(mode, term, 0): ([], None) for mode in ("exact", "phrase") for term in terms}
+        pages.update({("exact", "load", 0): (["support"], None), ("exact", "weight", 0): (["support"], None),
+                      ("exact", "payload", 0): (["alternate"], None),
+                      ("phrase", "force", 0): (["outside"], 10),
+                      ("phrase", "force", 10): (["contrary"], None)})
+        expected = [("exact", term, 0, None) for term in ("weight", "load", "near term", "payload", "force")]
+        expected += [("phrase", term, 0, None) for term in terms] + [("phrase", "force", 10, "review-pages")]
+
+        def verify(first_synonym, malformed=False):
+            synonyms = [{"term": "force"}, {"term": "weight", "pin": {"id": "local terms"}}]
+            if malformed:
+                synonyms.insert(0, {"term": "\x00"})
+            result, events = self.measured_evidence("search", {
+                "source-scope": self.item(term="load", exact_aliases=["weight"], related_terms=["near term"],
+                                          synonym=first_synonym, synonyms=synonyms, follow_pages=True,
+                                          claim_field="statement_text"),
+                "independent": self.item(record_id="exact"),
+            }, search_pages=pages)
+            row, sibling = result["required_evidence"]
+            self.assertEqual(sibling["status"], "PASS")
+            self.assertEqual([(args["mode"], args["term"], args.get("offset", 0), args.get("snapshot"))
+                              for tool, args, _ in events if tool == "search_kbs" and args["term"] in terms], expected)
+            self.assertEqual([args["id"] for tool, args, _ in events if tool == "statement_source"],
+                             ["support", "alternate", "outside", "contrary", "exact"])
+            self.assertEqual([item["pin"]["id"] for item in row["provisions"]], ["support", "alternate", "contrary"])
+            self.assertEqual(row["rejected"][0]["identity"][2], "outside")
+            self.assertEqual([(match["term"], match["method"]) for match in row["provisions"][0]["matched_terms"]],
+                             [("weight", "authored-alias"), ("load", "authored-alias"), ("weight", "synonym")])
+            return row
+
+        for pin in ({"id": "terms", "revision": 2, "locator": "One"}, {"id": "terms"}, None):
+            with self.subTest(pin=pin):
+                synonym = {"term": "payload"}
+                if pin is not None:
+                    synonym["pin"] = pin
+                row = verify(synonym)
+                self.assertEqual((row["status"], row["contradiction_coverage"]), ("CONFLICT", "COMPLETE"))
+                self.assertEqual(row["provisions"][1]["matched_terms"][0]["synonym_pins"], [pin] if pin else [])
+        row = verify({"term": "payload"}, malformed=True)
+        self.assertEqual((row["status"], row["contradiction_coverage"]), ("CONFLICT", "OPEN"))
+        self.assertEqual(row["phases_incomplete"][0]["path"], "synonyms[0].term")
+        with closing(sqlite3.connect(source)) as db:
+            db.execute("UPDATE source_statement SET statement_text='10 N' WHERE statement_id='contrary'")
+            db.commit()
+        self.assertEqual(build_index(source)["status"], "ready")
+        self.assertEqual(verify({"term": "payload"})["status"], "PASS")
+
+    def test_multiple_terms_preserve_distinct_revisions_of_one_record(self):
+        hits = [dict(kb="fixture", kind="statement", id="A", revision=revision, source_revision="r1")
+                for revision in (1, 2)]
+        row, _ = self.phase_lookup({
+            ("exact", "load", 0): {"matches": hits[:1]},
+            ("phrase", "force", 0): {"matches": hits[1:]},
+            "claims": {"A": 10},
+        }, spec=dict(synonyms=[{"term": "force"}]))
+        self.assertEqual(row["status"], "PASS")
+        self.assertEqual([(item["pin"]["id"], item["pin"]["revision"]) for item in row["provisions"]],
+                         [("A", 1), ("A", 2)])
+
     def test_related_terms_limit_and_duplicate_searches(self):
         for count in (0, 7, 8, 9, 201):
             terms = [f"condition {n}" for n in range(count)]
@@ -1602,6 +1746,21 @@ class Phase1Retrieval(unittest.TestCase):
                                                          related_terms=["cold", "warm", "hot", "hot"])))
         self.assertEqual(phases, [("authored-alias", "warm", None), ("authored-alias", "cold", None),
                                   ("related-term", "hot", None), ("fts", "cold", None)])
+        for count in (0, 1, 2, 201):
+            synonyms = [f"synonym {index}" for index in range(count)]
+            terms = ["cold", "warm", "hot", *synonyms]
+            trace = []
+            row, _ = self.phase_lookup({
+                ("exact", "cold", 0): {"A": 10},
+                ("phrase", terms[-1], 0): {"B": 25},
+            }, trace=trace, spec=dict(term="cold", exact_aliases=["warm"],
+                related_terms=["cold", "warm", "hot", "hot"],
+                synonyms=[{"term": term} for term in synonyms]))
+            with self.subTest(count=count):
+                self.assertEqual([entry[3] for entry in trace
+                                  if entry[:3] == (("fixture",), "statement", "phrase")], terms)
+                self.assertEqual((row["status"], row["contradiction_coverage"]), ("CONFLICT", "COMPLETE"))
+
 
     def test_a_question_priority_keeps_the_pinned_requirement_order(self):
         self.evidence_fixture()
@@ -1646,15 +1805,15 @@ class Phase1Retrieval(unittest.TestCase):
         tests = [
             ("exact", self.item(record_id="exact", term="narrow lexical provision",
                                 synonym={"term": "project synonym", "pin": pin}),
-             ["exact-id", "pinned-synonym", "fts"], 3),
+             ["exact-id", "pinned-synonym", "fts", "fts"], 3),
             ("exact", self.item(exact_aliases=["authored exact alias"], term="narrow lexical provision"),
-             ["authored-alias", "authored-alias", "fts"], 2),
+             ["authored-alias", "authored-alias", "fts", "fts"], 2),
             ("synonym-result", self.item(record_id="missing", term="narrow lexical provision",
                                          synonym={"term": "project synonym", "pin": pin}),
-             ["exact-id", "pinned-synonym", "fts"], 2),
+             ["exact-id", "pinned-synonym", "fts", "fts"], 2),
             ("lexical-result", self.item(record_id="missing", term="narrow lexical provision",
                                          synonym={"term": "missing synonym", "pin": pin}),
-             ["exact-id", "pinned-synonym", "fts"], 1),
+             ["exact-id", "pinned-synonym", "fts", "fts"], 1),
         ]
         before = self.state()
         # Each phase runs, so a provision that only a later phase finds enters the comparison.
@@ -1675,7 +1834,7 @@ class Phase1Retrieval(unittest.TestCase):
                 self.assertEqual([tool for tool, _, _ in calls[:2]], ["list_kbs", "search_kbs"])
                 self.assertEqual(calls[0][1], dict(detail="references", aliases=["fixture"], reply_bytes=0))
                 self.assertEqual(sum(tool == "search_kbs" for tool, _, _ in calls), len(methods))
-                self.assertEqual(calls[-1][0], "statement_source")
+                self.assertEqual(sum(tool == "statement_source" for tool, _, _ in calls), count)
                 self.assertIn("optional", result["supporting_evidence"])
                 for attempt in evidence["attempts"]:
                     if attempt["method"] == "pinned-synonym":
@@ -1803,10 +1962,10 @@ class Phase1Retrieval(unittest.TestCase):
                 row, = result["required_evidence"]
                 self.assertEqual(row["status"], "PASS", row)
                 self.assertEqual([attempt["method"] for attempt in row["attempts"]],
-                                 ["authored-alias", "bibliography"])
+                                 ["authored-alias", "fts", "bibliography"])
                 self.assertEqual({pin["id"] for pin in (item["pin"] for item in row["provisions"])},
                                  {"exact", "conflict-a"})
-                self.assertEqual(sum(tool == "search_kbs" for tool, _, _ in calls), 2)
+                self.assertEqual(sum(tool == "search_kbs" for tool, _, _ in calls), 3)
 
     def test_investigation_uses_typed_disposition_for_operation_and_report(self):
         self.evidence_fixture()
@@ -2145,14 +2304,14 @@ class Phase1Retrieval(unittest.TestCase):
                 {"fixture": {"availability": "available", "revision": "r1"}},
             )
         self.assertEqual(result["status"], "UNKNOWN")
-        self.assertEqual(result["provisions"], [provision])
+        self.assertEqual([row["pin"] for row in result["provisions"]], [provision["pin"]])
         self.assertEqual(result["rejected"][0]["failure_code"], "unclassified-provision-read-error")
         self.assertEqual(result["rejected"][0]["operation"], "read_provision")
         self.assertEqual(result["next_lookup"], {
             "tool": "statement_source",
             "arguments": {"kb": "fixture", "id": "bad", "source_revision": "r1"},
         })
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)
 
     def test_required_evidence_continuation_preserves_first_valid_cursor(self):
         calls = []
@@ -2170,7 +2329,9 @@ class Phase1Retrieval(unittest.TestCase):
         def call(context, tool, args):
             calls.append((tool, args))
             self.assertEqual(tool, "search_kbs")
-            return pages.pop(0)
+            return pages.pop(0) if pages else {"outcome": "complete",
+                "page": {"offset": 0, "snapshot": "snapshot-c", "has_more": False},
+                "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}], "matches": []}
 
         result = operations.recall_required_item(
             call, "source scope", self.item(record_id="missing", exact_aliases=["later alias"]),
@@ -2183,12 +2344,10 @@ class Phase1Retrieval(unittest.TestCase):
                           "kind": "statement", "mode": "exact", "page_size": 10, "reply_bytes": 0,
                           "offset": 17, "snapshot": "snapshot-a"},
         })
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
 
     def test_partial_page_claim_survives_retry_and_conflicts_with_later_page(self):
         spec = self.item(term="narrow", claim_field="claim")
-        first_args = {"detail": "references", "sources": ["fixture"], "term": "narrow",
-                      "kind": "statement", "mode": "exact", "page_size": 10, "reply_bytes": SEARCH_LIMIT}
         claim_a = dict(pin=dict(kb="fixture", kind="statement", id="A", revision=1,
                                 source_revision="r1", edition_id="edition", locator="A"),
                        content="claim A", content_sha256="a" * 64, claim="A")
@@ -2223,10 +2382,7 @@ class Phase1Retrieval(unittest.TestCase):
             first = operations.recall_required_item(
                 call, "source-scope", spec, {"fixture": {"availability": "available", "revision": "r1"}},
             )
-            prior_lookup = {"request_id": "same-id", "method": "authored-alias",
-                            "arguments": dict(first_args, offset=10, snapshot="snapshot-a"),
-                            "page": {"offset": 0, "snapshot": "snapshot-a", "has_more": True,
-                                     "next_offset": 10}, "source_revision": "r1"}
+            prior_lookup = {"request_id": "same-id", "searches": first["searches"]}
             prior = [{"obligation": "source-scope", "pin": claim_a["pin"],
                       "content_sha256": claim_a["content_sha256"]}]
             second = operations.recall_required_item(
@@ -2234,11 +2390,11 @@ class Phase1Retrieval(unittest.TestCase):
                 prior=prior, prior_lookup=prior_lookup,
             )
         self.assertEqual(first["status"], "UNKNOWN")
-        self.assertEqual(first["provisions"], [claim_a])
+        self.assertEqual([row["pin"] for row in first["provisions"]], [claim_a["pin"]])
         self.assertEqual(second["status"], "CONFLICT")
         self.assertEqual({row["claim"] for row in second["provisions"]}, {"A", "B"})
         self.assertEqual([(args["mode"], args.get("offset", 0)) for tool, args in calls if tool == "search_kbs"],
-                         [("exact", 0), ("phrase", 0), ("exact", 10), ("phrase", 0)])
+                         [("exact", 0), ("phrase", 0), ("exact", 10)])
 
     def test_completed_conflict_remains_conflict_when_retry_skips_phase(self):
         spec = self.item(term="A", claim_field="claim")
@@ -2248,9 +2404,6 @@ class Phase1Retrieval(unittest.TestCase):
         provision_b = dict(pin=dict(kb="fixture", kind="statement", id="B", revision=1,
                                     source_revision="r1", edition_id="edition", locator="B"),
                            content="claim B", content_sha256="b" * 64, claim="B")
-        args = {"detail": "references", "sources": ["fixture"], "term": "A",
-                "kind": "statement", "mode": "exact", "page_size": 10, "reply_bytes": SEARCH_LIMIT}
-        fts_args = dict(args, mode="phrase")
         calls = []
 
         def call(context, tool, parameters):
@@ -2273,10 +2426,7 @@ class Phase1Retrieval(unittest.TestCase):
             second = operations.recall_required_item(
                 call, "source-scope", spec, {"fixture": {"availability": "available", "revision": "r1"}},
                 prior=prior,
-                prior_lookup={"completed": [
-                    dict(method="authored-alias", arguments=args, source_revision="r1", coverage_complete=True),
-                    dict(method="fts", arguments=fts_args, source_revision="r1", coverage_complete=True),
-                ]},
+                prior_lookup={"searches": first["searches"]},
             )
         self.assertEqual(first["status"], "CONFLICT")
         self.assertEqual(second["status"], "CONFLICT")
@@ -2295,10 +2445,10 @@ class Phase1Retrieval(unittest.TestCase):
 
         result = operations.recall_required_item(
             call, "source-scope", spec, {"fixture": {"availability": "available", "revision": "r1"}},
-            prior_lookup={"request_id": "same-id", "method": "exact-id",
-                          "arguments": dict(args, offset=10, snapshot="snapshot-a"),
-                          "page": {"offset": 0, "snapshot": "snapshot-a", "has_more": True,
-                                   "next_offset": 10}, "source_revision": "r1"},
+            prior_lookup={"request_id": "same-id", "searches": [
+                dict(method="exact-id", exact_id="missing", arguments=args, source_revision="r1",
+                     cursor=dict(offset=10, snapshot="snapshot-a", reply_bytes=SEARCH_LIMIT),
+                     cursor_page=dict(offset=0, snapshot="snapshot-a", has_more=True, next_offset=10))]},
         )
         self.assertEqual(result["status"], "UNKNOWN")
         self.assertIn("coverage", result["reason"])
@@ -2318,12 +2468,12 @@ class Phase1Retrieval(unittest.TestCase):
         result = operations.recall_required_item(
             call, "source-scope", self.item(exact_aliases=["first alias", "second alias"]),
             {"fixture": {"availability": "available", "revision": "r1"}},
-            prior_lookup={"completed": [dict(method="authored-alias", arguments=first,
-                                               source_revision="r1", coverage_complete=True)]},
+            prior_lookup={"searches": [dict(method="authored-alias", arguments=first,
+                                              source_revision="r1", coverage_complete=True)]},
         )
         self.assertEqual(result["status"], "ABSENT")
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0][1]["term"], "second alias")
+        self.assertEqual([(args["mode"], args["term"]) for _, args in calls],
+                         [("exact", "second alias"), ("phrase", "first alias"), ("phrase", "second alias")])
 
     def test_required_evidence_invalid_cursor_stays_incomplete_without_followup(self):
         invalid_offsets = (0, -1, True, None, 1.5)
@@ -2426,6 +2576,153 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(row["attempts"][0]["page"]["offset"], 20)
         self.assertEqual(saved["evidence_receipt_digest"], digest(saved["evidence"]))
 
+        for scenario in ("uninterrupted", "one term", "two terms", "persistent failure", "changed pin",
+                         "metadata only", "stale snapshot", "legacy receipt", "altered receipt",
+                         "revoked access", "source revision"):
+            with self.subTest(scenario=scenario):
+                pins = [{"id": "terms"}, {"locator": "Section 5"}]
+                spec = self.item(term="load", synonyms=[dict(term=term, pin=pin)
+                                 for term, pin in zip(("payload", "force"), pins)], claim_field="value",
+                                 matching=dict(scope="applicable", edition_id="edition", unit="N"))
+                requirements = {"source-scope": spec, "independent": self.item(record_id="exact")}
+
+                def register(requirements):
+                    version = dict(snapshot, contract=dict(contract, evidence_requirements=requirements))
+                    revision = digest(version)
+                    with self.store.transaction() as state:
+                        state["stages"][revision] = version
+                        state["active"]["search"] = revision
+                    return revision
+
+                revision = register(requirements)
+                ident = "retry-" + scenario.replace(" ", "-")
+                request = dict(request_id=ident, input={"term": "fixture", "case": scenario})
+                events, location = [], {"support": "Support", "contrary": "Contrary", "exact": "Independent"}
+                selected_source = "r1"
+                retrying = False
+
+                @contextmanager
+                def catalogue(*_args, **_kwargs):
+                    def call(_context, tool, parameters):
+                        if tool == "list_kbs":
+                            availability = "denied" if retrying and scenario == "revoked access" else "available"
+                            return {"aliases": [dict(kb="fixture", availability=availability, revision=selected_source)]}
+                        if tool == "statement_source":
+                            identifier = parameters["id"]
+                            return dict(kb="fixture", source_revision=selected_source,
+                                        result=dict(statement_id=identifier, edition_id="edition",
+                                                    locator=location[identifier], statement_text=identifier,
+                                                    scope="applicable", unit="N",
+                                                    value=25 if identifier == "contrary" else 10))
+                        self.assertEqual(tool, "search_kbs")
+                        term, mode = parameters["term"], parameters["mode"]
+                        offset, seen_snapshot = parameters.get("offset", 0), parameters.get("snapshot")
+                        events.append((mode, term, offset, seen_snapshot))
+                        if retrying and scenario == "stale snapshot" and seen_snapshot == "force-r1":
+                            raise ValueError("search snapshot changed; restart at offset 0")
+                        if retrying and scenario == "persistent failure" and (mode, term, offset) == ("phrase", "payload", 10):
+                            raise OSError("the payload page is unreadable")
+                        changed_snapshot = retrying and scenario == "stale snapshot" and term == "force"
+                        token = f"{term}-{'new' if changed_snapshot else selected_source}"
+                        page = dict(offset=offset, snapshot=token, has_more=False)
+                        ids = {"load": ["support"], "exact": ["exact"]}.get(term, [])
+                        paginate = mode == "phrase" and (term == "force" or term == "payload" and scenario != "one term")
+                        if mode == "phrase" and term == "payload" and scenario == "one term":
+                            ids = ["support"]
+                        if paginate and offset == 0:
+                            page.update(has_more=True, next_offset=10 if term == "payload" else 20)
+                            ids = ["support"]
+                        elif paginate:
+                            ids = ["contrary"] if term == "force" else []
+                        matches = [dict(kb="fixture", kind="statement", id=key, revision=1,
+                                        source_revision=selected_source) for key in ids]
+                        return dict(outcome="complete", page=page, matches=matches,
+                                    sources=[dict(kb="fixture", revision=selected_source, outcome="complete")])
+                    yield call, {}
+
+                with patch.object(mcp_catalog, "coordinator", side_effect=catalogue):
+                    if scenario == "uninterrupted":
+                        spec["follow_pages"] = True
+                        register(requirements)
+                    elif scenario == "one term":
+                        # The payload is present under multiple terms. Only the force phrase needs a cursor.
+                        requirements["source-scope"] = dict(spec, synonyms=spec["synonyms"][1:],
+                                                            exact_aliases=["payload"])
+                        register(requirements)
+                        spec = requirements["source-scope"]
+                    first_run = operations.prepare(self.store, "search", request)
+                    initial, independent = first_run["evidence"]["required_evidence"]
+                    self.assertEqual(independent["status"], "PASS")
+                    if scenario == "uninterrupted":
+                        self.assertEqual((initial["status"], initial["contradiction_coverage"]), ("CONFLICT", "COMPLETE"))
+                        uninterrupted = [(row["pin"], row["claim"], row["matched_terms"])
+                                         for row in initial["provisions"]]
+                        continue
+                    self.assertEqual((initial["status"], initial["contradiction_coverage"]), ("UNKNOWN", "OPEN"))
+                    self.assertEqual([gap["term"] for gap in initial["phases_incomplete"]],
+                                     ["force"] if scenario == "one term" else ["payload", "force"])
+                    if scenario == "changed pin":
+                        location["support"] = "New support locator"
+                    if scenario == "source revision":
+                        selected_source = "r2"
+                    if scenario == "metadata only":
+                        spec["synonyms"][1]["pin"] = {"id": "new grounds for the wording"}
+                        current_revision = register(requirements)
+                        self.assertNotEqual(current_revision, revision)
+                    if scenario in {"legacy receipt", "altered receipt"}:
+                        with self.store.transaction() as state:
+                            job = state["jobs"][ident]
+                            row = job["evidence"]["required_evidence"][0]
+                            row["status"] = "PASS"
+                            row["contradiction_coverage"] = "COMPLETE"
+                            if scenario == "legacy receipt":
+                                row.pop("searches")
+                                job["evidence_receipt_digest"] = digest(job["evidence"])
+                    events.clear()
+                    retrying = True
+                    second_run = operations.prepare(self.store, "search", request)
+                    resumed, independent = second_run["evidence"]["required_evidence"]
+                    if scenario == "revoked access":
+                        self.assertEqual(resumed["status"], "UNKNOWN")
+                        self.assertEqual(events, [])
+                        self.assertEqual(resumed["provisions"], [])
+                        continue
+                    self.assertEqual(independent["status"], "PASS")
+                    if scenario in {"changed pin", "metadata only", "legacy receipt", "altered receipt", "source revision"}:
+                        self.assertIn(("phrase", "force", 0, None), events)
+                        self.assertNotIn(("phrase", "force", 20, "force-r1"), events)
+                        self.assertEqual(resumed["status"], "UNKNOWN")
+                        events.clear()
+                        third_run = operations.prepare(self.store, "search", request)
+                        resumed = third_run["evidence"]["required_evidence"][0]
+                    if scenario == "stale snapshot":
+                        self.assertIn(("phrase", "force", 0, None), events)
+                        # The restarted phrase saves a fresh cursor. No stale prefix can support the conclusion.
+                        third_run = operations.prepare(self.store, "search", request)
+                        resumed = third_run["evidence"]["required_evidence"][0]
+                    if scenario in {"two terms", "persistent failure", "one term"}:
+                        expected_cursors = [("phrase", "payload", 10, "payload-r1"),
+                                            ("phrase", "force", 20, "force-r1")]
+                        self.assertEqual(events, expected_cursors[1:] if scenario == "one term" else expected_cursors)
+                    self.assertEqual(resumed["status"], "CONFLICT")
+                    self.assertEqual(resumed["contradiction_coverage"],
+                                     "OPEN" if scenario == "persistent failure" else "COMPLETE")
+                    observed = [(row["pin"], row["claim"], row["matched_terms"]) for row in resumed["provisions"]]
+                    self.assertEqual([(pin["id"], claim) for pin, claim, _ in observed],
+                                     [(pin["id"], claim) for pin, claim, _ in uninterrupted])
+                    if scenario in {"two terms", "stale snapshot", "legacy receipt", "altered receipt"}:
+                        self.assertEqual(observed, uninterrupted)
+                    if scenario == "persistent failure":
+                        self.assertEqual([gap["term"] for gap in resumed["phases_incomplete"]], ["payload"])
+                    else:
+                        self.assertFalse(resumed.get("phases_incomplete"))
+                    if scenario == "metadata only":
+                        self.assertEqual(observed[1][2][0]["synonym_pins"], [spec["synonyms"][1]["pin"]])
+                    if scenario == "changed pin":
+                        self.assertEqual(observed[0][0]["locator"], "New support locator")
+                    if scenario == "source revision":
+                        self.assertEqual({pin["source_revision"] for pin, _, _ in observed}, {"r2"})
+
     def test_late_catalogue_failure_retains_required_evidence_without_pass(self):
         contract = {"operation": "search", "term": "fixture", "source": "fixture source",
                     "aliases": ["fixture"], "require_search": True,
@@ -2457,11 +2754,16 @@ class Phase1Retrieval(unittest.TestCase):
         request = {"request_id": "prior", "input": {"object": "roof target", "input_revision": "R1"},
                    "conditions": {"view": "whole target"}}
         first_args = {"detail": "references", "sources": ["fixture"], "term": "missing",
-                      "kind": "statement", "mode": "exact", "page_size": 10, "reply_bytes": SEARCH_LIMIT}
+                      "kind": "statement", "mode": "exact", "page_size": 10, "reply_bytes": 0}
         page = {"offset": 0, "snapshot": "snapshot-a", "has_more": True, "next_offset": 17}
         attempt = {"method": "exact-id", "arguments": first_args, "page": page,
                    "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}]}
+        search = dict(method="exact-id", exact_id="missing", arguments=first_args, source_revision="r1",
+                      coverage_complete=False, provision_digests=[], page_signatures=[],
+                      cursor={"offset": 17, "snapshot": "snapshot-a", "reply_bytes": SEARCH_LIMIT},
+                      cursor_page=page)
         evidence = {"required_evidence": [{"id": "target", "status": "UNKNOWN", "attempts": [attempt],
+                                           "searches": [search],
                                            "next_lookup": {"tool": "search_kbs", "arguments": dict(
                                                first_args, offset=17, snapshot="snapshot-a")}}]}
         prior = dict(request_id="prior", operation="search", project=self.store.key, actor=self.store.actor,
@@ -2476,17 +2778,21 @@ class Phase1Retrieval(unittest.TestCase):
         other_attempt = dict(attempt, page=other_page)
         other_evidence = {"required_evidence": [{"id": "target", "status": "UNKNOWN",
                                                     "attempts": [other_attempt],
+                                                    "searches": [dict(search, cursor_page=other_page, cursor=dict(
+                                                        offset=23, snapshot="snapshot-other", reply_bytes=SEARCH_LIMIT))],
                                                     "next_lookup": {"tool": "search_kbs", "arguments": dict(
                                                         first_args, offset=23, snapshot="snapshot-other")}}]}
-        other = dict(prior, evidence=other_evidence,
+        other_request = dict(prior["request"], request_id="other")
+        other = dict(prior, request_id="other", request=other_request, evidence=other_evidence,
+                     fingerprint=digest([self.store.key, self.store.session, "search", other_request]),
                      evidence_receipt_digest=digest(other_evidence))
         state["jobs"]["other"] = other
         cursors = operations.prior_lookup_receipts(
             self.store, state, "search", request, "method-R1", digest(contract),
         )
         self.assertEqual(cursors["target"]["request_id"], "prior")
-        self.assertEqual(cursors["target"]["source_revision"], "r1")
-        self.assertEqual(cursors["target"]["arguments"]["offset"], 17)
+        self.assertEqual(cursors["target"]["searches"][0]["source_revision"], "r1")
+        self.assertEqual(cursors["target"]["searches"][0]["cursor"]["offset"], 17)
         state["jobs"].pop("other")
 
         calls = []
@@ -2494,6 +2800,8 @@ class Phase1Retrieval(unittest.TestCase):
             {"outcome": "complete", "page": {"offset": 17, "snapshot": "snapshot-a", "has_more": False},
              "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}], "matches": []},
             {"outcome": "complete", "page": {"offset": 0, "snapshot": "snapshot-b", "has_more": False},
+             "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}], "matches": []},
+            {"outcome": "complete", "page": {"offset": 0, "snapshot": "snapshot-c", "has_more": False},
              "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}], "matches": []},
         ]
 
@@ -2507,6 +2815,7 @@ class Phase1Retrieval(unittest.TestCase):
         )
         self.assertEqual(calls[0][1].get("offset"), 17)
         self.assertEqual(calls[0][1].get("snapshot"), "snapshot-a")
+        self.assertEqual(calls[0][1]["reply_bytes"], SEARCH_LIMIT)
         self.assertEqual(resumed["attempts"][0]["continued_from"], "prior")
         self.assertEqual(resumed["status"], "ABSENT")
 
@@ -2545,7 +2854,7 @@ class Phase1Retrieval(unittest.TestCase):
                 if tool == "source":
                     return dict(kb="fixture", source_revision=source_revision, result=source)
                 if tool == "search_kbs":
-                    return {"outcome": "complete", "page": {"snapshot": "fixture", "has_more": False},
+                    return {"outcome": "complete", "page": {"offset": 0, "snapshot": "fixture", "has_more": False},
                             "sources": [dict(kb="fixture", revision=source_revision, outcome="complete")],
                             "matches": [dict(kb="fixture", kind="resource", id="R-PINNED", revision=1,
                                               source_revision=source_revision, metadata={})]}
@@ -2565,6 +2874,18 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual([tool for tool, _ in calls].count("get"), 1)
         self.assertEqual([tool for tool, _ in calls].count("source"), 1)
         self.assertEqual([tool for tool, _ in calls].count("search_kbs"), 0)
+
+        calls.clear()
+        with (patch.object(mcp_catalog, "launch_paths", return_value=(self.config, None)),
+              patch.object(mcp_catalog, "coordinator", side_effect=observed)):
+            with_bibliography = dict(spec["resource-pin"], bibliography=["R-PINNED"], require_bibliography=True,
+                                     synonyms=[{"term": "similar"}])
+            result = operations.evidence(dict(contract, evidence_requirements={"resource-pin": with_bibliography}),
+                                         {}, store=self.store)
+        row = next(item for item in result["required_evidence"] if item["id"] == "resource-pin")
+        self.assertEqual(row["status"], "PASS")
+        self.assertEqual([attempt["method"] for attempt in row["attempts"]], ["pinned-exact", "bibliography"])
+        self.assertEqual([args["term"] for tool, args in calls if tool == "search_kbs"], ["R-PINNED"])
 
         calls.clear()
         changed = dict(spec["resource-pin"], revision=2)

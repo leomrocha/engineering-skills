@@ -391,7 +391,55 @@ def evidence_policy(operation):
     return dict(required=required, supporting=supporting)
 
 
-def requirement_phases(spec):
+def synonym_inputs(spec):
+    """Return ordered search terms, separate source objects and input diagnostics."""
+    entries, gaps, notices = [], [], []
+    pin_fields = ("id", "revision", "sha256", "locator")
+    if "synonym" in spec:
+        entries.append(("synonym", spec["synonym"]))
+    if "synonyms" in spec:
+        collection = spec["synonyms"]
+        if isinstance(collection, list):
+            entries.extend((f"synonyms[{index}]", entry) for index, entry in enumerate(collection))
+        else:
+            gaps.append(dict(path="synonyms", reason="expected an array"))
+    terms = {}
+    for path, entry in entries:
+        if not isinstance(entry, dict):
+            gaps.append(dict(path=path, reason="expected an object"))
+            continue
+        value = entry.get("term")
+        try:
+            term = text(value)
+        except ValueError:
+            gaps.append(dict(path=f"{path}.term", reason="expected nonempty text"))
+            continue
+        pins = terms.setdefault(term, [])
+        pin = entry.get("pin")
+        if "pin" in entry and not isinstance(pin, dict):
+            notices.append(dict(path=f"{path}.pin", reason="expected an object"))
+        source = {}
+        if isinstance(pin, dict):
+            for key in pin_fields:
+                if key not in pin:
+                    continue
+                value = pin[key]
+                try:
+                    value = value if key == "revision" and type(value) is int else text(value)
+                    require(key != "sha256" or re.fullmatch(r"[a-fA-F0-9]{64}", value),
+                            "expected 64 hexadecimal characters")
+                    source[key] = value
+                except ValueError:
+                    notices.append(dict(path=f"{path}.pin.{key}", reason="invalid source field"))
+            if source and source not in pins:
+                pins.append(source)
+        missing = [key for key in pin_fields if key not in source]
+        if missing:
+            notices.append(dict(path=f"{path}.pin", missing_fields=missing))
+    return terms, gaps, notices
+
+
+def requirement_phases(spec, synonyms=None, *, compare_phrases=False):
     """Yield authored and pinned methods in retrieval order."""
     record_id = spec.get("record_id")
     term = spec.get("term")
@@ -403,16 +451,21 @@ def requirement_phases(spec):
         yield "authored-alias", text(alias), None
     related = spec.get("related_terms", [])
     require(isinstance(related, list), "expected a list of related terms")
-    for related_term in dict.fromkeys(text(item) for item in related):
+    related = list(dict.fromkeys(text(item) for item in related))
+    for related_term in related:
         if related_term != term and related_term not in aliases and related_term != record_id:
             yield "related-term", related_term, None
-    if synonym := spec.get("synonym"):
-        pin = synonym["pin"]
-        require(type(pin) is dict and pin.get("id") and (pin.get("revision") is not None or pin.get("sha256"))
-                and pin.get("locator"), "project synonym needs an identity, revision and source locator")
-        yield "pinned-synonym", text(synonym["term"]), None
-    if term:
-        yield "fts", text(term), None
+    if synonyms is None:
+        synonyms, _, _ = synonym_inputs(spec)
+    for synonym, pins in synonyms.items():
+        complete = any(pin.get("id") and (pin.get("revision") is not None or pin.get("sha256"))
+                       and pin.get("locator") for pin in pins)
+        yield "pinned-synonym" if complete else "synonym", synonym, None
+    phrases = [text(term)] if term else []
+    if compare_phrases:
+        phrases.extend([*aliases, *related, *synonyms])
+    for phrase in dict.fromkeys(phrases):
+        yield "fts", phrase, None
     bibliography = spec.get("bibliography", [])
     require(isinstance(bibliography, list) and all(text(key) for key in bibliography),
             "expected a list of bibliography IDs")
@@ -617,12 +670,22 @@ def required_result(receipt, spec, reason):
     return dict(receipt, status="PASS", reason=reason)
 
 
+def lookup_identity(method, arguments, exact_id):
+    """Identify a search phase independently of source attribution, page and reply budget."""
+    method = "synonym" if method == "pinned-synonym" else method
+    query = {key: value for key, value in arguments.items() if key not in {"offset", "snapshot", "reply_bytes"}}
+    return digest([method, query, exact_id])
+
+
 def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=None, prior_lookup=None,
                          *, inventory_unread=(), inventory_coverage=None):
     receipt = dict(id=identity, status="UNKNOWN", attempts=[], provisions=[], rejected=[])
     if spec is None:
         return dict(receipt, reason="required evidence specification unavailable")
     require(type(spec) is dict and spec.get("kind") in PROVISION_TOOLS, "expected a supported exact evidence kind")
+    synonym_terms, synonym_gaps, synonym_notices = synonym_inputs(spec)
+    if synonym_notices:
+        receipt["synonym_metadata_notices"] = synonym_notices
     requested_kb = text(spec["kb"])
     alias_map = spec.get("alias_map", {})
     require(type(alias_map) is dict, "alias_map must be an explicit mapping")
@@ -651,16 +714,13 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
         cause = source_cause(allowed)
         return dict(receipt, reason=f"source unavailable or unpinned: {kb}" + (f": {cause}" if cause else ""),
                     next_lookup=dict(tool="list_kbs", arguments=dict(detail="references", aliases=[kb])))
-    seen = set()
-    eligible = []
-    eligible_keys = set()
-    prior_complete = True
+    allowed_revision = allowed["revision"]
+    seen, verified_prior = {}, {}
     for item in prior:
         pin = item["pin"]
-        if (item["obligation"] != identity or pin["source_revision"] != allowed["revision"]
+        if (item["obligation"] != identity or pin["source_revision"] != allowed_revision
                 or pin.get("kb") != kb or pin.get("kind") != spec["kind"]):
             continue
-        # The search of this function also accepts another record. A provision of the same request then stays.
         if spec.get("record_id") and pin["id"] != spec["record_id"] and not item.get("same_request"):
             continue
         try:
@@ -668,34 +728,24 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
             if pin["kind"] == "discovery":
                 require(item.get("exact_lookup", {}).get("source_id"), "prior discovery source is unavailable")
                 hit["expand"] = {"arguments": item["exact_lookup"]}
-            provision = read_provision(shared_call or call, hit, resolved_spec, allowed["revision"])
+            provision = read_provision(shared_call or call, hit, resolved_spec, allowed_revision)
             require(provision["pin"] == pin and provision["content_sha256"] == item["content_sha256"]
                     and provision.get("provision_pin") == item.get("provision_pin"),
                     "prior evidence locator, edition or provision changed")
+            require(item.get("verification_digest", digest(provision)) == digest(provision),
+                    "prior evidence changed")
         except CATALOGUE_ERRORS:
             continue
-        key = digest(provision)
-        if key not in eligible_keys:
-            eligible.append(provision)
-            eligible_keys.add(key)
-            seen.add((pin["kb"], pin["kind"], pin["id"], pin.get("revision")))
-            prior_complete = prior_complete and item.get("contradiction_coverage") == "COMPLETE"
-    # A same-request receipt can contain valid exact provisions from a page
-    # that did not finish coverage, or from a completed phase whose result was
-    # CONFLICT. Revalidate those pins above, then finish the recorded lookup
-    # before deciding whether the provisions pass, conflict, or support absence.
+        key = (pin["kb"], pin["kind"], pin["id"], pin.get("revision"))
+        seen[key] = provision
+        verified_prior[digest(provision)] = provision
     require_bibliography = spec.get("require_bibliography") is True
-    compare_terms = spec.get("compare_related") is True and not spec.get("record_id")
-    if eligible and not prior_lookup and not require_bibliography and not compare_terms:
-        verified = required_result(dict(receipt, provisions=eligible, attempts=[
-            dict(method="verified-prior-exact", read_provisions=len(eligible))]), spec, "prior exact provision reverified")
-        # The earlier lookup read each phase, or the known provisions already contradict each other.
-        if prior_complete or verified["status"] == "CONFLICT":
-            return dict(verified, contradiction_coverage="COMPLETE" if prior_complete else "OPEN")
     record_id = spec.get("record_id")
     revision = spec.get("revision")
-    if (spec["kind"] == "resource" and record_id is not None and type(revision) is int and revision > 0
-            and not require_bibliography):
+    bibliography = list(dict.fromkeys(spec.get("bibliography", [])))
+    pinned_resource = spec["kind"] == "resource" and record_id is not None and type(revision) is int and revision > 0
+    direct_provision, direct_gap = None, None
+    if pinned_resource:
         hit = dict(kb=kb, kind="resource", id=text(record_id, strict=True), revision=revision,
                    source_revision=allowed["revision"])
         attempt = dict(method="pinned-exact", operation="read_provision", arguments=hit,
@@ -712,265 +762,327 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
                                              expected="applicable exact provision", observed=type(error).__name__,
                                              locator=recall_metadata(hit, ("kb", "kind", "id", "revision")),
                                              reason=str(error)))
-            return dict(receipt, reason="pinned exact provision read failed",
-                        next_lookup=dict(tool="get", arguments=dict(kb=kb, id=text(record_id, strict=True), rev=revision,
-                                                                       source_revision=allowed["revision"])))
+            direct_gap = dict(method="pinned-exact", term=record_id, reason="pinned exact provision read failed",
+                              source_revision=allowed_revision,
+                              next_lookup=dict(tool="get", arguments=dict(
+                                  kb=kb, id=record_id, rev=revision, source_revision=allowed_revision)))
+            if not bibliography and not require_bibliography:
+                return dict(receipt, reason=direct_gap["reason"], next_lookup=direct_gap["next_lookup"],
+                            contradiction_coverage="OPEN", phases_incomplete=[direct_gap])
         else:
             attempt["read_provisions"] = 1
-            receipt.update(provisions=[provision])
-            return required_result(receipt, spec, "pinned exact provision verified")
-    complete = True
-    queried = False
-    next_lookup = None
-    bibliography = list(dict.fromkeys(spec.get("bibliography", [])))
-    found_bibliography = {
-        row["pin"]["id"] for row in eligible if row.get("pin", {}).get("id") in bibliography
-    }
-    # Direct queries expose a cursor to their caller. Investigations consume
-    # stable continuations here, within the same inventory and read cache.
+            direct_provision = provision
+            if not bibliography and not require_bibliography:
+                receipt.update(provisions=[provision], contradiction_coverage="COMPLETE")
+                return required_result(receipt, spec, "pinned exact provision verified")
     follow_pages = spec.get("discovery_leads") or spec.get("follow_pages")
-    phases = iter(requirement_phases(spec))
-    next_page = None
-    not_run, incomplete, source_gap = [], [], None
+    if (verified_prior and record_id and not bibliography and not synonym_gaps
+            and not any(spec.get(field) for field in ("term", "exact_aliases", "related_terms"))
+            and not synonym_terms and not require_bibliography
+            and all(row["pin"]["id"] == record_id for row in verified_prior.values())):
+        receipt.update(provisions=list(verified_prior.values()), contradiction_coverage="COMPLETE",
+                       attempts=[dict(method="verified-prior-exact", read_provisions=len(verified_prior))])
+        return required_result(receipt, spec, "prior exact provision reverified")
 
-    def phase_gap(reason, lookup=None, **fields):
-        """Record why the present phase is incomplete. The first gap gives the reason and the next lookup of the receipt."""
-        nonlocal complete, next_lookup
-        complete, next_lookup = False, next_lookup or lookup
-        incomplete.append(dict(method=method, term=term, reason=reason, **fields))
+    receipt["searches"] = []
+    eligible, found_bibliography = {}, set()
+    not_run, incomplete = [], [dict(method="synonym", **gap) for gap in synonym_gaps]
+    if pinned_resource:
+        incomplete = [direct_gap] if direct_gap else []
+        if direct_provision:
+            eligible[(kb, spec["kind"], record_id, revision)] = direct_provision
+            seen[(kb, spec["kind"], record_id, revision)] = direct_provision
+            if record_id in bibliography:
+                found_bibliography.add(record_id)
+    source_gap = None
+    prior_searches = (prior_lookup or {}).get("searches", ())
+    prior_searches = {
+        lookup_identity(row["method"], row["arguments"], row.get("exact_id")): row
+        for row in prior_searches if row.get("source_revision") == allowed_revision
+    }
+
+    def attribute(provisions, association):
+        for provision in provisions:
+            pin = provision["pin"]
+            key = (pin["kb"], pin["kind"], pin["id"], pin["revision"])
+            row = eligible.setdefault(key, dict(provision))
+            matches = row.setdefault("matched_terms", [])
+            if association not in matches:
+                matches.append(association)
+            if pin["id"] in bibliography:
+                found_bibliography.add(pin["id"])
 
     def settled(value):
-        """Add what the lookup did not read. A contradiction between provisions that it read decides the result."""
         value = dict(value, contradiction_coverage="OPEN" if not_run or incomplete else "COMPLETE",
                      **(dict(phases_not_run=not_run) if not_run else {}),
                      **(dict(phases_incomplete=incomplete) if incomplete else {}))
-        if value["status"] == "UNKNOWN" and eligible:
+        if value["status"] == "UNKNOWN" and value["provisions"]:
             known = required_result(value, spec, value.get("reason"))
             if known["status"] == "CONFLICT":
                 return known
         return value
 
-    while True:
-        if next_page is None:
-            phase = next(phases, None)
-            if phase is None:
-                break
-            method, term, exact = phase
-            # A successful term does not settle a procedure's other applicable
-            # terms. Full text remains a fallback when no exact term matched.
-            if method == "fts" and eligible and not require_bibliography:
-                if compare_terms:
-                    break
-                # A different alias cannot satisfy a named investigation.
-                # Skip only the word search. Check any listed bibliography next.
-                if record_id and spec.get("discovery_leads") and any(
-                        provision["pin"]["id"] == record_id for provision in eligible):
-                    continue
-            seen_pages = set()
-            if source_gap or method == "related-term" and eligible and not require_bibliography and not compare_terms:
-                not_run.append(dict(method=method, term=term, reason=source_gap or "a direct term found an eligible provision"))
-                continue
-        args = dict(detail="references", sources=[kb], term=term, kind=spec["kind"],
-                    mode="phrase" if method == "fts" else "exact", page_size=10, reply_bytes=0)
-        continued_from = None
-        if next_page is not None:
-            args.update(next_page)
-            next_page = None
-        elif prior_lookup and method == prior_lookup.get("method"):
-            previous_args = prior_lookup.get("arguments")
-            page = prior_lookup.get("page")
-            source_revision = prior_lookup.get("source_revision")
-            expected = dict(previous_args or {})
-            offset, snapshot = expected.pop("offset", None), expected.pop("snapshot", None)
-            previous_reply_bytes = expected.pop("reply_bytes", None)
-            current_query = {key: value for key, value in args.items() if key != "reply_bytes"}
-            next_offset = page.get("next_offset") if isinstance(page, dict) else None
-            if (source_revision == allowed["revision"] and expected == current_query
-                    and isinstance(snapshot, str) and snapshot
-                    and type(offset) is int and type(next_offset) is int and offset == next_offset
-                    and offset > page.get("offset", -1)
-                    and page.get("has_more") is True):
-                if previous_reply_bytes is None:
-                    args.pop("reply_bytes", None)
-                else:
-                    args["reply_bytes"] = previous_reply_bytes
-                args.update(offset=offset, snapshot=snapshot)
-                continued_from = prior_lookup.get("request_id")
-        completed_phase = next((phase for phase in prior_lookup.get("completed", ())
-                                if phase.get("method") == method
-                                and isinstance(phase.get("arguments"), dict)
-                                and {key: value for key, value in phase["arguments"].items() if key != "reply_bytes"}
-                                == {key: value for key, value in args.items() if key != "reply_bytes"}
-                                and phase.get("source_revision") == allowed["revision"]
-                                and phase.get("coverage_complete") is True), None) if isinstance(prior_lookup, dict) else None
-        if completed_phase:
-            queried = True
+    for method, term, exact in requirement_phases(spec, synonym_terms, compare_phrases=True):
+        if pinned_resource and method != "bibliography":
             continue
-        attempt = dict(method=method, arguments=args, page={}, sources=[], matches=0, read_provisions=0,
-                       coverage_complete=False)
-        if continued_from:
-            attempt["continued_from"] = continued_from
-        if method == "pinned-synonym":
-            attempt["synonym_pin"] = spec["synonym"]["pin"]
-        receipt["attempts"].append(attempt)
-        queried = True
-        try:
-            response = (shared_call or call)(None, "search_kbs", args)
-            require(isinstance(response, dict) and isinstance(response.get("page"), dict),
-                    "expected an evidence search page")
-            page = response["page"]
-            sources = response.get("sources", [])
-            require(isinstance(sources, list) and all(isinstance(row, dict) for row in sources)
-                    and isinstance(response.get("matches", []), list)
-                    and all(isinstance(hit, dict) for hit in response.get("matches", [])),
-                    "expected evidence sources and matches")
-            attempt.update(page=page, sources=sources, matches=len(response.get("matches", [])),
-                           outcome=response.get("outcome"))
-            if response.get("diagnostic") and not sources:
-                attempt["failure"] = dict(operation="search_kbs", failed_step="source-authorization",
-                                          failure_code="catalogue-diagnostic", expected="authorized source state",
-                                          actual="diagnostic returned", reason=response["diagnostic"])
-                source_gap = response["diagnostic"]
-                phase_gap(source_gap, response.get("next_lookup"), blocked_reference=response.get("blocked_reference"))
-                continue
-            state = next((row for row in sources if row["kb"] == kb), None)
-            if state is None:
-                attempt["failure"] = dict(operation="search_kbs", failed_step="source-state",
-                                          failure_code="source-state-missing", expected=kb, actual="not returned")
-                source_gap = f"source coverage lost: {kb}"
-                phase_gap(source_gap, dict(tool="list_kbs", arguments=dict(detail="references", aliases=[kb])))
-                continue
-            if state.get("revision") != allowed["revision"]:
-                attempt["failure"] = dict(operation="search_kbs", failed_step="source-revision-check",
-                                          failure_code="source-revision-changed", expected=allowed["revision"],
-                                          actual=state.get("revision"))
-                source_gap = f"source coverage lost: {kb}"
-                phase_gap(source_gap, dict(tool="list_kbs", arguments=dict(detail="references", aliases=[kb])))
-                continue
-            if not isinstance(state.get("outcome"), str) or not state["outcome"].startswith("complete"):
-                attempt["failure"] = dict(operation="search_kbs", failed_step="source-coverage-check",
-                                          failure_code="source-coverage-incomplete", expected="complete source",
-                                          actual=state.get("outcome"))
-                source_gap = f"source coverage lost: {kb}"
-                phase_gap(source_gap, dict(tool="list_kbs", arguments=dict(detail="references", aliases=[kb])))
-                continue
-            offset = args.get("offset", 0)
-            valid_page = (
-                response.get("outcome") == "complete"
-                and type(page.get("offset")) is int and page["offset"] == offset
-                and isinstance(page.get("snapshot"), str) and page["snapshot"]
-                and ("snapshot" not in args or page.get("snapshot") == args["snapshot"])
-                and type(page.get("has_more")) is bool
-            )
-            if not valid_page and follow_pages:
-                phase_gap("evidence page offset, snapshot or completion state differs",
-                          dict(tool="search_kbs", arguments=args))
-                continue
-            if not valid_page:
-                attempt["coverage_complete"] = False
-                phase_gap("applicable source coverage is incomplete", dict(tool="search_kbs", arguments=args))
-            elif page["has_more"]:
-                following = page.get("next_offset")
-                advances = type(following) is int and offset < following
-                if follow_pages and advances:
-                    next_page = dict(offset=following, snapshot=page["snapshot"])
+        if (record_id and spec.get("discovery_leads") and not require_bibliography
+                and not spec.get("compare_related") and method != "bibliography"
+                and any(row["pin"]["id"] == record_id for row in eligible.values())):
+            continue
+        query = dict(detail="references", sources=[kb], term=term, kind=spec["kind"],
+                     mode="phrase" if method == "fts" else "exact", page_size=10, reply_bytes=0)
+        if source_gap:
+            not_run.append(dict(method=method, term=term, arguments=query, source_revision=allowed_revision,
+                                reason=source_gap))
+            continue
+        association = dict(method=method, term=term, mode=query["mode"])
+        if term in synonym_terms:
+            pins = synonym_terms[term]
+            association["synonym_pins"] = pins
+            if len(pins) == 1:
+                association["synonym_pin"] = pins[0]
+        if method not in {"exact-id", "bibliography"}:
+            association["term_roles"] = [
+                role for role, applies in (
+                    ("primary", term == spec.get("term")),
+                    ("exact-alias", term in spec.get("exact_aliases", ())),
+                    ("related-term", term in spec.get("related_terms", ())),
+                    ("synonym", term in synonym_terms),
+                ) if applies
+            ]
+        saved = prior_searches.get(lookup_identity(method, query, exact), {})
+        keys = saved.get("provision_digests", ())
+        if any(key not in verified_prior for key in keys):
+            saved, keys = {}, ()
+        if saved.get("coverage_complete"):
+            receipt["searches"].append(dict(saved, method=method, attribution=association))
+            attribute((verified_prior[key] for key in keys), association)
+            continue
+        args = dict(query)
+        cursor = saved.get("cursor")
+        if cursor:
+            args.update(cursor)
+        hits_read = {key: verified_prior[key] for key in keys} if cursor else {}
+        seen_pages = set(saved.get("page_signatures", ())) if cursor else set()
+        query_has_gap = False
+        state = dict(method=method, arguments=query, exact_id=exact, source_revision=allowed_revision,
+                     attribution=association,
+                     coverage_complete=False)
+        if cursor:
+            state.update(cursor=cursor, cursor_page=saved["cursor_page"])
+
+        def phase_gap(reason, lookup, **fields):
+            nonlocal query_has_gap
+            query_has_gap = True
+            incomplete.append(dict(method=method, term=term, arguments=dict(args),
+                                   source_revision=allowed_revision, reason=reason,
+                                   next_lookup=lookup, **fields))
+
+        while True:
+            attempt = dict(method=method, arguments=args, page={}, sources=[], matches=0, read_provisions=0,
+                           coverage_complete=False)
+            if cursor:
+                attempt["continued_from"] = prior_lookup.get("request_id")
+            if term in synonym_terms:
+                attempt.update({field: association[field] for field in ("synonym_pins", "synonym_pin")
+                                if field in association})
+            receipt["attempts"].append(attempt)
+            restart = False
+            try:
+                response = (shared_call or call)(None, "search_kbs", args)
+                require(isinstance(response, dict) and isinstance(response.get("page"), dict),
+                        "expected an evidence search page")
+                page, sources = response["page"], response.get("sources", [])
+                hits = response.get("matches", [])
+                require(isinstance(sources, list) and all(isinstance(row, dict) for row in sources)
+                        and isinstance(hits, list) and all(isinstance(hit, dict) for hit in hits),
+                        "expected evidence sources and matches")
+                attempt.update(page=page, sources=sources, matches=len(hits), outcome=response.get("outcome"))
+                observed = next((row for row in sources if row.get("kb") == kb), {})
+                if (observed.get("revision") != allowed_revision
+                        or observed.get("availability") in {"denied", "unavailable"}
+                        or observed.get("outcome") in {"denied", "unavailable"}):
+                    source_gap = response.get("diagnostic") or f"source coverage lost: {kb}"
+                    failure_code = ("source-revision-changed" if observed.get("revision") != allowed_revision
+                                    else "source-coverage-incomplete")
+                    attempt["failure"] = dict(operation="search_kbs", failed_step="source-revision-check",
+                                              failure_code=failure_code, expected=allowed_revision,
+                                              actual=observed.get("revision"))
+                    phase_gap(source_gap, response.get("next_lookup") or dict(
+                        tool="list_kbs", arguments=dict(detail="references", aliases=[kb])),
+                        blocked_reference=response.get("blocked_reference"))
+                    break
+                offset = args.get("offset", 0)
+                valid_page = (type(page.get("offset")) is int and page["offset"] == offset
+                              and isinstance(page.get("snapshot"), str) and page["snapshot"]
+                              and ("snapshot" not in args or page["snapshot"] == args["snapshot"])
+                              and type(page.get("has_more")) is bool)
+                if cursor and page.get("snapshot") != args.get("snapshot"):
+                    restart = True
+                    attempt["failure"] = dict(failure_code="saved-snapshot-changed", reason="restart at offset 0")
+                elif not valid_page:
+                    phase_gap("evidence page offset, snapshot or completion state differs" if follow_pages else
+                              "applicable source coverage is incomplete",
+                              dict(tool="search_kbs", arguments=args), page=page)
+                    break
                 else:
-                    continuation = dict(args)
-                    if advances:
-                        continuation.update(offset=following, snapshot=page["snapshot"])
-                    phase_gap("applicable source coverage is incomplete", dict(tool="search_kbs", arguments=continuation))
-            else:
-                attempt["coverage_complete"] = True
-            hits = response.get("matches", [])
-            if follow_pages and hits:
-                page_key = digest([[hit["kb"], hit["kind"], hit["id"], hit["revision"]] for hit in hits])
-                if page_key in seen_pages:
-                    attempt["coverage_complete"], next_page = False, None
-                    phase_gap("catalogue repeated the same references at another offset",
-                              dict(tool="search_kbs", arguments=args))
-                    continue
-                seen_pages.add(page_key)
-            for hit in hits:
-                if exact and hit["id"] != exact:
-                    continue
-                key = (hit["kb"], hit["kind"], hit["id"], hit["revision"])
-                if key in seen:
-                    continue
-                seen.add(key)
-                try:
-                    provision = read_provision(shared_call or call, hit, resolved_spec, allowed["revision"])
-                except CATALOGUE_ERRORS as error:
-                    excluded = isinstance(error, ProvisionExcluded)
-                    receipt["rejected"].append(dict(
-                        identity=key,
-                        operation="read_provision",
-                        failed_step="exact-source-validation",
-                        failure_code="explicit-incompatibility" if excluded else "unclassified-provision-read-error",
-                        expected="applicable exact provision",
-                        observed=type(error).__name__,
-                        locator=recall_metadata(hit, ("kb", "kind", "id", "revision", "edition_id", "locator")),
-                        reason=str(error),
-                    ))
-                    # Only an explicit applicability rejection excludes a hit.
-                    # Other read errors leave the search coverage incomplete.
-                    if not excluded:
-                        attempt["coverage_complete"] = False
-                        exact_args = dict(kb=key[0], id=key[2], source_revision=allowed["revision"])
-                        if key[1] == "resource":
-                            exact_args["rev"] = key[3]
-                        phase_gap("applicable source coverage is incomplete",
-                                  dict(tool=PROVISION_TOOLS[key[1]], arguments=exact_args), record=key[2])
-                else:
-                    attempt["read_provisions"] += 1
-                    eligible.append(provision)
-                    if provision["pin"]["id"] in bibliography:
-                        found_bibliography.add(provision["pin"]["id"])
-        except CATALOGUE_ERRORS as error:
-            attempt.update(outcome="failed", failure=dict(
-                operation="search_kbs", failed_step="search-page-read",
-                failure_code="catalogue-read-failed", expected="search page and source states",
-                actual=type(error).__name__, reason=str(error),
-            ))
-            next_page = None
-            phase_gap("catalogue search read failed", dict(tool="search_kbs", arguments=args))
-    if eligible:
-        receipt["provisions"] = eligible
+                    source_complete = str(observed.get("outcome", "")).startswith("complete")
+                    page_complete = response.get("outcome") == "complete" and source_complete
+                    if not page_complete:
+                        reason = f"source coverage incomplete: {kb}" if not source_complete else "applicable source coverage is incomplete"
+                        phase_gap(reason, response.get("next_lookup") or dict(tool="search_kbs", arguments=args), page=page)
+                    page_key = digest(sorted({digest([hit["kb"], hit["kind"], hit["id"], hit["revision"]])
+                                              for hit in hits}))
+                    if hits and page_key in seen_pages:
+                        phase_gap("catalogue repeated the same references at another offset",
+                                  dict(tool="search_kbs", arguments=query), page=page)
+                        state.pop("cursor", None)
+                        state.pop("cursor_page", None)
+                        break
+                    if hits:
+                        seen_pages.add(page_key)
+                    for hit in hits:
+                        if exact and hit["id"] != exact:
+                            continue
+                        if hit.get("source_revision") != allowed_revision:
+                            phase_gap("reference source revision differs",
+                                      dict(tool="search_kbs", arguments=query), record=hit["id"], page=page)
+                            continue
+                        key = (hit["kb"], hit["kind"], hit["id"], hit["revision"])
+                        if key not in seen:
+                            try:
+                                seen[key] = read_provision(shared_call or call, hit, resolved_spec, allowed_revision)
+                                attempt["read_provisions"] += 1
+                            except CATALOGUE_ERRORS as error:
+                                seen[key] = error
+                                receipt["rejected"].append(dict(
+                                    identity=key, operation="read_provision", failed_step="exact-source-validation",
+                                    failure_code="explicit-incompatibility" if isinstance(error, ProvisionExcluded)
+                                    else "unclassified-provision-read-error", expected="applicable exact provision",
+                                    observed=type(error).__name__,
+                                    locator=recall_metadata(hit, ("kb", "kind", "id", "revision", "edition_id", "locator")),
+                                    reason=str(error)))
+                        provision = seen[key]
+                        if isinstance(provision, ProvisionExcluded):
+                            continue
+                        if isinstance(provision, Exception):
+                            exact_args = dict(kb=key[0], id=key[2], source_revision=allowed_revision)
+                            if key[1] == "resource":
+                                exact_args["rev"] = key[3]
+                            phase_gap("applicable source coverage is incomplete",
+                                      dict(tool=PROVISION_TOOLS[key[1]], arguments=exact_args),
+                                      record=key[2], page=page)
+                        else:
+                            hits_read[digest(provision)] = provision
+                    state.pop("cursor", None)
+                    state.pop("cursor_page", None)
+                    if not page["has_more"]:
+                        attempt["coverage_complete"] = state["coverage_complete"] = not query_has_gap
+                        break
+                    if not page_complete:
+                        break
+                    following = page.get("next_offset")
+                    advances = type(following) is int and following > offset
+                    if advances and not query_has_gap:
+                        state["cursor"] = dict(offset=following, snapshot=page["snapshot"])
+                        state["cursor_page"] = page
+                        if "reply_bytes" in args:
+                            state["cursor"]["reply_bytes"] = args["reply_bytes"]
+                    if advances and follow_pages:
+                        args = dict(args, offset=following, snapshot=page["snapshot"])
+                        cursor = None
+                        continue
+                    continuation = dict(query, **state.get("cursor", {}))
+                    phase_gap("applicable source coverage is incomplete",
+                              dict(tool="search_kbs", arguments=continuation), page=page)
+                    break
+            except CATALOGUE_ERRORS as error:
+                message = str(error).lower()
+                restart = bool(cursor and "snapshot" in message and
+                               ("changed" in message or "mismatch" in message))
+                attempt.update(outcome="failed", failure=dict(
+                    operation="search_kbs", failed_step="search-page-read", failure_code="catalogue-read-failed",
+                    expected="search page and source states", actual=type(error).__name__, reason=str(error)))
+                if not restart:
+                    phase_gap("catalogue search read failed", dict(tool="search_kbs", arguments=args))
+                    if cursor:
+                        state["cursor"] = cursor
+                    break
+            if restart:
+                cursor = None
+                args = dict(query)
+                state.pop("cursor", None)
+                state.pop("cursor_page", None)
+                hits_read.clear()
+                seen_pages.clear()
+        if query_has_gap and not state.get("cursor"):
+            state["coverage_complete"] = False
+        state.update(provision_digests=list(hits_read), page_signatures=sorted(seen_pages))
+        receipt["searches"].append(state)
+        attribute(hits_read.values(), association)
+
+    if source_gap:
+        eligible.clear()
+        receipt["searches"].clear()
+    if not source_gap and not prior_searches and not pinned_resource:
+        # Legacy receipts can contribute revalidated evidence. The current schedule
+        # still runs every query whose coverage they cannot prove.
+        for provision in verified_prior.values():
+            pin = provision["pin"]
+            eligible.setdefault((pin["kb"], pin["kind"], pin["id"], pin["revision"]), provision)
+    receipt["provisions"] = list(eligible.values())
     if incomplete:
-        blocked = next((row["blocked_reference"] for row in incomplete if "blocked_reference" in row), None)
+        next_lookup = next((row["next_lookup"] for row in incomplete if row.get("next_lookup")), None)
+        blocked = next((row["blocked_reference"] for row in incomplete if row.get("blocked_reference")), None)
         return settled(dict(receipt, reason=incomplete[0]["reason"], next_lookup=next_lookup,
                             **(dict(blocked_reference=blocked) if blocked is not None else {})))
     if require_bibliography:
         if not bibliography:
-            return settled(dict(receipt, reason="required bibliography names no source ID"))
+            return dict(settled(dict(receipt, reason="required bibliography names no source ID")),
+                        contradiction_coverage="OPEN")
         missing_bibliography = [identity for identity in bibliography if identity not in found_bibliography]
         if missing_bibliography:
             missing = missing_bibliography[0]
-            return settled(dict(receipt, reason=f"required bibliography provision unavailable: {missing}",
+            return dict(settled(dict(receipt, reason=f"required bibliography provision unavailable: {missing}",
                                 next_lookup=dict(tool="search_kbs", arguments=dict(
                                     detail="references", sources=[kb], term=text(missing), kind=spec["kind"],
-                                    mode="exact", page_size=10))))
+                                    mode="exact", page_size=10)))), contradiction_coverage="OPEN")
     if eligible:
         return settled(required_result(receipt, spec, "all required bibliography provisions verified"
                                        if require_bibliography else "exact provision verified"))
-    if complete and queried:
+    if receipt["searches"]:
         if spec.get("discovery_leads") and not record_id and spec["kind"] not in {"discovery", "resource"}:
-            return recover_original(call, identity, spec, aliases, shared_call, receipt)
-        return dict(receipt, status="ABSENT", reason="complete applicable lookup found no eligible provision")
-    return dict(receipt, reason="applicable source coverage is incomplete",
-                next_lookup=next_lookup or dict(tool="search_kbs", arguments=receipt["attempts"][-1]["arguments"])
-                if receipt["attempts"] else None)
+            return recover_original(call, identity, spec, aliases, shared_call, receipt, prior_lookup or {})
+        return settled(dict(receipt, status="ABSENT", reason="complete applicable lookup found no eligible provision"))
+    return dict(receipt, reason="applicable source coverage is incomplete")
 
 
-def recover_original(call, identity, spec, aliases, shared_call, receipt):
+def recover_original(call, identity, spec, aliases, shared_call, receipt, prior_lookup):
     """Reuse the normal revision, paging and provision checks on each alternate route."""
-    query = {key: spec[key] for key in ("kb", "term", "exact_aliases", "related_terms", "synonym", "as_of",
+    query = {key: spec[key] for key in ("kb", "term", "exact_aliases", "related_terms", "synonym", "synonyms", "as_of",
                                         "alias_map") if key in spec}
+    receipt["recovery_lookups"] = {}
 
     def lookup(kind, **fields):
+        scope = digest([kind, fields])
+        previous = prior_lookup.get("recovery_lookups", {}).get(scope, {})
         row = recall_required_item(call, identity, dict(query, kind=kind, follow_pages=True, **fields),
-                                   aliases, shared_call=shared_call)
+                                   aliases, prior=previous.get("provisions", ()), shared_call=shared_call,
+                                   prior_lookup=previous)
         receipt["attempts"].extend(row["attempts"])
         receipt["rejected"].extend(row["rejected"])
+        receipt["recovery_lookups"][scope] = dict(
+            searches=row.get("searches", ()),
+            provisions=list(prior_evidence(dict(evidence=dict(required_evidence=[row])))),
+        )
+        for field in ("phases_not_run", "phases_incomplete"):
+            if row.get(field):
+                receipt.setdefault(field, []).extend(dict(gap, recovery_kind=kind, recovery_scope=scope)
+                                                    for gap in row[field])
+        if row.get("status") == "UNKNOWN" or row.get("contradiction_coverage") == "OPEN":
+            receipt["contradiction_coverage"] = "OPEN"
+        if row.get("next_lookup") and not receipt.get("next_lookup"):
+            receipt["next_lookup"] = row["next_lookup"]
         return row
 
     discovery = lookup("discovery")
@@ -983,7 +1095,7 @@ def recover_original(call, identity, spec, aliases, shared_call, receipt):
                         reason="direct passage inspected for method review only")
         return dict(receipt, status=passage["status"], reason=passage["reason"],
                     next_lookup=passage.get("next_lookup"))
-    if discovery["status"] != "PASS":
+    if discovery["status"] != "PASS" and not discovery["provisions"]:
         return dict(receipt, status=discovery["status"], reason=discovery["reason"],
                     next_lookup=discovery.get("next_lookup"))
     receipt["discovery_pins"] = [item["pin"] for item in discovery["provisions"]]
@@ -1011,8 +1123,8 @@ def recover_original(call, identity, spec, aliases, shared_call, receipt):
                 original_pin=original["pin"], original_digest=original_key,
             ))
     if gaps:
-        receipt.update(original_gaps=gaps, next_lookup=next(
-            (gap["next_lookup"] for gap in gaps if gap["next_lookup"]), None))
+        receipt["original_gaps"] = gaps
+        receipt.setdefault("next_lookup", next((gap["next_lookup"] for gap in gaps if gap["next_lookup"]), None))
     if not originals:
         return dict(receipt, reason="discovery match lacks an applicable original passage",
                     missing_original=receipt["discovery_pins"])
@@ -1121,9 +1233,10 @@ def recall_required(call, contract, aliases, result, *, inventory_unread=()):
     require(type(prior_lookups) is dict, "expected prior lookups by evidence obligation")
     for key in required:
         try:
+            previous = prior_lookups.get(key, {})
+            pins = [*contract.get("prior_evidence", ()), *previous.get("provisions", ())]
             records.append(recall_required_item(call, key, specifications.get(key), available,
-                                                contract.get("prior_evidence", ()), shared_call,
-                                                prior_lookups.get(key), inventory_unread=inventory_unread,
+                                                pins, shared_call, previous, inventory_unread=inventory_unread,
                                                 inventory_coverage=result.get("inventory_coverage")))
         except CATALOGUE_ERRORS as error:
             records.append(dict(id=key, status="UNKNOWN", attempts=[], provisions=[], rejected=[], reason=str(error)))
@@ -1915,11 +2028,7 @@ def evidence(contract, data, *, project=None, store=None, procedure_revision=Non
             for key in dict.fromkeys(priorities):
                 if not isinstance(specifications.get(key), dict):
                     continue
-                spec = ordered[key] = dict(specifications[key], discovery_leads=True)
-                if (spec.get("claim_field") and spec.get("related_terms")
-                        and isinstance(spec.get("matching"), dict) and spec["matching"].get("scope")
-                        and not spec.get("record_id")):
-                    spec["compare_related"] = True
+                ordered[key] = dict(specifications[key], discovery_leads=True)
             ordered.update((key, value) for key, value in specifications.items() if key not in ordered)
             contract_order = list(specifications)
             contract = dict(contract, evidence_requirements=ordered)
@@ -8174,7 +8283,7 @@ def prepare(store, op, request):
                         continue
                     history = list(old.get("history", ()))
                     snapshot = {key: old[key] for key in (
-                        "status", "attempts", "rejected", "reason", "next_lookup",
+                        "status", "attempts", "rejected", "reason", "next_lookup", "phases_incomplete",
                     ) if key in old}
                     snapshot["pins"] = [
                         {key: provision[key] for key in ("pin", "provision_pin", "content_sha256")
@@ -10870,18 +10979,15 @@ def _continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_r
             evidence = job.get("evidence", {})
             rows = evidence.get("required_evidence", []) if isinstance(evidence, dict) else []
             rows = rows if isinstance(rows, list) else []
-            has_recorded_lookup = any(
-                isinstance(row, dict) and isinstance(row.get("next_lookup"), dict)
-                and row["next_lookup"].get("tool") == "search_kbs"
-                for row in rows
-            )
+            has_recorded_lookup = any(isinstance(row, dict) and
+                                      (row.get("searches") or row.get("recovery_lookups")) for row in rows)
             if has_recorded_lookup:
                 continuation = prior_lookup_receipts(
                     store, state, job["operation"], job["request"], job.get("revision"),
                     job.get("evidence_contract_digest"),
                 )
-                if any(isinstance(item.get("page"), dict) and isinstance(item.get("arguments"), dict)
-                       for item in continuation.values()):
+                if any(search.get("cursor") for item in continuation.values()
+                       for route in [item, *item["recovery_lookups"].values()] for search in route["searches"]):
                     try:
                         prepare(store, ref["operation"], job["request"])
                         refreshed = store.snapshot()
@@ -11451,7 +11557,9 @@ def prior_evidence(job):
             if "revision" in pin and all(pin.get(key) is not None for key in
                    ("kb", "kind", "id", "source_revision", "edition_id", "locator")):
                 yield dict(obligation=row["id"], pin=pin, content_sha256=provision.get("content_sha256"),
-                           **({"contradiction_coverage": "COMPLETE"} if row.get("contradiction_coverage") == "COMPLETE" else {}),
+                           **({"verification_digest": digest({key: value for key, value in provision.items()
+                                                             if key != "matched_terms"})}
+                              if "matched_terms" in provision else {}),
                            exact_lookup=recall_metadata(provision.get("exact_lookup"), ("source_id", "edition_id", "page")),
                            provision_pin=recall_metadata(provision.get("provision_pin"), (
                                "kb", "kind", "id", "source_revision", "edition_id", "locator", "edition_revision",
@@ -11459,77 +11567,64 @@ def prior_evidence(job):
 
 
 def prior_lookup_receipts(store, state, operation, request, revision, contract_digest, *, excluded=None):
-    """Return same-session, integrity-checked cursors for the identical operation contract."""
+    """Return query proofs from one integrity-checked receipt in the same session and contract."""
+    def checked_searches(searches):
+        checked = []
+        for search in searches:
+            if not (isinstance(search, dict) and isinstance(search.get("arguments"), dict)
+                    and isinstance(search.get("method"), str) and search.get("source_revision")
+                    and isinstance(search.get("provision_digests"), list)):
+                continue
+            if search.get("coverage_complete") is True:
+                checked.append(search)
+                continue
+            cursor, page = search.get("cursor"), search.get("cursor_page")
+            if not isinstance(cursor, dict) or not isinstance(page, dict):
+                continue
+            offset, previous = cursor.get("offset"), page.get("offset")
+            if (set(cursor) <= {"offset", "snapshot", "reply_bytes"}
+                    and type(offset) is int and type(previous) is int and 0 <= previous < offset
+                    and offset == page.get("next_offset") and page.get("has_more") is True
+                    and isinstance(cursor.get("snapshot"), str) and cursor["snapshot"]
+                    and cursor["snapshot"] == page.get("snapshot")):
+                checked.append(search)
+        return checked
+
     candidates = {}
     input_digest = digest(request["input"])
-    conditions = request.get("conditions", {})
+    current_scope = {key: value for key, value in request.items() if key != "request_id"}
     for ident, job in state["jobs"].items():
         prior_request = job.get("request", {})
         if (ident == excluded or job.get("status") != "BLOCKED" or job.get("operation") != operation
+                or job.get("request_id") != ident or prior_request.get("request_id") != ident
                 or job.get("project") != store.key or job.get("actor") != store.actor
                 or job.get("session") != store.session or job.get("revision") != revision
-                or job.get("input_digest") != input_digest or prior_request.get("input") != request["input"]
-                or prior_request.get("conditions", {}) != conditions
+                or job.get("input_digest") != input_digest
+                or {key: value for key, value in prior_request.items() if key != "request_id"} != current_scope
                 or job.get("evidence_contract_digest") != contract_digest
                 or job.get("evidence_receipt_digest") != digest(job.get("evidence"))
                 or job.get("fingerprint") != digest([store.key, store.session, operation, prior_request])):
             continue
+        pins = list(prior_evidence(job))
         for row in job.get("evidence", {}).get("required_evidence", ()):
-            history_attempts = [attempt for snapshot in row.get("history", ())
-                                for attempt in snapshot.get("attempts", ())]
-            attempts = [*history_attempts, *row.get("attempts", ())]
-            completed = []
-            for attempt in attempts:
-                page = attempt.get("page") if isinstance(attempt, dict) else None
-                args = attempt.get("arguments") if isinstance(attempt, dict) else None
-                sources = attempt.get("sources", ()) if isinstance(attempt, dict) else ()
-                if (attempt.get("coverage_complete") is True and isinstance(page, dict)
-                        and page.get("has_more") is False and isinstance(args, dict)):
-                    alias = next(iter(args.get("sources", ())), None)
-                    source = next((item for item in sources if item.get("kb") == alias), None)
-                    if source and source.get("revision") and source.get("outcome", "").startswith("complete"):
-                        completed.append(dict(method=attempt.get("method"), arguments=args,
-                                              source_revision=source["revision"], coverage_complete=True))
-            lookup = row.get("next_lookup")
-            cursor = None
-            if isinstance(lookup, dict) and lookup.get("tool") == "search_kbs":
-                args = lookup.get("arguments")
-                if isinstance(args, dict):
-                    page_attempt = next((attempt for attempt in reversed(attempts)
-                                         if isinstance(attempt.get("page"), dict)
-                                         and isinstance(attempt.get("arguments"), dict)
-                                         and all(args.get(key) == value for key, value in attempt["arguments"].items()
-                                                 if key not in {"offset", "snapshot"})), None)
-                    if page_attempt:
-                        page = page_attempt["page"]
-                        offset, following = args.get("offset"), page.get("next_offset")
-                        if (page.get("has_more") is True and isinstance(page.get("snapshot"), str)
-                                and page["snapshot"] and type(offset) is int and type(following) is int
-                                and offset == following and offset > page.get("offset", -1)
-                                and args.get("snapshot") == page["snapshot"]):
-                            sources = page_attempt.get("sources", ())
-                            alias = next(iter(args.get("sources", ())), None)
-                            source = next((item for item in sources if item.get("kb") == alias), None)
-                            if source and source.get("revision"):
-                                cursor = dict(request_id=ident, method=page_attempt.get("method"),
-                                              arguments=args, page=page, source_revision=source["revision"])
-            if not completed and not cursor:
-                continue
-            candidates.setdefault(row["id"], []).append(
-                {**(cursor or {}), "request_id": ident, "completed": completed}
-            )
-            if not cursor:
-                continue
-            # The cursor passed integrity and snapshot checks above. Completed
-            # phases remain beside it so preparation can skip verified pages.
+            searches = checked_searches(row.get("searches", ()))
+            recoveries = {}
+            for scope, recovery in row.get("recovery_lookups", {}).items():
+                saved = checked_searches(recovery.get("searches", ()))
+                if saved:
+                    recoveries[scope] = dict(request_id=ident, searches=saved, provisions=[
+                        dict(pin, same_request=True) for pin in recovery.get("provisions", ())])
+            if searches or recoveries:
+                candidates.setdefault(row["id"], []).append(dict(
+                    request_id=ident, searches=searches, recovery_lookups=recoveries,
+                    provisions=[dict(pin, same_request=True) for pin in pins if pin["obligation"] == row["id"]]))
     found = {}
     current_id = request.get("request_id")
     for obligation, rows in candidates.items():
-        same_request = [row for row in rows if row.get("request_id") == current_id]
+        same_request = [row for row in rows if row["request_id"] == current_id]
         pool = same_request or rows
-        unique = {digest(row): row for row in pool}
-        if len(unique) == 1:
-            found[obligation] = next(iter(unique.values()))
+        if len(pool) == 1:
+            found[obligation] = pool[0]
     return found
 
 
