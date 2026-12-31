@@ -1532,6 +1532,37 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertIn("unavailable", result["required_evidence"][0]["reason"])
         self.assertEqual([tool for tool, _, _ in calls], ["list_kbs"])
 
+    def test_missing_required_bibliography_blocks_negative_and_recovers(self):
+        source = self.evidence_fixture()
+        missing = self.item(record_id="not-present", bibliography=["late-bibliography"])
+        independent = self.item(record_id="exact")
+
+        def collect(required):
+            result, _ = self.measured_evidence("search", {
+                "source-scope": dict(missing, require_bibliography=required),
+                "independent": independent,
+            })
+            rows = {row["id"]: row for row in result["required_evidence"]}
+            self.assertEqual(rows["independent"]["status"], "PASS")
+            return rows["source-scope"]
+
+        blocked = collect(True)
+        self.assertEqual(blocked["status"], "UNKNOWN")
+        lookup = blocked["next_lookup"]
+        self.assertEqual(lookup["tool"], "search_kbs")
+        self.assertEqual(lookup["arguments"]["sources"], ["fixture"])
+        self.assertEqual(lookup["arguments"]["term"], "late-bibliography")
+        self.assertEqual(lookup["arguments"]["mode"], "exact")
+        self.assertEqual(collect(False)["status"], "ABSENT")
+
+        with closing(sqlite3.connect(source)) as db:
+            db.execute(STATEMENT, ("late-bibliography", "section", "Restored bibliography", "applicable"))
+            db.commit()
+        self.assertEqual(build_index(source)["status"], "ready")
+        restored = collect(True)
+        self.assertEqual(restored["status"], "PASS")
+        self.assertEqual([item["pin"]["id"] for item in restored["provisions"]], ["late-bibliography"])
+
     def test_required_bibliography_follows_alias_and_reverified_provision(self):
         self.evidence_fixture()
         alias_spec = self.item(exact_aliases=["authored exact alias"])

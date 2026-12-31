@@ -927,19 +927,20 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
         blocked = next((row["blocked_reference"] for row in incomplete if "blocked_reference" in row), None)
         return settled(dict(receipt, reason=incomplete[0]["reason"], next_lookup=next_lookup,
                             **(dict(blocked_reference=blocked) if blocked is not None else {})))
-    if eligible:
-        if require_bibliography and not bibliography:
+    if require_bibliography:
+        if not bibliography:
             return settled(dict(receipt, reason="required bibliography names no source ID"))
         missing_bibliography = [identity for identity in bibliography if identity not in found_bibliography]
-        if require_bibliography and missing_bibliography:
+        if missing_bibliography:
             missing = missing_bibliography[0]
             return settled(dict(receipt, reason=f"required bibliography provision unavailable: {missing}",
                                 next_lookup=dict(tool="search_kbs", arguments=dict(
                                     detail="references", sources=[kb], term=text(missing), kind=spec["kind"],
                                     mode="exact", page_size=10))))
+    if eligible:
         return settled(required_result(receipt, spec, "all required bibliography provisions verified"
                                        if require_bibliography else "exact provision verified"))
-    if complete and queried and (not spec.get("require_bibliography") or spec.get("bibliography")):
+    if complete and queried:
         if spec.get("discovery_leads") and not record_id and spec["kind"] not in {"discovery", "resource"}:
             return recover_original(call, identity, spec, aliases, shared_call, receipt)
         return dict(receipt, status="ABSENT", reason="complete applicable lookup found no eligible provision")
