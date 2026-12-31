@@ -4662,8 +4662,23 @@ def message_interpretation(store, state, prompt, selected, context, model_result
     marks[cursor:] = [("active", group)] * (len(prompt) - cursor)
     for inactive in INACTIVE_TEXT.finditer(prompt):
         marks[inactive.start():inactive.end()] = [("quoted", inactive.start())] * len(inactive[0])
+    index = 0
+    while index < len(prompt):
+        end = index + 1
+        while end < len(prompt) and marks[end] == marks[index]:
+            end += 1
+        if marks[index][0] == "active":
+            left, right = index, end
+            while left < right and prompt[left].isspace():
+                left += 1
+            while right > left and prompt[right - 1].isspace():
+                right -= 1
+            marks[index:left] = [("spacing", marks[index][1])] * (left - index)
+            marks[right:end] = [("spacing", marks[index][1])] * (end - right)
+        index = end
     parts = []
     part_positions = {}
+    spacing_count = 0
     start = 0
     for end in range(1, len(prompt) + 1):
         if end != len(prompt) and marks[end] == marks[start]:
@@ -4693,7 +4708,12 @@ def message_interpretation(store, state, prompt, selected, context, model_result
                 intents.append("preserve_work")
             if not intents and re.match(r"\s*(?:use|include|with|give|provide|report|answer)\b", fragment, re.I):
                 intents.append("instruction")
-        parts.append(dict(id=f"part-{len(parts) + 1}", kind=kind,
+        if kind == "spacing":
+            spacing_count += 1
+            ident = f"spacing-{spacing_count}"
+        else:
+            ident = f"part-{len(parts) - spacing_count + 1}"
+        parts.append(dict(id=ident, kind=kind,
                           spans=_original_spans(offsets, start, end), intents=list(dict.fromkeys(intents))))
         part_positions[parts[-1]["id"]] = (start, end)
         start = end
@@ -4768,7 +4788,10 @@ def message_interpretation(store, state, prompt, selected, context, model_result
             continue
         part_start, part_end = part_positions[part["id"]]
         route = next((row for begin, end, row in routes if begin < part_end and part_start < end), None)
-        response = (responses[-1] if part["intents"] == ["instruction"] and responses else
+        attach = (responses and (part["intents"] == ["instruction"] or
+                  part["intents"] == ["presentation"] and table_correction(prompt[part_start:part_end])
+                  and "question" in responses[-1]))
+        response = (responses[-1] if attach else
                     dict(parts=[], recipient=(route.get("owner_profile") or "current chat") if route else "current chat",
                          purpose=route.get("operation") if route else "answer request", medium="chat"))
         response["parts"].append(part["id"])

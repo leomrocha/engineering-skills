@@ -447,6 +447,17 @@ class IntentRoutingTests(unittest.TestCase):
                 self.assertIn("Did it run?", guidance)
                 self.assertIn("Keep the table.", guidance)
                 self.assertIn("Identify the missing previous table reference.", guidance)
+                access = json.JSONDecoder().raw_decode(guidance.split("Message access: ", 1)[1])[0]
+                page = disclosure.recall(self.store, self.store.snapshot(), **access["expand"]["arguments"], group="message_interpretation")
+                interpretation = page["records"][0]["value"]
+                self.assertEqual(len(prompt), 27)
+                self.assertEqual([(part["kind"], part["spans"]) for part in interpretation["parts"]],
+                                 [("active", [dict(start=0, end=11)]), ("spacing", [dict(start=11, end=12)]),
+                                  ("active", [dict(start=12, end=27)])])
+                self.assertEqual(interpretation["coverage"]["text"]["examined"], [dict(start=0, end=27)])
+                self.assertEqual(len(interpretation["responses"]), 1)
+                self.assertEqual(interpretation["responses"][0]["parts"], ["part-1", "part-2"])
+                self.assertEqual(interpretation["responses"][0]["presentation"], ["Keep the table."])
 
     def test_table_correction_uses_only_current_scoped_file_reference(self):
         import hashlib
