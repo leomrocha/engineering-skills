@@ -266,7 +266,13 @@ with m.directory(sys.argv[2]) as fd:
             return {p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in root.iterdir()}
         def lookup(ref):
             before=files()
-            found=cli('candidate',ref)
+            with (patch.object(sys,'argv',[str(SCRIPT),str(root),'candidate',ref]),
+                  patch.object(log,'directory',wraps=log.directory) as directory,
+                  patch.object(log,'dispatch') as dispatch):
+                found=log.main()
+                directory.assert_called_once_with(root,shared=True)
+                dispatch.assert_not_called()
+            self.assertEqual(cli('candidate',ref),found)
             self.assertEqual(files(),before)
             return found
         def event(**fields):
@@ -290,11 +296,23 @@ with m.directory(sys.argv[2]) as fd:
             with patch.object(store,'finish_append',side_effect=OSError('stop')):
                 with self.assertRaises(OSError):
                     store.append(event(),log.tokenizer(CONFIG))
-        self.assertEqual(lookup('1:3'),dict(ref='1:3',state='pending',absent=['entry']))
+        self.assertEqual(lookup('1:3'),dict(ref='1:3',state='pending',absent=['entry'],status='BLOCKED',
+                                          pending=dict(kind='append',ref='1:3'),
+                                          recovery=dict(action='close',writer_step='recover')))
         self.assertEqual(lookup('1:1')['state'],'recorded')
         self.assertIn('intent',json.loads((root/'state.json').read_text()))
 
         # Archived entry with a recorded result and a rejected earlier trial.
+        with log.directory(root) as fd:
+            store=log.load(fd)
+            store.recover()
+            with patch.object(store,'finish_close',side_effect=OSError('stop before new segment')):
+                with self.assertRaises(OSError):
+                    store.new_segment()
+        self.assertEqual(lookup('2:1'),dict(ref='2:1',state='missing',absent=['segment'],status='BLOCKED',
+                                          pending=dict(kind='close',ref='2:1'),
+                                          recovery=dict(action='close',writer_step='recover')))
+        self.assertEqual(lookup('1:1')['state'],'recorded')
         cli('close')
         cli('compress',1)
         with log.directory(root) as fd:
@@ -1048,6 +1066,11 @@ class LogbookTests(unittest.TestCase):
         details=self.cli('status')['settings']['interrupted'][path.name]
         self.assertEqual((details['offset'],details['tail_bytes']),(len(snapshot)-9,9))
         self.assertEqual(path.read_bytes(),snapshot)
+        before={file.name:log.digest(file.read_bytes()) for file in self.root.iterdir()}
+        found=self.cli('candidate','1:1')
+        self.assertEqual(found['state'],'recorded')
+        self.assertEqual(found['original_sha256'],log.digest(log.encode(found['entry'])))
+        self.assertEqual({file.name:log.digest(file.read_bytes()) for file in self.root.iterdir()},before)
         self.cli('compress',1,error=True)
 
     def test_token_rotation_external_payload_and_space(self):
@@ -1094,6 +1117,11 @@ class LogbookTests(unittest.TestCase):
             with patch.object(s,'save',side_effect=stop),patch.object(gzip,'decompress',side_effect=AssertionError):
                 with self.assertRaisesRegex(OSError,'fixture commit'):
                     s.compress(1)
+        before={file.name:log.digest(file.read_bytes()) for file in self.root.iterdir()}
+        self.assertIn('pending_archive',json.loads((self.root/'state.json').read_text()))
+        found=self.cli('candidate','1:1')
+        self.assertEqual(found['state'],'recorded')
+        self.assertEqual({file.name:log.digest(file.read_bytes()) for file in self.root.iterdir()},before)
         self.cli('compress',1)
         self.cli('compress',1)
         self.assertEqual(self.cli('status')['settings']['order'],[1])

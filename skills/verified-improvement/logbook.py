@@ -76,7 +76,7 @@ def update_limits(state, args):
 
 
 @contextlib.contextmanager
-def directory(path, create=False):
+def directory(path, create=False, *, shared=False):
     # Walk anchored FDs. Never follow a symlink, including in a parent component.
     path = Path(path)
     check('..' not in path.parts, 'parent traversal')
@@ -97,7 +97,7 @@ def directory(path, create=False):
         info = os.fstat(fd)
         check(info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700,
               'log store must be private and owned by this user')
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        fcntl.flock(fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
         yield fd
     finally:
         os.close(fd)
@@ -1692,7 +1692,131 @@ def relocate(store,dest,approval):
         return dict(store=target.state['id'],destination=str(dest),files=len(sizes),original='retained')
 
 
-def candidate(store,ref):
+def comparison_capabilities(capabilities, request, verified):
+    """Partition registered producers by applicability under the checked case conditions."""
+    applicable, unresolved = [], []
+    for row in capabilities:
+        if row['operation']!=request['purpose'] or request['output'] not in row['outputs']:
+            continue
+        if not set(row['inputs']).issubset(request['inputs']):
+            unresolved.append(row)
+            continue
+        observed=verified.get('constraints',{})
+        if any(key in observed and observed[key]!=value for key,value in row['constraints'].items()):
+            continue
+        evidence=verified.get('evidence',{})
+        prerequisites=verified.get('prerequisites',{})
+        ready=(all(observed.get(key)==value for key,value in row['constraints'].items())
+               and all(evidence.get(key) for key in row['evidence'])
+               and all(prerequisites.get(key)=='PASS' for key in row['prerequisites']))
+        (applicable if ready else unresolved).append(row)
+    return applicable, unresolved
+
+
+def candidate_proposal(store, ref, entry, original_sha):
+    """Compare explicit applicability evidence from one independently committed case."""
+    refs=entry.get('refs')
+    request=refs.get('i8') if isinstance(refs,dict) else None
+    proposal=dict(id=digest(encode([store.state['id'],ref,original_sha])),
+                  original=dict(ref=ref,sha256=original_sha),scope=entry.get('scope'),
+                  status='BLOCKED',authority='NONE',expected=entry.get('expected_behavior'),
+                  observed=entry.get('outcome'),first_failing_step=entry.get('first_failing_step'),
+                  conditions=entry.get('conditions'),counterexample=entry.get('counterexample'))
+    if entry.get('kind')!='failure':
+        return dict(proposal,status='REJECTED',reason='the committed entry does not record a failure')
+    if not isinstance(request,dict):
+        return dict(proposal,reason='missing explicit applicability evidence',locator=ref+'#refs.i8')
+    comparison=request.get('comparison')
+    basis=('purpose','inputs','output','conditions')
+    missing=[key for key in (*basis,'previous_revision') if not request.get(key)]
+    if missing or not proposal['first_failing_step'] or not proposal['expected'] or proposal['observed'] is None:
+        return dict(proposal,reason='missing failure or comparison inputs',missing=missing,
+                    locator=ref+'#refs.i8')
+    if request['conditions']!=entry.get('conditions'):
+        return dict(proposal,reason='comparison condition differs from the failure condition',locator=ref+'#conditions')
+    proposal.update(previous_revision=request['previous_revision'],comparison_basis={key:request[key] for key in basis},
+                    input_pins=request['inputs'],source_pins=entry.get('sources'),
+                    capability=request.get('capability'),method_revision=request.get('method_revision'),
+                    recovery_evidence=request.get('recovery'))
+    sources,versions=entry.get('sources'),entry.get('versions')
+    has_sources=all(isinstance(values,list) and values and
+                    all(isinstance(value,str) and value for value in values) for values in (sources,versions))
+    reason=request.get('failure_kind')
+    if reason=='missing-fact' or not has_sources:
+        return dict(proposal,action='knowledge-lookup',reason='required fact or source pin is missing',
+                    locator=ref+'#sources')
+    if not isinstance(request['inputs'],dict) or not all(request['inputs'].values()):
+        return dict(proposal,reason='missing named input pins',locator=ref+'#refs.i8.inputs')
+    if not isinstance(comparison,dict) or not re.fullmatch(r'[1-9]\d*:[1-9]\d*',str(comparison.get('ref'))):
+        return dict(proposal,reason='missing reproducible committed case pin',locator=ref+'#refs.i8.comparison')
+    case_ref=comparison['ref']
+    if case_ref==ref:
+        return dict(proposal,reason='comparison must name an independent case',locator=case_ref)
+    try:
+        observed=candidate(store,case_ref,include_proposal=False)
+    except (OSError,ValueError,KeyError,TypeError,IndexError,EOFError) as error:
+        return dict(proposal,reason=str(error),locator=case_ref)
+    case=observed.get('entry',{})
+    case_refs=case.get('refs')
+    verified=case_refs.get('i8') if isinstance(case_refs,dict) else None
+    if (case.get('kind')!='test' or not isinstance(verified,dict)
+            or observed.get('original_sha256')!=comparison.get('sha256')
+            or verified.get('status')!='PASS' or case.get('conditions')!=request['conditions']
+            or verified.get('method_revision')!=request.get('method_revision')
+            or any(request[key]!=verified.get(key) for key in basis)):
+        return dict(proposal,reason='comparison is stale, incomplete or inapplicable',locator=case_ref)
+    proposal['comparison']=comparison
+    artifact=dict(case_ref=case_ref,case_sha256=observed['original_sha256'],
+                  observed=case.get('outcome'),comparison=verified)
+    artifact_sha=digest(encode(artifact))
+    checked=[result for result in observed['results'] if result['disposition']=='accepted'
+             and result['status']=='closed' and result['test_ref']==comparison.get('test_ref')
+             and result['outcome']==case.get('outcome')
+             and any(file.get('state')=='verified' and file.get('sha256')==artifact_sha
+                     for file in (result.get('evidence_check') or {}).get('files',[]))]
+    if not comparison.get('test_ref') or case.get('outcome') is None or not checked:
+        return dict(proposal,reason='no accepted test result verified the comparison artifact',
+                    locator=case_ref+'#results',required_artifact_sha256=artifact_sha)
+    if verified.get('conflict'):
+        return dict(proposal,reason='comparison records conflicting evidence',locator=case_ref)
+    resolution=source_resolution(dict(entry,ref=ref),store.state.get('kb'))
+    if resolution['state']!='resolved' or resolution['versions_without_source']:
+        return dict(proposal,action='knowledge-lookup',
+                    reason=resolution.get('reason','source editions lack cited statements'),
+                    locator=ref+'#sources',source_resolution=resolution)
+    registry=Path(__file__).resolve().parents[2]/'contracts'/'capabilities.json'
+    try:
+        data=registry.read_bytes()
+        check(digest(data)==verified.get('registry_sha256'),'capability registry pin changed or missing')
+        capabilities=json.loads(data)['capabilities']
+        check(all(isinstance(verified.get(key,{}),dict) for key in ('constraints','evidence','prerequisites')),
+              'invalid capability applicability evidence')
+        matching, unresolved=comparison_capabilities(capabilities,request,verified)
+    except (OSError,ValueError,TypeError,KeyError) as error:
+        return dict(proposal,reason=str(error),locator=case_ref+'#refs.i8')
+    action=None
+    if any(
+            row['id']==request.get('capability') and row.get('revision')==verified.get('capability_revision')
+            for row in matching) and all(
+            request.get(key) and request[key]==verified.get(key) for key in ('capability','method_revision')):
+        action={'missing-invocation':'verified-procedure','misrouted-invocation':'verified-procedure',
+                'routing':'routing-repair','prerequisite':'prerequisite-repair',
+                'parameter':'parameter-repair'}.get(reason)
+    elif not matching and not unresolved:
+        fields=('function','path','entry_point','inputs','outputs','tests','invalidation_keys')
+        code=request.get('code')
+        if not isinstance(code,dict) or any(not code.get(key) for key in fields):
+            return dict(proposal,reason='code candidate specification is incomplete',locator=ref+'#refs.i8.code')
+        proposal['code']={key:code[key] for key in fields}
+        action='code-candidate'
+    if not action:
+        return dict(proposal,reason='no action follows from the verified comparison',locator=case_ref)
+    return dict(proposal,status='DRAFT',action=action,reason=reason,
+                test_receipt=dict(ref=case_ref,test_ref=comparison['test_ref'],artifact_sha256=artifact_sha),
+                review='exact-diff and privacy review' if entry.get('scope')=='COMMON' else 'owner review')
+
+
+def candidate(store,ref,*,include_proposal=True):
     """Read one committed entry and its recorded results. Write nothing and recover nothing."""
     n,j=map(int,ref.split(':'))
     check(n>=1 and j>=1,'invalid reference')
@@ -1702,7 +1826,21 @@ def candidate(store,ref):
     if not c or j>c['count']:
         intent=state.get('intent') or {}
         pending=intent.get('kind')=='append' and (intent['number'],intent['ordinal'])==(n,j)
-        return dict(ref=ref,state='pending' if pending else 'missing',absent=['entry' if c else 'segment'])
+        found=dict(ref=ref,state='pending' if pending else 'missing',absent=['entry' if c else 'segment'])
+        archive=state.get('pending_archive')
+        if pending:
+            found.update(status='BLOCKED',pending=dict(kind='append',ref=ref),
+                         recovery=dict(action='close',writer_step='recover'))
+        elif intent.get('kind')=='close' and intent.get('number')==n:
+            found.update(status='BLOCKED',pending=dict(kind='close',ref=ref),
+                         recovery=dict(action='close',writer_step='recover'))
+        elif archive and archive['name']==name:
+            found.update(status='BLOCKED',pending=archive,
+                         recovery=dict(action='compress',segment=n))
+        elif state.get('batch_boundary') and n==state['active']+1:
+            found.update(status='BLOCKED',pending=dict(kind='batch_boundary',ref=ref),
+                         recovery=dict(action='compress-closed',writer_step='finish_boundary'))
+        return found
     if name in os.listdir(store.fd):
         # Bytes after the cursor are not committed.
         lines=store.read(name)[:c['bytes']].splitlines(keepends=True)
@@ -1723,8 +1861,12 @@ def candidate(store,ref):
             if not entry.get(k)]
     if not results:
         absent.append('result')
-    found=dict(ref=ref,state='recorded',entry=entry,batch=batch,results=results,absent=absent)
-    if entry.get('candidate')=='knowledge':
+    original_sha=digest(encode(entry))
+    found=dict(ref=ref,state='recorded',entry=entry,batch=batch,results=results,absent=absent,
+               original_sha256=original_sha)
+    if include_proposal:
+        found['proposal']=candidate_proposal(store,ref,entry,original_sha)
+    if include_proposal and entry.get('candidate')=='knowledge':
         found['resolution']=source_resolution(dict(entry,ref=ref),state.get('kb'))
     return found
 
@@ -1749,8 +1891,6 @@ def action(store,args):
         return dict(budget=state['budget'],reserve=state['reserve'],
                     **{k:state[k] for k in ('compact_after',) if k in state})
     store.inspect()
-    if op=='candidate':
-        return candidate(store,args.ref)
     if op=='pointers':
         return store.readers()
     if op=='groups':
@@ -1964,6 +2104,13 @@ def main():
     sub.add_argument('destination',type=Path)
     sub.add_argument('--approve-destination',required=True)
     args=p.parse_args()
+    if args.action=='candidate':
+        try:
+            with directory(args.root,shared=True) as fd:
+                return candidate(load(fd),args.ref)
+        except (OSError,ValueError,KeyError,TypeError,IndexError,EOFError,zlib.error) as error:
+            print(json.dumps(dict(error=str(error))),file=sys.stderr,flush=True)
+            raise SystemExit(2) from error
     if args.action=='worker':
         return worker(args.root,args.batch)
     if args.action=='compact':
