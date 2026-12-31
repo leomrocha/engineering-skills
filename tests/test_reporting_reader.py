@@ -379,7 +379,7 @@ class OpenPoints(unittest.TestCase):
     def test_a_request_without_content_names_what_is_absent(self):
         result = render()
         self.assertEqual(result["status"], "BLOCKED")
-        self.assertEqual(result["markdown"].strip(), "## Open points\n\n- Content — The request holds no report section, question, "
+        self.assertEqual(result["markdown"].strip(), "## Open points\n\nThe report identifies these open points:\n\n- Content — The request holds no report section, question, "
                          "investigation or delivery record.")
 
     def test_an_absent_field_of_a_section_is_named_with_the_supplied_ones(self):

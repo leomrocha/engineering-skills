@@ -4472,14 +4472,26 @@ def suggestion_route(store, prompt, context=None, *, model_result=_UNCLASSIFIED,
             _, additions = disclosure.retain(store, state, complete, scope, required=bool(limits or refused))
 
     def finalize(reply):
-        if not reply or "hookSpecificOutput" not in reply:
-            return reply
         if not all(hasattr(store, key) for key in ("key", "actor", "session")):
             return reply  # A text-only caller has no project scope for a private continuation.
+        if not reply or "hookSpecificOutput" not in reply:
+            clauses = active_clauses(prompt)[0]
+            possible = any(re.search(r"\b(?:document|template|proposal|decision record)\b|\buse\s+[a-z][\w-]*-(?:design|record)\b", clause, re.I)
+                           or re.fullmatch(r"\s*(?:give|show|provide|report)\s+(?:me\s+)?(?:the\s+)?(?:results?|outcomes?|findings?)\s*[.!?]?\s*", clause, re.I)
+                           for clause in clauses)
+            if not possible:
+                return reply
+            snapshot = state if state is not None else store.snapshot()
+            interpretation = message_interpretation(store, snapshot, prompt, None, context, model_result,
+                                                    source_offsets, source_length)
+            if not any("writing_context" in row or "templates" in row for row in interpretation["responses"]):
+                return reply
+            reply = hook_context("Read the response context before drafting. The context grants no authority.")
+        else:
+            snapshot = state if state is not None else store.snapshot()
+            interpretation = message_interpretation(store, snapshot, prompt, None, context, model_result,
+                                                    source_offsets, source_length)
         current = reply["hookSpecificOutput"].get("additionalContext", "")
-        snapshot = state if state is not None else store.snapshot()
-        interpretation = message_interpretation(store, snapshot, prompt, None, context, model_result,
-                                                source_offsets, source_length)
         if scoped_question:
             if guidance.startswith("Answer the question directly. The question grants no new assignment"):
                 interpretation["context"]["sources"].append("current advisory scope")
@@ -4698,6 +4710,18 @@ def message_interpretation(store, state, prompt, selected, context, model_result
         conflicts.append(dict(field="question_type", words=word_question,
                               classifier=max(model_kinds, key=model_kinds.get)))
     task = current_recall_task(store, state, selected, context) if selected else None
+    # A subjectless active follow-up may refer to exactly one current task.
+    active = active_clauses(prompt)[0]
+    if (task is None and selected is None and isinstance(context, dict) and len(active) == 1
+            and re.fullmatch(r"\s*(?:give|show|provide|report)\s+(?:me\s+)?(?:the\s+)?(?:results?|outcomes?|findings?)\s*[.!?]?\s*", active[0], re.I)
+            and not any(context.get(key) for key in ("prior_task", "current_plan", "tasks"))):
+        current = context.get("current_task")
+        ident = current.get("request_id") if isinstance(current, dict) else None
+        job = state["jobs"].get(ident) if isinstance(ident, str) else None
+        if job:
+            scope = job_recall_scope(job)
+            followup = dict(subject=scope["object"], intent="continuation", operation=scope["purpose"])
+            task = current_recall_task(store, state, followup, context)
     supplied_task = isinstance(context, dict) and isinstance(context.get("current_task"), dict)
     routes = []
     if selected and isinstance(selected.get("goal_routes"), list) and selected["goal_routes"] and isinstance(selected["goal_routes"][0], tuple):
@@ -4730,7 +4754,11 @@ def message_interpretation(store, state, prompt, selected, context, model_result
         if isinstance(context, dict) and isinstance(context.get("reader"), str):
             response["reader"] = context["reader"]
         if task:
-            response["prior_revision"] = job_recall_scope(state["jobs"][task])["input_revision"]
+            task_scope = job_recall_scope(state["jobs"][task])
+            response["prior_revision"] = task_scope["input_revision"]
+            if re.search(r"\b(?:results?|outcomes?|findings?)\b", prompt[part_start:part_end], re.I):
+                from .template_selection import response_guidance
+                response["writing_context"] = response_guidance(prompt[part_start:part_end], task_scope)
         if restrictions:
             response["presentation"] = restrictions
         if lengths:
@@ -4760,6 +4788,24 @@ def message_interpretation(store, state, prompt, selected, context, model_result
             response.setdefault("required_content", []).extend(["available status facts", "sources"])
         if "preserve_work" in part["intents"]:
             response.setdefault("required_content", []).append("reason first")
+        fragment = prompt[part_start:part_end]
+        if ("question" not in part["intents"] and "?" not in fragment and
+                re.search(r"\b(?:document|template|proposal|decision record)\b|\buse\s+[a-z][\w-]*-(?:design|record)\b", fragment, re.I)):
+            from .template_selection import document_guidance
+            document_context = {}
+            if task:
+                job = state["jobs"][task]
+                conditions = job.get("request", {}).get("conditions", {})
+                if isinstance(conditions, dict):
+                    document_context = {key: deepcopy(conditions[key]) for key in
+                                        ("purpose", "stage", "domain", "reader", "medium", "rights_revision", "procedure_revision",
+                                         "source_revision", "report_id", "report_use", "report_decisions", "prior_template")
+                                        if key in conditions}
+                document_context["project"] = store.key
+                document_context.setdefault("purpose", job_recall_scope(job).get("purpose"))
+                document_context.setdefault("stage", job_recall_scope(job).get("stage"))
+            response["templates"] = document_guidance(fragment, local_models.settings()["template_results"],
+                                                       context=document_context, model_result=model_result)
         if not responses or responses[-1] is not response:
             responses.append(response)
     return dict(version=1, message=dict(text=prompt, source_length=original_length,

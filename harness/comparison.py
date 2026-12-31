@@ -65,8 +65,6 @@ def select_report_choice(use, decisions=(), lookup=None):
     scope.update({k: text(use[k]) for k in ("stage", "rights_revision", "procedure_revision",
                                            "source_revision", "domain", "report_id") if k in use})
     result = dict(scope=scope, basis="request", rejected=[], discovery="not needed")
-    if "instruction" in use:
-        return dict(result, choice=text(use["instruction"]), **_layout(use))
     matches = []
     for decision in decisions:
         if not _same_use(decision.get("scope"), scope):
@@ -78,6 +76,15 @@ def select_report_choice(use, decisions=(), lookup=None):
             result["rejected"].append(dict(reason="no applicable adopted decision"))
             continue
         matches.append(decision)
+    if "instruction" in use:
+        choice = text(use["instruction"])
+        project_layout = _layout(matches[0]) if len(matches) == 1 else {}
+        result.update(choice=choice, **{**project_layout, **_layout(use)})
+        if matches:
+            result["alternatives"] = [d["id"] for d in matches]
+            if any(d["id"] != choice for d in matches):
+                result["mismatch"] = "The explicit choice differs from the applicable project decision."
+        return result
     if len(matches) == 1:
         selected = matches[0]
         return dict(result, basis="project", choice=text(selected["id"]),
@@ -86,6 +93,10 @@ def select_report_choice(use, decisions=(), lookup=None):
     if matches:
         return dict(result, basis="conflict", alternatives=[d["id"] for d in matches])
     result.update(basis="request only", discovery="no authorized lookup")
+    # The caller supplies the document properties. Discovery never grants authority.
+    if isinstance(use.get("template_scope"), dict):
+        from .template_selection import recommend
+        result["templates"] = recommend(use["template_scope"], limit=use.get("template_display_count", 3))
     if lookup is None:
         return result
     try:

@@ -2048,7 +2048,7 @@ def render_field(key, value, vocabulary):
     if key in {"observed", "expected"}:
         return f"{label} — {quantity_text(value)}" + (f" ({source_label(value['source'])})" if value.get("source") else "")
     if key == "alternatives":
-        blocks = []
+        blocks = ["The record lists these alternatives:", ""]
         for option in value:
             blocks.append(f"- {option['id']}" + (f" — {fixed_prose(option['description'], vocabulary)}"
                           if option.get("description") else ""))
@@ -2904,7 +2904,7 @@ def _open_points(gaps, fields):
         reason = ("the reason holds a path or an access value; the field gaps of the JSON view holds it"
                   if PRIVATE_VALUE.search(gap["reason"]) else gap["reason"].rstrip("."))
         lines.append(f"- {gap_label(gap)} — {reason}." + (f" Supplied: {gap['supplied']}." if gap.get("supplied") else ""))
-    blocks = ["## Open points\n\n" + "\n".join(lines)] if lines else []
+    blocks = ["## Open points\n\nThe report identifies these open points:\n\n" + "\n".join(lines)] if lines else []
     if fields:
         blocks.append("## Supplied fields without a place in this report\n\n" + "\n".join(
             f"- {row['field']}: {public_value(row['value'], row['field'])} ({row['record']})" for row in fields))
@@ -2920,7 +2920,13 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
     if "report_id" in request:
         identifier(request["report_id"])
     view = request.get("view")
-    typed = "view" in request
+    context = request.get("response_context")
+    proposed = context.get("writer_view") if isinstance(context, dict) else None
+    supplied_sections = request.get("sections")
+    if ("view" not in request and isinstance(proposed, str) and proposed in VIEW_SECTIONS and isinstance(supplied_sections, list) and supplied_sections
+            and all(isinstance(row, dict) and row.get("kind") in VIEW_SECTIONS[proposed] for row in supplied_sections)):
+        view = proposed
+    typed = "view" in request or view is not None
     if typed:
         require(type(view) is str and view in VIEW_FIELDS, "request.view: unknown report view")
     fields = {**VIEW_FIELDS[view], **COMMON_FIELDS} if typed else {}
@@ -3007,6 +3013,8 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
     kinds = [s.get("kind") if isinstance(s, dict) else None for s in sections]
     output = []
     errors = [dict(section="request", kind="request", reason=f"The request states no {_listed(absent)}")] if absent else []
+    if isinstance(context, dict) and isinstance(context.get("template_gap"), str):
+        errors.append(dict(section="request", kind="template", reason=context["template_gap"]))
     review = request.get("engineering_review")
     if review is None and stored_job is not None and stored_job.get("status") == "VERIFIED":
         review = (stored_job.get("evidence") or {}).get("engineering_review")

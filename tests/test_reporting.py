@@ -29,6 +29,16 @@ def report(*items):
 
 
 class Reports(unittest.TestCase):
+    def test_explicit_invalid_view_and_malformed_context(self):
+        request = dict(request_id="r", original_request="Report the record.", view=None,
+                       response_context=dict(writer_view="inspection"), sections=[])
+        with self.assertRaises(ValueError):
+            r.report(request)
+        request.pop("view")
+        request["response_context"] = dict(writer_view=[])
+        result = r.report(request)
+        self.assertIn("no report section", result["markdown"])
+
     def test_question_results_isolate_duplicate_and_malformed_records(self):
         questions = [
             dict(id="Q1", question="Which size?", evidence_requirement="size"),
@@ -821,7 +831,7 @@ class ProjectRecords(unittest.TestCase):
                     self.assertEqual([row["section"] for row in result["evidence"]], [1])
                     self.assertIn("Post \u2014 support", result["markdown"])
                     self.assertNotIn("content of another folder", result["markdown"])
-                    self.assertIn("## Open points\n\n- Section 1 (dictionary)", result["markdown"])
+                    self.assertIn("## Open points\n\nThe report identifies these open points:\n\n- Section 1 (dictionary)", result["markdown"])
                     self.assertNotIn(str(self.root), result["markdown"])
         both = self.render(dict(section("dictionary", terms={"a": "b"}), record=dict(path="good.json")), expected=1)
         self.assertIn("not both", both["gaps"][0]["reason"])

@@ -640,6 +640,127 @@ class IntentRoutingTests(unittest.TestCase):
         self.assertIn("current_task", stale["context"]["unresolved"])
         self.assertNotIn("prior_revision", stale["responses"][0])
 
+    def test_results_followup_uses_one_validated_task_scope(self):
+        prompt = "Give me the results."
+        cases = (("regression testing", "test"), ("recurring error investigation", "investigation"),
+                 ("technical comparison", "comparison"), ("background work", "progress"),
+                 ("incident investigation", "incident"), ("open discussion", "comparison"))
+        for operation, expected in cases:
+            request = dict(conditions=dict(object="bearing", purpose=operation), input={})
+            job = dict(request_id="prior-results", operation=operation, request=request,
+                       status="VERIFIED", actor=self.store.actor, project=self.store.key,
+                       session=self.store.session, input_digest=digest(request["input"]))
+            with self.store.transaction() as state:
+                state["jobs"]["prior-results"] = job
+            receipt = dict(request_id="prior-results", project=self.store.key, receipt_digest=digest(job))
+            result = operations.message_interpretation(self.store, self.store.snapshot(), prompt, None,
+                                                       dict(current_task=receipt), None)
+            self.assertEqual(result["authority"]["current_task"], "verified")
+            self.assertEqual(result["responses"][0]["writing_context"]["purpose"], expected)
+            stale = operations.message_interpretation(self.store, self.store.snapshot(), prompt, None,
+                dict(current_task=dict(receipt, receipt_digest="wrong")), None)
+            self.assertNotIn("writing_context", stale["responses"][0])
+            quoted = operations.message_interpretation(self.store, self.store.snapshot(),
+                'Explain "Give me the results."', None, dict(current_task=receipt), None)
+            self.assertTrue(all("writing_context" not in row for row in quoted["responses"]))
+            competing = operations.message_interpretation(self.store, self.store.snapshot(), prompt, None,
+                dict(current_task=receipt, prior_task={"id": "other"}), None)
+            self.assertNotIn("writing_context", competing["responses"][0])
+            malformed = operations.message_interpretation(self.store, self.store.snapshot(), prompt, None,
+                dict(current_task=dict(receipt, request_id=[])), None)
+            self.assertNotIn("writing_context", malformed["responses"][0])
+
+    def test_template_and_discipline_display_counts_are_independent(self):
+        from harness import local_models, template_selection
+        rows = [dict(id=f"template-{i}", description="Proposal", not_for="approval") for i in range(6)]
+        catalogue = dict(entries=rows, excluded=[], gaps=[], mappings={row["id"]: "technical proposal" for row in rows})
+        model = dict(batches=[dict(kinds={"design": .9}, disciplines={"engineering": .9,
+                                   **{f"field-{i}": .8 for i in range(6)}})])
+        settings = local_models.settings()
+        for template_count in (3, 4, 5):
+            for discipline_count in (3, 4, 5):
+                current = dict(settings, template_results=template_count, discipline_results=discipline_count)
+                with patch.object(local_models, "settings", return_value=current), \
+                     patch.object(template_selection, "catalogue", return_value=catalogue):
+                    templates = template_selection.document_guidance("Prepare a technical proposal", current["template_results"])
+                    suggestion = operations.request_suggestion(self.store, "Compare the design", model_result=model)
+                self.assertEqual(len(templates["displayed"]), template_count)
+                self.assertEqual(len(templates["candidates"]), 6)
+                names = suggestion.split("Possible disciplines: ", 1)[1].split(".", 1)[0].split(", ")
+                self.assertEqual(len(names), discipline_count)
+                self.assertIn("6 matching disciplines", suggestion)
+
+    def test_template_question_does_not_select_document(self):
+        value = operations.message_interpretation(self.store, self.store.snapshot(),
+            "What does the solution-design template contain?", None, {}, None)
+        self.assertTrue(all("templates" not in row for row in value["responses"]))
+
+    def test_results_context_drives_existing_writer(self):
+        from harness.reporting import report
+        pointer = dict(kind="report", id="log", revision=1, locator="line 3")
+        def observation(value, unit):
+            return dict(value=value, unit=unit, source=pointer)
+        cases = (("regression testing", "inspection", dict(scope="regression run", observed=observation(2, "cases"),
+                   expected=observation(2, "cases"), finding="The test log records two passes."), "test log"),
+                 ("recurring error investigation", "inspection", dict(scope="parser line 3", observed=observation(3, "errors"),
+                   expected=observation(0, "errors"), finding="The parser repeated the error. The cause is unknown.", source=pointer), "parser line 3"),
+                 ("technical comparison", "decision", dict(alternatives=[dict(id="A", description="Mass 3 kg. Cost 4 EUR."),
+                   dict(id="B", description="Mass 4 kg. Cost 3 EUR.")]), "Mass 3 kg"),
+                 ("background work", "progress", dict(receipt_id="run-1", stage="Review parser input", stage_state="RUNNING"), "Review parser input"),
+                 ("incident investigation", "inspection", dict(scope="incident log", observed=observation(2, "interruptions"),
+                   expected=observation(0, "interruptions"), finding="The incident interrupted input."), "incident"),
+                 ("open discussion", "decision", dict(alternatives=[dict(id="A", description="Retain manual review."),
+                   dict(id="B", description="Automate the repeated review.")]), "manual review"))
+        for purpose, kind, data, expected_text in cases:
+            request = dict(conditions=dict(object="bearing", purpose=purpose,
+                           **({"function": "formal postmortem"} if purpose.startswith("incident") else {})), input={})
+            job = dict(request_id="writer-results", operation=purpose, request=request, status="VERIFIED",
+                       actor=self.store.actor, project=self.store.key, session=self.store.session,
+                       input_digest=digest(request["input"]))
+            with self.store.transaction() as state:
+                state["jobs"]["writer-results"] = job
+            receipt = dict(request_id="writer-results", project=self.store.key, receipt_digest=digest(job))
+            with patch.object(disclosure, "_runtime", return_value=self.root / "writer-continuation.json"):
+                reply = cli.prompt_hook(self.store, event("Give me the results.", task_context=dict(current_task=receipt)))
+                access = json.loads(self.guidance(reply).split("Message access: ", 1)[1])
+                expanded = disclosure.recall(self.store, self.store.snapshot(),
+                                             **access["expand"]["arguments"], group="message_interpretation")
+                interpretation = expanded["records"][0]["value"]
+            context = interpretation["responses"][0]["writing_context"]
+            result = report(dict(request_id="writer-results", original_request="Give me the results.",
+                                 response_context=context, sections=[dict(kind=kind, data=data)]))
+            self.assertIn(expected_text, result["markdown"])
+            self.assertNotIn("Owner decision", result["markdown"])
+            self.assertNotIn(";", result["markdown"])
+            if kind == "decision":
+                self.assertIn("The record lists these alternatives:", result["markdown"])
+            if purpose.startswith("incident"):
+                self.assertIn("No pinned postmortem template", result["markdown"])
+
+    def test_prompt_hook_exposes_results_context_and_document_choices(self):
+        request = dict(conditions=dict(object="bearing", purpose="regression testing"), input={})
+        job = dict(request_id="hook-results", operation="regression testing", request=request,
+                   status="VERIFIED", actor=self.store.actor, project=self.store.key,
+                   session=self.store.session, input_digest=digest(request["input"]))
+        with self.store.transaction() as state:
+            state["jobs"]["hook-results"] = job
+        receipt = dict(request_id="hook-results", project=self.store.key, receipt_digest=digest(job))
+        for prompt, context, key in (("Give me the results.", dict(current_task=receipt), "writing_context"),
+                                     ("Use solution-design", {}, "templates"),
+                                     ("Prepare a technical proposal", {}, "templates")):
+            with self.subTest(prompt=prompt):
+                with patch.object(disclosure, "_runtime", return_value=self.root / "continuation.json"):
+                    reply = cli.prompt_hook(self.store, event(prompt, task_context=context))
+                    guidance = self.guidance(reply)
+                    access = json.loads(guidance.split("Message access: ", 1)[1])
+                    expanded = disclosure.recall(self.store, self.store.snapshot(),
+                                                 **access["expand"]["arguments"], group="message_interpretation")
+                self.assertEqual(expanded["status"], "FOUND")
+                interpretation = expanded["records"][0]["value"]
+                self.assertTrue(any(key in row for row in interpretation["responses"]))
+                if prompt == "Use solution-design":
+                    self.assertEqual(interpretation["responses"][0]["templates"]["explicit"], "solution-design")
+
     def test_current_plan_review_selects_verified_writing_section(self):
         plan = self.project / "current-plan.md"
         plan.write_text("# Current plan\n\nReview the interface.\n")

@@ -116,6 +116,8 @@
     "harness/commands.py",
     "harness/commit_service.py",
     "harness/comparison.py",
+    "harness/template_selection.py",
+    "tests/test_template_selection.py",
     "harness/decision_memory.py",
     "harness/decisions.py",
     "harness/experiments.py",

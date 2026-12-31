@@ -1521,3 +1521,7 @@ For a measurement tied to a particular profile, use `reference_requirements` key
 Use `scope.knowledge.sources` for permitted catalogue aliases, `term` for discovery and `recall` for task memory. A software investigation can add `scope.software_inventory` with project-relative `files`, an exact `symbol`, optional `command` and prior `revision`. Static call relationships indicate possible paths. Runtime receipts establish execution.
 
 Connect a goal to its original instruction with `owner_instruction_ref`. For later work, supply matching operation and discipline in `conditions.exposure_scope` and identify the tracked component. The review checks `effect_review.correction_runner`, `correction_revision` and `correction_at` against the applied receipt. Missing cost allocation or independence evidence leaves the corresponding comparison unknown.
+
+### Document selection and result context
+
+The prompt hook supplies document candidates for an active document request and a writing context for a subjectless result request with one validated current-task receipt. The hook keeps a question about a template separate from a request to create a document. The `template_results` setting controls the displayed candidate count independently of `discipline_results`. The full interpretation retains the remaining candidates and the selection evidence. When the continuation is unavailable, the hook reports that state.
