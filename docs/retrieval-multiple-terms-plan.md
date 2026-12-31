@@ -1,10 +1,10 @@
-# Implementation plan for multiple pinned synonyms and full-text retrieval
+# Implementation plan for multiple synonyms and full-text retrieval
 
 **Proposition.** A caller can supply several synonyms for one evidence requirement. The launcher searches every applicable term, shows which terms found each record and identifies any work that remains. A reader can see a contradiction even when only the last page of the last alternate term contains the contrary evidence.
 
 **Scope.** One Terra software engineer can implement and verify this change on the latest local `master`. This plan covers the required-evidence path in [the launcher](../harness/operations.py), its tests and its instructions. It leaves catalogue ranking, source permissions, host limits, installations and other Phase 1 work unchanged.
 
-**Dependency order.** The input defines the searches. The searches define the evidence and coverage that a retry must preserve. The final check compares uninterrupted and resumed retrieval against the same source records. The review used `ad319f09` as a reference. Check the named functions on current `master` before editing. Follow the [repository instructions](../AGENTS.md) for helper recall, checkpoint, review and local commit.
+**Dependency order.** The input defines the searches. The searches define the evidence and coverage that a retry must preserve. The final check compares uninterrupted and resumed retrieval against the same source records. The review used `08750b86` as a reference. Check the named functions on current `master` before editing. Follow the [repository instructions](../AGENTS.md) for helper recall, checkpoint, review and local commit.
 
 
 ## 1. **The engineer adds a regression case for missed evidence**
@@ -23,14 +23,17 @@ The test identifies the missing term, source and claim when retrieval stops too 
 
 **Inputs**
 
-Use [the retrieval tests](../tests/test_phase1_retrieval.py), especially `phase_lookup()`, `evidence_fixture()` and `measured_evidence()`. The current `phase_lookup()` groups responses by mode and treats one related term specially. It cannot distinguish several phrase searches by mode alone.
+1. **Request trace** — Extend `phase_lookup()` in [the retrieval tests](../tests/test_phase1_retrieval.py) to distinguish terms within one search mode.
+
+
+2. **Catalogue records** — Use `evidence_fixture()` and `measured_evidence()` from the same file for source identities, claims and actual reads.
 
 **How**
 
 
 1. **Prepare the fixture**
 
-   Give one requirement a primary term, an exact alias, a related term and two pinned synonyms. Give the fixture records the same claim field, scope, units and source revision. Put a supporting record under the primary term, a duplicate under the alias and a distinct applicable record under the first synonym.
+   Give one requirement a primary term, an exact alias, a related term and two synonyms, one with a source and one without. Give the fixture records the same claim field, scope, units and source revision. Put a supporting record under the primary term, a duplicate under the alias and a distinct applicable record under the first synonym.
 
 
 2. **Place the contradiction**
@@ -45,37 +48,49 @@ Use [the retrieval tests](../tests/test_phase1_retrieval.py), especially `phase_
 
 4. **Demonstrate the failures**
 
-   Run the new cases against the unchanged launcher. Isolate the ignored plural field from the primary-term-only phrase search by also testing a legacy singular synonym with an alias.
+   Run the new cases against the unchanged launcher. Test plural input separately from the legacy singular form. Repeat the same query with complete, partial and absent synonym source details. Capture any loss of earlier attempts or records when the launcher encounters missing metadata.
+
+
+5. **Exercise different collection sizes**
+
+   Extend `test_related_terms_limit_and_duplicate_searches()` with synonym collections of 0, 1, 2 and 201 distinct terms. Compare the entire input set with the actual searches. Put the only contrary claim under the final term. These counts define examples only.
 
 **Expected output**
 
-The test trace shows which requests and records the current launcher misses. If either case already passes on current `master`, retain that protection and skip the corresponding unnecessary change.
+1. **Search trace** — Record each missing term, page and record. Preserve any behaviour that already passes on current `master`.
 
 
-## 2. **The engineer accepts multiple synonyms and preserves their sources**
+2. **Metadata comparison** — Expect identical queries, evidence and conclusions across all three metadata variants. Only the source attribution and missing-field notices may differ.
+
+
+## 2. **The engineer accepts multiple synonyms with optional source details**
 
 **What**
 
-Extend the evidence requirement without breaking existing callers. A pin identifies the source that authorizes a synonym. The pin for a retrieved evidence record serves a different purpose.
+A synonym supplies text for a search. Its optional `pin` records where the wording came from. A retrieved record has its own identity and evidence checks. A match on wording alone cannot establish equivalence or support a conclusion.
 
 **Why**
 
-The launcher currently reads one `synonym` object and copies its pin into each pinned-synonym attempt.
+`requirement_phases()` currently reads `synonym["pin"]` before it searches the term. A missing key can cause `recall_required()` to replace earlier results with empty lists.
 
 **Goal**
 
-Every supplied synonym contributes a valid term and its provenance or an explicit gap. No item count limits the collection.
+Search every usable synonym regardless of source metadata. Preserve available fields without inventing values. Apply no count ceiling.
 
 **Inputs**
 
-Inspect [`requirement_phases()`, `recall_required_item()`, `recall_required()` and `recover_original()`](../harness/operations.py). Use the existing singular object shape for each member of the proposed `synonyms` array.
+1. **Launcher code** — Inspect [`requirement_phases()`, `recall_required_item()`, `recall_required()` and `recover_original()`](../harness/operations.py) for validation, attribution and retry paths.
+
+
+2. **Input contract** — Accept the legacy `synonym` object and a `synonyms` array of objects. Only `term` supplies the text for each search. All `pin` fields remain optional.
 
 ```json
 {
   "term": "drive unit",
+  "synonym": {"term": "actuator", "pin": {"id": "terms", "revision": 2, "locator": "A"}},
   "synonyms": [
-    {"term": "actuator", "pin": {"id": "terms", "revision": 2, "locator": "A"}},
-    {"term": "drive assembly", "pin": {"id": "terms", "revision": 2, "locator": "B"}}
+    {"term": "drive assembly", "pin": {"id": "glossary"}},
+    {"term": "drive module"}
   ]
 }
 ```
@@ -90,23 +105,26 @@ This example shows only the terminology fields of a synthetic requirement.
    Read the legacy `synonym` object first, then each `synonyms` entry in input order. Treat an absent collection or an empty array as zero additional terms. Report a malformed field with its input path. Never silently ignore a list under the wrong key.
 
 
-2. **Validate each entry**
+2. **Separate invalid terms from missing metadata**
 
-   Check the term, pin ID, revision or SHA-256 digest, and locator with the existing validation rules. Identify the invalid entry and reason. Continue valid terms and independent requirements. Keep affected coverage open until the caller supplies the missing information.
+   If an entry lacks usable text, report its input path and reason, keep earlier results and continue later terms and independent requirements. Mark only the affected search incomplete. For usable text, read `pin` safely. Return each available `id`, `revision`, `sha256` and `locator`. Leave absent fields empty and list them separately from search gaps. Identify malformed metadata without dropping the term or treating it as proof. Never infer additional synonyms.
 
 
 3. **Preserve each attribution**
 
-   Associate each term with all its distinct pins. Collapse identical term–pin pairs. If two pins name the same term, retain both even when the launcher shares one search. Preserve the existing `synonym_pin` value for single-pin attempts.
+   Group identical terms in first-seen order. Keep distinct source objects intact, including partial ones. Never combine unrelated partial objects into a fabricated citation. Return `synonym_pins` as an ordered array of distinct source objects for the term, or `[]` when none exist. Preserve the legacy `synonym_pin` object for a single source. Keep the existing `pinned-synonym` method label for legacy complete pins. For an unpinned term use `synonym`. Match both labels as one search method when comparing saved queries.
 
 
 4. **Carry the same input through recovery**
 
-   Pass the normalized terms and pin associations through `recover_original()` and its alternative lookups. Keep `alias_map` for knowledge-source selection separate from `exact_aliases` for search terms.
+   Carry the term list and its optional source associations through `recover_original()` and all alternate lookups. Keep `alias_map` for knowledge-source selection separate from `exact_aliases` for search terms.
 
 **Expected output**
 
-Tests cover absent, empty, singular, plural and mixed inputs, duplicate pins, two pins for one term and an invalid middle entry. Check that the last valid term still runs and that the receipt identifies each source correctly.
+1. **Compatibility** — Check absent, empty, singular, plural and mixed inputs. Verify the legacy receipt, duplicate sources, two sources for one term and empty source fields.
+
+
+2. **Isolation** — Place an unusable term between valid terms. Check that the receipt identifies the entry and preserves the earlier evidence, the final search and the independent result. Repeat with missing metadata alone and require complete search coverage when all reads succeed.
 
 
 ## 3. **The engineer searches each applicable term and qualifies the evidence**
@@ -125,19 +143,22 @@ An early match cannot suppress an applicable search. A broader search cannot sub
 
 **Inputs**
 
-Trace [`evidence()`, `requirement_phases()`, `recall_required_item()`, `read_provision()` and `required_result()`](../harness/operations.py). Compare [functional investigation rules](functional-evidence.md) with the named-record, bibliography and conflict cases in [the retrieval tests](../tests/test_phase1_retrieval.py).
+1. **Search and evidence code** — Trace [the launcher](../harness/operations.py) from `evidence()` through `requirement_phases()`, `recall_required_item()`, `read_provision()` and `required_result()`.
+
+
+2. **Scope and cases** — Compare [functional investigation rules](functional-evidence.md) with the named-record, bibliography and conflict cases in [the retrieval tests](../tests/test_phase1_retrieval.py).
 
 **How**
 
 
 1. **Build the term sequence**
 
-   Keep the existing exact-ID and exact-term order. For phrase searches, enumerate the primary term, exact aliases, related terms and valid synonyms in stable order. Omit absent terms. Never infer a phrase from a record ID or bibliography ID.
+   Keep the existing exact-ID and exact-term order. For phrase searches, enumerate the primary term, exact aliases, related terms and synonyms with usable text in stable order. Omit absent terms. Never infer a phrase from a record ID or bibliography ID.
 
 
-2. **Apply the scope rules below**
+2. **Apply the request scope before scheduling searches**
 
-   Review the early returns for prior evidence and pinned resources, the `compare_related` branch, the related-term skip and the full-text loop exit. Keep mandatory bibliography reads reachable.
+   Use the request type and explicit scope to select the applicable terms. Preserve direct identity lookups in the cases in the table. Remove the `compare_related` exit and related-term skip wherever they suppress required comparisons. Keep mandatory bibliography reads reachable. Do not expand source access, invent terms or change catalogue ranking.
 
 
 3. **Share equivalent requests**
@@ -147,7 +168,7 @@ Trace [`evidence()`, `requirement_phases()`, `recall_required_item()`, `read_pro
 
 4. **Qualify each hit**
 
-   Use `read_provision()` to check the source, revision, edition and applicable conditions. Read a repeated record once per valid identity and retain its matching terms. Keep distinct records even if their text agrees. Use `required_result()` to compare applicable claims.
+   Replace the immediate skip at `if key in seen` with a per-requirement map from record identity to its read outcome. Before skipping a duplicate read, append any new term, mode and source associations to `matched_terms` on the existing record. Keep failed reads recoverable and exclude inapplicable hits. Preserve distinct revisions. Keep `read_provision()` checks for source, revision, edition and applicable conditions. Use `required_result()` to compare applicable claims independently of synonym metadata.
 
 | Request | Proposed behavior | Verification |
 |---|---|---|
@@ -159,7 +180,10 @@ Trace [`evidence()`, `requirement_phases()`, `recall_required_item()`, `read_pro
 
 **Expected output**
 
-The fixture from point 1 returns the expected distinct evidence and all term associations. Removing only the contrary claim eliminates that conflict. An out-of-scope hit contributes no claim. The trace shows no duplicate request for the same query and page.
+1. **Attribution** — Check that an alias and a synonym finding the same record produce one evidence read and both associations. Check distinct revisions separately.
+
+
+2. **Conclusion** — Verify that the final page produces `CONFLICT`, that removing only the contrary claim eliminates that conflict and that an out-of-scope hit contributes no claim.
 
 
 ## 4. **The engineer resumes the correct term and accounts for incomplete work**
@@ -178,14 +202,17 @@ Retries recover eligible evidence without skipping an unfinished term, applying 
 
 **Inputs**
 
-Review [`prior_evidence()`, `prior_lookup_receipts()`, `recall_required_item()` and its `phase_gap()` and `settled()` helpers](../harness/operations.py). Reuse [the existing earlier-version, cursor, changed-source and three-page preparation tests](../tests/test_phase1_retrieval.py).
+1. **Saved search state** — Review [`prior_evidence()`, `prior_lookup_receipts()`, `recall_required_item()`, `phase_gap()` and `settled()`](../harness/operations.py).
+
+
+2. **Recovery cases** — Reuse [the earlier-version, cursor, changed-source and three-page preparation tests](../tests/test_phase1_retrieval.py).
 
 **How**
 
 
 1. **Compare coverage before reuse**
 
-   Revalidate prior evidence pins. Compare the current required searches with the completed attempts for the same requirement, contract and source revision. Where `prior_evidence()` carries only the old flag, carry the minimum additional evidence of which terms, modes and pins the previous run covered. If an old receipt cannot prove coverage, retain valid records and run the unproven searches.
+   Revalidate prior evidence pins. Compare the current required searches with the completed attempts for the same requirement, contract and source revision. Where `prior_evidence()` carries only the old flag, carry the minimum additional evidence of which terms, modes and evidence pins the previous run covered. If an old receipt cannot prove coverage, retain valid records and run the unproven searches. Refresh synonym attribution separately. A change to optional wording metadata alone must not trigger another catalogue read.
 
 
 2. **Keep pagination local to each query**
@@ -195,7 +222,7 @@ Review [`prior_evidence()`, `prior_lookup_receipts()`, `recall_required_item()` 
 
 3. **Handle interruptions independently**
 
-   Follow stable pages for investigations. Preserve the direct caller's continuation interface. Record every incomplete term, its cause and available recovery. If several terms fail, preserve the first actionable `next_lookup` and ensure later retries still reach every other gap.
+   Follow stable pages for investigations. Store each incomplete query with its arguments, snapshot, source revision, cause and recovery in `phases_incomplete`. Preserve the existing `next_lookup` field for the first actionable retry. On resume, match each saved query to the current schedule and retry each actionable gap in order. Keep an unresolved gap while advancing to the next independent query. Recompute `next_lookup` from the remaining gaps. Never retry an unchanged failure in a loop.
 
 
 4. **Protect valid work**
@@ -205,11 +232,14 @@ Review [`prior_evidence()`, `prior_lookup_receipts()`, `recall_required_item()` 
 
 5. **Compare two runs on the same fixture**
 
-   Interrupt one run on the second synonym, resume through normal preparation and compare it with the uninterrupted run. Repeat with two incomplete terms, a changed pin, a stale snapshot and a legacy receipt that claims complete coverage.
+   Interrupt one run on the second synonym, resume through normal preparation and compare it with the uninterrupted run. Repeat with two incomplete terms, a changed evidence pin, a metadata-only change, a stale snapshot and a legacy receipt that claims complete coverage.
 
 **Expected output**
 
-Both successful paths produce the same record identities, provenance, claims and result. A remaining gap prevents `PASS` and `ABSENT`. A known contradiction remains `CONFLICT` with open coverage. Without a decisive conflict, incomplete evidence gives `UNKNOWN`. The independent requirement keeps its result.
+1. **Equivalent results** — Compare record identities, matching terms, source details, claims and status across uninterrupted and resumed searches. Confirm that one persistent failure cannot suppress recovery of another term.
+
+
+2. **Status rules** — A missing required search or evidence read prevents `PASS` and `ABSENT`. Keep a known contradiction as `CONFLICT` with open coverage. Otherwise report `UNKNOWN` for insufficient evidence. Missing optional synonym metadata alone changes none of these results. Preserve independent conclusions.
 
 
 ## 5. **The engineer verifies the launcher and documents the contract**
@@ -228,7 +258,10 @@ Provide a reproducible result and caller instructions for both input formats.
 
 **Inputs**
 
-Use [retrieval tests](../tests/test_phase1_retrieval.py), [recall tests](../tests/test_phase1_recall.py), [the harness guide](harness.md), [functional evidence guidance](functional-evidence.md), [Knowledge Search](../skills/knowledge-search/SKILL.md) and the [documentation procedure](architecture/agent-guide.md#documentation-procedure).
+1. **Functional tests** — Use [retrieval](../tests/test_phase1_retrieval.py), [recall](../tests/test_phase1_recall.py) and [section map](../tests/test_phase1_context.py) tests.
+
+
+2. **Caller and maintenance guidance** — Check the [harness guide](harness.md), [functional evidence guidance](functional-evidence.md), [Knowledge Search](../skills/knowledge-search/SKILL.md) and [documentation procedure](architecture/agent-guide.md#documentation-procedure).
 
 **How**
 
@@ -238,17 +271,22 @@ Use [retrieval tests](../tests/test_phase1_retrieval.py), [recall tests](../test
    Extend `test_same_id_prepare_resumes_real_evidence_cursor_across_three_pages()` to exercise [`prepare()`](../harness/operations.py) with two terms that share the same search mode. Verify that only the interrupted term resumes at its saved offset. Check provision IDs, pin associations, gaps and final status against the local catalogue fixture. Keep the existing singular-input, scope, permission, duplicate-page and bibliography cases.
 
 
-2. **Update affected instructions**
+2. **Replace obsolete regression expectations**
 
-   Show singular and plural examples, the mixed-input rule, missing-pin handling and recovery. Replace the single full-text fallback description where the new comparison rules apply. If skill text changes, run `uv run --offline --no-sync python -B scripts/package.py sections` before the section map check.
-
-
-3. **Run the focused checks**
-
-   Use the commands below from the repository root with isolated test state and the shared project environment. Run each check once per relevant file state. Compare actual catalogue calls with distinct required queries and pages. Explain retries separately from redundant calls.
+   In `test_a_phase_that_did_not_run_has_a_name_and_a_reason()`, replace the expectation of a skipped applicable term and `PASS` with assertions for actual searches and complete coverage. Preserve a separate case for a real interruption and its reason. In `test_related_terms_limit_and_duplicate_searches()`, require phrase searches for `warm`, `cold` and `hot` exactly once each. Update the exact method sequences in `test_real_evidence_consumer_exact_authored_synonym_and_fts()` for applicable terms. Retain the single-source attribution check and direct identity exceptions.
 
 
-4. **Review and commit**
+3. **Update affected instructions**
+
+   Show singular and plural examples, the mixed-input rule, empty and partial source fields, unusable terms, record attribution and recovery. Replace the single full-text fallback description where the new comparison rules apply. If skill text changes, run `uv run --offline --no-sync python -B scripts/package.py sections` before the section map check.
+
+
+4. **Run the focused checks**
+
+   Use the commands below from the repository root with isolated test state and the shared project environment. Run each check once per relevant file state. Compare actual catalogue calls with distinct required queries and pages. Explain retries separately from redundant calls. Exclude benchmarks, installations and unrelated suites.
+
+
+5. **Review and commit**
 
    Keep the commands, revision, failures and results under `tmp/`. Check the staged changes against this plan. Commit only the verified retrieval changes, tests and affected guidance locally.
 
