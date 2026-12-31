@@ -465,26 +465,42 @@ def compact_page(base, rows, key, *, wire_limit, diagnostic_tool=None, wrap=None
     item = rows[0] if rows else {}
     if measured(dict(base, **{key: []})) > wire_limit and base.get('root'):
         item = base['root']
-    lookup = item.get('expand') or dict(tool=diagnostic_tool, arguments={})
     locator = {name: item[name] for name in ('kb', 'kind', 'id', 'revision') if name in item}
+    lookup = item.get('expand')
+    if not lookup and diagnostic_tool == 'list_kbs' and locator.get('kb'):
+        lookup = dict(tool='list_kbs', arguments=dict(detail='references', aliases=[locator['kb']]))
     diagnostic = dict(detail='references', outcome='incomplete', diagnostic='reference-envelope-limit',
-                      blocked_reference=locator, next_lookup=lookup, **{key: []},
+                      blocked_reference=locator, next_lookup=lookup or dict(tool=diagnostic_tool, arguments={}),
+                      **{key: []},
                       page=dict(prior, has_more=False, next_offset=None, snapshot=None))
-    if rows and prior.get('snapshot') and (len(rows) > 1 or prior.get('has_more')):
+    if lookup and rows and item is rows[0] and prior.get('snapshot') and (len(rows) > 1 or prior.get('has_more')):
         # The blocked reference has its own lookup. The page continues with the reference after it.
         following = offsets[0] + 1 if offsets is not None else offset + 1
         diagnostic['page'] = dict(prior, has_more=True, next_offset=following)
-    if search and not prior.get('snapshot') and (len(rows) > 1 or prior.get('has_more')):
+    elif rows or prior.get('has_more'):
         diagnostic['page'].update(has_more=True, continuation='unavailable')
     if measured(diagnostic) <= wire_limit:
         return diagnostic
-    if search:
-        # A caller cannot skip the blocked rank when the reply could not carry its exact lookup.
-        diagnostic['page'].update(next_offset=None, continuation='unavailable')
-    diagnostic.update(blocked_reference={'identity_sha256': _token(locator)},
-                      next_lookup=dict(tool=diagnostic_tool, action=('retry the same page with a larger reply_bytes'
-                                       if search else 'narrow query or use the known exact identity')))
-    return diagnostic
+    # Keep the blocked position. A compact diagnostic may report identity but
+    # leave no room for an exact lookup or the original page metadata.
+    minimal = dict(diagnostic='reference-envelope-limit', page=dict(offset=offset), **{key: []})
+    identities = [locator]
+    if diagnostic_tool == 'list_kbs' and len(locator) > 1 and 'kb' in locator:
+        identities.append({'kb': locator['kb']})
+    identities.extend(({'identity_sha256': _token(locator)}, {}))
+    for identity in identities:
+        candidate = dict(minimal, blocked_reference=identity) if identity else minimal
+        incomplete = dict(candidate, outcome='incomplete')
+        no_skip = dict(incomplete, page=dict(offset=offset, next_offset=None, has_more=bool(rows) or
+                                             bool(prior.get('has_more')), continuation='unavailable'))
+        recovery = dict(tool=diagnostic_tool, action='retry the same page with a larger reply_bytes')
+        forms = (dict(no_skip, next_lookup=recovery), no_skip, incomplete)
+        if diagnostic_tool == 'list_kbs':
+            forms += (candidate,)
+        for reduced in forms:
+            if measured(reduced) <= wire_limit:
+                return reduced
+    raise ValueError('reply_bytes is too small for a compact page diagnostic')
 
 
 def reply_bytes(args, default):

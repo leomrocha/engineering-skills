@@ -757,12 +757,47 @@ class Phase1Retrieval(unittest.TestCase):
                 tool="statement_source", arguments=dict(kb="fixture", id="a", source_revision="x" * 64))),
             dict(kb="fixture", kind="statement", id="b"),
         ]
-        reply = compact_page(base, rows, "matches", wire_limit=1, diagnostic_tool="search_kbs")
+        with self.assertRaisesRegex(ValueError, "too small for a compact page diagnostic"):
+            compact_page(base, rows, "matches", wire_limit=1, diagnostic_tool="search_kbs")
+        reply = compact_page(base, rows, "matches", wire_limit=500, diagnostic_tool="search_kbs")
         self.assertEqual(reply["outcome"], "incomplete")
-        self.assertEqual(reply["page"]["continuation"], "unavailable")
-        self.assertTrue(reply["page"]["has_more"])
-        self.assertIsNone(reply["page"]["next_offset"])
-        self.assertEqual(reply["next_lookup"]["action"], "retry the same page with a larger reply_bytes")
+        self.assertEqual(reply["diagnostic"], "reference-envelope-limit")
+        self.assertEqual(reply["page"]["offset"], 400)
+        self.assertIsNone(reply["page"].get("next_offset"))
+        self.assertNotIn("next_lookup", reply)
+        self.assertEqual(reply["matches"], [])
+        rows[0] = dict(rows[0], expand=None, id="a" * 1400)
+        retry = compact_page(base, rows, "matches", wire_limit=1000, diagnostic_tool="search_kbs")
+        self.assertEqual(retry["outcome"], "incomplete")
+        self.assertEqual(retry["page"]["offset"], 400)
+        self.assertEqual(retry["page"]["continuation"], "unavailable")
+        self.assertTrue(retry["page"]["has_more"])
+        self.assertIsNone(retry["page"]["next_offset"])
+        self.assertEqual(retry["next_lookup"]["action"], "retry the same page with a larger reply_bytes")
+
+    def test_tiny_inventory_diagnostic_keeps_exact_alias_and_recovers_same_offset(self):
+        self.catalog({name: self.database(name) for name in ("alpha", "beta")})
+        args = dict(detail="references", aliases=["alpha", "beta"], limit=1)
+        before = self.state()
+        tiny, retry, independent, impossible = self.public([
+            ("list_kbs", dict(args, reply_bytes=400)),
+            ("list_kbs", dict(args, offset=0, reply_bytes=INVENTORY_LIMIT)),
+            ("list_kbs", dict(args, aliases=["beta"], reply_bytes=INVENTORY_LIMIT)),
+            ("list_kbs", dict(args, reply_bytes=1)),
+        ], errors=(4,))
+        diagnostic, size = tiny
+        self.assertLessEqual(size, 400)
+        self.assertEqual(diagnostic["diagnostic"], "reference-envelope-limit")
+        self.assertEqual(diagnostic["blocked_reference"]["kb"], "alpha")
+        self.assertEqual(diagnostic["page"]["offset"], 0)
+        self.assertIsNone(diagnostic["page"].get("next_offset"))
+        self.assertNotIn("next_lookup", diagnostic)
+        self.assertEqual(diagnostic["aliases"], [])
+        self.assertEqual([row["kb"] for row in retry[0]["aliases"]], ["alpha"])
+        self.assertEqual(retry[0]["page"]["next_offset"], 1)
+        self.assertEqual([row["kb"] for row in independent[0]["aliases"]], ["beta"])
+        self.assertIn("too small for a compact page diagnostic", impossible[0])
+        self.assertEqual(self.state(), before)
 
     def test_compact_impact_keeps_paths_order_and_snapshot(self):
         fixture = self.database("fixture", count=26, body="fixture needle " + "棚" * 350)
@@ -905,6 +940,17 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertLessEqual(size, SEARCH_LIMIT)
         self.assertEqual(result["result"]["diagnostic"], "reference-envelope-limit")
         self.assertEqual(result["result"]["blocked_reference"]["id"], "item-001")
+        (tiny, tiny_size), = self.public([("impact", dict(arguments, reply_bytes=500))])
+        self.assertLessEqual(tiny_size, 500)
+        self.assertEqual(tiny["kb"], "fixture")
+        diagnostic = tiny["result"]
+        self.assertEqual(diagnostic["diagnostic"], "reference-envelope-limit")
+        self.assertEqual(diagnostic["page"]["offset"], 0)
+        self.assertIsNone(diagnostic["page"].get("next_offset"))
+        self.assertNotIn("next_lookup", diagnostic)
+        self.assertEqual(diagnostic["dependents"], [])
+        (recovered, _), = self.public([("impact", dict(arguments, offset=0, reply_bytes=0))])
+        self.assertEqual([row["id"] for row in recovered["result"]["dependents"]], ["item-001"])
 
     def test_shared_envelope_packer_reports_oversize_without_truncating(self):
         prior = dict(detail="references", outcome="complete", page=dict(
