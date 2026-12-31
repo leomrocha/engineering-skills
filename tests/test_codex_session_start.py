@@ -10,13 +10,16 @@ import unittest
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 from harness import cli, commands, components
 from harness.session_start import EVENT, HELPER, ROUTER, SOURCES, pins
+from harness import state as state_module
 from harness.state import Store
 from installers.native import activate_local, build, component_controls
+from phase1_wave_fixture import WAVE_ENV, absolute_path, load_wave, verify_digest
 
-ROOT = Path(__file__).resolve().parents[1]
 SESSION = "019a5e89-ec87-7b11-9afd-2d955a17be03"
 
 
@@ -44,6 +47,9 @@ class SessionStartTests(unittest.TestCase):
                          ENGINEERING_SKILLS_BINDING="/ignored")
         env.start()
         self.addCleanup(env.stop)
+        if WAVE_ENV in os.environ:
+            self.enterContext(patch.dict(os.environ, ENGINEERING_SKILLS_STATE="_local/state"))
+            self.enterContext(patch.object(state_module, "STATE_FOLDER", "_local/state"))
         project = tmp_path / "space project"
         private = project / ".engineering-skills"
         nested = project / "nested path"
@@ -329,8 +335,10 @@ class SessionStartTests(unittest.TestCase):
     def test_plugin_options_and_project_runtime_pin(self):
         bound = self.bound
         tmp_path = self.tmp_path
-        plugin = tmp_path / "marketplace"
-        build.build(plugin, "codex", prompt_hook=True, session_hook=True)
+        wave = load_wave(required=("native_artifacts",))
+        plugin = wave["native_artifacts"]["codex"]["path"] if wave else tmp_path / "marketplace"
+        if not wave:
+            build.build(plugin, "codex", prompt_hook=True, session_hook=True)
         installed = plugin / "plugins/engineering-skills"
         hooks = json.loads((installed / "hooks/hooks.json").read_bytes())["hooks"]
         assert list(hooks) == [EVENT, "UserPromptSubmit", *activate_local.LIFECYCLE_EVENTS["codex"]]
@@ -374,8 +382,10 @@ class SessionStartTests(unittest.TestCase):
         self.assertFalse(owner_path.exists())
 
     def test_plugin_injects_without_binding_and_refuses_duplicate_project_owner(self):
-        destination = self.tmp_path / "plugin marketplace"
-        build.build(destination, "codex", session_hook=True)
+        wave = load_wave(required=("native_artifacts",))
+        destination = wave["native_artifacts"]["codex"]["path"] if wave else self.tmp_path / "plugin marketplace"
+        if not wave:
+            build.build(destination, "codex", session_hook=True)
         profile = Path.home() / ".codex"
         install = profile / "plugins/cache/engineering-local/engineering-skills" / self.bound[3][0]
         shutil.copytree(destination / "plugins/engineering-skills", install)
@@ -481,7 +491,63 @@ class SessionStartTests(unittest.TestCase):
         activate_local.install(stage, preview["approval"])
         self.assertTrue(call(self.bound).stdout)
 
+    def exercise_registration_order(self, base, project, prompt_first, *, synthetic=False):
+        state = Store(project)
+        hook_path = project / ".codex/hooks.json"
+        binding = project / ".engineering-skills/binding.json"
+        stage_root = project if synthetic else base
+        startup_stage = stage_root / "startup activation"
+        prompt_stage = stage_root / "prompt activation"
+        prompt_command = commands.parse("/eng_sk_hook detach")
+        if prompt_first:
+            prompt = activate_local.preview(prompt_stage, project=project, project_only=synthetic)["approval"]
+            activate_local.install(prompt_stage, prompt)
+            original_prompt_hooks = hook_path.read_bytes()
+            detached = component_controls.preview(state, prompt_command)["approval"]
+            component_controls.apply(state, prompt_command, detached)
+        startup = activate_local.preview(startup_stage, session_project=project, project_only=synthetic)["approval"]
+        activate_local.install(startup_stage, startup)
+        if prompt_first:
+            attach = commands.parse("/eng_sk_hook attach")
+            self.assertEqual(component_controls.observed_hook(state), "detached")
+            reattached = component_controls.preview(state, attach)["approval"]
+            component_controls.apply(state, attach, reattached)
+        else:
+            prompt = activate_local.preview(prompt_stage, project=project, project_only=synthetic)["approval"]
+            activate_local.install(prompt_stage, prompt)
+        after = json.loads(hook_path.read_bytes())
+        self.assertEqual(set(after["hooks"]), {"SessionStart", "UserPromptSubmit", *activate_local.LIFECYCLE_EVENTS["codex"]})
+        runtime = project / json.loads(binding.read_bytes())["runtime_path"]
+        activate_local.verify_hook_ownership(project, json.loads((project / activate_local.HOOK_OWNER).read_bytes()))
+        activate_local.verify_session_ownership(project, json.loads((project / activate_local.SESSION_OWNER).read_bytes()))
+        self.assertEqual(component_controls.observed_hook(state), "attached")
+        for source in sorted(SOURCES) if synthetic else ("startup",):
+            self.assertTrue(call((project, project, runtime, self.bound[3]), source).stdout)
+        if prompt_first:
+            component_controls.rollback(state, reattached)
+        else:
+            activate_local.install(prompt_stage, prompt, rollback=True)
+        activate_local.install(startup_stage, startup, rollback=True)
+        if prompt_first:
+            component_controls.rollback(state, detached)
+            self.assertEqual(hook_path.read_bytes(), original_prompt_hooks)
+            activate_local.install(prompt_stage, prompt, rollback=True)
+        self.assertFalse(hook_path.exists())
+
     def test_upgrade_and_activation_rollback_in_both_registration_orders(self):
+        wave = load_wave(required=("native_artifacts", "upgrade_stage", "upgrade_receipt", "session_activation"))
+        if wave:
+            self.verify_wave_activation(wave)
+            for prompt_first in (True, False):
+                with self.subTest(prompt_first=prompt_first):
+                    template = self.bound[0] / ".engineering-skills"
+                    base = self.tmp_path / f"synthetic-order-{prompt_first}"
+                    project = base / "sandbox project"
+                    shutil.copytree(template, project / ".engineering-skills",
+                                    ignore=shutil.ignore_patterns(Path(activate_local.SESSION_OWNER).name))
+                    self.exercise_registration_order(base, project, prompt_first, synthetic=True)
+            return
+
         from installers.multiclient.adapter.bind_runtime import bind
 
         source = self.tmp_path / "baseline source"
@@ -505,8 +571,6 @@ class SessionStartTests(unittest.TestCase):
                 project = base / "sandbox project"
                 project.mkdir(parents=True)
                 bind(project, source)
-                state = Store(project)
-                hook_path = project / ".codex/hooks.json"
                 binding = project / ".engineering-skills/binding.json"
                 before = binding.read_bytes()
                 instructions = project / "AGENTS.md"
@@ -517,39 +581,89 @@ class SessionStartTests(unittest.TestCase):
                 approval = outcome["plan_id"]
                 upgrade(project, "apply", "--stage-dir", update, "--approval", approval)
                 self.assertEqual(set(json.loads(binding.read_bytes())["selected_skills"]), command_names)
-                startup_stage = base / "startup activation"
-                prompt_stage = base / "prompt activation"
-                prompt_command = commands.parse("/eng_sk_hook detach")
-                if prompt_first:
-                    prompt = activate_local.preview(prompt_stage, project=project)["approval"]
-                    activate_local.install(prompt_stage, prompt)
-                    original_prompt_hooks = hook_path.read_bytes()
-                    detached = component_controls.preview(state, prompt_command)["approval"]
-                    component_controls.apply(state, prompt_command, detached)
-                startup = activate_local.preview(startup_stage, session_project=project)["approval"]
-                activate_local.install(startup_stage, startup)
-                if prompt_first:
-                    attach = commands.parse("/eng_sk_hook attach")
-                    self.assertEqual(component_controls.observed_hook(state), "detached")
-                    reattached = component_controls.preview(state, attach)["approval"]
-                    component_controls.apply(state, attach, reattached)
-                else:
-                    prompt = activate_local.preview(prompt_stage, project=project)["approval"]
-                    activate_local.install(prompt_stage, prompt)
-                after = json.loads(hook_path.read_bytes())
-                self.assertEqual(set(after["hooks"]), {"SessionStart", "UserPromptSubmit", *activate_local.LIFECYCLE_EVENTS["codex"]})
-                runtime = project / json.loads(binding.read_bytes())["runtime_path"]
-                self.assertTrue(call((project, project, runtime, self.bound[3])).stdout)
-                if prompt_first:
-                    component_controls.rollback(state, reattached)
-                else:
-                    activate_local.install(prompt_stage, prompt, rollback=True)
-                activate_local.install(startup_stage, startup, rollback=True)
-                if prompt_first:
-                    component_controls.rollback(state, detached)
-                    self.assertEqual(hook_path.read_bytes(), original_prompt_hooks)
-                    activate_local.install(prompt_stage, prompt, rollback=True)
-                self.assertFalse(hook_path.exists())
+                self.exercise_registration_order(base, project, prompt_first)
                 upgrade(project, "rollback", "--stage-dir", update, "--approval", approval)
                 self.assertEqual(binding.read_bytes(), before)
                 self.assertEqual(instructions.read_bytes(), b"# Owner instructions\n")
+
+    def verify_wave_activation(self, wave):
+        project = wave["project"]
+        activation = wave["session_activation"]
+        stage = absolute_path(activation["stage"], "session_activation.stage")
+        self.assertNotEqual(stage, project)
+        self.assertTrue(stage.is_relative_to(project))
+        self.assertEqual(stage.resolve(), stage)
+        phase = activation["phase"]
+        self.assertIn(phase, ("active", "restored"))
+        approval = activation["approval"]
+        plan = json.loads((stage / "plan.json").read_bytes())
+        self.assertEqual(state_module.digest(plan), approval)
+        self.assertEqual(plan["project_only"], str(project))
+        self.assertEqual(plan["session_project"], str(project))
+        self.assertEqual(plan["home"], str(wave["home"]))
+        applied = json.loads((stage / "apply.json").read_bytes())
+        self.assertEqual((applied["action"], applied["approval"]), ("apply", approval))
+        if phase == "restored":
+            rolled_back = json.loads((stage / "rollback.json").read_bytes())
+            self.assertEqual((rolled_back["action"], rolled_back["approval"]), ("rollback", approval))
+        allowed = {project / ".codex/hooks.json", project / activate_local.HOOK_OWNER,
+                   project / activate_local.SESSION_OWNER}
+        self.assertTrue(plan["files"])
+        for item in plan["files"]:
+            target = Path(item["path"])
+            self.assertIn(target, allowed)
+            self.assertEqual(activate_local.current(target), item["after" if phase == "active" else "before"])
+        for target, pin in plan["unchanged"].items():
+            path = Path(target)
+            self.assertIn(path, allowed)
+            self.assertEqual(activate_local.current(path), pin)
+
+        binding_path = project / ".engineering-skills/binding.json"
+        verify_digest(binding_path, activation["binding_sha256"], "candidate binding")
+        verify_digest(project / "AGENTS.md", activation["owner_instructions_sha256"], "owner instructions")
+        binding = json.loads(binding_path.read_bytes())
+        package = json.loads((wave["candidate_runtime"] / "engineering-package.json").read_bytes())
+        self.assertEqual(binding["package_version"], package["version"])
+        self.assertLessEqual(set(package.get("command_skills", {})), set(binding["selected_skills"]))
+        self.assertLessEqual(set(activation["prior_selected_skills"]), set(binding["selected_skills"]))
+        if phase == "restored":
+            return
+        self.assertFalse((stage / "rollback.json").exists())
+        root = wave["native_artifacts"]["codex"]["path"] / "plugins/engineering-skills"
+        generated = json.loads((root / "hooks/hooks.json").read_bytes())["hooks"]
+        spec = json.loads((project / ".codex/hooks.json").read_bytes())
+        startup = json.loads((project / activate_local.SESSION_OWNER).read_bytes())
+        prompt = json.loads((project / activate_local.HOOK_OWNER).read_bytes())
+        _, identity = activate_local.verify_session_ownership(project, startup)
+        self.assertEqual(identity[0], package["version"])
+        self.assertEqual(identity, pins(wave["candidate_runtime"]))
+        activate_local.verify_hook_ownership(project, prompt)
+        self.assertEqual(len(component_controls.handler_positions(spec, startup["handler"], EVENT)), 1)
+        for event in activate_local.hook_events(prompt):
+            self.assertIn(event, generated)
+            self.assertEqual(len(component_controls.handler_positions(spec, prompt["handler"], event)), 1)
+
+        env = dict(os.environ, HOME=str(wave["home"]), CODEX_HOME=str(wave["home"] / ".codex"),
+                   XDG_STATE_HOME=str(wave["state_root"]))
+        for name in ("PYTHONPATH", "ENGINEERING_SKILLS_RUNTIME", "ENGINEERING_SKILLS_BINDING"):
+            env.pop(name, None)
+        env.pop("ENGINEERING_SKILLS_STATE", None)
+        command = shlex.split(startup["handler"]["command"])
+        self.assertEqual(Path(command[0]), wave["interpreter"].resolve())
+        expected = (wave["candidate_runtime"] / ROUTER).read_text(encoding="utf-8")
+        for source in sorted(SOURCES):
+            payload = dict(hook_event_name=EVENT, session_id=SESSION, source=source, cwd=str(project))
+            result = subprocess.run(command, cwd=project, env=env, input=json.dumps(payload),
+                                    capture_output=True, text=True, check=True, timeout=5)
+            context = json.loads(result.stdout)["hookSpecificOutput"]
+            self.assertEqual(context["hookEventName"], EVENT)
+            self.assertIn(expected, context["additionalContext"])
+        stale = [*command[:5], "0.0.0", *command[6:]]
+        result = subprocess.run(stale, cwd=project, env=env, input=json.dumps(payload),
+                                capture_output=True, text=True, check=True, timeout=5)
+        self.assertEqual(result.stdout, "")
+        prompt_command = shlex.split(prompt["handler"]["command"])
+        result = subprocess.run(prompt_command[3:], cwd=project, env=env, text=True, capture_output=True,
+                                input=json.dumps(dict(hook_event_name="UserPromptSubmit", prompt="/eng_sk_status")),
+                                check=True, timeout=5)
+        self.assertEqual(json.loads(result.stdout)["decision"], "block")

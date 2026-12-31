@@ -2,7 +2,8 @@
 
 import base64
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stderr
+from contextlib import contextmanager, redirect_stderr
+import functools
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
 import json
@@ -22,6 +23,47 @@ sys.path.insert(0, str(ROOT))
 from harness import disclosure, dispatch, operations, policy, providers, registry, worker
 from harness.cli import control, prompt_hook
 from harness.state import Store, digest
+from phase1_wave_fixture import load_wave
+
+
+@contextmanager
+def temporary_launcher_policy(env, scratch):
+    """Restore the disposable launcher state after the control commands."""
+    root = Path(env["ENGINEERING_SKILLS_STATE"])
+    if root.parent != scratch or root.resolve() != root:
+        raise ValueError(f"expected a private launcher state directory: {root}")
+    path = root / "state.json"
+
+    def snapshot():
+        if path.resolve() != path:
+            raise ValueError(f"indirect launcher state path: {path}")
+        return (path.read_bytes(), path.stat().st_mode & 0o777) if path.exists() else None
+
+    original = expected = snapshot()
+
+    def apply(command, *args, **kwargs):
+        nonlocal expected
+        if snapshot() != expected:
+            raise ValueError("launcher state changed outside the test control")
+        try:
+            return command(*args, **kwargs)
+        finally:
+            expected = snapshot()
+
+    try:
+        yield apply
+    finally:
+        if snapshot() != expected:
+            raise ValueError("launcher state changed outside the test control")
+        if expected != original:
+            if original is None:
+                path.unlink()
+            else:
+                data, mode = original
+                path.write_bytes(data)
+                path.chmod(mode)
+        if snapshot() != original:
+            raise ValueError("launcher state differs after restoration")
 
 
 # Each name maps to one operation. The entry reports "allowed" or the exception class of each operation.
@@ -1724,41 +1766,57 @@ class Work(unittest.TestCase):
                 registry.stage(self.store, spec)
 
     def test_installed_operator(self):
-        plugin = self.base / "marketplace"
-        self.cli(
-            "codex",
-            str(plugin),
-            "--prompt-hook",
-            "--actions",
-            prefix=[ROOT / "installers/native/build.py"],
-        )
+        from test_mcp_catalog import wave_environment
+
+        wave = load_wave(required=("native_artifacts",))
+        if wave:
+            plugin = wave["native_artifacts"]["codex"]["path"]
+            project = wave["project"]
+            env = wave_environment(wave, self.base)
+            interpreter = wave["interpreter"]
+        else:
+            plugin = self.base / "marketplace"
+            self.cli(
+                "codex", str(plugin), "--prompt-hook", "--actions",
+                prefix=[ROOT / "installers/native/build.py"],
+            )
+            project, env, interpreter = self.project, None, sys.executable
         hooks = json.loads(
             (plugin / "plugins/engineering-skills/hooks/hooks.json").read_text()
         )
         command = hooks["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+        launcher = [project / ".engineering-skills/run.py", "scripts/eng_sk.py"]
+
+        def installed(*args):
+            output = subprocess.run([interpreter, "-B", *launcher, *args], cwd=project, env=env,
+                                    check=True, text=True, capture_output=True)
+            return json.loads(output.stdout)
+
+        run = subprocess.run
+        if wave:
+            prior = installed("control", "/eng_sk_vpn status")["policy"]["vpn"]
+            self.addCleanup(lambda: self.assertEqual(
+                installed("control", "/eng_sk_vpn status")["policy"]["vpn"], prior))
+            apply = self.enterContext(temporary_launcher_policy(env, self.base))
+            run = functools.partial(apply, subprocess.run)
         event = dict(hook_event_name="UserPromptSubmit", prompt="/eng_sk_vpn on")
-        reply = subprocess.run(
-            ["/bin/sh", "-c", command],
-            cwd=self.project,
-            input=json.dumps(event),
-            text=True,
-            capture_output=True,
-            check=True,
-        )
+        reply = run(["/bin/sh", "-c", command], cwd=project, env=env, input=json.dumps(event),
+                    text=True, capture_output=True, check=True)
         hook = json.loads(reply.stdout)
         self.assertEqual(hook["decision"], "block")
         shown = json.loads(hook["reason"])
         self.assertEqual((shown["outcome"], shown["effective"]), ("RECORDED", True))
-        self.assertTrue(control(self.store, "/eng_sk_vpn status")["policy"]["vpn"])
-        runtime = ROOT / "installers/multiclient/adapter/bind_runtime.py"
-        self.cli(
-            "--project", str(self.project), "--runtime", str(ROOT), prefix=[runtime]
-        )
-        launcher = [self.project / ".engineering-skills/run.py", "scripts/eng_sk.py"]
-        status = self.cli("control", "/eng_sk_llm status", prefix=launcher)
+        if wave:
+            self.assertTrue(installed("control", "/eng_sk_vpn status")["policy"]["vpn"])
+        else:
+            self.assertTrue(control(self.store, "/eng_sk_vpn status")["policy"]["vpn"])
+            runtime = ROOT / "installers/multiclient/adapter/bind_runtime.py"
+            self.cli("--project", str(project), "--runtime", str(ROOT), prefix=[runtime])
+
+        status = installed("control", "/eng_sk_llm status")
         self.assertFalse(status["policy"]["llm"])
         self.assertEqual(
-            self.cli("route", "architect", prefix=launcher)["route"]["mode"], "wait"
+            installed("route", "architect")["route"]["mode"], "wait"
         )
 
 

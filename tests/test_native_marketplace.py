@@ -1,4 +1,5 @@
 """Verify the native package layout and execute its shared MCP registration."""
+from contextlib import ExitStack
 import json
 import shlex
 import shutil
@@ -18,6 +19,7 @@ BUILD = ROOT / 'installers/native/build.py'
 sys.path[:0] = [str(ROOT), str(ROOT / 'kb')]
 import mcp_catalog  # noqa: E402
 import settings  # noqa: E402
+from phase1_wave_fixture import absolute_path, file_digest, load_wave
 
 
 class LocalCodexInstall(unittest.TestCase):
@@ -555,15 +557,27 @@ class NativeMarketplace(unittest.TestCase):
                 self.assert_catalog([{'kb': key} for key in [*names,extra]], names)
 
     def test_host_layouts_share_read_only_catalog_launcher(self):
-        with tempfile.TemporaryDirectory() as folder:
+        from test_mcp_catalog import temporary_project_data, wave_environment
+
+        wave = load_wave(required=("native_artifacts",))
+        if wave:
+            local_settings = ROOT / '.env.local'
+            self.assertFalse(local_settings.exists() or local_settings.is_symlink(),
+                             "wave unbound launcher requires no checkout-local settings")
+            self.assertFalse(settings.value('MCP_CATALOG', ''),
+                             "wave unbound launcher requires the generic canonical catalog")
+        with tempfile.TemporaryDirectory() as folder, ExitStack() as scopes:
             work = Path(folder).resolve()  # macOS: /var links to /private/var; build.py refuses a linked parent
             registrations = []
             for host, suffix, marketplace in [
                 ('codex', '.codex-plugin', '.agents/plugins'),
                 ('claude', '.claude-plugin', '.claude-plugin'),
             ]:
-                dest = work / host
-                subprocess.run([sys.executable, '-B', BUILD, host, dest], check=True, capture_output=True)
+                if wave:
+                    dest = wave['native_artifacts'][host]['path']
+                else:
+                    dest = work / host
+                    subprocess.run([sys.executable, '-B', BUILD, host, dest], check=True, capture_output=True)
                 plugin = dest / 'plugins/engineering-skills'
                 manifest = json.loads((plugin/suffix/'plugin.json').read_text())
                 self.assertEqual(manifest['name'], 'engineering-skills')
@@ -624,13 +638,16 @@ class NativeMarketplace(unittest.TestCase):
                     self.assertEqual(assessment['fit_condition'], expected_condition)
                     self.assertEqual(result['record'], record)
                 hook = plugin/'hooks/hooks.json'
-                self.assertEqual(hook.is_file(), host == 'claude')
+                self.assertEqual(hook.is_file(), bool(wave) or host == 'claude')
+                if wave:
+                    self.assertIn('UserPromptSubmit', json.loads(hook.read_text())['hooks'])
                 if host == 'claude':
                     command = json.loads(hook.read_text())['hooks']['SessionStart'][0]['hooks'][0]['command']
                     self.assertIn('session_start.py', command)
                     # The shell runs the command string of hooks.json, as Claude Code does.
-                    output = subprocess.run(['/bin/sh', '-c', command], check=True, capture_output=True, text=True,
-                                            env=dict(os.environ, CLAUDE_PLUGIN_ROOT=str(plugin),
+                    hook_env = wave_environment(wave, work) if wave else dict(os.environ)
+                    output = subprocess.run(['/bin/sh', '-c', command], cwd=work, check=True, capture_output=True, text=True,
+                                            env=dict(hook_env, CLAUDE_PLUGIN_ROOT=str(plugin), HOME=str(work/'hook-home'),
                                                      # A project without a log. The log of this project adds a line.
                                                      CLAUDE_PROJECT_DIR=str(work),
                                                      XDG_STATE_HOME=str(work / 'empty-state'))).stdout
@@ -644,6 +661,8 @@ class NativeMarketplace(unittest.TestCase):
 
             spec = registrations[0]
             self.assertEqual(spec['args'][:4], ['run', '--no-sync', '--offline', '--no-cache'])
+            if wave:
+                self.assertEqual(spec['args'][4:6], ['--project', str(ROOT)])
             bad_cache = work / 'cache-file'
             bad_cache.touch()
             home = work / 'home'
@@ -652,6 +671,9 @@ class NativeMarketplace(unittest.TestCase):
                        XDG_STATE_HOME=str(home/'state'), XDG_DATA_HOME=str(home/'data'))
             for key in ('PYTHONPATH', 'XDG_CACHE_HOME', 'ENGINEERING_SKILLS_BINDING', 'ENGINEERING_SKILLS_RUNTIME'):
                 env.pop(key, None)
+            if wave:
+                env['ENGINEERING_SKILLS_STATE'] = str(work / 'unbound-state')
+                env.pop('ENGINEERING_SKILLS_WORKSPACE_FILE', None)
             requests = [
                 dict(jsonrpc='2.0', id=1, method='initialize', params=dict(protocolVersion='2025-06-18')),
                 dict(jsonrpc='2.0', method='notifications/initialized'),
@@ -662,12 +684,20 @@ class NativeMarketplace(unittest.TestCase):
             project_subdir = work / 'user_project' / 'subdirectory'
             project_subdir.mkdir(parents=True)
             canonical = {'engineering', 'ontology-engineering', 'controlled-language', 'software-engineering'}
+            data_root = absolute_path(wave.get('canonical_data_root', str(ROOT)), 'canonical_data_root') if wave else ROOT
+            official = [data_root / value for value in mcp_catalog.read_config(mcp_catalog.CANONICAL_FILE).values()]
+            if wave and any(not path.is_file() for path in official):
+                self.fail('wave requires the official databases in place')
+            canonical_pins = {path: file_digest(path) for path in official if path.is_file()}
+            self.addCleanup(lambda: self.assertEqual(canonical_pins,
+                                                     {path: file_digest(path) for path in canonical_pins}))
             timeout = 300  # ends a server that hangs; the test measures no speed
             # A server reads a file without a stored check completely. Take the checks that this computer stored, and
             # store the absent ones as the build of the search index does. A stamp of an older file has no effect.
             setting = settings.value('MCP_CATALOG', '')
             local = mcp_catalog.read_config(settings.path('MCP_CATALOG', setting)) if setting else {}
-            files = [ROOT / value for value in mcp_catalog.read_config(mcp_catalog.CANONICAL_FILE).values()]
+            files = list(dict.fromkeys([*official, *(ROOT / value for value in
+                                                     mcp_catalog.read_config(mcp_catalog.CANONICAL_FILE).values())]))
             files += [settings.path('MCP_CATALOG', setting).parent / value for value in local.values()]
             stored = [(path, mcp_catalog.read_passed_check(path)) for path in files if path.is_file()]
             with patch.dict(os.environ, HOME=str(home)):
@@ -680,10 +710,10 @@ class NativeMarketplace(unittest.TestCase):
                     else:
                         self.assertTrue(mcp_catalog.store_file_check(path))
 
-            def verify(cwd, expected):
+            def verify(cwd, expected, environment=env):
                 start = time.monotonic()
                 process = subprocess.run(
-                    [spec['command'], *spec['args']], cwd=cwd, env=env, timeout=timeout,
+                    [spec['command'], *spec['args']], cwd=cwd, env=environment, timeout=timeout,
                     input=('\n'.join(map(json.dumps, requests))+'\n').encode(), capture_output=True)
                 elapsed = time.monotonic() - start
                 self.assertEqual(process.returncode, 0, process.stderr)
@@ -710,24 +740,37 @@ class NativeMarketplace(unittest.TestCase):
                 return detail['citation']
 
             default_citation = verify(project_subdir, canonical | set(local))
-            project = project_subdir.parent
-            subprocess.run([sys.executable, '-B', ROOT/'installers/multiclient/adapter/bind_runtime.py',
-                            '--project', project, '--runtime', ROOT], check=True, capture_output=True)
-            (project/'.engineering-skills/data.json').write_text(json.dumps({'data_root': str(ROOT)}))
-            self.assertFalse(list(project.rglob('*.sqlite*')))
+            if wave:
+                project = wave['project']
+                project_subdir = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='catalog-', dir=project)))
+                bound_env = wave_environment(wave, work)
+                bound_env['UV_CACHE_DIR'] = str(bad_cache)
+            else:
+                project = project_subdir.parent
+                subprocess.run([sys.executable, '-B', ROOT/'installers/multiclient/adapter/bind_runtime.py',
+                                '--project', project, '--runtime', ROOT], check=True, capture_output=True)
+                bound_env = env
+            configure = scopes.enter_context(temporary_project_data(project))
+            configure({'data_root': str(data_root)})
+            database_paths = set(project.rglob('*.sqlite*'))
+            if wave:
+                self.assertTrue(database_paths.isdisjoint(official))
+                self.addCleanup(lambda: self.assertEqual(set(project.rglob('*.sqlite*')), database_paths))
+            else:
+                self.assertFalse(database_paths)
             for cwd in (project, project_subdir):
-                self.assertEqual(verify(cwd, canonical), default_citation)
+                self.assertEqual(verify(cwd, canonical, bound_env), default_citation)
             fixture = work / 'fixture.sqlite3'
             db = sqlite3.connect(fixture)
             try:
                 db.executescript((ROOT/'kb/schema.sql').read_text())
             finally:
                 db.close()
-            (project/'extra.json').write_text(json.dumps({'fixture':str(fixture)}))
-            (project/'.engineering-skills/data.json').write_text(
-                json.dumps({'data_root':str(ROOT),'catalog':'extra.json'}))
+            extra = work/'extra.json' if wave else project/'extra.json'
+            extra.write_text(json.dumps({'fixture':str(fixture)}))
+            configure({'data_root':str(data_root),'catalog':str(extra)})
             for cwd in (project, project_subdir):
-                self.assertEqual(verify(cwd, canonical | {'fixture'}), default_citation)
+                self.assertEqual(verify(cwd, canonical | {'fixture'}, bound_env), default_citation)
 
 
 class PostgresqlDriver(unittest.TestCase):

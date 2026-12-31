@@ -13,7 +13,10 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
+
+from phase1_wave_fixture import WAVE_ENV, file_digest, load_wave, verify_digest
 
 ROOT = Path(__file__).resolve().parents[1]
 PROVIDER_FIXTURE = ROOT / 'tests/fixtures/catalogue-provider'
@@ -33,6 +36,45 @@ def invoke(root, cwd, *args, error=None):
 
 def save(path, obj):
     path.write_text(json.dumps(obj))
+
+
+class Phase1WaveValidationTests(unittest.TestCase):
+    def test_wave_rejects_missing_relative_and_changed_archive_inputs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = root / 'wave.json'
+            archive = root / 'baseline.zip'
+            archive.write_bytes(b'changed archive fixture')
+            record = dict(version=1, source_commit='1' * 40, baseline_archive=str(archive),
+                          baseline_archive_sha256='0' * 64)
+            for value, data, diagnostic in (
+                ('relative.json', record, 'absolute path'),
+                (str(manifest), dict(record, version=True), 'manifest version 1'),
+                (str(manifest), dict(record, source_commit='short'), 'full commit ID'),
+                (str(manifest), dict(record, baseline_archive=str(root / 'missing.zip')), 'existing regular file'),
+                (str(manifest), record, 'baseline_archive: digest differs'),
+                (str(manifest), dict(record, baseline_archive_sha256=file_digest(archive)), 'candidate_archive'),
+            ):
+                with self.subTest(diagnostic=diagnostic), patch.dict(os.environ, {WAVE_ENV: value}):
+                    save(manifest, data)
+                    with self.assertRaisesRegex(ValueError, diagnostic):
+                        load_wave()
+
+    def test_wave_rejects_project_outside_private_wave_root(self):
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as outside:
+            root = Path(temporary).resolve()
+            candidate = root / 'candidate.zip'
+            baseline = root / 'baseline.zip'
+            candidate.write_bytes(b'candidate fixture')
+            baseline.write_bytes(b'baseline fixture')
+            manifest = root / 'wave.json'
+            save(manifest, dict(version=1, source_commit='1' * 40, baseline_archive=str(baseline),
+                                baseline_archive_sha256=file_digest(baseline), candidate_archive=str(candidate),
+                                candidate_archive_sha256=file_digest(candidate), candidate_runtime=str(root),
+                                project=outside, home=str(root), state_root=str(root)))
+            with patch.dict(os.environ, {WAVE_ENV: str(manifest)}):
+                with self.assertRaisesRegex(ValueError, 'owner-private wave root'):
+                    load_wave()
 
 
 class InstallerRecordTests(unittest.TestCase):
@@ -312,7 +354,11 @@ class PackageTests(unittest.TestCase):
         metas=[json.loads((ROOT/'installers'/name/'CANDIDATE.json').read_text()) for name in ('codex-cli','multiclient')]
         name=metas[0]['candidate_archive']; target=self.work/name
         self.assertTrue(all(m['candidate_archive_receipt']==name+'.sha256' for m in metas))
-        invoke(ROOT,self.work,'build',target)
+        if self.wave:
+            self.assertEqual(self.archive.name, name)
+            self.archive_copy()
+        else:
+            invoke(ROOT,self.work,'build',target)
         command=['sha256sum','-c',name+'.sha256']
         self.assertEqual(subprocess.run(command,cwd=self.work,capture_output=True).returncode,0)
         with target.open('ab') as out:
@@ -323,16 +369,37 @@ class PackageTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.work = Path(temp.name).resolve()
-        self.install = self.work / 'installed'
-        self.archive = self.work / 'release.zip'
-        self.build = invoke(ROOT, self.work, 'build', self.archive)
+        self.wave = load_wave()
+        if self.wave:
+            self.install = self.wave['candidate_runtime']
+            self.archive = self.wave['candidate_archive']
+            self.build = self.wave['candidate_build']
+            self.addCleanup(verify_digest, self.archive, self.wave['candidate_archive_sha256'], 'candidate_archive')
+        else:
+            self.install = self.work / 'installed'
+            self.archive = self.work / 'release.zip'
+            self.build = invoke(ROOT, self.work, 'build', self.archive)
         self.manifest = json.loads((ROOT / 'engineering-package.json').read_text())
         with ZipFile(self.archive) as archive:
             self.assertEqual(sorted(archive.namelist()), sorted(self.manifest['files']))
             for name in archive.namelist():
                 self.assertFalse({'_local','.git','__pycache__'}.intersection(Path(name).parts))
                 self.assertNotIn(str(ROOT.parent).encode(), archive.read(name))
-            archive.extractall(self.install)
+            if not self.wave:
+                archive.extractall(self.install)
+
+    def archive_copy(self):
+        if not self.wave:
+            return self.archive
+        target = self.work / self.archive.name
+        shutil.copyfile(self.archive, target)
+        receipt = self.archive.with_name(self.archive.name + '.sha256')
+        shutil.copyfile(receipt, self.work / receipt.name)
+        return target
+
+    def mutable_install(self):
+        if self.wave:
+            self.install = Path(shutil.copytree(self.install, self.work / 'installed'))
 
     def test_license_bytes_from_checkout_archive_and_relocated_builder(self):
         accepted = (ROOT / 'LICENSE').read_bytes()
@@ -341,26 +408,37 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(source.read('LICENSE'), accepted)
         self.assertEqual((self.install / 'LICENSE').read_bytes(), accepted)
         relocated = self.work / 'relocated.zip'
+        if self.wave:
+            self.mutable_install()
+            build = runpy.run_path(str(self.install / 'scripts/package.py'))['build']
+            with patch.dict(build.__globals__, write_archive=lambda destination, entries: {'entries': dict(entries)}):
+                prepared = build(self.manifest, relocated)
+            self.assertEqual(prepared['broken_links'], {'count': 0, 'items': []})
+            self.assertEqual(prepared['entries']['LICENSE'].read_bytes(), accepted)
+            self.assertFalse(relocated.exists())
+            return
         rebuilt = invoke(self.install, self.work, 'build', relocated)
         self.assertEqual(rebuilt['broken_links'], {'count': 0, 'items': []})
         with ZipFile(relocated) as candidate:
             self.assertEqual(candidate.read('LICENSE'), accepted)
 
     def test_candidate_receipt_refuses_archive_with_replaced_license_bytes(self):
-        revised = self.archive.with_suffix('.revised.zip')
+        target = self.archive_copy()
+        revised = target.with_suffix('.revised.zip')
         with ZipFile(self.archive) as source, ZipFile(revised, 'w') as destination:
             for name in source.namelist():
                 payload = source.read(name)
                 destination.writestr(name, payload + b'\nDifferent fixture license terms.\n' if name == 'LICENSE' else payload)
         with ZipFile(self.archive) as source, ZipFile(revised) as destination:
             self.assertEqual([name for name in source.namelist() if source.read(name) != destination.read(name)], ['LICENSE'])
-        revised.replace(self.archive)
-        checked = subprocess.run(['sha256sum', '-c', self.archive.name + '.sha256'],
+        revised.replace(target)
+        checked = subprocess.run(['sha256sum', '-c', target.name + '.sha256'],
                                  cwd=self.work, capture_output=True, text=True)
         self.assertNotEqual(checked.returncode, 0)
-        self.assertIn(self.archive.name + ': FAILED', checked.stdout)
+        self.assertIn(target.name + ': FAILED', checked.stdout)
 
     def test_missing_manifest_license_copy_refuses_archive_and_receipt(self):
+        self.mutable_install()
         modified = dict(self.manifest, files=[name for name in self.manifest['files'] if name != 'LICENSE'])
         save(self.install / 'engineering-package.json', modified)
         output = self.work / 'omitted-license.zip'
@@ -369,6 +447,7 @@ class PackageTests(unittest.TestCase):
         self.assertFalse((self.work / 'omitted-license.zip.sha256').exists())
 
     def test_missing_listed_license_source_refuses_archive_and_receipt(self):
+        self.mutable_install()
         (self.install / 'LICENSE').unlink()
         output = self.work / 'missing-license.zip'
         invoke(self.install, self.work, 'build', output, error='controlled-language-grammars.json: LICENSE: absent.')
@@ -376,15 +455,17 @@ class PackageTests(unittest.TestCase):
         self.assertFalse((self.work / 'missing-license.zip.sha256').exists())
 
     def test_build_writes_a_receipt_and_leaves_no_local_settings_and_no_broken_link(self):
-        receipt = self.work / 'release.zip.sha256'
+        receipt = self.archive.with_name(self.archive.name + '.sha256')
         self.assertEqual((self.build['receipt'], self.build['broken_links']), (str(receipt), {'count': 0, 'items': []}))
-        self.assertEqual(receipt.read_text(), f"{hashlib.sha256(self.archive.read_bytes()).hexdigest()}  release.zip\n")
+        self.assertEqual(receipt.read_text(), f"{file_digest(self.archive)}  {self.archive.name}\n")
         self.assertTrue((self.install / '.env.example').is_file())
         self.assertFalse([path for name in ('.env', '.env.local') for path in self.install.rglob(name)])
         # The installed copy builds a package too. A manifest with a local settings file stops the build with its name.
-        self.archive.unlink()
-        invoke(self.install, self.work, 'build', self.archive, error='digest receipt already exists')
-        self.assertFalse(self.archive.exists())
+        self.mutable_install()
+        target = self.archive_copy()
+        target.unlink()
+        invoke(self.install, self.work, 'build', target, error='digest receipt already exists')
+        self.assertFalse(target.exists())
         for name in ('.env', 'tools/.env.local'):
             (self.install / name).write_text('KEY=private\n')
             save(self.install / 'engineering-package.json', dict(self.manifest, files=[*self.manifest['files'], name]))
@@ -405,6 +486,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(absent, {})
 
     def test_an_installed_copy_runs_one_iteration_in_the_project_of_a_user(self):
+        self.mutable_install()
         def digests():
             return {str(path.relative_to(self.install)): hashlib.sha256(path.read_bytes()).hexdigest()
                     for path in self.install.rglob('*') if path.is_file() and '_local' not in path.parts}
@@ -549,36 +631,73 @@ class PackageTests(unittest.TestCase):
                      'physical page', 'search_discoveries', 'read-only'):
             self.assertIn(term, discovery_guide)
 
-        project = self.work/'bound-project'
-        project.mkdir()
-        binder = self.install/'installers/multiclient/adapter/bind_runtime.py'
-        bound = subprocess.run([sys.executable, '-B', str(binder), '--project', str(project),
-                                '--runtime', str(self.install)], cwd=self.work,
-                               capture_output=True, text=True)
-        self.assertEqual(bound.returncode, 0, bound.stderr)
+        if self.wave:
+            project = self.wave['project']
+            settings = project / '.engineering-skills'
+            self.assertEqual(settings.resolve(), settings)
+            binding_path = settings / 'binding.json'
+            self.assertEqual(binding_path.resolve(), binding_path)
+            binding_bytes = binding_path.read_bytes()
+            data_path = settings / 'data.json'
+            self.assertFalse(data_path.is_symlink())
+            data_bytes = data_path.read_bytes() if data_path.exists() else None
+            binding = json.loads(binding_bytes)
+            relative = Path(binding['runtime_path'])
+            self.assertFalse(relative.is_absolute())
+            self.assertNotIn('..', relative.parts)
+            self.assertTrue(relative.is_relative_to(Path('.engineering-skills/runtime')))
+            self.assertFalse((project / relative).resolve().is_relative_to(self.install))
+            self.assertEqual(binding['package_version'], self.wave['candidate_build']['version'])
+            interpreter = self.wave['interpreter']
+            env = dict(os.environ, HOME=str(self.wave['home']), XDG_STATE_HOME=str(self.wave['state_root']))
+            for name in ('PYTHONPATH', 'ENGINEERING_SKILLS_BINDING', 'ENGINEERING_SKILLS_RUNTIME'):
+                env.pop(name, None)
+        else:
+            project = self.work/'bound-project'
+            project.mkdir()
+            binder = self.install/'installers/multiclient/adapter/bind_runtime.py'
+            bound = subprocess.run([sys.executable, '-B', str(binder), '--project', str(project),
+                                    '--runtime', str(self.install)], cwd=self.work,
+                                   capture_output=True, text=True)
+            self.assertEqual(bound.returncode, 0, bound.stderr)
+            binding = json.loads(bound.stdout)
+            interpreter = sys.executable
+            env = None
         helper = project/'.engineering-skills/run.py'
         def routed(detail):
-            reply = subprocess.run([sys.executable, '-B', str(helper), 'scripts/package.py', 'route', 'architect',
-                                    '--detail', detail], cwd=project, capture_output=True, text=True)
+            reply = subprocess.run([interpreter, '-B', str(helper), 'scripts/package.py', 'route', 'architect',
+                                    '--detail', detail], cwd=project, env=env, capture_output=True, text=True)
             self.assertEqual(reply.returncode, 0, reply.stderr)
             return json.loads(reply.stdout), reply.stderr
         self.assertNotIn('runtime_state', routed('full')[0])
         changed = 'README.md'
-        edited = project/json.loads(bound.stdout)['runtime_path']/changed
+        edited = project/binding['runtime_path']/changed
+        self.assertEqual(edited.resolve(), edited)
         original = edited.read_bytes()
-        edited.write_bytes(original + b'\nchanged\n')
-        for detail in ('full', 'compact'):
-            reply, message = routed(detail)
-            self.assertEqual((reply['runtime_state'], reply['runtime_changed_files']), ('MODIFIED', [changed]))
-            self.assertIn('1 files of this runtime differ', reply['runtime_message'])
-            self.assertIn(changed, message)
-        edited.write_bytes(original)
-        help_result = subprocess.run([sys.executable, '-B', str(helper), 'kb/search_index.py', '--help'],
-                                     cwd=self.work, capture_output=True, text=True)
+        if self.wave:
+            self.assertEqual(hashlib.sha256(original).hexdigest(), binding['code_sha256'][changed])
+        mutation = original + b'\nchanged\n'
+        edited.write_bytes(mutation)
+        try:
+            for detail in ('full', 'compact'):
+                reply, message = routed(detail)
+                self.assertEqual((reply['runtime_state'], reply['runtime_changed_files']), ('MODIFIED', [changed]))
+                self.assertIn('1 files of this runtime differ', reply['runtime_message'])
+                self.assertIn(changed, message)
+        finally:
+            self.assertEqual(edited.resolve(), edited)
+            verify_digest(edited, hashlib.sha256(mutation).hexdigest(), 'temporary README mutation')
+            edited.write_bytes(original)
+            self.assertEqual(edited.read_bytes(), original)
+            if self.wave:
+                self.assertEqual(binding_path.read_bytes(), binding_bytes)
+                self.assertEqual(data_path.read_bytes() if data_path.exists() else None, data_bytes)
+        help_result = subprocess.run([interpreter, '-B', str(helper), 'kb/search_index.py', '--help'],
+                                     cwd=project, env=env, capture_output=True, text=True)
         self.assertEqual(help_result.returncode, 0, help_result.stderr)
         self.assertIn('build', help_result.stdout)
-        discovery_help = subprocess.run([sys.executable, '-B', str(helper), 'kb/discovery.py', '--help'],
-                                        cwd=self.work, capture_output=True, text=True)
+        discovery_help = subprocess.run([interpreter, '-B', str(helper), 'kb/discovery.py', '--help'],
+                                        cwd=project, env=env, capture_output=True, text=True)
         self.assertEqual(discovery_help.returncode, 0, discovery_help.stderr)
         self.assertIn('prepare', discovery_help.stdout)
         ocr_help = subprocess.run([sys.executable, '-B', str(self.install / 'kb/ocr.py'), '--help'],
@@ -634,6 +753,7 @@ db.close()
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_lookup_in_relocated_provider(self):
+        self.mutable_install()
         sample = json.loads((ROOT / 'tests/fixtures/catalogue-lookup.json').read_text())
         op = json.loads((ROOT / 'contracts/catalogue-lookup.json').read_text())
         provider = self.work / 'cad-models'
@@ -713,6 +833,7 @@ db.close()
         self.assertEqual((row['id'],row['exact']), (sample['id'],sample['exact']))
 
     def test_ambiguous_id_and_broken_heading(self):
+        self.mutable_install()
         path = self.install / 'engineering-package.json'
         entry = self.manifest['components'][0]
         self.manifest['components'].append(entry)

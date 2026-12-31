@@ -16,6 +16,7 @@ import unicodedata
 import tempfile
 import unittest
 from unittest.mock import patch
+from phase1_wave_fixture import absolute_path, load_wave
 
 KB = Path(__file__).resolve().parents[1] / 'kb'
 sys.path[:0] = [str(KB), str(Path(__file__).resolve().parent)]
@@ -31,10 +32,10 @@ def digest(path):
 
 
 @contextmanager
-def client(*args, runtime=KB, launcher=None, cwd=None):
+def client(*args, runtime=KB, launcher=None, cwd=None, interpreter=sys.executable, env=None):
     command = [launcher, "kb/resources.py"] if launcher else [runtime/"resources.py"]
-    with subprocess.Popen([sys.executable, '-B', *command, *args],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=cwd) as process:
+    with subprocess.Popen([interpreter, '-B', *command, *args],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=cwd, env=env) as process:
         ident = 0
 
         def send(method, params=None, notify=False):
@@ -60,6 +61,62 @@ def client(*args, runtime=KB, launcher=None, cwd=None):
             process.stdin.close()
             if process.wait(timeout=10):
                 raise AssertionError('stdio server failed')
+
+
+def wave_environment(wave, scratch):
+    env = dict(os.environ, HOME=str(wave["home"]), XDG_STATE_HOME=str(wave["state_root"]),
+               ENGINEERING_SKILLS_STATE=str(scratch / "fixture-state"),
+               XDG_CACHE_HOME=str(scratch / "cache"), XDG_CONFIG_HOME=str(scratch / "config"))
+    for key in ("PYTHONPATH", "ENGINEERING_SKILLS_BINDING", "ENGINEERING_SKILLS_RUNTIME",
+                "ENGINEERING_SKILLS_WORKSPACE_FILE"):
+        env.pop(key, None)
+    return env
+
+
+@contextmanager
+def temporary_project_data(project):
+    path = project / ".engineering-skills/data.json"
+    if path.resolve() != path:
+        raise ValueError(f"indirect wave project data path: {path}")
+    original = path.read_bytes() if path.exists() else None
+    mode = path.stat().st_mode & 0o777 if original is not None else 0o600
+    expected = original
+
+    def configure(data):
+        nonlocal expected
+        if path.resolve() != path:
+            raise ValueError(f"indirect wave project data path: {path}")
+        current = path.read_bytes() if path.exists() else None
+        if current != expected:
+            raise ValueError(f"wave project data changed outside fixture: {path}")
+        payload = None if data is None else json.dumps(data).encode()
+        if payload is None:
+            if current is not None:
+                path.unlink()
+        elif current is None:
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "wb") as stream:
+                stream.write(payload)
+        else:
+            path.write_bytes(payload)
+        expected = payload
+
+    try:
+        yield configure
+    finally:
+        if path.resolve() != path:
+            raise ValueError(f"indirect wave project data path: {path}")
+        current = path.read_bytes() if path.exists() else None
+        if current != expected:
+            raise ValueError(f"wave project data changed before restoration: {path}")
+        if current != original:
+            if original is None:
+                path.unlink()
+            elif current is None:
+                with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "wb") as stream:
+                    os.fchmod(stream.fileno(), mode)
+                    stream.write(original)
+            else:
+                path.write_bytes(original)
 
 
 class Catalog(unittest.TestCase):
@@ -540,16 +597,32 @@ class Catalog(unittest.TestCase):
 
 
     def test_shipped_snapshots(self):
-        files = {k: KB.parent/v for k, v in json.loads((KB/'mcp-catalog.json').read_text()).items()}
+        wave = load_wave()
+        canonical = absolute_path(wave.get('canonical_data_root', str(KB.parent)), 'canonical_data_root') if wave else KB.parent
+        files = {k: canonical/v for k, v in json.loads((KB/'mcp-catalog.json').read_text()).items()}
         if any(not path.is_file() for path in files.values()):
+            if wave:
+                self.fail('wave requires the official databases in place')
             self.skipTest('requires the three official databases')
         before = {p: digest(p) for p in files.values()}
-        binder = KB.parent/'installers/multiclient/adapter/bind_runtime.py'
-        subprocess.run([sys.executable, '-B', binder, '--project', self.root, '--runtime', KB.parent],
-                       check=True, capture_output=True)
-        helper = self.root/'.engineering-skills/run.py'
-        self.assertFalse(list(self.root.rglob('*.sqlite3')))
-        with client('mcp', launcher=helper, cwd=self.root) as send:
+        self.addCleanup(lambda: self.assertEqual(before, {p: digest(p) for p in files.values()}))
+        project = wave['project'] if wave else self.root
+        interpreter = wave['interpreter'] if wave else sys.executable
+        env = wave_environment(wave, self.root) if wave else None
+        if not wave:
+            binder = KB.parent/'installers/multiclient/adapter/bind_runtime.py'
+            subprocess.run([interpreter, '-B', binder, '--project', project, '--runtime', KB.parent],
+                           check=True, capture_output=True)
+        helper = project/'.engineering-skills/run.py'
+        configure = self.enterContext(temporary_project_data(project))
+        configure(None)
+        database_paths = set(project.rglob('*.sqlite3'))
+        if wave:
+            self.assertTrue(database_paths.isdisjoint(files.values()))
+            self.addCleanup(lambda: self.assertEqual(set(project.rglob('*.sqlite3')), database_paths))
+        else:
+            self.assertFalse(database_paths)
+        with client('mcp', launcher=helper, cwd=project, interpreter=interpreter, env=env) as send:
             for row in self.call(send, 'list_kbs'):
                 self.assertIn('no designated', row['error'])
         data = self.root/'data'
@@ -558,20 +631,19 @@ class Catalog(unittest.TestCase):
         wrong.parent.mkdir(parents=True)
         with closing(sqlite3.connect(wrong)) as db:
             db.executescript((KB/'schema.sql').read_text())
-        owner_file = helper.parent/'data.json'
-        owner_file.write_text(json.dumps(dict(data_root=str(data))))
-        with client('mcp', launcher=helper, cwd=self.root) as send:
+        configure(dict(data_root=str(data)))
+        with client('mcp', launcher=helper, cwd=project, interpreter=interpreter, env=env) as send:
             rows = {row['kb']: row for row in self.call(send, 'list_kbs')}
             self.assertIn('expected ontology', rows['engineering']['error'])
             self.assertIn('missing file', rows['controlled-language']['error'])
         self.config.write_text(json.dumps(dict(project=str(wrong))))
-        owner_file.write_text(json.dumps(dict(data_root=str(KB.parent), catalog=self.config.name)))
-        deny = subprocess.run([sys.executable, '-B', helper, 'kb/resources.py', '--db',
-                               files['engineering'], 'mcp'], capture_output=True, text=True)
+        configure(dict(data_root=str(canonical), catalog=str(self.config)))
+        deny = subprocess.run([interpreter, '-B', helper, 'kb/resources.py', '--db',
+                               files['engineering'], 'mcp'], cwd=project, env=env, capture_output=True, text=True)
         self.assertNotEqual(deny.returncode, 0)
         self.assertIn('bound MCP', deny.stderr)
         private_digest = digest(wrong)
-        with client('mcp', launcher=helper, cwd=self.root) as send:
+        with client('mcp', launcher=helper, cwd=project, interpreter=interpreter, env=env) as send:
             tools = send('tools/list')['tools']
             self.assertTrue(all(t['annotations']['readOnlyHint'] for t in tools))
             listed = {r['kb']: r for r in self.call(send, 'list_kbs')}

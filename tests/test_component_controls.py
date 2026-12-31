@@ -11,11 +11,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 from harness import action_mcp, components, interface, operations, policy
 from harness.cli import control, prompt_hook
 from harness.state import Store
+from phase1_wave_fixture import load_wave
 
-ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "kb"))
 from mcp_catalog import serve_catalog
 
@@ -301,27 +303,57 @@ class ComponentControls(unittest.TestCase):
         self.assertEqual((ping["id"], ping["result"]), (3, {}))
 
     def test_project_identity_is_shared_across_bound_subdirectory_launchers(self):
-        binder = ROOT / "installers/multiclient/adapter/bind_runtime.py"
-        subprocess.run([sys.executable, "-B", binder, "--project", self.project, "--runtime", ROOT],
-                       cwd=self.project, check=True, capture_output=True)
-        child = self.project / "subdirectory"
-        child.mkdir()
-        control(self.store, "/eng_sk_harness off")
+        from test_mcp_catalog import wave_environment
+
+        wave = load_wave()
+        if wave:
+            project = wave["project"]
+            interpreter = wave["interpreter"]
+            env = wave_environment(wave, self.root)
+            child = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="identity-", dir=project)))
+        else:
+            project, interpreter, env = self.project, sys.executable, None
+            binder = ROOT / "installers/multiclient/adapter/bind_runtime.py"
+            subprocess.run([interpreter, "-B", binder, "--project", project, "--runtime", ROOT],
+                           cwd=project, check=True, capture_output=True)
+            child = project / "subdirectory"
+            child.mkdir()
+        helper = project / ".engineering-skills/run.py"
+
+        if wave:
+            from functools import partial
+            from test_harness import temporary_launcher_policy
+
+            def installed_control(value, run=subprocess.run):
+                reply = run([interpreter, "-B", helper, "scripts/eng_sk.py", "control",
+                             f"/eng_sk_harness {value}"], cwd=project, env=env, check=True,
+                            capture_output=True, text=True)
+                return json.loads(reply.stdout)["policy"]["harness"]
+
+            prior = installed_control("status")
+            self.addCleanup(lambda: self.assertEqual(installed_control("status"), prior))
+            apply = self.enterContext(temporary_launcher_policy(env, self.root))
+            set_harness = partial(installed_control, run=partial(apply, subprocess.run))
+        else:
+            def set_harness(value):
+                control(self.store, f"/eng_sk_harness {value}")
+
+        set_harness("off")
         prefixes = [
             [ROOT / "scripts/eng_sk.py", "route"],
             [ROOT / "scripts/package.py", "route"],
             [ROOT / "installers/native/launch.py", "route"],
-            [self.project / ".engineering-skills/run.py", "scripts/eng_sk.py", "route"],
+            [helper, "scripts/eng_sk.py", "route"],
         ]
         for prefix in prefixes:
             with self.subTest(prefix=prefix):
-                reply = subprocess.run([sys.executable, "-B", *prefix, "architect"], cwd=child,
-                                       capture_output=True, text=True)
+                reply = subprocess.run([interpreter, "-B", *prefix, "architect"], cwd=child,
+                                       env=env, capture_output=True, text=True)
                 self.assertEqual(reply.returncode, 2)
                 self.assertIn("harness off", reply.stderr)
-        control(self.store, "/eng_sk_harness on")
+        set_harness("on")
         for prefix in prefixes:
-            reply = subprocess.check_output([sys.executable, "-B", *prefix, "architect"], cwd=child, text=True)
+            reply = subprocess.check_output([interpreter, "-B", *prefix, "architect"], cwd=child, env=env, text=True)
             data = json.loads(reply)
             self.assertEqual(data.get("route", data)["mode"], "wait")
 

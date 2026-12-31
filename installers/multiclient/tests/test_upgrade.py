@@ -1,4 +1,4 @@
-"""Upgrade regressions of the multi-client setup. The Python installer of the multi-client setup installs each test project."""
+"""Upgrade regressions using standalone setup or the shared release-wave lifecycle."""
 import hashlib
 import json
 import os
@@ -9,23 +9,117 @@ import sys
 import tempfile
 import unittest
 
-from test_multiclient import ROOT, RUNTIME, project_modules
-
-# The temporary folder can stand behind a symbolic link. BASELINE and RUNTIME then need one form of the path.
-RUNTIME = RUNTIME.resolve()
-
+ROOT = Path(__file__).resolve().parents[1]
 UPGRADE = ROOT / 'adapter/project_upgrade.py'
-BASELINE = Path(os.environ.get('ENGINEERING_SKILLS_TEST_BASELINE', RUNTIME)).resolve()
+sys.path.insert(0, str(ROOT.parents[1] / 'tests'))
+from phase1_wave_fixture import WAVE_ENV, absolute_path, load_wave
+
+if os.environ.get(WAVE_ENV):
+    sys.path.insert(0, str(ROOT / 'adapter'))
+    import project_setup
+    import project_upgrade
+
+    def project_modules():
+        return project_setup, project_upgrade
+
+    WAVE = load_wave()
+    RUNTIME = WAVE['candidate_runtime']
+    BASELINE = WAVE['baseline_runtime']
+else:
+    from test_multiclient import RUNTIME, project_modules
+
+    WAVE = None
+    RUNTIME = RUNTIME.resolve()
+    BASELINE = Path(os.environ.get('ENGINEERING_SKILLS_TEST_BASELINE', RUNTIME)).resolve()
+
 VERSION = json.loads((RUNTIME / 'engineering-package.json').read_text())['version']
+
+
+def materialize_client_fixture(project, stage):
+    """Populate a synthetic upgrade input from the setup preview without installing a client."""
+    setup, _ = project_modules()
+    plan = json.loads((stage / 'plan.json').read_bytes())
+    runtime_rel = Path(plan['runtime_relative'])
+    runtime = project / runtime_rel
+    runtime.parent.mkdir(parents=True, exist_ok=True)
+    (stage / 'runtime').rename(runtime)
+    state = project / '.engineering-skills'
+    shutil.copyfile(stage / 'run.py', state / 'run.py')
+    _, files = setup.read_manifest(runtime)
+    client = plan['client']
+    selected = plan['selected_skills']
+    binding = dict(package_version=plan['package_version'], runtime_path=str(runtime_rel),
+                   code_binding_version=1, scope='project', clients=[client],
+                   selected_skills=selected, runtime_helper_sha256=plan['staged_helper_sha256'],
+                   code_sha256=setup.code_digests(runtime, files))
+    instruction = project / plan['instruction_file']
+    prior = instruction.read_bytes() if instruction.exists() else b''
+    rendered, suffix = setup.merged_instruction(prior, client)
+    registry = {'schema': 1, 'clients': {client: {
+        **{name: plan[name] for name in ('skills_dir', 'instruction_file', 'selected_skills',
+                                         'command_skills', 'package_version', 'runtime_tree_sha256')},
+        'label': plan['client_label'],
+        'prior_instruction_present': plan['existing_instruction_sha256'] is not None,
+        'prior_instruction_bytes': len(prior),
+        'prior_instruction_sha256': plan['existing_instruction_sha256'],
+        'managed_instruction_suffix_bytes': len(suffix),
+        'managed_instruction_suffix_sha256': setup.sha_bytes(suffix),
+    }}}
+    lock_path = project / 'skills-lock.json'
+    lock = setup.read_skill_lock(lock_path) if lock_path.exists() else {'version': setup.LOCK_VERSION, 'skills': {}}
+    for name in selected:
+        destination = project / plan['skills_dir'] / name
+        shutil.copytree(runtime / 'skills' / name, destination)
+        lock['skills'][name] = setup.lock_entry(runtime, runtime_rel, name)
+    instruction.write_bytes(rendered)
+    for path, value in ((state / 'binding.json', binding), (state / 'registry.json', registry),
+                        (lock_path, lock)):
+        path.write_bytes(setup.json_bytes(value))
+
+
+def materialize_binding_fixture(project, source):
+    """Write a synthetic standalone binding from a projected file fixture."""
+    setup, _ = project_modules()
+    package, files = setup.read_manifest(source)
+    version = package['version']
+    state = project / '.engineering-skills'
+    tree = state / 'runtime'
+    tree.mkdir(parents=True)
+    stage = tree / 'staged'
+    setup.stage_runtime(source, files, stage)
+    runtime = tree / f'{version}-{setup.tree_hash(stage)[:12]}'
+    stage.rename(runtime)
+    helper = runtime / 'installers/multiclient/adapter/run.py'
+    shutil.copyfile(helper, state / 'run.py')
+    (state / 'binding.json').write_bytes(setup.json_bytes(dict(
+        package_version=version, runtime_path=str(runtime.relative_to(project)),
+        code_binding_version=1, scope='project', clients=[], selected_skills=[],
+        runtime_helper_sha256=setup.sha_file(helper), code_sha256=setup.code_digests(runtime, files))))
 
 
 class ProjectUpgradeTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(prefix='engineering-project-upgrade-')
+        temp = tempfile.TemporaryDirectory(prefix='engineering-project-upgrade-',
+                                           dir=WAVE['private_root'] if WAVE else None)
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
+        if WAVE and self._testMethodName in (
+                'test_conflicts_abort_and_interrupted_update_recovers',
+                'test_upgrade_restore_lock_and_rollback',
+                'test_registered_client_update_changes_version'):
+            self.project = WAVE['project']
+            self.stage = WAVE['upgrade_stage']
+            self.binding = self.project / '.engineering-skills/binding.json'
+            self.lock = self.project / 'skills-lock.json'
+            self.skill = self.project / '.agents/skills/engineering-discussion/SKILL.md'
+            return
         self.project = self.root / 'project'
         self.project.mkdir()
+        if WAVE and self._testMethodName in (
+                'test_code_only_0529_binding_adds_command_skills_preserves_collision_and_rolls_back',
+                'test_same_runtime_adds_and_removes_command_only_layout_with_rollback',
+                'test_standalone_binding_upgrades_without_registry_and_rolls_back'):
+            return
         (self.project / 'AGENTS.md').write_bytes(b'# Owner instructions\n\nRetain this text.\n')
         (self.project / 'private.txt').write_bytes(b'owner file\r\n')
         private = self.project / '.engineering-skills/private'
@@ -52,7 +146,10 @@ class ProjectUpgradeTests(unittest.TestCase):
         setup = self.root / 'setup'
         staged = self.call(SETUP, 'stage', '--client', 'codex-cli', '--project', self.project,
                            '--stage-dir', setup, '--runtime', baseline, '--skill', 'engineering-discussion')
-        self.call(SETUP, 'apply', '--stage-dir', setup, '--approval', json.loads(staged.stdout)['plan_id'])
+        if WAVE:
+            materialize_client_fixture(self.project, setup)
+        else:
+            self.call(SETUP, 'apply', '--stage-dir', setup, '--approval', json.loads(staged.stdout)['plan_id'])
         self.stage = self.root / 'update'
         self.binding = self.project / '.engineering-skills/binding.json'
         self.lock = self.project / 'skills-lock.json'
@@ -206,7 +303,117 @@ class ProjectUpgradeTests(unittest.TestCase):
         self.update('rollback')
         self.assertEqual(self.old_cache(), old)
 
+    def reviewed_wave(self, *phases):
+        phase = WAVE['upgrade_phase']
+        self.assertIn(phase, phases)
+        self.assertTrue(self.stage.resolve().is_relative_to(WAVE['private_root']))
+        plan = json.loads((self.stage / 'plan.json').read_bytes())
+        _, upgrade = project_modules()
+        token = plan['plan_id']
+        self.assertEqual(token, upgrade.plan_id({key: value for key, value in plan.items() if key != 'plan_id'}))
+        self.assertEqual(self.project, Path(plan['project']))
+        self.assertEqual(['claude-code', 'codex-cli'], plan['clients'])
+        self.assertEqual(VERSION, plan['new_version'])
+        if phase != 'pre-apply':
+            applied = json.loads(WAVE['upgrade_receipt'].read_bytes())
+            self.assertEqual(('APPLIED', str(self.project), plan['plan_id']),
+                             (applied['status'], applied['project'], applied['plan_id']))
+        if phase == 'restored':
+            restored = json.loads(WAVE['upgrade_rollback_receipt'].read_bytes())
+            self.assertEqual(('ROLLED_BACK', str(self.project), plan['plan_id']),
+                             (restored['status'], restored['project'], restored['plan_id']))
+        return phase, plan
+
+    def verify_wave_rows(self, phase, plan):
+        _, upgrade = project_modules()
+        side = 'after' if phase == 'active' else 'before'
+        for row in plan['paths']:
+            with self.subTest(path=row['path'], phase=phase):
+                rel = Path(row['path'])
+                self.assertFalse(rel.is_absolute() or '..' in rel.parts)
+                actual = upgrade.fingerprint(self.project, rel)
+                self.assertEqual(row[side], list(actual) if actual is not None else None)
+        if phase != 'active':
+            prior = upgrade.runtime_stamp(self.project, Path(plan['old_runtime']), False)
+            self.assertEqual(plan['old_runtime_fingerprint'], prior)
+        preserved = WAVE['upgrade_preserved']
+        self.assertIn('.engineering-skills/data.json', preserved)
+        self.assertGreater(len(preserved), 1)
+        for name, digest in preserved.items():
+            path = self.project / name
+            self.assertTrue(path.resolve().is_relative_to(self.project))
+            self.assertEqual(digest, hashlib.sha256(path.read_bytes()).hexdigest(), name)
+
+    def verify_wave_conflicts_and_recovery(self):
+        phase, plan = self.reviewed_wave('pre-apply')
+        receipt_path = absolute_path(WAVE['upgrade_preflight_receipt'], 'upgrade_preflight_receipt')
+        self.assertEqual(receipt_path.parent, receipt_path.parent.resolve())
+        self.assertTrue(receipt_path.parent.is_relative_to(WAVE['private_root']))
+        self.assertFalse(receipt_path.is_relative_to(self.project))
+        self.assertFalse(receipt_path.exists() or receipt_path.is_symlink())
+        self.verify_wave_rows(phase, plan)
+        original = self.binding.read_bytes()
+        edit = b'owner edit\n'
+        try:
+            self.binding.write_bytes(edit)
+            self.assertIn('managed path changed', self.update('apply', ok=False).stderr)
+            self.assertEqual(edit, self.binding.read_bytes())
+        finally:
+            if self.binding.read_bytes() == edit:
+                self.binding.write_bytes(original)
+        original = self.skill.read_bytes()
+        edit = b'Edited skill\n'
+        try:
+            self.skill.write_bytes(edit)
+            result = self.call(UPGRADE, 'stage', '--project', self.project,
+                               '--stage-dir', self.root / 'conflict-stage',
+                               '--runtime', RUNTIME, ok=False)
+            self.assertIn('installed skill changed', result.stderr)
+            self.assertEqual(edit, self.skill.read_bytes())
+        finally:
+            if self.skill.read_bytes() == edit:
+                self.skill.write_bytes(original)
+        before = self.lock.read_bytes()
+        updated = (self.stage / 'after/skills-lock.json').read_bytes()
+        self.assertNotEqual(before, updated)
+        journal = self.binding.parent / 'update-journal.json'
+        self.assertFalse(journal.exists())
+        journal.write_text(json.dumps({'plan_id': plan['plan_id'], 'in_flight': ['skills-lock.json']}))
+        self.lock.write_bytes(updated)
+        self.update('recover')
+        self.assertEqual(before, self.lock.read_bytes())
+        self.assertFalse(journal.exists())
+        self.verify_wave_rows(phase, plan)
+        with receipt_path.open('x', encoding='utf-8') as receipt:
+            json.dump({
+                'plan_id': plan['plan_id'],
+                'plan_sha256': hashlib.sha256((self.stage / 'plan.json').read_bytes()).hexdigest(),
+                'project': str(self.project),
+                'lock_before_sha256': hashlib.sha256(before).hexdigest(),
+                'lock_recovered_sha256': hashlib.sha256(self.lock.read_bytes()).hexdigest(),
+                'binding_conflict': 'managed path changed',
+                'skill_conflict': 'installed skill changed',
+                'journal_removed': not journal.exists(),
+            }, receipt, indent=2)
+            receipt.write('\n')
+
     def test_upgrade_restore_lock_and_rollback(self):
+        if WAVE:
+            phase, plan = self.reviewed_wave('active', 'restored')
+            self.verify_wave_rows(phase, plan)
+            skills = json.loads(self.lock.read_bytes())['skills']
+            baseline_lock = json.loads((self.stage / 'before/skills-lock.json').read_bytes())['skills']
+            self.assertEqual(baseline_lock['owner-unrelated'], skills['owner-unrelated'])
+            if phase == 'active':
+                entry = skills['engineering-discussion']
+                self.assertEqual('local', entry['sourceType'])
+                source = (self.project / entry['source']).resolve()
+                self.assertTrue(source.is_relative_to(self.project))
+                restored = self.root / 'lock-restore' / 'engineering-discussion'
+                shutil.copytree(source / 'skills/engineering-discussion', restored)
+                self.assertEqual(self.skill.read_bytes(), (restored / 'SKILL.md').read_bytes())
+                self.assertFalse((restored.parent / '.engineering-skills').exists())
+            return
         before = {p: p.read_bytes() for p in (self.binding, self.lock, self.skill, self.project / 'AGENTS.md')}
         owner_file = self.project/'.engineering-skills/data.json'
         owner_file.write_bytes(b'{"data_root":"/fixture/first"}')
@@ -258,6 +465,28 @@ class ProjectUpgradeTests(unittest.TestCase):
         self.assertEqual(self.marker.read_bytes(), self.secret)
 
     def test_conflicts_abort_and_interrupted_update_recovers(self):
+        if WAVE:
+            if WAVE['upgrade_phase'] == 'pre-apply':
+                self.verify_wave_conflicts_and_recovery()
+            else:
+                _, plan = self.reviewed_wave('active', 'restored')
+                receipt_path = absolute_path(WAVE['upgrade_preflight_receipt'], 'upgrade_preflight_receipt')
+                self.assertTrue(receipt_path.resolve().is_relative_to(WAVE['private_root']))
+                expected = WAVE['upgrade_preflight_receipt_sha256']
+                raw = receipt_path.read_bytes()
+                self.assertEqual(expected, hashlib.sha256(raw).hexdigest())
+                receipt = json.loads(raw)
+                self.assertEqual(receipt['plan_id'], plan['plan_id'])
+                self.assertEqual(receipt['project'], str(self.project))
+                self.assertEqual(receipt['plan_sha256'],
+                                 hashlib.sha256((self.stage / 'plan.json').read_bytes()).hexdigest())
+                lock_hash = hashlib.sha256((self.stage / 'before/skills-lock.json').read_bytes()).hexdigest()
+                self.assertEqual(receipt['lock_before_sha256'], lock_hash)
+                self.assertEqual(receipt['lock_recovered_sha256'], lock_hash)
+                self.assertEqual(receipt['binding_conflict'], 'managed path changed')
+                self.assertEqual(receipt['skill_conflict'], 'installed skill changed')
+                self.assertIs(receipt['journal_removed'], True)
+            return
         self.preview()
         original = self.binding.read_bytes()
         self.binding.write_bytes(b'owner edit\n')
@@ -280,6 +509,22 @@ class ProjectUpgradeTests(unittest.TestCase):
         self.assertEqual(b'Edited skill\n', self.skill.read_bytes())
 
     def test_registered_client_update_changes_version(self):
+        if WAVE:
+            phase, plan = self.reviewed_wave('active', 'restored')
+            self.verify_wave_rows(phase, plan)
+            version = plan['new_version' if phase == 'active' else 'old_version']
+            self.assertNotEqual(plan['old_version'], plan['new_version'])
+            self.assertEqual(version, json.loads(self.binding.read_bytes())['package_version'])
+            registry = json.loads((self.binding.parent / 'registry.json').read_bytes())
+            for client in ('claude-code', 'codex-cli'):
+                self.assertEqual(version, registry['clients'][client]['package_version'])
+            for client in ('claude-code', 'codex-cli'):
+                row = registry['clients'][client]
+                instructions = (self.project / row['instruction_file']).read_bytes()
+                owner = instructions[:row['prior_instruction_bytes']]
+                self.assertTrue(owner, client)
+                self.assertEqual(row['prior_instruction_sha256'], hashlib.sha256(owner).hexdigest())
+            return
         self.preview()
         self.update('apply')
         claude_file = self.project / 'CLAUDE.md'
@@ -337,7 +582,10 @@ class ProjectUpgradeTests(unittest.TestCase):
         manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
         for skill in commands:
             shutil.rmtree(baseline / 'skills' / skill)
-        self.call(ROOT / 'adapter/bind_runtime.py', '--project', project, '--runtime', baseline, cwd=project)
+        if WAVE:
+            materialize_binding_fixture(project, baseline)
+        else:
+            self.call(ROOT / 'adapter/bind_runtime.py', '--project', project, '--runtime', baseline, cwd=project)
         binding_file = project / '.engineering-skills/binding.json'
         before = binding_file.read_bytes()
         self.assertEqual(json.loads(before)['selected_skills'], [])
@@ -374,7 +622,10 @@ class ProjectUpgradeTests(unittest.TestCase):
         project = self.root / 'same-runtime-project'
         project.mkdir()
         (project / 'AGENTS.md').write_bytes(b'# Owner instructions\n')
-        self.call(ROOT / 'adapter/bind_runtime.py', '--project', project, '--runtime', RUNTIME, cwd=project)
+        if WAVE:
+            materialize_binding_fixture(project, RUNTIME)
+        else:
+            self.call(ROOT / 'adapter/bind_runtime.py', '--project', project, '--runtime', RUNTIME, cwd=project)
         binding_file = project / '.engineering-skills/binding.json'
         original_binding = binding_file.read_bytes()
         original_agents = (project / 'AGENTS.md').read_bytes()
@@ -427,8 +678,11 @@ class ProjectUpgradeTests(unittest.TestCase):
         shutil.copytree(RUNTIME,old_source)
         with (old_source/'README.md').open('ab') as stream:
             stream.write(b'\nStandalone baseline fixture.\n')
-        self.call(ROOT/'adapter/bind_runtime.py','--project',standalone,'--runtime',old_source,
-                  cwd=standalone)
+        if WAVE:
+            materialize_binding_fixture(standalone, old_source)
+        else:
+            self.call(ROOT/'adapter/bind_runtime.py','--project',standalone,'--runtime',old_source,
+                      cwd=standalone)
         binding_path=standalone/'.engineering-skills/binding.json'
         data_path=standalone/'.engineering-skills/data.json'
         private_path=standalone/'project-data.json'
@@ -481,7 +735,7 @@ SETUP = ROOT / 'adapter/project_setup.py'
 
 class LegacyTransition(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
+        temp = tempfile.TemporaryDirectory(dir=WAVE['private_root'] if WAVE else None)
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.project = self.root/'project'
@@ -503,7 +757,10 @@ class LegacyTransition(unittest.TestCase):
         stage = self.root/'install'
         self.run_tool(SETUP, 'stage', '--client', 'codex-cli', '--project', self.project,
                       '--stage-dir', stage, '--runtime', self.source, '--skill', 'engineering-writing')
-        self.run_tool(SETUP, 'apply', '--stage-dir', stage, '--approval', json.loads((stage/'plan.json').read_text())['plan_id'])
+        if WAVE:
+            materialize_client_fixture(self.project, stage)
+        else:
+            self.run_tool(SETUP, 'apply', '--stage-dir', stage, '--approval', json.loads((stage/'plan.json').read_text())['plan_id'])
         self.binding = self.state/'binding.json'
         old = json.loads(self.binding.read_text())
         del old['code_binding_version']
