@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from harness import action_mcp, cli, operations, planning, registry
+from harness import action_mcp, cli, interface, operations, planning, registry
 from harness import state as state_module
 from harness.state import digest, encode
 import test_stage_decisions as stage_fixtures
@@ -96,6 +96,8 @@ class GuardTests(unittest.TestCase):
             self.governed("guarded", ref, "wrong.json", previous_digest=previous)
         with self.assertRaisesRegex(ValueError, "previous digest"):
             self.governed("guarded", ref, target.name)
+        with self.assertRaisesRegex(ValueError, "authorization"):
+            self.governed("another-item", ref, target.name, previous_digest=previous)
         job = self.governed("guarded", ref, target.name, previous_digest=previous)
         self.assertEqual(job["status"], "PENDING")
         options = dict(request_id="guarded", detail="task", since=None, reference=None)
@@ -162,6 +164,14 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(self.run_job("separate")["status"], "VERIFIED")
 
     def test_governed_write_without_output_authority_cannot_dispatch(self):
+        approvals = self.store.snapshot()["decision_events"]
+        prompt = {"hook_event_name": "UserPromptSubmit",
+                  "prompt": "Authorize the measure operation to write unbound.json.", "inspection": True}
+        with patch.object(operations.local_models, "classify", return_value=None):
+            self.invoke("hook", prompt)
+        with self.assertRaisesRegex(ValueError, "no form for this interface"):
+            interface.call(self.store, "decide", {"disposition": "authorize"}, side="action_service")
+        self.assertEqual(self.store.snapshot()["decision_events"], approvals)
         ref = self.fixture.authorize("local", "measure", "unbound")
         self.assertEqual(self.governed("unbound", ref, "unbound.json")["status"], "PENDING")
         with patch.object(registry, "invoke") as worker:
@@ -179,8 +189,12 @@ class GuardTests(unittest.TestCase):
                          "PENDING")
         journal = self.store.base / "state.json"
         before = journal.read_bytes(), target.read_bytes()
+        approvals = self.store.snapshot()["decision_events"]
         with (patch.object(registry, "invoke") as worker,
               patch.object(operations, "publish_candidate") as publish):
+            search = interface.call(self.store, "procedure.find", {"goal": "fixture check"},
+                                    side="action_service")
+            self.assertIn("candidates", search)
             proposal = self.invoke("plan", self.fixture.request, case=None)
             self.assertTrue(proposal["alternatives"])
             reply = self.invoke("hook", {"hook_event_name": "UserPromptSubmit",
@@ -194,6 +208,7 @@ class GuardTests(unittest.TestCase):
             worker.assert_not_called()
             publish.assert_not_called()
         self.assertEqual((journal.read_bytes(), target.read_bytes()), before)
+        self.assertEqual(self.store.snapshot()["decision_events"], approvals)
 
     def test_queued_identity_and_forced_recheck_reject_foreign_receipts(self):
         self.prepare_write("bound-pins", "bound-pins.json")
@@ -204,6 +219,12 @@ class GuardTests(unittest.TestCase):
         for field in ("input", "conditions", "stage_ref", "output_path"):
             changed = dict(original["request"], **{field: "changed"})
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, "prepared request identity"):
+                operations.check_identity(self.store, dict(original, request=changed))
+        for field in ("route_id", "route_revision", "stage_id", "artifact_revision", "authorization_event_id"):
+            ref = original["request"]["stage_ref"]
+            self.assertIn(field, ref)
+            changed = dict(original["request"], stage_ref=dict(ref, **{field: "changed"}))
+            with self.subTest(stage_pin=field), self.assertRaisesRegex(ValueError, "prepared request identity"):
                 operations.check_identity(self.store, dict(original, request=changed))
         self.assertEqual(self.run_job("bound-pins")["status"], "VERIFIED")
         with patch.object(registry, "invoke") as worker:
@@ -235,6 +256,36 @@ class GuardTests(unittest.TestCase):
         self.conversion("after-stop")
         self.assertEqual(self.run_job("after-stop")["status"], "VERIFIED")
         self.assertEqual(stored["gap"], "stage stopped")
+
+    def test_withdrawal_and_supersession_after_dispatch_preserve_previous_target(self):
+        for action in ("withdraw", "authorize"):
+            with self.subTest(disposition=action):
+                ident = "late-" + action
+                target = self.project / (ident + ".json")
+                before = b'{"previous":true}'
+                target.write_bytes(before)
+                self.prepare_write(ident, target.name, digest(before))
+
+                def change_authority_after_dispatch(*_args):
+                    if action == "withdraw":
+                        self.fixture.event("local", "withdraw-publication", action,
+                                           authorization_event_id="auth-" + ident)
+                    else:
+                        self.fixture.event("local", "supersede-publication", action,
+                                           operation="measure", request_id=ident,
+                                           input_digest=digest(self.fixture.sample), effects=[],
+                                           write=dict(path=target.name, previous_digest=digest(before),
+                                                      output_digest=None))
+                    return {"result": 2}
+
+                with (patch.object(registry, "invoke", side_effect=change_authority_after_dispatch) as worker,
+                      patch.object(operations, "publish_candidate") as publish):
+                    reply = self.run_job(ident)
+                    worker.assert_called_once()
+                    publish.assert_not_called()
+                self.assertEqual(reply["status"], "QUARANTINED")
+                self.assertEqual(target.read_bytes(), before)
+                self.assertEqual(reply["gap"], "execution authorization unavailable or withdrawn")
 
     def test_wrong_output_digest_and_indirect_path_are_blocked(self):
         real = self.project / "actual.json"
@@ -470,8 +521,8 @@ class GuardTests(unittest.TestCase):
         snapshot = {"host": registry.host()}
         key = operations.execution_key(job, snapshot)
         conditions = job["request"]["conditions"]
-        for pin in ("project", "input_digest", "evidence_digest", "revision", "policy_revision",
-                    "object", "purpose", "stage", "datum", "host"):
+        for pin in ("project", "operation", "input_digest", "evidence_digest", "revision",
+                    "policy_revision", "object", "purpose", "stage", "datum", "host"):
             with self.subTest(pin=pin):
                 candidate = dict(job)
                 host = snapshot
@@ -490,6 +541,7 @@ class GuardTests(unittest.TestCase):
             failed = self.run_job("failed")
             self.assertEqual(failed["status"], "FAILED")
             self.assertEqual(self.run_job("failed")["gap"], "stable fixture cause")
+            self.assertEqual(self.invoke("resume", request_id="failed")["fingerprint"], failed["fingerprint"])
             repeated = self.conversion("repeat-failure")
             self.assertEqual(repeated["reuse"]["id"], "failed")
             worker.assert_called_once()
@@ -1510,6 +1562,19 @@ class GuardTests(unittest.TestCase):
             self.assertEqual(interrupted["publication"]["status"], "PREPARED")
             self.assertEqual(digest(path.read_bytes()), interrupted["publication"]["digest"] if after_publish else prior)
             self.assertEqual(self.run_job("independent"), independent)
+            with self.store.transaction() as state:
+                publication = state["jobs"][suffix]["publication"]
+                fingerprint = publication["request_fingerprint"]
+                publication["request_fingerprint"] = "0" * 64
+            with (patch.object(registry, "invoke") as worker,
+                  patch.object(operations, "publish_candidate") as publish):
+                with self.assertRaisesRegex(ValueError, "prepared publication identity"):
+                    self.run_job(suffix)
+                worker.assert_not_called()
+                publish.assert_not_called()
+            self.assertEqual(digest(path.read_bytes()), interrupted["publication"]["digest"] if after_publish else prior)
+            with self.store.transaction() as state:
+                state["jobs"][suffix]["publication"]["request_fingerprint"] = fingerprint
             with patch.object(registry, "invoke") as worker:
                 recovered = self.run_job(suffix)
                 worker.assert_not_called()
