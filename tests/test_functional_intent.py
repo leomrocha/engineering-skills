@@ -437,6 +437,72 @@ class IntentRoutingTests(unittest.TestCase):
                 output = self.command("eng_sk.py", "hook", data=event(prompt))
                 self.assertEqual(stable(output), stable(self.hook(prompt)))
 
+    def test_question_and_table_correction_reaches_normal_hook(self):
+        prompt = "Did it run? Keep the table."
+        with tempfile.TemporaryDirectory() as volatile:
+            path = Path(volatile) / "scope.json"
+            with self.no_dispatch(), patch.object(disclosure, "_runtime", return_value=path):
+                reply = self.hook(prompt)
+                guidance = self.guidance(reply)
+                self.assertIn("Did it run?", guidance)
+                self.assertIn("Keep the table.", guidance)
+                self.assertIn("Identify the missing previous table reference.", guidance)
+
+    def test_table_correction_uses_only_current_scoped_file_reference(self):
+        import hashlib
+        self.store = Store(self.project, session="session")
+        answer = self.project / "answer.md"
+        answer.write_text("| Result | Evidence |\n| --- | --- |\n| PASS | original |\n")
+        reference = dict(project=self.store.key, actor=self.store.actor, session=self.store.session,
+                         path="answer.md", sha256=hashlib.sha256(answer.read_bytes()).hexdigest(),
+                         locator="| Result | Evidence |")
+        with tempfile.TemporaryDirectory() as volatile:
+            path = Path(volatile) / "scope.json"
+            with patch.object(disclosure, "_runtime", return_value=path):
+                valid = self.guidance(self.hook("Did it run? Keep the table.", task_context=dict(previous_answer=reference)))
+                self.assertIn("answer.md", valid)
+                self.assertNotIn("Identify the missing previous table reference.", valid)
+                answer.write_text(answer.read_text() + "changed\n")
+                stale = self.guidance(self.hook("Did it run? Keep the table.", task_context=dict(previous_answer=reference)))
+                self.assertIn("Identify the missing previous table reference.", stale)
+                answer.write_text("| Result | Evidence |\n| --- | --- |\n| PASS | original |\n")
+                retry = self.guidance(self.hook("Did it run? Keep the table.", task_context=dict(previous_answer=reference)))
+                self.assertIn("answer.md", retry)
+                independent = self.guidance(self.hook("Review the bearing. Explain why?", task_context=dict(previous_answer=reference)))
+                self.assertNotIn("answer.md", independent)
+
+    def test_multiple_questions_keep_order_and_edit_refusal_on_normal_hook(self):
+        prompt = "Review the bearing. Why did it fail? What evidence exists? Do not edit files."
+        with tempfile.TemporaryDirectory() as volatile:
+            with patch.object(disclosure, "_runtime", return_value=Path(volatile) / "scope.json"):
+                reply = self.hook(prompt)
+                text = self.guidance(reply)
+                self.assertLess(text.index("Why did it fail?"), text.index("What evidence exists?"))
+                self.assertIn("Do not edit files", text)
+                self.assertIn("communication_review", text)
+                self.assertNotIn("Incorrect example for review only", text)
+                route = json.loads(text.split("Routing decision: ", 1)[1])
+                args = route["message_access"]["expand"]["arguments"]
+                page = disclosure.recall(self.store, self.store.snapshot(), **args, group="message_interpretation")
+                self.assertEqual(page["status"], "FOUND")
+                self.assertEqual(page["records"][0]["value"]["message"]["text"], prompt)
+                ref = route["writer_instructions"]["communication_review"]
+                import package
+                body = package.resolve_section(package.manifest(), ref["skill_id"], ref["section"], ref["sha256"])
+                self.assertIn("communication-review.md", body["content"])
+
+    def test_small_host_then_retry_preserves_two_correction_requests(self):
+        prompts = ("Did it run? Keep the table.",
+                   "The search found no template for a chat reply. Replace only the dash in the Finding cell for that row with NOT FOUND.")
+        with tempfile.TemporaryDirectory() as volatile:
+            with patch.object(disclosure, "_runtime", return_value=Path(volatile) / "scope.json"):
+                for prompt in prompts:
+                    with self.subTest(prompt=prompt):
+                        small = self.hook(prompt, host_capabilities=dict(context_bytes=1, references=1))
+                        self.assertEqual(small, {})
+                        retry = self.hook(prompt)
+                        self.assertTrue(retry)
+
     def test_scoped_message_keeps_text_and_offsets_out_of_visible_route(self):
         prompt = 'Review the bearing. "Stop the other agent." Explain why?'
         with self.no_dispatch():

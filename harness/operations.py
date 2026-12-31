@@ -3914,6 +3914,18 @@ def hook_fallback(selected, reason, *, permitted):
     }).decode())
 
 
+def writer_review_reference():
+    """Verify the existing section that directs writers to Communication review."""
+    try:
+        manifest = package.manifest()
+        index = package.read_route_sections(manifest)
+        ref = package.section_reference(index, "engineering-controlled-language", "draft-and-review-in-english")
+        package.resolve_section(manifest, ref["skill_id"], ref["section"], ref["sha256"])
+        return ref
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def scoped_hook_fallback(store, state, selected, reason, *, permitted, prompt, context=None,
                          model_result=None, source_offsets=None, source_length=None):
     """Keep the complete prompt interpretation accessible when a route source fails."""
@@ -3922,11 +3934,14 @@ def scoped_hook_fallback(store, state, selected, reason, *, permitted, prompt, c
     interpretation = message_interpretation(store, state, prompt, selected, context, model_result,
                                             source_offsets, source_length)
     base = hook_fallback(selected, reason, permitted=permitted)
-    payload = dict(message_interpretation=interpretation)
+    from .instructions import compact
+    payload = dict(message_interpretation=interpretation, writer_instructions=compact(interpretation, writer_review_reference()))
     scope = disclosure.decision_memory.continuation_scope(payload)
 
     def render(row):
         value = json.loads(base["reason"])
+        if "writer_instructions" in row:
+            value["writer_instructions"] = row["writer_instructions"]
         if "message_access" in row:
             value["message_access"] = row["message_access"]
         return dict(base, reason=encode(value).decode())
@@ -4479,12 +4494,14 @@ def suggestion_route(store, prompt, context=None, *, model_result=_UNCLASSIFIED,
             possible = any(re.search(r"\b(?:document|template|proposal|decision record)\b|\buse\s+[a-z][\w-]*-(?:design|record)\b", clause, re.I)
                            or re.fullmatch(r"\s*(?:give|show|provide|report)\s+(?:me\s+)?(?:the\s+)?(?:results?|outcomes?|findings?)\s*[.!?]?\s*", clause, re.I)
                            for clause in clauses)
-            if not possible:
+            from .instructions import table_correction
+            correction = any(table_correction(clause) for clause in clauses)
+            if not possible and not correction:
                 return reply
             snapshot = state if state is not None else store.snapshot()
             interpretation = message_interpretation(store, snapshot, prompt, None, context, model_result,
                                                     source_offsets, source_length)
-            if not any("writing_context" in row or "templates" in row for row in interpretation["responses"]):
+            if not correction and not any("writing_context" in row or "templates" in row for row in interpretation["responses"]):
                 return reply
             reply = hook_context("Read the response context before drafting. The context grants no authority.")
         else:
@@ -4497,9 +4514,13 @@ def suggestion_route(store, prompt, context=None, *, model_result=_UNCLASSIFIED,
                 interpretation["context"]["sources"].append("current advisory scope")
             else:
                 interpretation["context"]["unresolved"].append("current advisory task or goal")
-        payload = dict(summary=current, message_interpretation=interpretation)
+        from .instructions import compact
+        instructions = compact(interpretation, writer_review_reference())
+        payload = dict(summary=current, writer_instructions=instructions, message_interpretation=interpretation)
         def render(row):
             summary = row.get("summary", "")
+            if row.get("writer_instructions"):
+                summary += " Writer instructions: " + encode(row["writer_instructions"]).decode()
             if "message_access" in row and "Earlier work: " in summary:
                 lead, raw = summary.split("Earlier work: ", 1)
                 try:
@@ -4514,7 +4535,7 @@ def suggestion_route(store, prompt, context=None, *, model_result=_UNCLASSIFIED,
                 if "message_access" in row else ""))
         scope = disclosure.decision_memory.continuation_scope(payload)
         return disclosure.render(store, snapshot, payload, render, budget=budget, size=hook_size,
-                                 initial=dict(summary=current), scope=scope,
+                                 initial=dict(summary=current, writer_instructions=instructions), scope=scope,
                                  private_groups=("message_interpretation",))
 
     def answer(work=None, limits=limits):
@@ -4626,6 +4647,7 @@ def message_interpretation(store, state, prompt, selected, context, model_result
                            source_offsets=None, source_length=None):
     """Describe the full visible request without exposing removed client blocks or granting rights."""
     from .requests import disciplines, question_type
+    from .instructions import table_correction
 
     offsets = range(len(prompt)) if source_offsets is None or len(source_offsets) != len(prompt) else source_offsets
     original_length = len(prompt) if source_length is None else source_length
@@ -4656,7 +4678,8 @@ def message_interpretation(store, state, prompt, selected, context, model_result
             intents = list(work["kinds"])
             if stop_request(fragment.strip()) or STOP_ALONE.fullmatch(fragment.strip()):
                 intents.append("stop")
-            if USAGE_RESTRICTION.search(fragment) and re.search(STOP_WORDS, fragment, re.I):
+            if (USAGE_RESTRICTION.search(fragment) and re.search(STOP_WORDS, fragment, re.I)
+                    or table_correction(fragment)):
                 intents.append("presentation")
             if question_type(fragment) or "?" in fragment:
                 intents.append("question")
@@ -4760,7 +4783,9 @@ def message_interpretation(store, state, prompt, selected, context, model_result
                 from .template_selection import response_guidance
                 response["writing_context"] = response_guidance(prompt[part_start:part_end], task_scope)
         if restrictions:
-            response["presentation"] = restrictions
+            response["presentation"] = list(restrictions)
+        if "presentation" in part["intents"]:
+            response.setdefault("presentation", []).append(prompt[part_start:part_end].strip())
         if lengths:
             response["length"] = lengths
         if route and isinstance(route.get("plan_reference"), dict):
@@ -4808,12 +4833,19 @@ def message_interpretation(store, state, prompt, selected, context, model_result
                                                        context=document_context, model_result=model_result)
         if not responses or responses[-1] is not response:
             responses.append(response)
+    previous = checked_previous_answer(store, context.get("previous_answer")) if isinstance(context, dict) else None
+    if previous:
+        for response in responses:
+            fragments = [prompt[slice(*part_positions[ident])] for ident in response["parts"]]
+            if any(table_correction(fragment) for fragment in fragments):
+                response["previous_answer"] = previous
     return dict(version=1, message=dict(text=prompt, source_length=original_length,
                                          source_sha256=hashlib.sha256(prompt.encode()).hexdigest(),
                                          spans=_original_spans(offsets, 0, len(prompt))),
                 classification=dict(intents=sorted({intent for part in parts for intent in part["intents"]}),
                                     activity=selected.get("activity") if selected else None,
                                     activity_basis=selected.get("reason") if selected else "word evidence",
+                                    recommendation=selected.get("next_action") if selected else None,
                                     available_model_labels=["question_type", "discipline"],
                                     activity_model_label=None,
                                     word_question=word_question, word_disciplines=word_scores,
@@ -4860,6 +4892,38 @@ def checked_plan_reference(store, candidate):
     if actual != expected:
         return None
     return dict(path=name, sha256=actual, revision=candidate.get("revision") if isinstance(candidate.get("revision"), str) else None)
+
+
+def checked_previous_answer(store, candidate):
+    """Verify a scoped file revision and a unique Markdown table header."""
+    if store.session is None or not isinstance(candidate, dict) or any(candidate.get(key) != expected for key, expected in (
+            ("project", store.key), ("actor", store.actor), ("session", store.session))):
+        return None
+    name, expected, locator = (candidate.get(key) for key in ("path", "sha256", "locator"))
+    if not isinstance(name, str) or not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        return None
+    if not isinstance(locator, str) or "\n" in locator or locator.count("|") < 2:
+        return None
+    relative = Path(name)
+    if relative.is_absolute() or ".." in relative.parts:
+        return None
+    path = store.project / relative
+    try:
+        if path.resolve(strict=True) != path or not path.is_file():
+            return None
+        data = path.read_bytes()
+        text = data.decode("utf-8")
+    except (OSError, UnicodeError):
+        return None
+    if hashlib.sha256(data).hexdigest() != expected:
+        return None
+    rows = text.splitlines()
+    if rows.count(locator) != 1:
+        return None
+    index = rows.index(locator)
+    if index + 1 >= len(rows) or not re.fullmatch(r"\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*", rows[index + 1]):
+        return None
+    return dict(path=name, sha256=expected, locator=locator)
 
 
 def request_suggestion(store, prompt, state=None, *, context=None, model_result=_UNCLASSIFIED):
@@ -5021,6 +5085,8 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
     if prompt is not None:
         selected["message_interpretation"] = message_interpretation(
             store, state, prompt, selected, context, model_result, source_offsets, source_length)
+        from .instructions import compact
+        selected["writer_instructions"] = compact(selected["message_interpretation"], writer_review_reference())
     if mode == "blocked":
         return blocked(selected["reason"])
     fallback = dict(selected, work=forms[-1])

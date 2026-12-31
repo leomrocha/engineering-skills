@@ -488,6 +488,53 @@ class DisclosureTest(unittest.TestCase):
         self.assertIn("--session", compact_text)
         self.assertIn(event["session_id"], compact_text)
 
+    def test_previous_answer_reference_requires_scope_digest_and_locator(self):
+        import hashlib
+        path = self.root / "answer.md"
+        path.write_text("| Result | Evidence |\n| --- | --- |\n| PASS | log |\n")
+        candidate = dict(path="answer.md", sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                         project=self.store.key, actor=self.store.actor, session=self.store.session,
+                         locator="| Result | Evidence |")
+        self.assertEqual(operations.checked_previous_answer(self.store, candidate)["locator"], candidate["locator"])
+        for update in (dict(session="other"), dict(sha256="0" * 64), dict(locator="| missing |")):
+            self.assertIsNone(operations.checked_previous_answer(self.store, dict(candidate, **update)))
+
+    def test_compact_instructions_keep_source_text_as_data(self):
+        from harness.instructions import compact
+        interpretation = dict(message=dict(text="Did it run? Keep the table."),
+            responses=[dict(question="Did it run?", presentation=["Keep the table."])],
+            authority=dict(limits=["Start no work."]), context=dict(unresolved=[]))
+        result = compact(interpretation)
+        self.assertEqual(result["responses"][0]["question"], "Did it run?")
+        self.assertEqual(result["limits"], ["Start no work."])
+        self.assertIn("Identify the missing previous table reference.", result["instructions"])
+
+    def test_compact_table_rule_uses_active_correction_only(self):
+        from harness.instructions import compact
+        base = dict(authority=dict(limits=[]), context=dict(unresolved=[]), classification={})
+        for text in ("Describe a stable bearing.", "Create a table."):
+            result = compact(dict(base, message=dict(text=text), responses=[dict(question=text)]))
+            self.assertNotIn("Identify the missing previous table reference.", result["instructions"])
+        result = compact(dict(base, message=dict(text="Example: 'Keep the table.'"), responses=[]))
+        self.assertNotIn("Identify the missing previous table reference.", result["instructions"])
+        result = compact(dict(base, message=dict(text="Keep the table."),
+                              responses=[dict(presentation=["Keep the table."])]))
+        self.assertIn("Identify the missing previous table reference.", result["instructions"])
+
+    def test_compact_task3_projects_choice_and_gaps_without_full_catalogue(self):
+        from harness.instructions import compact
+        result = compact(dict(responses=[dict(writing_context=dict(purpose="test", required_content=["execution evidence"], task_scope=dict(secret="private")),
+            templates=dict(choice="report", basis="purpose", missing_required=["date"], project_conflict="conflict",
+                           displayed=[dict(id="report", score=0.5, catalogue="private")], candidates=[dict(id="hidden")]))],
+            authority=dict(new_orders=dict(permissions=dict(edit=dict(refused=["Do not edit files."])))), context={}))
+        self.assertEqual(result["limits"], ["Do not edit files."])
+        response = result["responses"][0]
+        self.assertEqual(response["templates"]["choice"], "report")
+        self.assertEqual(response["templates"]["missing_required"], ["date"])
+        self.assertEqual(response["templates"]["displayed"], [dict(id="report", score=0.5)])
+        self.assertNotIn("task_scope", response["writing_context"])
+        self.assertNotIn("candidates", response["templates"])
+
     def test_cli_and_action_mcp_accept_the_same_direct_lookup(self):
         args = self.produce_large()["goal_routes"][2]["expand"]["arguments"]
         command = ["--session", self.store.session, "recall"]

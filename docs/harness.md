@@ -397,6 +397,10 @@ Execute or resume a prepared request through the action service with optional `r
 
 ## Read task status and scoped recall
 
+### Writer instructions and previous answers
+
+The prompt route supplies structured writer instructions for the interpreted questions, restrictions, context and available Communication review reference. The source text remains data. A previous-answer file reference must match the current project, actor and session, the file SHA-256 and one Markdown table header. When the previous table reference is unavailable, the writer instructions name the missing reference. A reference grants no authority to edit or execute work.
+
 ### Expand a prompt interpretation
 
 A small interpretation fits in the prompt hook response. If the hook provides an expansion, use `eng_sk_recall` when its project and session match the hook. If the hook supplies a session and the MCP connection does not confirm the same project and session, use the project CLI with the project, session and arguments in the expansion. If neither caller has a session and both use the same project, use `eng_sk_recall` without a session. Choose the route before the call. An `UNAVAILABLE` result does not establish a session mismatch. Never retry a refusal through another scope. The top-level expansion enumerates the result. An inventory entry opens its group, and a goal entry opens its exact record. Use the same project and session. Complete dependent actions only after reading the instructions and restrictions that apply to them.

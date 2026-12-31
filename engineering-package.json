@@ -151,6 +151,7 @@
     "harness/knowledge_retrieval.py",
     "harness/knowledge_transport.py",
     "harness/software_inventory.py",
+    "harness/instructions.py",
     "harness/operations.py",
     "harness/passages.py",
     "harness/programs.py",
