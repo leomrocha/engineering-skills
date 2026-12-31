@@ -6,6 +6,8 @@ Use the source checkout and its existing Python environment. The local installer
 
 Run from the checkout. Choose a new private stage path. The preview lists managed paths, previous contents and new contents by digest. Keep the stage for interruption recovery and rollback.
 
+For project-only hook use, preview with the exact suffix `--hook-project "$PROJECT" --session-hook-project "$PROJECT" --project-only`. Activation approval and runtime approval are separate. Check the prior hook state before activation and the baseline binding before runtime upgrade. If verification fails, roll back hook activation first with the activation stage and approval. Verify the prior hook state while the candidate runtime remains active. Then run `project_upgrade.py rollback --stage-dir "$UPGRADE_STAGE" --approval "$UPGRADE_PLAN_ID"` and verify the baseline binding. A direct handler call verifies handler behavior only. Native hook delivery needs a separate delivery check.
+
 ```sh
 tool=installers/native/activate_local.py
 uv run --offline --no-sync --no-cache python -B "$tool" --stage "$STAGE" preview
