@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from harness import operations, passages
 from harness.state import PassageMatch, Store
-from test_phase1_recall import RecallProject
+from test_functional_recall import RecallProject
 
 
 class PassageProject(RecallProject):

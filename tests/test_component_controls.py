@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from harness import action_mcp, components, interface, operations, policy
 from harness.cli import control, prompt_hook
 from harness.state import Store
-from phase1_wave_fixture import load_wave
+from wave_fixture import load_wave
 
 sys.path.insert(0, str(ROOT / "kb"))
 from mcp_catalog import serve_catalog

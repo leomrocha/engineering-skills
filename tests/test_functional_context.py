@@ -21,8 +21,8 @@ from workflow_fixtures import choose_route
 from harness import cli, disclosure, operations, session_start
 from harness.state import RelatedObjects, Store
 from installers.native import activate_local
-import test_phase1_intent
-import test_phase1_recall
+import test_functional_intent
+import test_functional_recall
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -66,7 +66,7 @@ def prompt_event(prompt, **extra):
     return dict(hook_event_name="UserPromptSubmit", prompt=prompt, **extra)
 
 
-class Phase1Context(unittest.TestCase):
+class ContextSelectionTests(unittest.TestCase):
     def setUp(self):
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)
@@ -228,7 +228,7 @@ class Phase1Context(unittest.TestCase):
                 self.assertEqual(sha(resolved["content"].encode()), ref["sha256"])
 
     def test_hook_preserves_frozen_intent_and_references(self):
-        for case in test_phase1_intent.PROBES:
+        for case in test_functional_intent.PROBES:
             case_id, prompt, intent, operation, owner, mode, evidence, readers, skills = case
             with self.subTest(case=case_id):
                 result = self.hook(prompt)
@@ -236,7 +236,7 @@ class Phase1Context(unittest.TestCase):
                     continue
                 route = self.read_route(result)
                 self.assertEqual(route["intent"], intent)
-                self.assertEqual(route["operation"], test_phase1_intent.OPERATION_LABELS.get(operation, operation))
+                self.assertEqual(route["operation"], test_functional_intent.OPERATION_LABELS.get(operation, operation))
                 self.assertEqual(route["owner_profile"], owner)
                 self.assertEqual(route["readers"], list(readers))
                 self.assertEqual(route["evidence_obligation"], evidence)
@@ -849,10 +849,10 @@ class Phase1Context(unittest.TestCase):
         self.assertEqual(self.lifecycle(pins, "compact"), valid)
 
 
-class ProjectContext(test_phase1_recall.RecallProject):
+class ProjectContext(test_functional_recall.RecallProject):
     """Give the subject, goal, limits, instructions, failures, earlier work and changed sources of a short request."""
 
-    approve = test_phase1_recall.SourceRecallTests.approve
+    approve = test_functional_recall.SourceRecallTests.approve
     LISTS = ("exclusions", "instructions", "failures", "earlier_work", "changed_sources")
 
     def journal_of(self, *jobs):
@@ -860,7 +860,7 @@ class ProjectContext(test_phase1_recall.RecallProject):
         state = self.store.empty()
         state["active"]["audit"] = "method-A"
         for number, (ident, name, status, conditions, fields) in enumerate(jobs):
-            scope = dict(test_phase1_recall.SCOPE, object=name, **conditions)
+            scope = dict(test_functional_recall.SCOPE, object=name, **conditions)
             state["jobs"][ident] = dict(self.job(ident, scope=scope, status=status, clock=10 + number), **fields)
         self.write(state)
         return state
@@ -918,7 +918,7 @@ class ProjectContext(test_phase1_recall.RecallProject):
                 self.assertEqual([(row["task"], row["state"], row["reason"]) for row in found["changed_sources"]["items"]],
                                  [(f"changed-{number}", "changed", "result artifact digest differs")])
                 self.assertEqual({row["field"] for row in found["gaps"]} - {"goal.operation", "work.kinds", "work.permissions"}, {"sources", "decisions"})
-                self.assertNotIn(test_phase1_recall.SECRET, json.dumps(found))
+                self.assertNotIn(test_functional_recall.SECRET, json.dumps(found))
                 self.assertNotIn("other work", json.dumps(found))
                 rows = self.cli("recall", request)["references"]
                 self.assertEqual({row["eligibility"] for row in rows if row["reference"]["id"] == f"valid-{number}"}, {"UNKNOWN"})

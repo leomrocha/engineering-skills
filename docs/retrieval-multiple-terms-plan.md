@@ -23,7 +23,7 @@ The test identifies the missing term, source and claim when retrieval stops too 
 
 **Inputs**
 
-1. **Request trace** — Extend `phase_lookup()` in [the retrieval tests](../tests/test_phase1_retrieval.py) to distinguish terms within one search mode.
+1. **Request trace** — Extend `phase_lookup()` in [the retrieval tests](../tests/test_functional_retrieval.py) to distinguish terms within one search mode.
 
 
 2. **Catalogue records** — Use `evidence_fixture()` and `measured_evidence()` from the same file for source identities, claims and actual reads.
@@ -146,7 +146,7 @@ An early match cannot suppress an applicable search. A broader search cannot sub
 1. **Search and evidence code** — Trace [the launcher](../harness/operations.py) from `evidence()` through `requirement_phases()`, `recall_required_item()`, `read_provision()` and `required_result()`.
 
 
-2. **Scope and cases** — Compare [functional investigation rules](functional-evidence.md) with the named-record, bibliography and conflict cases in [the retrieval tests](../tests/test_phase1_retrieval.py).
+2. **Scope and cases** — Compare [functional investigation rules](functional-evidence.md) with the named-record, bibliography and conflict cases in [the retrieval tests](../tests/test_functional_retrieval.py).
 
 **How**
 
@@ -205,7 +205,7 @@ Retries recover eligible evidence without skipping an unfinished term, applying 
 1. **Saved search state** — Review [`prior_evidence()`, `prior_lookup_receipts()`, `recall_required_item()`, `phase_gap()` and `settled()`](../harness/operations.py).
 
 
-2. **Recovery cases** — Reuse [the earlier-version, cursor, changed-source and three-page preparation tests](../tests/test_phase1_retrieval.py).
+2. **Recovery cases** — Reuse [the earlier-version, cursor, changed-source and three-page preparation tests](../tests/test_functional_retrieval.py).
 
 **How**
 
@@ -258,7 +258,7 @@ Provide a reproducible result and caller instructions for both input formats.
 
 **Inputs**
 
-1. **Functional tests** — Use [retrieval](../tests/test_phase1_retrieval.py) tests. Use the [section map](../tests/test_phase1_context.py) check only when indexed skill text changes. Run an inventory test only if inventory changes.
+1. **Functional tests** — Use [retrieval](../tests/test_functional_retrieval.py) tests. Use the [section map](../tests/test_functional_context.py) check only when indexed skill text changes. Run an inventory test only if inventory changes.
 
 
 2. **Caller and maintenance guidance** — Check the [harness guide](harness.md), [functional evidence guidance](functional-evidence.md), [Knowledge Search](../skills/knowledge-search/SKILL.md) and [documentation procedure](architecture/agent-guide.md#documentation-procedure).
@@ -291,7 +291,7 @@ Provide a reproducible result and caller instructions for both input formats.
    Keep the commands, revision, failures and results under `tmp/`. Check the staged changes against this plan. Commit only the verified retrieval changes, tests and affected guidance locally.
 
 ```sh
-uv run --offline --no-sync python -B -m unittest discover -s tests -p test_phase1_retrieval.py
+uv run --offline --no-sync python -B -m unittest discover -s tests -p test_functional_retrieval.py
 git diff --cached --check
 ```
 

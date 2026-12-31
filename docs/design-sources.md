@@ -13,7 +13,7 @@ title: Sources and design references
 
 **Memory across time.** William Scoville and Brenda Milner’s *Loss of Recent Memory After Bilateral Hippocampal Lesions* (1957) reports clinical observations of impaired memory after surgery. It provides background on human memory. Engineering Skills uses explicit record identifiers, revisions and stored links for recall. The clinical study evaluated people; the project tests evaluate software behavior. [Original paper](https://doi.org/10.1136/jnnp.20.1.11)
 
-These readings explain the comparison. The project evidence for recall comes from its [task recall tests](https://github.com/leomrocha/engineering-skills/blob/master/tests/test_phase1_recall.py), including cases for changed inputs, competing references and project scope.
+These readings explain the comparison. The project evidence for recall comes from its [task recall tests](https://github.com/leomrocha/engineering-skills/blob/master/tests/test_functional_recall.py), including cases for changed inputs, competing references and project scope.
 
 ## Project and engineering references
 

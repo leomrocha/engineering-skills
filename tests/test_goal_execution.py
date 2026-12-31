@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from harness import operations, registry
 from harness.state import Store, digest
-import test_phase1_guards as guard_fixtures
+import test_functional_guards as guard_fixtures
 
 
 class GoalExecutionTests(unittest.TestCase):

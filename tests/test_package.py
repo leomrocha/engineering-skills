@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from phase1_wave_fixture import WAVE_ENV, file_digest, load_wave, verify_digest
+from wave_fixture import WAVE_ENV, file_digest, load_wave, verify_digest
 
 ROOT = Path(__file__).resolve().parents[1]
 PROVIDER_FIXTURE = ROOT / 'tests/fixtures/catalogue-provider'
@@ -38,7 +38,7 @@ def save(path, obj):
     path.write_text(json.dumps(obj))
 
 
-class Phase1WaveValidationTests(unittest.TestCase):
+class WaveValidationTests(unittest.TestCase):
     def test_wave_rejects_missing_relative_and_changed_archive_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -10,14 +10,14 @@ from unittest.mock import patch
 
 from harness import delegation, operations, requests
 from harness.state import Store, digest
-import test_phase1_recall
+import test_functional_recall
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests/fixtures"))
 import pi_host  # noqa: E402
 
 
-class InstructionScopeTests(test_phase1_recall.RecallProject):
+class InstructionScopeTests(test_functional_recall.RecallProject):
     def setUp(self):
         super().setUp()
         (self.project / "AGENTS.md").write_text("Project fixture instructions.\n", encoding="utf-8")

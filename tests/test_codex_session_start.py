@@ -18,7 +18,7 @@ from harness.session_start import EVENT, HELPER, ROUTER, SOURCES, pins
 from harness import state as state_module
 from harness.state import Store
 from installers.native import activate_local, build, component_controls
-from phase1_wave_fixture import WAVE_ENV, absolute_path, load_wave, verify_digest
+from wave_fixture import WAVE_ENV, absolute_path, load_wave, verify_digest
 
 SESSION = "019a5e89-ec87-7b11-9afd-2d955a17be03"
 

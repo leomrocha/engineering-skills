@@ -130,7 +130,7 @@ def event(prompt, **fields):
     return {"hook_event_name": "UserPromptSubmit", "prompt": prompt, **fields}
 
 
-class Phase1Intent(unittest.TestCase):
+class IntentRoutingTests(unittest.TestCase):
     def setUp(self):
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)

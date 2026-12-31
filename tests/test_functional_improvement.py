@@ -11,7 +11,7 @@ from unittest.mock import patch
 from engineering.test_logbook import CONFIG, PKG, SCRIPT, citation_database, log
 
 
-class Phase1Improvement(unittest.TestCase):
+class ImprovementTests(unittest.TestCase):
     def setUp(self):
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)

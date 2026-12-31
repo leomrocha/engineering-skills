@@ -8,13 +8,13 @@ from unittest.mock import patch
 from harness import knowledge_retrieval
 import mcp_catalog
 import test_consult as rules
-import test_phase1_retrieval as fixtures
+import test_functional_retrieval as fixtures
 
 
 class Investigation(unittest.TestCase):
-    setUp = fixtures.Phase1Retrieval.setUp
-    database = fixtures.Phase1Retrieval.database
-    catalog = fixtures.Phase1Retrieval.catalog
+    setUp = fixtures.RequiredEvidenceRetrievalTests.setUp
+    database = fixtures.RequiredEvidenceRetrievalTests.database
+    catalog = fixtures.RequiredEvidenceRetrievalTests.catalog
 
     def investigate(self, **query):
         inputs = dict(revision="finding-1", scope=dict(knowledge=query))

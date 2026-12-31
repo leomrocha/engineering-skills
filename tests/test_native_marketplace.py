@@ -19,7 +19,7 @@ BUILD = ROOT / 'installers/native/build.py'
 sys.path[:0] = [str(ROOT), str(ROOT / 'kb')]
 import mcp_catalog  # noqa: E402
 import settings  # noqa: E402
-from phase1_wave_fixture import absolute_path, file_digest, load_wave
+from wave_fixture import absolute_path, file_digest, load_wave
 
 
 class LocalCodexInstall(unittest.TestCase):

@@ -393,7 +393,7 @@ flowchart LR
     design -->|attribution and reuse terms| register["Source register"]
 ```
 
-The cognitive and clinical papers describe human memory. For software behavior, inspect the task recall tests. For attribution and reuse terms, consult the source register. [Books, papers, web pages and project references](https://leomrocha.github.io/engineering-skills/design-sources.html) · [Source register](https://github.com/leomrocha/engineering-skills/blob/master/SOURCE-REGISTER.md) · [Recall tests](https://github.com/leomrocha/engineering-skills/blob/master/tests/test_phase1_recall.py)
+The cognitive and clinical papers describe human memory. For software behavior, inspect the task recall tests. For attribution and reuse terms, consult the source register. [Books, papers, web pages and project references](https://leomrocha.github.io/engineering-skills/design-sources.html) · [Source register](https://github.com/leomrocha/engineering-skills/blob/master/SOURCE-REGISTER.md) · [Recall tests](https://github.com/leomrocha/engineering-skills/blob/master/tests/test_functional_recall.py)
 
 ## 8. Benchmark data flow
 

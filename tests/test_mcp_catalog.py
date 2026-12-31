@@ -16,7 +16,7 @@ import unicodedata
 import tempfile
 import unittest
 from unittest.mock import patch
-from phase1_wave_fixture import absolute_path, load_wave
+from wave_fixture import absolute_path, load_wave
 
 KB = Path(__file__).resolve().parents[1] / 'kb'
 sys.path[:0] = [str(KB), str(Path(__file__).resolve().parent)]

@@ -1291,7 +1291,7 @@ The contract field `timeout_s` sets the time limit of one run in seconds. The de
 | A procedure starts no other process | operating system | macOS: the same tests. Linux denies another program and does not deny a copy of the process with the system call `clone` |
 | No procedure runs without its sandbox | this program | `tests/test_harness.py`, `tests/test_host_isolation.py` |
 | The procedure ends, and its folder goes, at the time limit, after a cancellation and with the launcher, also after SIGKILL | this program: a guard process in its own session | `tests/test_host_isolation.py` |
-| A write of an output file needs the path, the previous digest and, for a governed request, the authorization. A level of freedom does not replace the authorization | this program, before the run and again before the write | `tests/test_phase1_guards.py`, `tests/test_host_isolation.py` |
+| A write of an output file needs the path, the previous digest and, for a governed request, the authorization. A level of freedom does not replace the authorization | this program, before the run and again before the write | `tests/test_functional_guards.py`, `tests/test_host_isolation.py` |
 | A patch test of the improvement loop writes its disposable tree only. A patch test of DreamOn runs in the project and writes no project file | operating system. The option `--no-sandbox` turns it off in the improvement loop | `tests/test_loop_test_sandbox.py` |
 | A `json-command` adapter gets an empty home, its own folder and a check of its digest | this program. The adapter has the file and network access of the user | no isolation, so no test of one |
 | A bound runtime runs in Pi after an approval of exactly its files | this program | `tests/test_pi_execution.py` |

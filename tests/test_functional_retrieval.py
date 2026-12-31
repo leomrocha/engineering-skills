@@ -41,7 +41,7 @@ def identities(rows):
     return [(row["kb"], row["kind"], row["id"], row["revision"]) for row in rows]
 
 
-class Phase1Retrieval(unittest.TestCase):
+class RequiredEvidenceRetrievalTests(unittest.TestCase):
     def test_missing_alias_refresh_follows_pages_and_stops_on_nonprogress(self):
         names = ["first", "second", "third"]
         contract = dict(evidence_requirements={name: {"kb": name} for name in names})

@@ -18,7 +18,7 @@ from unittest.mock import patch
 from harness import cli, disclosure, operations, registry
 from harness.planning import plan
 from harness.state import PassageMatch, RelatedObjects, Store, digest, object_match, reference_identity, store_reference
-import test_phase1_retrieval as retrieval
+import test_functional_retrieval as retrieval
 from test_planning import case, route, stage
 
 
@@ -664,12 +664,12 @@ class RecallTests(RecallProject):
         self.assertIsNone(self.rows(unbounded, "case-memory")["undated"]["recorded_at"])
 
     def test_i4_rechecks_exact_competing_priors_and_retains_independent(self):
-        fixture = retrieval.Phase1Retrieval()
+        fixture = retrieval.RequiredEvidenceRetrievalTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         path = fixture.evidence_fixture()
         specs = dict(comparison=fixture.item(exact_aliases=["conflict alias"], claim_field="statement_text"),
-                     independent=fixture.item(record_id="exact"))
+                     independent=fixture.item(record_id="exact", claim_field="statement_text"))
         priors = []
         for obligation, identifier in (("comparison", "conflict-a"), ("comparison", "conflict-b"),
                                        ("independent", "exact")):
@@ -694,7 +694,7 @@ class RecallTests(RecallProject):
         self.assertEqual([tool for tool, _, _ in calls].count("statement_source"), 3)
         self.assertEqual(len(rows["independent"]["provisions"]), 1)
         self.assertEqual(rows["independent"]["attempts"][0]["method"], "verified-prior-exact")
-        self.assertNotIn("search_kbs", [tool for tool, _, _ in calls])
+        self.assertIn("search_kbs", [tool for tool, _, _ in calls])
         self.assertEqual(fixture.state(), before)
         wrong = [dict(row, pin=dict(row["pin"], locator="forged")) for row in active]
         recovered, calls = fixture.measured_evidence("recall-fixture", specs, extras={"prior_evidence": wrong})

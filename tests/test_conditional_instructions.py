@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from harness import checks, delegation, operations, requests
 from harness.state import digest
-import test_phase1_recall
+import test_functional_recall
 
 ROOT = Path(__file__).resolve().parents[1]
 WIRE_CAP = 4096
@@ -169,7 +169,7 @@ class RequestWork(unittest.TestCase):
             self.assertEqual(len(requests.condition_obligations(**work)), 1, prompt)
 
 
-class HookInstructions(test_phase1_recall.RecallProject):
+class HookInstructions(test_functional_recall.RecallProject):
     def hook(self, prompt):
         reply = self.cli("hook", event=dict(hook_event_name="UserPromptSubmit", prompt=prompt,
                                             host_capabilities={"context_bytes": WIRE_CAP}))
@@ -179,7 +179,7 @@ class HookInstructions(test_phase1_recall.RecallProject):
     def many(self, count, name="Panel E4 wiring"):
         state = self.store.empty()
         for number in range(count):
-            scope = dict(test_phase1_recall.SCOPE, object=name, exclusions=f"terminal X{number}")
+            scope = dict(test_functional_recall.SCOPE, object=name, exclusions=f"terminal X{number}")
             state["jobs"][f"run-{number}"] = dict(self.job(f"run-{number}", scope=scope, status="FAILED", clock=number + 1),
                                                   gap="photograph unreadable")
         self.write(state)
@@ -266,7 +266,7 @@ class HookInstructions(test_phase1_recall.RecallProject):
         self.assertIn("work.kinds", [row["field"] for row in silent["gaps"]])
 
 
-class DelegatedWork(test_phase1_recall.RecallProject):
+class DelegatedWork(test_functional_recall.RecallProject):
     def setUp(self):
         super().setUp()
         (self.project / "AGENTS.md").write_text("Never write into the model file.\n")
@@ -476,7 +476,7 @@ class RequestForms(unittest.TestCase):
                           ("Review panel E4. You may edit wiring.md.", {"audit": "requested", "edit": "requested"})))
 
 
-class DelegationLimits(test_phase1_recall.RecallProject):
+class DelegationLimits(test_functional_recall.RecallProject):
     """The assignment and the check protect each object that the request refuses."""
 
     FILES = {"AGENTS.md": "Rule.\n", "parser.py": "a", "docs/a.md": "a", "tests/test_a.py": "a", "src/a.md": "a", "B7-drawing.dxf": "a"}
@@ -665,7 +665,7 @@ class DelegationLimits(test_phase1_recall.RecallProject):
         self.assertEqual(self.delegate("Review the pump P9. Do not write any file except report.md.", "Review the pump P9.", "report.md")["status"], "READY")
 
 
-class ReportProse(test_phase1_recall.RecallProject):
+class ReportProse(test_functional_recall.RecallProject):
     """A replacement map changes prose only, and a linked image is opened."""
 
     WORDS = {"roof support": "roof bearing"}

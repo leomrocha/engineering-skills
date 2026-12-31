@@ -38,7 +38,7 @@ CATALOG_PINS = {
 }
 
 
-class Phase1Capabilities(unittest.TestCase):
+class CapabilityRegistrationTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

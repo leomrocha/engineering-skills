@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 from harness import disclosure, dispatch, operations, policy, providers, registry, worker
 from harness.cli import control, prompt_hook
 from harness.state import Store, digest
-from phase1_wave_fixture import load_wave
+from wave_fixture import load_wave
 
 
 @contextmanager

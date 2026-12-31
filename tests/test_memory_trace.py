@@ -3,7 +3,7 @@ import json
 from unittest.mock import patch
 
 from harness import incidents, memory_trace, operations
-import test_phase1_guards as guards
+import test_functional_guards as guards
 import unittest
 
 

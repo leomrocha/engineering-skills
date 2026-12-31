@@ -12,7 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 UPGRADE = ROOT / 'adapter/project_upgrade.py'
 sys.path.insert(0, str(ROOT.parents[1] / 'tests'))
-from phase1_wave_fixture import WAVE_ENV, absolute_path, load_wave
+from wave_fixture import WAVE_ENV, absolute_path, load_wave
 
 if os.environ.get(WAVE_ENV):
     sys.path.insert(0, str(ROOT / 'adapter'))

@@ -12,7 +12,7 @@ Engineering Skills uses different sources for different tasks. A design referenc
 |---|---|
 | Alan Baddeley, “Working Memory,” *Science*, 1992. [Paper](https://doi.org/10.1126/science.1736359) | Cognitive background for the distinction between current task context and records available for later recall. |
 | William B. Scoville and Brenda Milner, “Loss of Recent Memory After Bilateral Hippocampal Lesions,” 1957. [Paper](https://doi.org/10.1136/jnnp.20.1.11) | Clinical evidence about human memory. The software uses explicit record identifiers and revisions. |
-| John E. Laird, *The Soar Cognitive Architecture*, MIT Press, 2012. [Book catalogue, ISBN 9780262122962](https://search.worldcat.org/isbn/9780262122962) | Further reading on cognitive architectures. The project's own [recall tests](tests/test_phase1_recall.py) document its software behavior. |
+| John E. Laird, *The Soar Cognitive Architecture*, MIT Press, 2012. [Book catalogue, ISBN 9780262122962](https://search.worldcat.org/isbn/9780262122962) | Further reading on cognitive architectures. The project's own [recall tests](tests/test_functional_recall.py) document its software behavior. |
 
 ## Project inspirations and related work
 

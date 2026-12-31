@@ -14,15 +14,15 @@ from unittest.mock import patch
 
 from harness import capture, commands, operations, session_start
 from harness.state import Store, digest
-import test_phase1_recall
+import test_functional_recall
 
 ROOT = Path(__file__).resolve().parents[1]
 SUBJECTS = ("Pump P-7 coupling", "Tariff spreadsheet import", "Humidity sensor H7")
 RARE = "the reference value has no date"
 
 
-class Recovery(test_phase1_recall.RecallProject):
-    ask = test_phase1_recall.RelatedWorkTests.ask
+class Recovery(test_functional_recall.RecallProject):
+    ask = test_functional_recall.RelatedWorkTests.ask
 
     def setUp(self):
         super().setUp()
