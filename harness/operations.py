@@ -4126,6 +4126,8 @@ def request_suggestion(store, prompt, state=None):
     """Return the text of the suggestion, or None."""
     from .requests import suggest
 
+    if re.fullmatch(r"(?:hello|hi|hey|bonjour)[\s.!?,…]*", prompt.strip(), re.IGNORECASE):
+        return None
     clauses, _, _ = active_clauses(prompt)
     request = ". ".join(clauses)
     suggestion = suggest(request) if clauses else None

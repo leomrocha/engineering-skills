@@ -323,6 +323,24 @@ class Phase1Intent(unittest.TestCase):
                        "Compare the beam deflection with the limit", "Examine the soil report"):
             self.assertIsNone(operations.classify_prompt(prompt), prompt)
 
+    def test_whole_greetings_skip_classifier_and_substantive_request_keeps_fallback(self):
+        operations.local_models.settings_path().unlink()
+        self.assertTrue(operations.local_models.settings()["classifier"])
+        with self.no_dispatch(), patch.object(operations.local_models, "classify") as classify:
+            for prompt in ("hello", " HI! ", "Hey…", "Bonjour,"):
+                with self.subTest(prompt=prompt):
+                    self.assertEqual(self.hook(prompt), {})
+            classify.assert_not_called()
+            self.assertFalse((self.root / ".cache").exists())
+
+        model = dict(question_type="design", question_probability=0.99,
+                     discipline="software-engineer", discipline_probability=0.99)
+        with self.no_dispatch(), patch.object(operations.local_models, "classify", return_value=model) as classify:
+            reply = self.hook("Hello, please look at my little thing")
+            classify.assert_called_once()
+            self.assertIn("look at my little thing", classify.call_args.args[0])
+            self.assertIn("Question type: design.", self.guidance(reply))
+
     def test_prompt_hook_classifies_before_one_shared_state_read(self):
         original_read = Store.read_state
 
