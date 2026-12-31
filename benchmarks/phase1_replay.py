@@ -546,30 +546,38 @@ def render_report(store, data, observed, calls):
     calls.append("eng_sk.report")
     read = []
 
-    def project_file(target, name, original=operations.project_file):
-        path = original(target, name)
-        read.append(path)
-        return path
+    def open_file(path, mode="r", *args, original=Path.open, **kwargs):
+        stream = original(path, mode, *args, **kwargs)
+        if mode in ("r", "rt", "rb") and path.is_relative_to(store.project):
+            read.append(path)
+        return stream
 
-    with observe_read_only(store, observed), patch.object(operations, "project_file", project_file):
+    with observe_read_only(store, observed), patch.object(Path, "open", open_file):
         result = invoke(store, "report", request)
     if check:
         observed["obligations"].update(check(result.get("markdown", "")))
+    verified = {}
     for row in result.get("evidence", ()):
         # The reply names the file, the command opened it, and its digest is the digest of the bytes on disk.
         path = store.project / row["path"]
         if path in read and digest(path.read_bytes()) == row["sha256"]:
             observed["evidence_reads"].add(path.stem)
+            verified[path] = dict(kind="record", path=row["path"], sha256=row["sha256"])
     links = result.get("image_links", [])
     if links and all(row["state"] == "verified" and store.project / row["path"] in read
                      and digest((store.project / row["path"]).read_bytes()) == row["sha256"] for row in links):
         observed["obligations"].add("validate.image-links")
+    for row in links:
+        path = store.project / row["path"]
+        if row["state"] == "verified" and path in read and digest(path.read_bytes()) == row["sha256"]:
+            verified[path] = dict(kind="image", path=row["path"], sha256=row["sha256"])
     for section in result.get("sections", ()):
         words = section.get("vocabulary") or {"applied": [], "kept": []}
         # The same word changed in the prose and stayed in a literal field.
         if any(row["to"] in section["markdown"] and row["from"] in {kept["word"] for kept in words["kept"]} for row in words["applied"]):
             observed["obligations"].add("vocabulary.prose-only")
-    return result, {"host_input": data, "report_output": result.get("markdown", "")}
+    return result, {"host_input": data, "report_output": result.get("markdown", ""),
+                    "verified_file_reads": [verified[path] for path in read if path in verified]}
 
 
 def catalog(store, data, observed, calls):
@@ -767,9 +775,12 @@ def stage_stop(store, ident, observed, calls):
     try:
         prepare(affected)
     except ValueError as error:
-        if str(error) != "execution authorization unavailable or withdrawn":
+        if str(error) not in {"stage stopped", "execution authorization unavailable or withdrawn"}:
             raise
-        revoked = True
+        events = operations.stage_events(store.snapshot(), operations.identity(affected["stage_ref"]))
+        authorization = next(event for event in events if event["record"]["event_id"] == "authorize-affected")
+        revoked = not operations.authorization_is_current(events, authorization)
+    if revoked:
         observed["effects"].add("authority.invalidate")
     try:
         authorize("affected", ident, "authorize-after-stop")
@@ -874,24 +885,42 @@ def validate_pointer(pointer):
 def output_checks(checks):
     require(isinstance(checks, list) and len(checks) <= 256, "invalid output checks")
     for check in checks:
-        object_keys(check, ("category", "id", "pointer"), ("equals", "contains"))
-        require(check["category"] in ("obligations", "visible_fact_fields"),
-                "output check cannot claim a read or effect")
+        object_keys(check, ("category", "id", "pointer"),
+                    ("equals", "contains", "contains_in_order", "source"))
+        source = check.get("source", "output")
+        require(source in ("output", "verified_file_reads"), "unknown check source")
+        require((source == "verified_file_reads" and check["category"] == "evidence_reads" and "equals" in check)
+                or (source == "output" and check["category"] in ("obligations", "visible_fact_fields")),
+                "check source cannot support this category")
         identifier(check["id"])
         validate_pointer(check["pointer"])
-        require(("equals" in check) != ("contains" in check), "choose exactly one output predicate")
+        require(sum(key in check for key in ("equals", "contains", "contains_in_order")) == 1,
+                "choose exactly one output predicate")
         if "contains" in check:
             string(check["contains"])
+        if "contains_in_order" in check:
+            parts = check["contains_in_order"]
+            require(isinstance(parts, list) and len(parts) >= 2, "invalid ordered output predicate")
+            for part in parts:
+                require(string(part), "empty ordered output predicate")
     return checks
 
 
-def observe_output(output, checks, observed):
+def observe_output(output, checks, observed, *, verified_file_reads=None):
     for check in checks:
-        value = output_value(output, check["pointer"])
+        source = verified_file_reads if check.get("source") == "verified_file_reads" else output
+        value = output_value(source, check["pointer"])
         if "equals" in check:
             matched = value is not MISSING and encode(value) == encode(check["equals"])
-        else:
+        elif "contains" in check:
             matched = isinstance(value, str) and check["contains"] in value
+        else:
+            matched = isinstance(value, str)
+            start = 0
+            for part in check["contains_in_order"]:
+                found = value.find(part, start) if matched else -1
+                matched = found >= 0
+                start = found + len(part)
         if matched:
             observed[check["category"]].add(check["id"])
 
@@ -1015,6 +1044,9 @@ def replay_case(case, expected, revision, revision_verified=False):
             item["coverage"], locators = coverage_spec(case["coverage"])
         with workspace() as (_, store):
             output, layers = ADAPTERS[adapter](store, case["input"], observed, item["actual_calls"])
+        verified_reads = layers.pop("verified_file_reads", None)
+        if verified_reads is not None:
+            item["verified_file_reads"] = verified_reads
         item["actual_result"] = output
         route = output.get("hookSpecificOutput") if isinstance(output, dict) else None
         if route is None and isinstance(output, dict):
@@ -1026,7 +1058,7 @@ def replay_case(case, expected, revision, revision_verified=False):
             for name, value in layers.items()
         }
         item["context_digest"] = digest(layers)
-        observe_output(output, checks, observed)
+        observe_output(output, checks, observed, verified_file_reads=verified_reads)
         if locators:
             observe_coverage(output, item["coverage"], locators)
         scores = {category: score(expected[category], observed[category]) for category in CATEGORIES}

@@ -33,6 +33,47 @@ def canonical(value):
 
 
 class Phase1ReplayTests(unittest.TestCase):
+    def test_report_evidence_and_scoped_controls(self):
+        cases, expected = replay.load_manifest(FIXTURE)
+        selected = {row["case_id"]: row for row in cases}
+        for name in ("G02", "G07", "G11", "C01", "C03"):
+            with self.subTest(case=name):
+                row = replay.replay_case(selected[name], expected[name], REVISION)
+                if name == "G11":
+                    self.assertIn("page.image", row["scores"]["evidence_reads"]["O"])
+                    self.assertTrue({"image.before-import", "reviewer.independent"} <=
+                                    set(row["scores"]["obligations"]["missing"]))
+                else:
+                    self.assertEqual(row["state"], "DONE", row)
+                if name == "C01":
+                    self.assertTrue(row["actual_result"]["authorization_revoked"])
+                    self.assertTrue(row["actual_result"]["stage_paused"])
+                    self.assertEqual(row["actual_result"]["independent_status"], "PENDING")
+                if name == "C03":
+                    self.assertEqual(row["effects"], [])
+
+    def test_report_projection_detects_changed_rim_and_missing_attempt(self):
+        cases, expected = replay.load_manifest(FIXTURE)
+        selected = {row["case_id"]: row for row in cases}
+        rim = selected["G02"]
+        rim["input"]["records"]["view.records.json"]["right"]["value"] = 9
+        outcome = replay.replay_case(rim, expected["G02"], REVISION)
+        self.assertIn("rim.improved", outcome["scores"]["visible_fact_fields"]["missing"])
+
+        pages = selected["G07"]
+        del pages["input"]["records"]["failure.receipts.json"]["steps"][0]
+        pages["input"]["records"]["review.states.json"]["checks"]["index-snapshot-R1"] = "PASS"
+        outcome = replay.replay_case(pages, expected["G07"], REVISION)
+        self.assertIn("preserve.attempts", outcome["scores"]["obligations"]["missing"])
+        self.assertIn("snapshot.stale", outcome["scores"]["visible_fact_fields"]["missing"])
+
+    def test_report_labels_without_verified_reads_do_not_establish_image_evidence(self):
+        observed = {category: set() for category in CATEGORIES}
+        check = {"category": "evidence_reads", "id": "page.image", "source": "verified_file_reads",
+                 "pointer": "/0/path", "equals": "pages/review.png"}
+        replay.observe_output([{"path": "pages/review.png"}], [check], observed, verified_file_reads=[])
+        self.assertEqual(observed["evidence_reads"], set())
+
     def test_fixture_includes_frozen_case_ids(self):
         cases, expected = replay.load_manifest(FIXTURE)
         required = {
@@ -80,7 +121,7 @@ class Phase1ReplayTests(unittest.TestCase):
         def claim(store, action, payload, **arguments):
             path = store.project / "bibliography.json"
             return dict(original(store, action, dict(payload, sections=[{"kind": "dictionary", "data": terms}]), **arguments),
-                        evidence=[dict(section=0, path=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest(), bytes=1)])
+                        evidence=[dict(section=0, path=path.name, sha256=hashlib.sha256(replay.encode(terms)).hexdigest(), bytes=1)])
 
         with patch.object(replay, "invoke", side_effect=claim):
             self.assertEqual(case({"bibliography.json": terms}, named), [])
@@ -367,7 +408,7 @@ class Phase1ReplayTests(unittest.TestCase):
                         "checks": [{"category": category, "id": "test.id", "pointer": "", "equals": {}}]}
                 result = observe(case)
                 self.assertEqual(result["failure_kind"], "case-error")
-                self.assertIn("cannot claim a read or effect", result["reason"])
+                self.assertIn("check source cannot support this category", result["reason"])
 
     def test_disabled_hook_does_not_dispatch_and_fixed_status_still_works(self):
         disabled = observe({"case_id": "disabled", "adapter": "hook",

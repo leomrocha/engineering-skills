@@ -341,6 +341,14 @@ class Phase1Intent(unittest.TestCase):
             self.assertIn("look at my little thing", classify.call_args.args[0])
             self.assertIn("Question type: design.", self.guidance(reply))
 
+    def test_previous_answer_followups_skip_classifier(self):
+        context = {"discipline": "mechanical", "subject": "fixture clearance"}
+        with self.no_dispatch(), patch.object(operations.local_models, "classify") as classify:
+            for prompt in ("What changed in the previous answer?", "What changed in your last answer?"):
+                with self.subTest(prompt=prompt):
+                    self.assertEqual(self.hook(prompt, task_context=context), {})
+            classify.assert_not_called()
+
     def test_prompt_hook_classifies_before_one_shared_state_read(self):
         original_read = Store.read_state
 
