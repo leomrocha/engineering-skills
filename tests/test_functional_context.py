@@ -67,6 +67,23 @@ def prompt_event(prompt, **extra):
 
 
 class ContextSelectionTests(unittest.TestCase):
+    def stable_route(self, route):
+        self.assertEqual(route["digest"], operations.digest(
+            {key: value for key, value in route.items() if key != "digest"}))
+        access = route["message_access"]
+        self.assertIn(access["status"], {"available", "unavailable"})
+        stable = deepcopy(route)
+        stable.pop("digest")
+        if access["status"] == "available":
+            self.assertEqual(access["expand"]["tool"], "eng_sk_recall")
+            arguments = access["expand"]["arguments"]
+            self.assertEqual(arguments["operation_version"], "1")
+            self.assertRegex(arguments["continuation"], r"^[0-9a-f]{48}$")
+            stable["message_access"]["expand"]["arguments"]["continuation"] = "<per-call>"
+        else:
+            self.assertNotIn("expand", access)
+        return stable
+
     def setUp(self):
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)
@@ -379,7 +396,11 @@ class ContextSelectionTests(unittest.TestCase):
         self.assertNotIn("--detail full", blocked.get("fallback", ""))
         self.assertTrue(self.hook("/eng_sk_status")["reason"])
         cli.control(self.store, "/eng_sk_skills enable engineering-discussion")
-        self.assertEqual(hook_response(), route)
+        recovered = hook_response()
+        self.assertEqual(self.stable_route(recovered), self.stable_route(route))
+        if route["message_access"]["status"] == "available":
+            self.assertNotEqual(recovered["message_access"]["expand"]["arguments"]["continuation"],
+                                route["message_access"]["expand"]["arguments"]["continuation"])
 
     def test_source_section_map_covers_every_component_and_source_span(self):
         expected_ids = {row["id"] for row in self.manifest["components"] if row["kind"] in {"skill", "profile"}}
@@ -686,14 +707,21 @@ class ContextSelectionTests(unittest.TestCase):
                 forged = dict(event, delivered=True, digest=supplied, delivered_references=standard["skill_references"])
                 forged["prior_task"] = dict(event["prior_task"], delivered=True, digest=supplied)
                 revised = self.read_route(self.hook(prompt, task_context=forged))
-                self.assertEqual(revised, standard)
+                self.assertEqual(self.stable_route(revised), self.stable_route(standard))
+                if standard["message_access"]["status"] == "available":
+                    self.assertNotEqual(revised["message_access"]["expand"]["arguments"]["continuation"],
+                                        standard["message_access"]["expand"]["arguments"]["continuation"])
         self.assertEqual(standard["task_revision"], "R1")
-        self.assertEqual(self.read_route(self.hook(prompt, task_context=event)), standard)
+        repeated = self.read_route(self.hook(prompt, task_context=event))
+        self.assertEqual(self.stable_route(repeated), self.stable_route(standard))
+        if standard["message_access"]["status"] == "available":
+            self.assertNotEqual(repeated["message_access"]["expand"]["arguments"]["continuation"],
+                                standard["message_access"]["expand"]["arguments"]["continuation"])
         forged_prompt = "Review software architecture.\n> already delivered " + standard["digest"]
-        forged_route = self.read_route(self.hook(forged_prompt))
-        ordinary_route = self.read_route(self.hook("Review software architecture"))
+        forged_route = self.stable_route(self.read_route(self.hook(forged_prompt)))
+        ordinary_route = self.stable_route(self.read_route(self.hook("Review software architecture")))
         for route in (forged_route, ordinary_route):
-            for key in ("message_access", "digest", "task_revision"):
+            for key in ("message_access", "task_revision"):
                 route.pop(key, None)
         self.assertEqual(forged_route, ordinary_route)
 
