@@ -48,12 +48,12 @@ The test identifies the missing term, source and claim when retrieval stops too 
 
 4. **Demonstrate the failures**
 
-   Run the new cases against the unchanged launcher. Test plural input separately from the legacy singular form. Repeat the same query with complete, partial and absent synonym source details. Capture any loss of earlier attempts or records when the launcher encounters missing metadata.
+   Run the new cases against the unchanged launcher. Test plural input separately from the legacy singular form. Define three metadata variants for the same terms: complete, partial and absent synonym source details. Repeat the same query across these variants. Capture any loss of earlier attempts or records when the launcher encounters missing metadata.
 
 
 5. **Exercise different collection sizes**
 
-   Extend `test_related_terms_limit_and_duplicate_searches()` with synonym collections of 0, 1, 2 and 201 distinct terms. Compare the entire input set with the actual searches. Put the only contrary claim under the final term. These counts define examples only.
+   Extend `test_related_terms_limit_and_duplicate_searches()` once with synonym collections of 0, 1, 2 and 201 distinct terms. Compare the entire input set with the actual searches. Put the only contrary claim under the final term. Require phrase searches for `warm`, `cold` and `hot` exactly once each. These counts define examples only.
 
 **Expected output**
 
@@ -124,7 +124,7 @@ This example shows only the terminology fields of a synthetic requirement.
 1. **Compatibility** — Check absent, empty, singular, plural and mixed inputs. Verify the legacy receipt, duplicate sources, two sources for one term and empty source fields.
 
 
-2. **Isolation** — Place an unusable term between valid terms. Check that the receipt identifies the entry and preserves the earlier evidence, the final search and the independent result. Repeat with missing metadata alone and require complete search coverage when all reads succeed.
+2. **Isolation** — Place an unusable term between valid terms. Check that the receipt identifies the entry and preserves the earlier evidence, the final search and the independent result. Use the three metadata variants defined in point 1 and require complete search coverage when all reads succeed.
 
 
 ## 3. **The engineer searches each applicable term and qualifies the evidence**
@@ -168,7 +168,7 @@ An early match cannot suppress an applicable search. A broader search cannot sub
 
 4. **Qualify each hit**
 
-   Replace the immediate skip at `if key in seen` with a per-requirement map from record identity to its read outcome. Before skipping a duplicate read, append any new term, mode and source associations to `matched_terms` on the existing record. Keep failed reads recoverable and exclude inapplicable hits. Preserve distinct revisions. Keep `read_provision()` checks for source, revision, edition and applicable conditions. Use `required_result()` to compare applicable claims independently of synonym metadata.
+   Extend the existing per-requirement `seen` tracking at `recall_required_item()` to associate each record identity with its read outcome and attribution. Before skipping a duplicate read, append any new term, mode and source associations to `matched_terms` on the existing record. Keep failed reads recoverable and exclude inapplicable hits. Preserve distinct revisions. Keep `read_provision()` checks for source, revision, edition and applicable conditions. Use `required_result()` to compare applicable claims independently of synonym metadata.
 
 | Request | Proposed behavior | Verification |
 |---|---|---|
@@ -212,17 +212,17 @@ Retries recover eligible evidence without skipping an unfinished term, applying 
 
 1. **Compare coverage before reuse**
 
-   Revalidate prior evidence pins. Compare the current required searches with the completed attempts for the same requirement, contract and source revision. Where `prior_evidence()` carries only the old flag, carry the minimum additional evidence of which terms, modes and evidence pins the previous run covered. If an old receipt cannot prove coverage, retain valid records and run the unproven searches. Refresh synonym attribution separately. A change to optional wording metadata alone must not trigger another catalogue read.
+   Revalidate prior evidence pins. Compare the current required searches with the completed attempts for the same requirement, contract and source revision. Where `prior_evidence()` carries only the old flag, carry the minimum additional evidence of which terms, modes and evidence pins the previous run covered. If an old receipt cannot prove coverage, retain valid records only after the existing validation permits their reuse, and run the unproven searches. Refresh synonym attribution separately. Reuse an identical authorized query without another catalogue read only when the current request and the prior result pass authorization, source revision, receipt integrity and evidence validation. Query identity alone never establishes trust in a changed job.
 
 
 2. **Keep pagination local to each query**
 
-   Match method, term, source, kind, mode and other query arguments. Preserve the existing snapshot, advancing offset and revision checks. Keep the saved reply budget on continuation. Start each distinct term at its own first page.
+   Inspect `digest(contract)` in `prepare()`, retry validation and `prior_lookup_receipts()` together. Preserve the full contract digest and all existing changed-contract safeguards: project, actor, session, revision, receipt digest, fingerprint, authorization and evidence validation. For an attribution-only contract change, establish current authorization and validate the prior receipt and source evidence before reusing an identical query result; otherwise perform the required lookup. Do not treat the changed job as the previous job or bypass retry validation. Match method, term, source, kind, mode and other query arguments. Preserve the existing snapshot, advancing offset and revision checks. Keep the saved reply budget on continuation. Start each distinct term at its own first page.
 
 
 3. **Handle interruptions independently**
 
-   Follow stable pages for investigations. Store each incomplete query with its arguments, snapshot, source revision, cause and recovery in `phases_incomplete`. Preserve the existing `next_lookup` field for the first actionable retry. On resume, match each saved query to the current schedule and retry each actionable gap in order. Keep an unresolved gap while advancing to the next independent query. Recompute `next_lookup` from the remaining gaps. Never retry an unchanged failure in a loop.
+   Follow stable pages for investigations. Store each incomplete query with its arguments, snapshot, source revision, cause and recovery in `phases_incomplete`. Preserve the existing `next_lookup` field for the first actionable retry. Extend the existing continuation mechanism to multiple gaps. On resume, match each saved query to the current schedule and retry each actionable gap in order. Keep an unresolved gap while advancing to the next independent query. Recompute `next_lookup` from the remaining gaps. Never retry an unchanged failure in a loop.
 
 
 4. **Protect valid work**
@@ -230,9 +230,9 @@ Retries recover eligible evidence without skipping an unfinished term, applying 
    Continue independent searches after a local read failure. On a changed source, invalidate only dependent results, refresh the source before reuse and retain evidence from unaffected sources. Reject repeated pages and nonadvancing cursors without looping.
 
 
-5. **Compare two runs on the same fixture**
+5. **Specify recovery comparisons**
 
-   Interrupt one run on the second synonym, resume through normal preparation and compare it with the uninterrupted run. Repeat with two incomplete terms, a changed evidence pin, a metadata-only change, a stale snapshot and a legacy receipt that claims complete coverage.
+   Use the single parameterized normal-entry-point test in point 5 to compare uninterrupted and resumed retrieval for one and two incomplete terms, a changed evidence pin, a metadata-only change, a stale snapshot and a legacy receipt that claims complete coverage.
 
 **Expected output**
 
@@ -258,7 +258,7 @@ Provide a reproducible result and caller instructions for both input formats.
 
 **Inputs**
 
-1. **Functional tests** — Use [retrieval](../tests/test_phase1_retrieval.py), [recall](../tests/test_phase1_recall.py) and [section map](../tests/test_phase1_context.py) tests.
+1. **Functional tests** — Use [retrieval](../tests/test_phase1_retrieval.py) tests. Use the [section map](../tests/test_phase1_context.py) check only when indexed skill text changes. Run an inventory test only if inventory changes.
 
 
 2. **Caller and maintenance guidance** — Check the [harness guide](harness.md), [functional evidence guidance](functional-evidence.md), [Knowledge Search](../skills/knowledge-search/SKILL.md) and [documentation procedure](architecture/agent-guide.md#documentation-procedure).
@@ -268,22 +268,22 @@ Provide a reproducible result and caller instructions for both input formats.
 
 1. **Exercise the normal entry point**
 
-   Extend `test_same_id_prepare_resumes_real_evidence_cursor_across_three_pages()` to exercise [`prepare()`](../harness/operations.py) with two terms that share the same search mode. Verify that only the interrupted term resumes at its saved offset. Check provision IDs, pin associations, gaps and final status against the local catalogue fixture. Keep the existing singular-input, scope, permission, duplicate-page and bibliography cases.
+   Extend `test_same_id_prepare_resumes_real_evidence_cursor_across_three_pages()` as one parameterized test using its existing fixtures and [`prepare()`](../harness/operations.py). Compare uninterrupted and resumed runs for the cases in point 4, including two terms sharing a search mode and two incomplete terms. Verify that each interrupted term resumes at its own saved offset. Compare provision IDs, pin associations, claims, gaps and final status. Verify authorization, changed contract, receipt integrity, revision and evidence validation before reuse. Keep the existing singular-input, scope, permission, duplicate-page and bibliography cases.
 
 
 2. **Replace obsolete regression expectations**
 
-   In `test_a_phase_that_did_not_run_has_a_name_and_a_reason()`, replace the expectation of a skipped applicable term and `PASS` with assertions for actual searches and complete coverage. Preserve a separate case for a real interruption and its reason. In `test_related_terms_limit_and_duplicate_searches()`, require phrase searches for `warm`, `cold` and `hot` exactly once each. Update the exact method sequences in `test_real_evidence_consumer_exact_authored_synonym_and_fts()` for applicable terms. Retain the single-source attribution check and direct identity exceptions.
+   In `test_a_phase_that_did_not_run_has_a_name_and_a_reason()`, replace the expectation of a skipped applicable term and `PASS` with assertions for actual searches and complete coverage. Preserve a separate case for a real interruption and its reason. Update the exact method sequences in `test_real_evidence_consumer_exact_authored_synonym_and_fts()` for applicable terms. Retain the single-source attribution check and direct identity exceptions.
 
 
 3. **Update affected instructions**
 
-   Show singular and plural examples, the mixed-input rule, empty and partial source fields, unusable terms, record attribution and recovery. Replace the single full-text fallback description where the new comparison rules apply. If skill text changes, run `uv run --offline --no-sync python -B scripts/package.py sections` before the section map check.
+   Show singular and plural examples, the mixed-input rule, empty and partial source fields, unusable terms, record attribution and recovery. Replace the single full-text fallback description where the new comparison rules apply. Only if indexed skill text changes, run `uv run --offline --no-sync python -B scripts/package.py sections` and the section map check.
 
 
 4. **Run the focused checks**
 
-   Use the commands below from the repository root with isolated test state and the shared project environment. Run each check once per relevant file state. Compare actual catalogue calls with distinct required queries and pages. Explain retries separately from redundant calls. Exclude benchmarks, installations and unrelated suites.
+   Use the commands below from the repository root with isolated test state and the shared project environment. Before the fix, run only the targeted new cases that demonstrate the failures. On the final file state, run the affected retrieval suite once. Record each command, result and evidence path under `tmp/`; avoid redundant runs. Compare actual catalogue calls with distinct required queries and pages. Explain retries separately from redundant calls. Exclude benchmarks, installations and unrelated suites.
 
 
 5. **Review and commit**
@@ -292,8 +292,6 @@ Provide a reproducible result and caller instructions for both input formats.
 
 ```sh
 uv run --offline --no-sync python -B -m unittest discover -s tests -p test_phase1_retrieval.py
-uv run --offline --no-sync python -B -m unittest discover -s tests -p test_phase1_recall.py -k inventory_continuation
-uv run --offline --no-sync python -B -m unittest discover -s tests -p test_phase1_context.py -k section_map
 git diff --cached --check
 ```
 
