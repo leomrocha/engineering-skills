@@ -80,8 +80,7 @@ def materialize_client_fixture(project, stage):
 def materialize_binding_fixture(project, source):
     """Write a synthetic standalone binding from a projected file fixture."""
     setup, _ = project_modules()
-    package, files = setup.read_manifest(source)
-    version = package['version']
+    version, files = setup.read_manifest(source)
     state = project / '.engineering-skills'
     tree = state / 'runtime'
     tree.mkdir(parents=True)
