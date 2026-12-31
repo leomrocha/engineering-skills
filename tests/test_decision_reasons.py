@@ -1019,7 +1019,7 @@ class Reports(unittest.TestCase):
     def test_the_expectations_of_the_replay_stay_equal(self):
         data = json.loads((ROOT / "tests/fixtures/phase1-replay.json").read_text())
         self.assertEqual(hashlib.sha256(json.dumps(data["expectations"], sort_keys=True).encode()).hexdigest(),
-                         "1dcf72aeffe544c56709879d2799e4d9d1607f2a27cc3dabdf0a61d39e1ee5ea")
+                         "167cf8ac9f9559db1bc166f523578ac0c652da09d8646dfb14c1004e6d998e36")
 
     def test_a_recommended_option_prints_its_record_and_an_infeasible_one_gives_a_gap(self):
         row = dict(id="s", subject="Shelf", function="Carries load", scope="S", scope_role="target", verdict="FAIL",

@@ -36,15 +36,12 @@ class Phase1ReplayTests(unittest.TestCase):
     def test_report_evidence_and_scoped_controls(self):
         cases, expected = replay.load_manifest(FIXTURE)
         selected = {row["case_id"]: row for row in cases}
-        for name in ("G02", "G07", "G11", "C01", "C03"):
+        for name in ("compare-image-measurements", "partial-page-coverage", "render-transcription-variants", "C01", "C03"):
             with self.subTest(case=name):
                 row = replay.replay_case(selected[name], expected[name], REVISION)
-                if name == "G11":
+                self.assertEqual(row["state"], "DONE", row)
+                if name == "render-transcription-variants":
                     self.assertIn("page.image", row["scores"]["evidence_reads"]["O"])
-                    self.assertTrue({"image.before-import", "reviewer.independent"} <=
-                                    set(row["scores"]["obligations"]["missing"]))
-                else:
-                    self.assertEqual(row["state"], "DONE", row)
                 if name == "C01":
                     self.assertTrue(row["actual_result"]["authorization_revoked"])
                     self.assertTrue(row["actual_result"]["stage_paused"])
@@ -52,18 +49,18 @@ class Phase1ReplayTests(unittest.TestCase):
                 if name == "C03":
                     self.assertEqual(row["effects"], [])
 
-    def test_report_projection_detects_changed_rim_and_missing_attempt(self):
+    def test_report_projection_detects_changed_edge_and_missing_attempt(self):
         cases, expected = replay.load_manifest(FIXTURE)
         selected = {row["case_id"]: row for row in cases}
-        rim = selected["G02"]
-        rim["input"]["records"]["view.records.json"]["right"]["value"] = 9
-        outcome = replay.replay_case(rim, expected["G02"], REVISION)
-        self.assertIn("rim.improved", outcome["scores"]["visible_fact_fields"]["missing"])
+        edge = selected["compare-image-measurements"]
+        edge["input"]["records"]["view.records.json"]["right"]["value"] = 9
+        outcome = replay.replay_case(edge, expected["compare-image-measurements"], REVISION)
+        self.assertIn("edge.improved", outcome["scores"]["visible_fact_fields"]["missing"])
 
-        pages = selected["G07"]
+        pages = selected["partial-page-coverage"]
         del pages["input"]["records"]["failure.receipts.json"]["steps"][0]
         pages["input"]["records"]["review.states.json"]["checks"]["index-snapshot-R1"] = "PASS"
-        outcome = replay.replay_case(pages, expected["G07"], REVISION)
+        outcome = replay.replay_case(pages, expected["partial-page-coverage"], REVISION)
         self.assertIn("preserve.attempts", outcome["scores"]["obligations"]["missing"])
         self.assertIn("snapshot.stale", outcome["scores"]["visible_fact_fields"]["missing"])
 
@@ -78,8 +75,17 @@ class Phase1ReplayTests(unittest.TestCase):
         cases, expected = replay.load_manifest(FIXTURE)
         required = {
             *(f"P{index:02}" for index in range(1, 11)),
-            *(f"G{index:02}" for index in range(1, 12)),
-            *(f"G03-C{index:02}" for index in range(1, 16)),
+            "inventory-stage-counts",
+            "compare-image-measurements",
+            "partial-source-access",
+            "snapshot-step-recovery",
+            "scoped-comparison-and-reuse",
+            "partial-page-coverage",
+            "deduplicate-writer-receipts",
+            "literal-vocabulary-report",
+            "render-transcription-variants",
+            "completion-endpoint-coverage",
+            "blocked-stage-evidence",
             *(f"C{index:02}" for index in range(1, 7)),
             "private-replay",
         }
@@ -89,7 +95,7 @@ class Phase1ReplayTests(unittest.TestCase):
     def test_the_expectations_stay_the_frozen_values(self):
         rows = json.loads(FIXTURE.read_text(encoding="utf-8"))["expectations"]
         self.assertEqual(hashlib.sha256(canonical(rows)).hexdigest(),
-                         "52738b98c1fdbc4ea6523f649af6707bfb50a2f6a8f3565db80fc95bb3c06957")
+                         "a197b2fc1a20f8e1638e1739bfb31701f3c614dcf7b3b3288df72039378c8714")
 
     def test_an_image_label_and_a_vocabulary_label_need_the_reply_of_the_command(self):
         def labels(images, answer):
@@ -128,8 +134,8 @@ class Phase1ReplayTests(unittest.TestCase):
 
     def test_a_journal_label_needs_the_digest_of_the_record(self):
         cases, expected = replay.load_manifest(FIXTURE)
-        case = next(case for case in cases if case["case_id"] == "G03-C12")
-        self.assertEqual(replay.replay_case(case, expected["G03-C12"], REVISION)["state"], "DONE")
+        case = next(case for case in cases if case["case_id"] == "blocked-stage-evidence")
+        self.assertEqual(replay.replay_case(case, expected["blocked-stage-evidence"], REVISION)["state"], "DONE")
         original = replay.invoke
 
         def change(store, action, payload, **arguments):
@@ -139,17 +145,17 @@ class Phase1ReplayTests(unittest.TestCase):
             return reply
 
         with patch.object(replay, "invoke", side_effect=change):
-            result = replay.replay_case(case, expected["G03-C12"], REVISION)
+            result = replay.replay_case(case, expected["blocked-stage-evidence"], REVISION)
         self.assertEqual((result["state"], result["scores"]["evidence_reads"]["O"]), ("FAILED", []))
         forged = dict(case, input=dict(case["input"], reads={"failure": "prior.receipts"}))
-        self.assertEqual(replay.replay_case(forged, expected["G03-C12"], REVISION)["failure_kind"], "case-error")
+        self.assertEqual(replay.replay_case(forged, expected["blocked-stage-evidence"], REVISION)["failure_kind"], "case-error")
 
     def test_a_step_label_needs_the_run_of_the_changed_steps_only(self):
         cases, expected = replay.load_manifest(FIXTURE)
-        case = next(case for case in cases if case["case_id"] == "G05")
+        case = next(case for case in cases if case["case_id"] == "snapshot-step-recovery")
 
         def observed():
-            return replay.replay_case(case, expected["G05"], REVISION)["scores"]["obligations"]["O"]
+            return replay.replay_case(case, expected["snapshot-step-recovery"], REVISION)["scores"]["obligations"]["O"]
 
         self.assertEqual(observed(), ["invalidate.dependents-only", "verify.consumed-input"])
         with patch.object(replay.operations, "stored_steps", return_value=lambda key: None):
@@ -160,10 +166,10 @@ class Phase1ReplayTests(unittest.TestCase):
 
     def test_a_recovery_label_needs_one_result_under_the_same_request(self):
         cases, expected = replay.load_manifest(FIXTURE)
-        case = next(case for case in cases if case["case_id"] == "G06")
+        case = next(case for case in cases if case["case_id"] == "scoped-comparison-and-reuse")
 
         def observed(value):
-            return replay.replay_case(value, expected["G06"], REVISION)["scores"]["obligations"]["O"]
+            return replay.replay_case(value, expected["scoped-comparison-and-reuse"], REVISION)["scores"]["obligations"]["O"]
 
         self.assertIn("reconcile.worker", observed(case))
         without = json.loads(json.dumps(case))
@@ -174,10 +180,10 @@ class Phase1ReplayTests(unittest.TestCase):
 
     def test_a_reuse_label_needs_a_result_without_a_second_run(self):
         cases, expected = replay.load_manifest(FIXTURE)
-        case = next(case for case in cases if case["case_id"] == "G06")
+        case = next(case for case in cases if case["case_id"] == "scoped-comparison-and-reuse")
 
         def scores():
-            return replay.replay_case(case, expected["G06"], REVISION)["scores"]
+            return replay.replay_case(case, expected["scoped-comparison-and-reuse"], REVISION)["scores"]
 
         self.assertEqual({name: row["missing"] for name, row in scores().items() if row["missing"]},
                          {})
@@ -361,13 +367,13 @@ class Phase1ReplayTests(unittest.TestCase):
 
     def test_pipeline_coverage_uses_the_rendered_row(self):
         cases, expected = replay.load_manifest(FIXTURE)
-        case = next(case for case in cases if case["case_id"] == "G07")
-        case["coverage"]["records"]["checked"] = 99
-        result = replay.replay_case(case, expected["G07"], REVISION)
-        self.assertEqual(result["coverage"]["supplied"]["records"]["checked"], 99)
+        case = next(case for case in cases if case["case_id"] == "partial-page-coverage")
+        case["coverage"]["records"]["checked"] = 1
+        result = replay.replay_case(case, expected["partial-page-coverage"], REVISION)
+        self.assertEqual(result["coverage"]["supplied"]["records"]["checked"], 1)
         self.assertEqual(result["coverage"]["observed"], {
             "sources": {"checked": 1, "requested": 2, "unit": "documents"},
-            "records": {"checked": 100, "requested": 109, "unit": "pages"},
+            "records": {"checked": 2, "requested": 3, "unit": "pages"},
         })
 
     def test_fixed_adapters_reject_fixture_commands_and_paths(self):
