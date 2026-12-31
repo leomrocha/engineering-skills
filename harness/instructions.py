@@ -21,7 +21,7 @@ def compact(interpretation, review_reference=None):
             value = response["templates"]
             item["templates"] = {key: value[key] for key in ("choice", "basis", "revision_conflict", "template_gap", "gaps", "missing_required", "mismatch", "project_conflict", "unresolved") if value.get(key)}
             if value.get("displayed"):
-                item["templates"]["displayed"] = [{key: row[key] for key in ("id", "score") if key in row}
+                item["templates"]["displayed"] = [{key: row[key] for key in ("id", "score", "numerator", "denominator", "matches", "disagreements", "missing", "path", "revision", "digest") if key in row and row[key] is not None and row[key] != [] and row[key] != ""}
                                                    for row in value["displayed"] if isinstance(row, dict)]
         item = {key: value for key, value in item.items() if value}
         if item:

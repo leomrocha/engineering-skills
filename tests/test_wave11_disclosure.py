@@ -535,6 +535,17 @@ class DisclosureTest(unittest.TestCase):
         self.assertNotIn("task_scope", response["writing_context"])
         self.assertNotIn("candidates", response["templates"])
 
+    def test_compact_template_evidence_keeps_absent_fields_absent(self):
+        from harness.instructions import compact
+        result = compact(dict(responses=[dict(templates=dict(displayed=[dict(id="a", score=0.0, numerator=0, matches=[], missing=[], disagreements=[]),
+                            dict(id="b", score=1.0, matches=["purpose"], missing=["reader"],
+                                 disagreements=["domain"], path="guide.md", digest="pin", revision="r1")]))],
+                              authority={}, context={}))
+        rows = result["responses"][0]["templates"]["displayed"]
+        self.assertEqual(rows[0], dict(id="a", score=0.0, numerator=0))
+        self.assertEqual(rows[1], dict(id="b", score=1.0, matches=["purpose"], missing=["reader"],
+                                       disagreements=["domain"], path="guide.md", digest="pin", revision="r1"))
+
     def test_cli_and_action_mcp_accept_the_same_direct_lookup(self):
         args = self.produce_large()["goal_routes"][2]["expand"]["arguments"]
         command = ["--session", self.store.session, "recall"]

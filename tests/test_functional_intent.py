@@ -837,6 +837,14 @@ class IntentRoutingTests(unittest.TestCase):
                 self.assertTrue(any(key in row for row in interpretation["responses"]))
                 if prompt == "Use solution-design":
                     self.assertEqual(interpretation["responses"][0]["templates"]["explicit"], "solution-design")
+                if prompt == "Prepare a technical proposal":
+                    writer = json.JSONDecoder().raw_decode(guidance.split(" Writer instructions: ", 1)[1])[0]
+                    visible = writer["responses"][0]["templates"]["displayed"]
+                    full = interpretation["responses"][0]["templates"]["displayed"]
+                    keys = ("id", "score", "numerator", "denominator", "matches", "disagreements", "missing", "path", "revision", "digest")
+                    self.assertTrue(visible)
+                    self.assertEqual(visible, [{key: row[key] for key in keys if key in row and row[key] is not None and row[key] != [] and row[key] != ""} for row in full])
+                    self.assertTrue(all("path" in row and "digest" in row and "matches" in row for row in visible))
 
     def test_current_plan_review_selects_verified_writing_section(self):
         plan = self.project / "current-plan.md"
