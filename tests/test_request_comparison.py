@@ -98,6 +98,17 @@ class Measures(unittest.TestCase):
 
 
 class Rules(unittest.TestCase):
+    def test_comparison_reads_the_final_question_and_all_disciplines(self):
+        read, _ = comparison.rules_source(None)
+        prompt = 'hello ' * 7000 + 'Why does the Python log show a PCB fault after the gearbox starts?'
+        result = read(comparison.request_text(prompt), 'en')
+        self.assertEqual(result['question_type'], 'cause')
+        self.assertCountEqual(result['roles'], ['software-engineer', 'electronics-engineer', 'mechanical-engineer'])
+
+    def test_comparison_keeps_the_short_request_answer(self):
+        read, _ = comparison.rules_source(None)
+        self.assertEqual(read('Why does the shaft break?', 'en'), answer('cause', 'mechanical-engineer'))
+
     def test_a_greeting_keeps_the_suggestion_of_the_request(self):
         for prompt, kind, role in (
                 ('Thanks for yesterday. Why does the login request time out now?', 'cause', 'software-engineer'),

@@ -73,7 +73,7 @@ def rules_source(work):
     from harness.requests import suggest
 
     def answer(text, language):
-        found = suggest(text)
+        found = suggest(text, limit=None, complete=True)
         if not found:
             return dict(NOTHING)
         return dict(question_type=found['question_type'], roles=[row['id'] for row in found['disciplines']])
