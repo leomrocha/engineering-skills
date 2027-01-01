@@ -923,6 +923,45 @@ def _pair(root, base, content, stats):
            json.dumps(stats, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
 
 
+def batch_report(batch, attempts, *, decisions=()):
+    """Render every retained attempt in order, together with the original pass totals."""
+    ident = batch["id"]
+    lines = [f"# DreamOn batch `{ident}`", "",
+             f"DreamOn examined {batch.get('examined', 0)} attempts and offered "
+             f"{batch.get('helpers_started', 0)} helper assignments.", ""]
+    if len(attempts) != batch.get("examined"):
+        lines += [f"The ledger contains {len(attempts)} attempt records. The pass total comes from the original summary.", ""]
+    if batch.get("stops"):
+        lines += ["| Outcome | Attempts |", "|---|---:|",
+                  *(f"| `{outcome}` | {count} |" for outcome, count in sorted(batch["stops"].items())), ""]
+    if attempts:
+        lines += ["| Attempt | Finding | Revision | Operation | Stages | Outcome | Proposal | Iteration |",
+                  "|---:|---|---|---|---|---|---|---|"]
+        for item in attempts:
+            proposal = item.get("proposal_action")
+            reason = (item.get("proposal_reason") or "").replace("|", r"\|").replace("\n", " ")
+            lines.append(f"| {item['sequence']} | `{item['area']}/{item['finding_id']}` | `{item['revision']}` | "
+                         f"`{item['operation']}` | {', '.join(item['stages']) or '-'} | `{item['outcome']}` | "
+                         f"{proposal or '-'} {reason} | {item.get('iteration', '-')} |")
+    if decisions:
+        lines += ["", "| Finding | Stage | Request | Caller | Places occupied / limit | Decision | Host execution | Answer |",
+                  "|---|---|---|---|---:|---|---|---|"]
+        for decision in decisions:
+            host = ", ".join(sorted(decision.get("host_events", ()))) or "-"
+            answer = (decision.get("answer") or {}).get("outcome") or "-"
+            outcome = decision["outcome"]
+            if decision.get("delivery"):
+                outcome += f" ({decision['delivery']})"
+            lines.append(f"| `{decision['area']}/{decision['finding_id']}` | `{decision['stage']}` | "
+                         f"{decision.get('assignment') or '-'} | {decision['caller_mode']} | "
+                         f"{decision['occupied']} / {decision['limit']} | {outcome} | {host} | {answer} |")
+    if batch.get("stale_inputs"):
+        lines += ["", "DreamOn skipped these inputs because the current finding source or revision did not match.", ""]
+        lines.extend(f"- `{row['area']}/{row['id']}` revision `{row['revision']}`" for row in batch["stale_inputs"])
+    return dict(status="OK", batch_id=ident, batch=batch, attempts=attempts, helper_decisions=decisions,
+                markdown="\n".join(lines) + "\n")
+
+
 def render(root: Path, runs: list[dict], *, persist=False, selected=False, missing_rows=()) -> dict:
     """Render the ordered ledger. The last row supplies the immediate report."""
     iterations = _normalize(runs)

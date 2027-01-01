@@ -225,9 +225,12 @@ def dreamon_command(store, command, *, manual=False, deliver=None, host=None, st
     from . import dreamon_run
 
     words = list(command.dreamon_args)
-    if command.action == "run" and not helpers and "--helpers" not in words:
+    terminal_limit = command.action == "run" and not helpers and "--helpers" not in words
+    if terminal_limit:
         words[1:1] = ["--helpers", "0"]
     options = {} if stop is None else dict(stop=stop)
+    if terminal_limit:
+        options["terminal_limit"] = True
     if host is not None and command.action in ("run", "propose", "implement", "fix") and not dreamon_loop(command):
         options["host"] = host
     if ((command.action in ("authorize", "memory-decision") or automatic_full_command(command))

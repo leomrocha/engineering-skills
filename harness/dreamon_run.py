@@ -41,6 +41,8 @@ SCOPE = ("helpers", "corrections", "tests", "local commits")     # What the star
 AUTOMATIC_FULL = "automatic-full"
 AUTOMATIC_SECONDS = 60      # Time of the process after one event in full mode. The limits file can hold another number.
 REPORTED_FINDINGS = 100     # Findings of one run with an own iteration record and report. The queue holds each result.
+PERMISSION_CHECK_INTERVAL = 100
+INLINE_CONSOLIDATION_RECORDS = 100
 HOLD_SECONDS = 3600         # Another session leaves an assignment without an answer alone during this time, or until its run ends.
 STATUS_ROWS = 100
 BUSY_SECONDS = 5            # Time that a reader waits for a commit of the present run.
@@ -171,6 +173,12 @@ def database(store, write):
           revision TEXT, position INTEGER, body TEXT, active INTEGER);
         CREATE INDEX IF NOT EXISTS run_work_active ON run_work(area,id,revision) WHERE active=1;
         CREATE TABLE IF NOT EXISTS passes(id TEXT PRIMARY KEY, body TEXT);
+        CREATE TABLE IF NOT EXISTS pass_findings(
+          batch TEXT, sequence INTEGER, body TEXT, PRIMARY KEY(batch,sequence));
+        CREATE TABLE IF NOT EXISTS helper_decisions(
+          sequence INTEGER PRIMARY KEY, batch TEXT, area TEXT, id TEXT, revision TEXT, body TEXT);
+        CREATE INDEX IF NOT EXISTS helper_decisions_finding ON helper_decisions(area,id,revision);
+        CREATE INDEX IF NOT EXISTS helper_decisions_batch ON helper_decisions(batch);
         CREATE TABLE IF NOT EXISTS blocked(run TEXT, area TEXT, id TEXT, reason TEXT, at REAL);
         """)
     return db
@@ -325,11 +333,14 @@ def fail_pass(db, summary, error):
                            reason=str(error) or type(error).__name__))
 
 
-def give_back(store, db):
-    """Let the next session take each assignment of this session without an answer. The run that waited for the answers ends."""
+def give_back(store, db, *, stopped=False):
+    """Release returned offers while preserving active client groups and uncertain host launches."""
     receiver = digest([store.key, store.actor, store.session])
     for prior in _open_runs(db, "assistance_pending"):
-        if prior.get("receiver") == receiver:
+        packets = prior["pending_assignments"]
+        if (prior.get("receiver") == receiver and not any(
+                "dispatching" in packet.get("host_events", {}) or packet.get("helper_mode") == "group" and not stopped
+                for packet in packets)):
             checkpoint(db, dict(prior, given_back=True))
 
 
@@ -384,7 +395,7 @@ def stop_run(store):
 
 
 def own_assignments(store, db, state, *, held=False, items=None):
-    """The IDs of the started helper assignments that this session can read and answer. `held` leaves out those that the
+    """The IDs of the offered helper assignments that this session can read and answer. `held` leaves out those that the
     end of their run gave back, because no helper works on them. `items` keeps only the assignments of these findings."""
     from .commands import waiting_helpers
 
@@ -409,13 +420,29 @@ def by_group(store, db, assignments):
 
     if not assignments:
         return {}
+    assigned = set(assignments)
+    reserved = {}
+    if _table(db, "runs"):
+        for assignment, group in db.execute("""
+            SELECT json_extract(p.value,'$.assignment'),
+                   coalesce(json_extract(p.value,'$.helper_group'),json_extract(p.value,'$.assignment'))
+            FROM runs r, json_each(CASE WHEN json_valid(r.body) THEN r.body ELSE '{}' END,'$.pending_assignments') p
+            WHERE json_extract(p.value,'$.helper_mode')='group'
+            ORDER BY r.rowid DESC
+        """):
+            if assignment in assigned:
+                reserved.setdefault(assignment, group)
     fields, rows = ("component", "cause", "text", "defects"), {}
     parts = ",".join(f"'{name}',json_extract(w.body,'$.{name}')" for name in fields)
     for ident, body in db.execute(f"SELECT json_extract(r.value,'$.assignment'),json_object({parts}) {_AWAITING}"):
         rows.setdefault(ident, dict(json.loads(body), assignment=ident))
-    groups = local_search(store).work_groups([rows.get(ident, dict(assignment=ident)) for ident in assignments], rows.values())
-    return {members[0]["assignment"] if reason == "alone" else f"{reason}: {name}": [row["assignment"] for row in members]
-            for reason, name, members in groups}
+    groups = local_search(store).work_groups([rows.get(ident, dict(assignment=ident)) for ident in assignments
+                                             if ident not in reserved], rows.values())
+    result = {members[0]["assignment"] if reason == "alone" else f"{reason}: {name}": [row["assignment"] for row in members]
+              for reason, name, members in groups}
+    for ident, group in reserved.items():
+        result.setdefault(group, []).append(ident)
+    return result
 
 
 def answer_arrived(store, db, summary, result, seconds):
@@ -666,7 +693,7 @@ def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, ac
         queue += f" {_plural(kinds['code deleted'], 'finding')} {'name' if kinds['code deleted'] > 1 else 'names'} code that a commit deleted. No run takes them."
     if kinds["permitted"]:
         queue += f" {_plural(kinds['permitted'], 'function')} stopped in a permitted case. No run takes them."
-    helpers = (f"{_plural(waiting['waiting'], 'helper assignment')} without a start, {waiting['open']} started without an "
+    helpers = (f"{_plural(waiting['waiting'], 'helper assignment')} without an offer, {waiting['open']} offered without an "
                f"answer, {waiting['answered']} answered and not read.")
     if waiting["off"]:
         helpers += f" The assistance is off for {_plural(waiting['off'], 'assignment')}."
@@ -677,7 +704,7 @@ def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, ac
     elif ready or waiting["waiting"] or waiting["answered"]:
         action = f"Type `{COMMAND} run` to continue."
     elif waiting["open"]:
-        action = f"Record the answer of each started helper with `eng_sk record`, then type `{COMMAND} run`."
+        action = f"Record each helper answer with `eng_sk record`, then type `{COMMAND} run`."
     elif waiting["off"]:
         action = f"Type `{COMMAND} on agents` to permit the helpers, or add the missing evidence. Then type `{COMMAND} run`."
     elif counts["next"].get("implement"):
@@ -813,6 +840,16 @@ def _inspect(store, action, area, selector):
             runs = [dict(r, stages=[s for s in r["stages"] if s["stage"] == selector]) for r in runs
                     if any(s["stage"] == selector for s in r["stages"])]
         elif selector:
+            if not runs and action == "report" and area is None and _table(db, "passes"):
+                saved = db.execute("SELECT body FROM passes WHERE id=?", (selected_id,)).fetchone()
+                if saved:
+                    from kb.dreamon_report import batch_report
+
+                    attempts = [json.loads(body) for body, in db.execute(
+                        "SELECT body FROM pass_findings WHERE batch=? ORDER BY sequence", (selected_id,))] \
+                        if _table(db, "pass_findings") else []
+                    return batch_report(json.loads(saved[0]), attempts,
+                                        decisions=batch_helper_decisions(db, selected_id, attempts, state))
             require(runs, "unknown DreamOn iteration")
         report = render(store.project, runs, missing_rows=missing_rows)
         if action == "report" and not selected_id:
@@ -821,6 +858,35 @@ def _inspect(store, action, area, selector):
         if selected_id and action == "report" and runs[0].get("receiver") == digest([store.key, store.actor, store.session]):
             response["deliveries"] = runs[0].get("deliveries", {})
         return response
+
+
+def batch_helper_decisions(db, batch, attempts, state):
+    """Link saved decisions to subsequent protocol observations without exposing evidence text."""
+    if not _table(db, "helper_decisions"):
+        return []
+    identities = {(row["area"], row["finding_id"], row["revision"]) for row in attempts}
+    rows = dict(db.execute("SELECT sequence, body FROM helper_decisions WHERE batch=?", (batch,)))
+    for key in identities:
+        rows.update(db.execute("SELECT sequence,body FROM helper_decisions WHERE area=? AND id=? AND revision=?", key))
+    runs = {}
+    advice = state.get("dreamon_advice", {})
+    decisions = []
+    for sequence, body in sorted(rows.items()):
+        decision = json.loads(body)
+        if iteration := decision.get("iteration"):
+            if iteration not in runs:
+                runs[iteration] = next(_runs(db, ident=iteration), {})
+            run = runs[iteration]
+            for packet in [*run.get("pending_assignments", ()), *run.get("continued_assignments", ())]:
+                if packet["receipt"] == decision.get("packet_receipt"):
+                    decision["host_events"] = list(packet.get("host_events", {}))
+                    break
+        receipt = decision.get("packet_receipt")
+        if receipt and (answer := advice.get(decision.get("assignment"))) and answer.get("delivery_receipt") == receipt:
+            decision["answer"] = dict(outcome=answer.get("outcome"), receipt=answer.get("delivery_receipt"),
+                                      return_digest=answer.get("return_digest"))
+        decisions.append(decision)
+    return decisions
 
 
 def limits(store):
@@ -1374,7 +1440,7 @@ def observe(stage, rows, start, clock, store, errors, records, *, ordinary=(), d
                   stage_monotonic_seconds=result["seconds"], process_or_child_peak_kib=result["peak_kib"])
     if dispatch is not None:
         result["dispatch"] = dispatch
-    if stage == "consolidate" and len(rows) > REPORTED_FINDINGS:
+    if stage == "consolidate" and len(rows) > INLINE_CONSOLIDATION_RECORDS:
         # The table `work` holds each complete finding. A second copy in each run would grow with the queue.
         result.update(evidence=[], evidence_digest=digest(result["evidence"]), evidence_table="work",
                       records=[{key: row[key] for key in ("area", "id", "revision")} for row in records])
@@ -1575,7 +1641,7 @@ def read_inputs(db, store, areas, compact, errors, permission=None, tools=None, 
             area_new = []
             db.execute("SAVEPOINT area_progress")
             for index, row in enumerate(area_rows):
-                if permission is not None and index % REPORTED_FINDINGS == 0 and permission(area) is not None:
+                if permission is not None and index % PERMISSION_CHECK_INTERVAL == 0 and permission(area) is not None:
                     break
                 key = (area, row["id"])
                 previous = db.execute("SELECT revision,position FROM work WHERE area=? AND id=?", key).fetchone()
@@ -1879,7 +1945,8 @@ def _resumable(run, state, receiver, action, areas):
 
 @run_reader()
 def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, captured, claim=None, ticket=None,
-            selected=None, host_available=False, helpers=HELPERS, summary=None, fixes=0, wait_seconds=0, focus=()):
+            selected=None, host_available=False, helpers=HELPERS, summary=None, fixes=0, wait_seconds=0, focus=(),
+            helper_mode="packet", helper_setting="default"):
     from kb.dreamon_analysis import analyse, propose
     from kb.dreamon_report import render
     from .dreamon_evidence import documented_kind
@@ -1980,7 +2047,63 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                               if (packet := assistance.delivery(store, pinned, request, state=state))}
         return [packet for packet in prior["pending_assignments"] if packet["receipt"] in permitted_receipts]
 
-    def issue(room, skip={}):
+    helper_groups = None
+    reported_queue_stops = set()
+
+    def memberships():
+        nonlocal helper_groups
+        if helper_groups is None:
+            eligible = [row for row in saved_rows if row["area"] in areas and row["position"] <= 3
+                        and row.get("eligible") is not False and (wanted is None or row["id"] in wanted)]
+            groups = local_search(store).work_groups(eligible)
+            helper_groups = {(row["area"], row["id"]): f"{reason}: {name}"
+                             for reason, name, rows in groups if reason != "alone" for row in rows}
+        return helper_groups
+
+    def occupied_places(state):
+        ids = own_assignments(store, db, state, held=True)
+        if helper_mode != "group" or not ids:
+            return set(ids)
+        reservations = {}
+        for prior in _open_runs(db, "assistance_pending"):
+            if prior.get("receiver") == receiver:
+                for packet in prior["pending_assignments"]:
+                    assignment = packet["assignment"]
+                    if packet.get("helper_mode") == "group":
+                        reservations[assignment] = packet.get("helper_group") or assignment
+                    else:
+                        reservations[assignment] = memberships().get((packet["area"], packet["finding_id"]), assignment)
+        return {reservations.get(ident, ident) for ident in ids}
+
+    def decide_helper(row, earlier, request, state, places, source, skip_reason=None):
+        """Check room and delivery once for a queued or newly examined question."""
+        assignment = request.get("assignment") or earlier.get("assignment")
+        group = memberships().get((row["area"], row["id"])) if helper_mode == "group" and helpers else None
+        decision = dict(batch_id=summary["id"], area=row["area"], finding_id=row["id"], revision=row["revision"],
+                        source=source, stage=request["stage"], assignment=assignment,
+                        original_assignment=earlier.get("assignment"), receiver=receiver, caller_mode=helper_mode,
+                        helper_setting=helper_setting, limit=helpers, occupied=len(places),
+                        available=max(0, helpers - len(places)), group=digest(group) if group else None)
+        if skip_reason or not helpers or (not decision["available"] and group not in places):
+            decision["outcome"] = skip_reason or ("capacity_full" if helpers else helper_setting)
+            return None, decision
+        refusals = []
+        packet = assistance.delivery(store, row, request, state=state, refuse=refusals.append)
+        if packet is None:
+            decision.update(outcome="delivery_refused", delivery=refusals[0] if refusals else "unavailable")
+            return None, decision
+        decision.update(outcome="offered", packet_receipt=packet["receipt"])
+        if helper_mode == "group":
+            packet["helper_mode"] = "group"
+            if group:
+                packet["helper_group"] = group
+        return packet, decision
+
+    def save_helper(decision):
+        db.execute("INSERT INTO helper_decisions(batch,area,id,revision,body) VALUES(?,?,?,?,?)",
+                   (summary["id"], decision["area"], decision["finding_id"], decision["revision"], encode(decision)))
+
+    def issue(places, skip={}):
         """Give an iteration record to each waiting assignment within the room for helper starts. This run examines
         each finding of `skip` again, so its present question can end. A finding of `skip` with a higher level gets the
         place first."""
@@ -1998,28 +2121,38 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 for packet in packets_again:
                     if "dispatching" in packet.get("host_events", {}):
                         packets.append(packet)
-                    elif room > 0:
+                    elif packet["assignment"] in places or len(places) < helpers:
                         packets.append(packet)
-                        room -= 1
+                        places.add(packet["assignment"])
         active = set(db.execute("SELECT area,id,revision FROM run_work WHERE active=1"))
         stopped = state.get("dreamon_stopped_findings", {})
-        for row in _waiting_rows(db, state) if room > 0 else ():
-            if room <= 0:
-                break
+        for queue_position, row in enumerate(_waiting_rows(db, state), 1):
             if (row["area"] not in areas or (row["area"], row["id"]) in skip or wanted is not None and row["id"] not in wanted
                     or (row["area"], row["id"], row["revision"]) in active
                     or digest([row["area"], row["id"], row["revision"]]) in stopped
                     or not assistance._matches_finding(row, live.get((row["area"], row["id"])))):
                 continue
-            if first is not None and (place := first_place(state, [row])) > first:
-                held_place = place
-                break
             earlier = _request_of(row, "awaiting_agent")
+            skip_reason = None
+            if helpers and helper_mode != "group" and len(places) >= helpers:
+                skip_reason = "capacity_full"
+            elif first is not None and (place := first_place(state, [row])) > first:
+                held_place = place
+                skip_reason = "priority_reserved"
             # The assignment ID binds a session. The current session gets its own ID for the same question.
-            request = assistance.request(store, row, earlier["stage"], earlier["question"], state=state)
+            request = (earlier if skip_reason or not helpers else
+                       assistance.request(store, row, earlier["stage"], earlier["question"], state=state))
             row["assistance"] = [request if entry is earlier else entry for entry in row["assistance"]]
-            packet = assistance.delivery(store, row, request, state=state)
+            packet, decision = decide_helper(row, earlier, request, state, places, "waiting_queue", skip_reason)
+            decision["queue_position"] = queue_position
             if packet is None:
+                marker = (row["area"], row["id"], row["revision"], decision["outcome"], decision.get("delivery"))
+                if marker not in reported_queue_stops:
+                    with db:
+                        save_helper(decision)
+                    reported_queue_stops.add(marker)
+                if skip_reason or not helpers:
+                    break
                 continue
             run = dict(id=uuid.uuid4().hex, area=row["area"], revision=row["revision"], item=row["id"], trigger="manual",
                        action="run", stages=[], stop="assistance_pending", wave_capture_enabled=_wave_enabled(store),
@@ -2029,20 +2162,17 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                           issued=local_search(store).position())
             run["pending_assignments"] = [packet]
             with db:
+                save_helper(dict(decision, iteration=run["id"]))
                 save_work(db, row, 3, True)
                 pin_work(db, run, row, 3, None)
                 checkpoint(db, run)
             packets.append(packet)
-            room -= 1
+            places.add(packet.get("helper_group") or packet["assignment"])
         return packets
-
-    def room():
-        """The helpers that can start now. An assignment without an answer holds one place."""
-        return helpers - len(own_assignments(store, db, store.snapshot(), held=True)) if helpers else 0
 
     def start_waiting(skip={}):
         nonlocal started
-        packets = issue(room(), skip) if helpers else []
+        packets = issue(occupied_places(store.snapshot()), skip)
         started += sum("dispatching" not in packet.get("host_events", {}) for packet in packets)
         early.extend(packets)
 
@@ -2120,7 +2250,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         """State what the run examined, each stop with its count and the exact continuation."""
         nonlocal started
         if complete and not auto and ended != "report_failed" and permission(check_budget=False) is None:
-            packets = issue(room())
+            packets = issue(occupied_places(store.snapshot()))
             started += sum("dispatching" not in packet.get("host_events", {}) for packet in packets)
         else:
             packets = []
@@ -2151,7 +2281,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         gaps = db.execute("SELECT count(*) FROM work WHERE position<4 AND json_extract(body,'$.proposal.information')='INCOMPLETE'"
                           f" AND area IN ({','.join('?' * len(areas))})", tuple(areas)).fetchone()[0]
         reply["remaining"] = remaining_count(db, areas)
-        return dict(reply, ended_by=ended, examined=summary["examined"], total=summary["total"], stops=dict(stop_counts),
+        return dict(reply, batch_id=summary["id"], ended_by=ended, examined=summary["examined"], total=summary["total"], stops=dict(stop_counts),
                     fixes=summary.get("fixes", []), **{key: summary[key] for key in ("already_corrected", "log_warnings") if key in summary},
                     incomplete=gaps, helpers_started=started, helpers_waiting=counts["waiting"], helpers_open=counts["open"],
                     continuation=[dict(reason=name, count=number, action=ACTIONS[name])
@@ -2336,8 +2466,10 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             elif prior.get("receiver") != receiver:
                 # Another session cannot return here. Use its answer now, or ask again after the end of its run.
                 answered = any(packet["assignment"] in advice for packet in prior.get("pending_assignments", ()))
-                if complete and current is not None and (answered or prior.get("given_back")
-                                                         or clock - prior.get("finished_at", 0) > HOLD_SECONDS):
+                held_by_client = any(packet.get("helper_mode") == "group" or "dispatching" in packet.get("host_events", {})
+                                     for packet in prior.get("pending_assignments", ()))
+                if complete and current is not None and (answered or prior.get("given_back") or
+                        not held_by_client and clock - prior.get("finished_at", 0) > HOLD_SECONDS):
                     deactivate(prior, "assignment_released")
             elif ((previous is None or complete) and prior.get("action") == action
                   and (wanted is None or prior["item"] in wanted) and current is not None):
@@ -2416,7 +2548,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         if action in STAGES[:2]:
             continue
         if not current or row["revision"] != current["revision"]:
-            stale.append(row["id"])
+            stale.append({key: row[key] for key in ("area", "id", "revision")})
             continue
         if row.get("log_coverage_incomplete") != current.get("log_coverage_incomplete"):
             row = dict(row, log_coverage_incomplete=current.get("log_coverage_incomplete"))
@@ -2430,10 +2562,12 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         if unattended and not options(snapshot, row["area"])[STAGES[min(row["position"]+1, 4)]]:
             continue
         candidates.append(row)
-    if len(stale) > REPORTED_FINDINGS:
+    if stale:
+        summary["stale_inputs"] = stale
+    if len(stale) > STATUS_ROWS:
         errors.append(f"stale input: {len(stale)} findings have no current source")
     else:
-        errors.extend("stale input " + ident + " requires consolidation" for ident in stale)
+        errors.extend("stale input " + row["id"] + " requires consolidation" for row in stale)
     shared_groups = {}
     if complete:
         chosen = {(row["area"], row["id"]) for row in candidates}
@@ -2530,8 +2664,31 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     summary["total"] = sum(row is not None for row in candidates)
     recalls, journal_recalls = {}, {}
     recovery, ended, wave = None, None, _wave_enabled(store)
+    sequence = db.execute("SELECT coalesce(max(sequence),0) FROM pass_findings WHERE batch=?",
+                          (summary["id"],)).fetchone()[0]
+
+    def save_attempt(row, run, outcome, anchored, error=None):
+        nonlocal sequence
+        if not counted or row is None:
+            return
+        sequence += 1
+        proposal = row.get("proposal", {})
+        requests = [{key: req[key] for key in ("stage", "outcome", "assignment", "confirmation", "shared_assignment")
+                     if key in req} for req in row.get("assistance", ())]
+        attempt = dict(sequence=sequence, area=row["area"], finding_id=row["id"], revision=row["revision"],
+                       operation=action, outcome=outcome, stages=[stage["stage"] for stage in run["stages"]],
+                       proposal_action=proposal.get("action"), proposal_reason=proposal.get("action_reason"),
+                       requests=requests, answers_read=(row.get("investigation") or {}).get("answers_read", []),
+                       answer_checks=row.get("assistance_receipts", []))
+        if anchored:
+            attempt["iteration"] = run["id"]
+        if error is not None:
+            attempt["error"] = type(error).__name__
+        db.execute("INSERT INTO pass_findings VALUES(?,?,?)", (summary["id"], sequence, encode(attempt)))
+
     while True:
-        row, shown, known_errors = None, None, errors
+        row, shown, known_errors, run, anchored = None, None, errors, None, False
+        attempt_saved = False
         before_finding = count, summary["examined"], dict(stop_counts)
         try:
             reason = "complete"
@@ -2944,18 +3101,29 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             if resource_stop:
                 reason = "budget_" + resource_stop if resource_stop in LIMITS else resource_stop
             shown = None
+            helper_decisions = []
             # The next run continues a knowledge search itself. A helper would hold the finding until its answer.
-            if (row and not auto and (not claim or host_available) and action in ("run", "propose", "implement")
-                    and reason not in ("knowledge_pending", "correction_refused", "file_with_open_change", "already_corrected")
-                    and (row.get("receipt") or {}).get("status") != "applied"):
+            if row and action in ("run", "propose", "implement", AFTER_EVENT):
                 stages_for_action = {"run": assistance.METHODS, "propose": ("investigate", "propose"),
-                                     "implement": ("fix",)}
+                                     "implement": ("fix",), AFTER_EVENT: ("investigate",)}
                 pending_requests = [request for request in row.get("assistance", ())
-                                    if request.get("outcome") == "awaiting_agent"
+                                    if request.get("outcome") in ("awaiting_agent", "owner_confirmation", "policy_off",
+                                                                  "shared_assignment", "answer_limit")
                                     and request.get("stage") in stages_for_action[action]]
-                places = len(pending_requests) if claim else room() if pending_requests else 0
-                packets = [packet for request in pending_requests[:max(0, places)]
-                           if (packet := assistance.delivery(store, row, request)) is not None]
+                state = store.snapshot() if pending_requests else None
+                places = occupied_places(state) if state is not None and not auto and helpers else set()
+                packets = []
+                skip_reason = ("automatic_operation" if auto else "host_required" if claim and not host_available else
+                               reason if reason in ("knowledge_pending", "correction_refused", "file_with_open_change",
+                                                    "already_corrected") else
+                               "already_applied" if (row.get("receipt") or {}).get("status") == "applied" else None)
+                for request in pending_requests:
+                    disposition = request["outcome"] if request["outcome"] != "awaiting_agent" else skip_reason
+                    packet, decision = decide_helper(row, request, request, state, places, "finding", disposition)
+                    helper_decisions.append(decision)
+                    if packet:
+                        packets.append(packet)
+                        places.add(packet.get("helper_group") or packet["assignment"])
                 if packets:
                     if not anchored:
                         anchor()
@@ -3012,6 +3180,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 if not complete:
                     return recovery
             if claim and reason == "assistance_pending":
+                for decision in helper_decisions:
+                    save_helper(dict(decision, iteration=run["id"]))
                 checkpoint(db, run)
                 return dict(stop=reason, pending_assignments=run["pending_assignments"])
             if claim:
@@ -3020,17 +3190,23 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 result = dict(status="PARTIAL" if waiting else "COMPLETE",
                               stop=reason, iterations=[run], missing=errors, remaining=run["remaining"])
                 db.execute("INSERT OR REPLACE INTO runs VALUES(?,?)", (run["id"], encode(run)))
+                for decision in helper_decisions:
+                    save_helper(dict(decision, iteration=run["id"]))
                 milestone.outcome(store, db, claim, result)
                 return result
             with db:
                 if unsaved:
                     keep(*unsaved)
+                for decision in helper_decisions:
+                    save_helper(dict(decision, iteration=run["id"]) if anchored else decision)
                 if counted:
+                    save_attempt(row, run, shown or reason, anchored)
                     save_pass(db, summary)
                 if anchored and not effect_pending:
                     if reason != "assistance_pending":
                         db.execute("UPDATE run_work SET active=0 WHERE runner=?", (run["id"],))
                     db.execute("INSERT OR REPLACE INTO runs VALUES(?,?)", (run["id"], encode(run)))
+            attempt_saved = True
             errors = list(dict.fromkeys([*known_errors, *errors]))
             if anchored and (denial := permission(area if row else None, check_budget=False)):
                 if complete:
@@ -3104,6 +3280,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             errors, reason, shown = list(dict.fromkeys([*known_errors, *errors, str(exc)])), "failed", None
             block(row, exc)
             with db:
+                if not attempt_saved:
+                    save_attempt(row, run or {"stages": []}, "failed", anchored, exc)
                 save_pass(db, summary)
             ended = ("no_distinct_work" if not candidates and auto else more_answers() if not candidates else
                      "iteration_limit" if limit is not None and count >= limit else None)
@@ -3255,7 +3433,7 @@ def memory_decision(store, iteration, decision, confirm):
     return dict(receipt, iteration=iteration, decision=decision)
 
 def command(root, args, *, manual=False, deliver=None, stop=None, automatic=False, captured=None,
-            milestone_request=None, ticket=None, confirm=None, host=None):
+            milestone_request=None, ticket=None, confirm=None, host=None, terminal_limit=False):
     """The CLI supplies manual=True only after a fresh interactive user confirmation."""
     store = root if isinstance(root, Store) else Store(root)
     words = list(args)
@@ -3336,6 +3514,8 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
             numbers[name] = int(number[0])
             del words[place:place+2]
     helpers = numbers.get("--helpers", HELPERS)
+    helper_setting = ("terminal_unavailable" if terminal_limit else "explicit_zero" if helpers == 0 else
+                      "explicit" if "--helpers" in numbers else "default")
     if words[:1] == ["--finding"]:
         require(action == "run" and not automatic and len(words) == 2 and words[1].strip(),
                 "use run --finding FINDING_ID")
@@ -3390,7 +3570,7 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
                 if milestone_request is not None:
                     def invoke(claim):
                         return execute(store, db, held, action, areas, False, config, None, 1, stop, None, claim,
-                                       host_available=host is not None)
+                                       host_available=host is not None, helper_mode="host" if host is not None else "packet")
                     result = milestone.dispatch(store, db, milestone_request, areas, invoke, deliver)
                 else:
                     summary = new_pass(ident, automatic, action, areas)
@@ -3399,10 +3579,13 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
                     wait_seconds = config.get("helper_seconds", HELPER_SECONDS) if own_process else 0
                     try:
                         while True:
+                            helper_mode = ("automatic" if automatic else "host" if host is not None else
+                                           "terminal" if terminal_limit else "group" if own_process else "packet")
                             result = execute(store, db, held, action, areas, automatic, config, deliver, limit, stop, captured,
                                              ticket=ticket, selected=selected, host_available=host is not None, helpers=helpers,
                                              summary=summary, fixes=numbers.get("--fixes", config.get("fixes", FIXES)),
-                                             wait_seconds=wait_seconds, focus=focus)
+                                             wait_seconds=wait_seconds, focus=focus, helper_mode=helper_mode,
+                                             helper_setting=helper_setting)
                             if not selected or not answer_arrived(store, db, summary, result, wait_seconds):
                                 break
                         if action == "run" and not automatic and summary["ended_by"] != "user_stop":
@@ -3412,8 +3595,9 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
                             fail_pass(db, summary, error)
                         raise
                     finally:
-                        if own_process or summary["ended_by"] == "user_stop":
-                            give_back(store, db)
+                        stopped = summary["ended_by"] == "user_stop"
+                        if own_process or stopped:
+                            give_back(store, db, stopped=stopped)
         if open_patch:
             result["open_patch"] = open_patch
         if host is not None:

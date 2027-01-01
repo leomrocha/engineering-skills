@@ -207,18 +207,24 @@ def answer_format(items):
                "Leave out a field without a source. The program then keeps the item as missing."])
 
 
-def delivery(store, row, pending, *, state=None, include_received=False, material=False):
+def delivery(store, row, pending, *, state=None, include_received=False, material=False, refuse=None):
     """Offer the exact current investigation to the authorized record receiver.
 
     `material` adds the readable evidence. The receipt covers the question and the references, not this copy.
     """
     state = store.snapshot() if state is None else state
     if pending.get("outcome") != "awaiting_agent":
+        if refuse:
+            refuse(pending["outcome"])
         return None
     if request(store, row, pending["stage"], pending["question"], state=state) != pending:
+        if refuse:
+            refuse("request_changed")
         return None
     ident = pending["assignment"]
     if not include_received and ident in state.get("dreamon_advice", {}):
+        if refuse:
+            refuse("answer_received")
         return None
     proposal = row.get("proposal", {})
     decision = {key: proposal[key] for key in ("action", "disposition", "wake_on") if key in proposal}
@@ -231,6 +237,8 @@ def delivery(store, row, pending, *, state=None, include_received=False, materia
                   evidence_references=references,
                   receiver=digest([store.key, store.actor, store.session]), authority="NONE")
     if project_evidence(packet, texts=False) != packet:
+        if refuse:
+            refuse("evidence_restricted")
         return None
     items = missing_items(row)
     result = dict(packet, receipt=digest(packet), stage=pending["stage"], missing_items=items,

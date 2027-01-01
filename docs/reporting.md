@@ -529,6 +529,12 @@ Use `eng_sk workflow-feedback --goal-id GOAL --request-id REQUEST` while a curre
 
 The authorized receiver may add `--notice-id NOTICE --stage STAGE --evidence-id EVIDENCE` to acknowledge `shown`, `understood`, `used`, `rejected`, `corrected` or `verified` separately. The command return records an offer, while these receipts record the receiver's own observations. A claim of independent verification stays pending until the relevant proof and reviewer can be established. A late acknowledgment preserves whether its original goal and request were still current. Captured notice content excludes the question, source body and prompt.
 
+### Read every finding attempt in a DreamOn batch
+
+Use `eng_sk /eng_sk_dreamon report BATCH_ID` with the `batch_id` from the run. The report returns every retained attempt in order, including attempts after the detailed iteration reporting threshold. It records the finding revision, operation, outcome, proposal decision and iteration ID where one exists. A later queue update leaves the earlier attempt intact. Use `report ITERATION_ID` for the detailed iteration report.
+
+The helper decision table shows what DreamOn offered and why it deferred other requests. Host events and answer receipts appear when the protocol records them. A dash identifies missing evidence. Read the original packet with the assignment review command when the receiver needs its question or sources. Older passes can supply summary counts without individual attempt records.
+
 ### Selecting a writing procedure
 
 The prompt interpretation can carry `writing_context` from a validated current-task receipt. A subjectless request for results uses that context only when the receipt identifies one current task. The context names the expected content and a suggested typed writer view. A caller can pass that context as `response_context` to `report`; an explicit `view` takes precedence. The writer uses only supplied records and reports missing fields. A missing required postmortem guide leaves the incident facts available and adds a template gap.

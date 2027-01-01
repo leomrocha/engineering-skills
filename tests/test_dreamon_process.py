@@ -78,6 +78,26 @@ class OwnProcess(ProcessTest):
         self.assertEqual((done["id"], done["ended_by"]), (ident, "user_stop"))
         self.assertGreater(done["examined"], 3)
 
+    def test_a_prompt_groups_two_questions_in_one_place_with_eight_existing_offers(self):
+        self.repository()
+        live = Store(self.root, session="live")
+        self.limit(helper_seconds=1)
+        self.supply(*(f"independent {n}" for n in range(8)))
+        self.assertEqual(self.call("run", store=live)["helpers_started"], 8)
+        (self.root / "shared.py").write_text("LIMIT = 60\n")
+        self.git("add", "shared.py")
+        self.git("commit", "-qm", "add program used by two findings")
+        self.supply("pump limit", component="shared.py", cause="The pump exceeds its design limit.")
+        self.supply("missing units", component="shared.py", cause="The output does not state the sampling units.")
+        self.supply("independent next")
+        ident, _ = self.started(self.hook("/eng_sk_dreamon run --helpers 10"))
+        done = self.wait(lambda: (row := self.last()) and row["id"] == ident and row["finished_at"] and row)
+        self.assertEqual(done["helpers_started"], 3)
+        status = self.call("status", store=live)
+        self.assertEqual(len(status["helper_assignments"]), 11)
+        self.assertEqual(len(status["helper_groups"]), 10)
+        self.assertEqual(len(status["helper_groups"]["same file: shared.py"]), 2)
+
     def test_a_run_for_one_finding_takes_the_answer_of_its_helper(self):
         self.supply("a", "b")
         self.limit(helper_seconds=5)

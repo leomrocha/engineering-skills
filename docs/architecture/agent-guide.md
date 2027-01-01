@@ -84,7 +84,7 @@ C4Container
         ContainerDb(capture, "Optional incident log", "Owner-private Markdown", "Stores selected workflow events under _local")
         ContainerDb(projectlog, "Optional project log", "Owner-private JSON Lines segments", "Stores entries, segment adoption intents, verified compacted ranges and one contiguous pointer for each reader")
         ContainerDb(needs, "Knowledge requests", "Private SQLite", "Stores diagnoses, search receipts, reviewed passages and indexes")
-        ContainerDb(rounds, "DreamOn progress", "Private SQLite", "Stores reader positions, ranked findings, run receipts, independent run ownership, reservations and outcomes")
+        ContainerDb(rounds, "DreamOn progress", "Private SQLite", "Stores reader positions, ranked findings, run receipts, batch attempts, helper decisions, run ownership and reservations")
         Container(worker, "Operation worker", "Local process", "Runs eligible registered operations")
         Container(decisions, "Decision checks", "Discipline procedures", "Reconciles each item against requirements and method evidence")
         Container(report, "Report renderer", "Typed records", "Groups findings and selects visible fields before optional drafting")

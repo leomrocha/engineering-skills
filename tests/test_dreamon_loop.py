@@ -139,11 +139,15 @@ class ManualRun(LoopTest):
                 status = self.call("status")
                 self.assertIsNone(status["last_run"]["finished_at"])
                 self.assertIn("stopped before its end. It examined 3 of 6 findings", status["text"])
+                first = self.call("report", status["last_run"]["id"])["attempts"]
                 later = self.count_proposals()
                 reply = self.call("run")
                 self.assertEqual(reply["examined"], 3)
                 self.assertEqual(len(later), 3)
                 self.assertFalse(set(later) & set(seen))
+                resumed = self.call("report", reply["batch_id"])["attempts"]
+                self.assertEqual(len(first), 3)
+                self.assertEqual(len({entry["finding_id"] for entry in first + resumed}), 6)
                 self.assertEqual(self.call("run")["examined"], 0)
 
     def test_a_pending_assignment_returns_later_and_serves_its_group(self):
@@ -192,16 +196,66 @@ class ManualRun(LoopTest):
             with self.assertRaises(ValueError):
                 self.call("run", *wrong)
 
-    def test_a_long_run_writes_reports_for_the_first_findings_only(self):
-        for n in range(8):
+    def test_a_long_run_reports_all_finding_attempts_after_the_queue_changes(self):
+        for n in range(101):
             self.supply(f"finding {n}", cause=f"Cause {n}")
-        with mock.patch.object(runner, "REPORTED_FINDINGS", 2):
-            reply = self.call("run", "--helpers", "0")
-        self.assertEqual((reply["examined"], len(reply["iterations"])), (8, 2))
-        self.assertEqual(reply["stops"], {"helper_waiting": 8})
-        reports = list((self.root / "tmp/architecture-results/dreamon/iterations").glob("*.json"))
-        self.assertEqual(len(reports), 2)
-        self.assertEqual({row["position"] for row in self.rows().values()}, {3})
+        reply = self.call("run", "--helpers", "0")
+        self.assertEqual(reply["examined"], 101)
+        report = self.call("report", reply["batch_id"])
+        attempts = report["attempts"]
+        self.assertEqual([row["sequence"] for row in attempts], list(range(1, 102)))
+        self.assertEqual({row["finding_id"] for row in attempts}, {row["id"] for row in self.rows().values()})
+        self.assertEqual({row["outcome"] for row in attempts}, {"helper_waiting"})
+        self.assertNotIn("iteration", attempts[100])
+        self.assertEqual({row["outcome"] for row in report["helper_decisions"] if row["source"] == "finding"},
+                         {"explicit_zero"})
+        self.call("run", "--helpers", "1")
+        self.assertEqual(self.call("report", reply["batch_id"])["attempts"], attempts)
+
+    def test_batch_report_distinguishes_delivery_refusal_and_client_return(self):
+        self.supply("first", risk="safety")
+        self.supply("refused")
+        self.supply("third")
+        original = assistance.delivery
+
+        def deliver(store, row, request, **options):
+            if row["item"] == "refused" and (refuse := options.get("refuse")):
+                refuse("evidence_restricted")
+                return None
+            return original(store, row, request, **options)
+
+        with mock.patch.object(assistance, "delivery", side_effect=deliver):
+            first = self.call("run", "--helpers", "3")
+        decisions = self.call("report", first["batch_id"])["helper_decisions"]
+        refused = next(row for row in decisions if row["outcome"] == "delivery_refused")
+        self.assertGreater(refused["available"], 0)
+        self.assertEqual(refused["delivery"], "evidence_restricted")
+        packet = next(packet for run in first["iterations"] for packet in run.get("pending_assignments", ()))
+        returned = self.answer(packet)
+        self.assertEqual(self.answer(packet)["receipt"], returned["receipt"])
+        report = self.call("report", first["batch_id"])
+        decision = next(row for row in report["helper_decisions"] if row.get("packet_receipt") == returned["receipt"])
+        self.assertEqual(decision["answer"]["outcome"], "answer")
+        self.assertEqual(decision["host_events"], [])
+        self.assertNotIn("Typed items", report["markdown"])
+
+    def test_a_host_reserves_one_place_per_packet_and_the_batch_reports_the_launch(self):
+        self.repository()
+        self.supply(*(f"independent {n}" for n in range(8)))
+        host = SimpleNamespace(launch=lambda packet: dict(status="dispatched", worker=packet["assignment"]))
+        self.assertEqual(self.call("run", host=host)["helpers_started"], 8)
+        self.supply("pump limit", component="pump/limit.py", cause="The pump exceeds its design limit.")
+        self.supply("missing units", component="pump/limit.py", cause="The output does not state the sampling units.")
+        self.supply("independent next")
+        second = self.call("run", host=host)
+        self.assertEqual(second["helpers_started"], 2)
+        self.assertEqual(second["stops"]["helper_waiting"], 1)
+        decisions = self.call("report", second["batch_id"])["helper_decisions"]
+        waits = [row for row in decisions if row["source"] == "finding" and row["outcome"] == "capacity_full"]
+        self.assertEqual([(row["caller_mode"], row["occupied"], row["available"]) for row in waits], [("host", 10, 0)])
+        offers = [row for row in decisions if row["batch_id"] == second["batch_id"] and row["outcome"] == "offered"]
+        self.assertEqual(len(offers), 2)
+        self.assertTrue(all("dispatched" in row["host_events"] and "answer" not in row for row in offers))
 
     def test_another_session_uses_an_answer_and_asks_again_after_the_hold_time(self):
         (self.root / "limit.py").write_text("LIMIT = 60\n")

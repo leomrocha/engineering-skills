@@ -78,8 +78,12 @@ class HookTest(BASE):
         self.write("pump/start.py", "def start():\n    return True\n")
         self.git("add", "pump/start.py")
         self.git("commit", "-qm", "start")
-        for number, name in ((2, "pump/limit.py"), (3, "pump/start.py"), (4, "pump/start.py"), (5, "agent reply")):
-            self.log(kind="failure", case=f"pump-{number}", component=name, outcome="not fixed", text=f"The value {number} has no unit.")
+        cases = (("pump/limit.py", "The lower alarm threshold excludes zero flow."),
+                 ("pump/start.py", "The motor remains active after the emergency signal."),
+                 ("pump/start.py", "The display uses the wrong language for a warning."),
+                 ("agent reply", "The report omits the supplier reference."))
+        for number, (name, text) in enumerate(cases, 2):
+            self.log(kind="failure", case=f"pump-{number}", component=name, outcome="not fixed", text=text)
         self.ended(re.search(r"\b[a-f0-9]{32}\b", self.context(self.prompt("/eng_sk_dreamon run")))[0])
         status = runner.command(self.session, ["status"])
         groups = status["helper_groups"]
