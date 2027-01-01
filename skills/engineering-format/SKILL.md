@@ -59,6 +59,10 @@ Set the optional record field `language` to `fr` only when the user asks for Fre
 
 Use `render.py report RECORD.json` for the typed report path through the same bound project report policy and visibility settings. A copy of the skill without the package runs this path through `.engineering-skills/run.py` of the bound project. Without a bound project, the error names the command that binds one.
 
+## Report interrupted work
+
+For an agent-initiated report of failed, blocked or stopped work, including a short chat notice, use the [interruption report template](templates/interruption-report.md). Follow its six rules and use its eight fields. The [worked example](examples/interruption-report.md) illustrates the report. Keep this report separate from the overall execution-status table.
+
 ## Review the rendered record
 
 Use [Engineering controlled language](../engineering-controlled-language/SKILL.md) by installed skill ID. If the client did not install the skill and the project has a verified runtime binding, resolve that ID from the project root with `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-controlled-language`. Review the rendered revision. Preserve record keys, requested field order and columns, exact quotations, and executable syntax. Without the shared skill, use the result, evidence and structure checks above to review the rendered English.

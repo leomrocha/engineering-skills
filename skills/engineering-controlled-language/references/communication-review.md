@@ -1,5 +1,7 @@
 # Communication review
 
+For every agent-initiated report of failed, blocked or stopped work, including a short chat notice, apply the [interruption report template](../../engineering-format/templates/interruption-report.md). Check the exact operation, status, evidence, impact, actual work, recovery attempts, solution and any necessary decision.
+
 Read `AGENTS.md` in full. Follow every rule.
 Use Simplified Technical English. Never use passive voice.
 Check each term in context against the project vocabulary.

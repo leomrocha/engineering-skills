@@ -1,5 +1,7 @@
 # Controlled language for engineering text
 
+For an agent-initiated report of failed, blocked or stopped work, including a short chat notice, use the [interruption report template](../skills/engineering-format/templates/interruption-report.md).
+
 [Engineering Skills](../README.md) › [Tasks, roles and reports](../DOCUMENTATION.md#tasks-roles-and-reports)
 
 **On this page** — [Select Writing, Discussion or Format](#select-writing-discussion-or-format) · [Review a reply and resolve an ambiguous term](#review-a-reply-and-resolve-an-ambiguous-term) · [Audit a release document](#audit-a-release-document) · [Read a sentence with a versioned language](#read-a-sentence-with-a-versioned-language) · [English imperative sentence fixture](#english-imperative-sentence-fixture) · [French infinitive instruction fixture](#french-infinitive-instruction-fixture) · [German key-press directive fixtures](#german-key-press-directive-fixtures) · [Resolve and pin a writing brief](#resolve-and-pin-a-writing-brief)

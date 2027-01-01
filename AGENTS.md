@@ -135,6 +135,8 @@ assignments.
     Separate individual check failures from the overall assignment status.
 
 
+For every agent-initiated report of failed, blocked or stopped work, including a short chat notice, use the [interruption report](skills/engineering-format/templates/interruption-report.md). Identify the exact operation. Use `FAILED` when an attempt did not achieve its required result, `BLOCKED` when an obstacle prevents the next action, and `STOPPED` when work ceased before completion. Separate completed, running and possible work. Separate attempted, successful and proposed remedies. Explain each necessary decision with its context and consequences. Make the report understandable by itself.
+
 19. Report automated checks as technical results. Record author acceptance
     separately. Avoid “ready for your verification” and equivalent formulas.
 

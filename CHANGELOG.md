@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an interruption report for failed, blocked and stopped work.
+
 - Update execution-status reports to use one eight-column task table, with separate completed work, remaining work and problems.
 
 - The cached classifier evaluates supplied task context separately from request text and reports advisory context scores.
