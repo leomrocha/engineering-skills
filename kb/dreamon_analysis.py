@@ -179,7 +179,7 @@ def _rank_prefix(finding):
 def _perform_ranking(findings):
     def count(row):
         factors = row["ranking"]
-        return max(factors["occurrences"] or 0, factors["findings"] or 0) if factors["level"] else factors["occurrences"] or 0
+        return max(factors["occurrences"] or 0, factors["findings"] or 0)
 
     findings.sort(key=lambda row: (*_rank_prefix(row), -count(row), str(row.get("id"))))
     comparable = defaultdict(list)

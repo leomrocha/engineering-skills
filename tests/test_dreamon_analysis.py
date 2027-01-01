@@ -51,6 +51,17 @@ class Ranking(unittest.TestCase):
         rows = [record("z", occurrences=4), record("b", occurrences=4), record("a", occurrences=2)]
         self.assertEqual(["b", "z", "a"], [row["id"] for row in analyse(rows)])
 
+    def test_unlevelled_group_count_uses_max_and_preserves_priorities(self):
+        rows = [record("single", occurrences=1, bug_findings=1),
+                record("double", occurrences=2, bug_findings=2),
+                record("three", occurrences=1, bug_findings=3),
+                record("safety", risk="safety", occurrences=1, bug_findings=1),
+                record("interrupted", interrupted_effect=True, occurrences=1, bug_findings=1),
+                record("high", bug_level="high", occurrences=1, bug_findings=1)]
+        expected = ["interrupted", "high", "safety", "three", "double", "single"]
+        self.assertEqual(expected, [row["id"] for row in rank_inputs(rows)])
+        self.assertEqual(expected, [row["id"] for row in analyse(rows)])
+
     def test_unknown_price_and_different_bases(self):
         rows = [record("unknown", occurrences=3, avoidable_expenditure={"currency": "EUR"}),
                 record("small", occurrences=2, avoidable_expenditure={"amount": 1, "currency": "EUR", "basis": "hour"}),

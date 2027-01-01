@@ -145,6 +145,16 @@ class Levels(_LoopTest):
                 (("a", [], 9), ("b", ["safety"], 1), ("c", [], 20))]
         self.assertEqual([row["id"] for row in rank_inputs(rows)], ["b", "c", "a"])
 
+    def test_helper_order_counts_unlevelled_groups_and_keeps_level_priority(self):
+        plain = dict(text="A fault")
+        high = dict(text="[high] A fault")
+        low = dict(text="[low] A fault")
+        rows = [("single", plain, 1), ("two", plain, 2), ("three", plain, 3),
+                ("high", high, 1), ("low", low, 100)]
+        ordered = sorted(rows, key=lambda item: dreamon_levels.order({}, "", item[1], item[2]))
+        self.assertEqual(["high", "three", "two", "single", "low"], [item[0] for item in ordered])
+        self.assertEqual(dreamon_levels.order({}, "", plain, 2), (2, -2))
+
     def test_one_question_for_each_cause_and_the_owner_changes_a_level(self):
         self.supply("one", "two", cause="The same fault", component="load.py")
         self.call("consolidate")

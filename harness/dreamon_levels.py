@@ -103,7 +103,7 @@ def order(state, group, row, findings):
     from kb.dreamon_analysis import level_place
 
     found = level_of(state, (group or "")[:16], row)
-    return (level_place(found["level"]), -findings) if found else (level_place(None), 0)
+    return level_place(found["level"] if found else None), -findings
 
 
 def bugs(store, areas):
