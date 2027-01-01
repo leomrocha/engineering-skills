@@ -189,11 +189,18 @@ def missing_items(row):
             for item in describe_missing((row.get("proposal") or {}).get("missing") or [])]
 
 
+SAME_CAUSE = "same_cause_as"
+
+
 def answer_format(items):
     """State the typed return of one helper answer."""
+    fields = {item["field"]: dict(value=item["value"], source="one locator", quote="the exact text at this source")
+              for item in items if item.get("field")}
+    fields[SAME_CAUSE] = dict(value="optional object with finding_id and revision of another open finding",
+                             source="file and line of the first wrong decision named by both findings",
+                             quote="the exact text at this source")
     return dict(
-        fields={item["field"]: dict(value=item["value"], source="one locator", quote="the exact text at this source")
-                for item in items if item.get("field")},
+        fields=fields,
         locators=["log:SEGMENT:LINE", "PROJECT/RELATIVE/FILE:LINE", "commit:HASH", "knowledge:KB:TOOL:ID"],
         rules=["Give one source and one quoted text for each field.",
                "The quoted text starts on the named line of a file.",
@@ -380,12 +387,27 @@ def check_answer(store, row, typed, issued=None):
     asked = {item["field"] for item in missing_items(row) if item.get("field")}
     results, kept, files = {}, {}, set()
     for name in sorted(typed, key=str):
-        if name not in ANSWER_FIELDS or name not in asked:
+        if name == SAME_CAUSE:
+            field = typed[name]
+            value = field.get("value") if isinstance(field, dict) else None
+            if (not isinstance(value, dict) or set(value) != {"finding_id", "revision"}
+                    or not all(isinstance(item, str) and item.strip() for item in value.values())
+                    or value["finding_id"] == row["id"]):
+                results[name] = dict(result="UNKNOWN", reason="the link needs another finding ID and its revision")
+                continue
+            named = search.named_files(row) if named is None else named
+            locator = field.get("source")
+            if not isinstance(locator, str) or locator.rpartition(":")[0] not in named:
+                results[name] = dict(result="UNKNOWN", reason="the finding does not name this source file")
+                continue
+            results[name] = search.check(row, locator, field.get("quote"), named=named, issued=issued)
+        elif name not in ANSWER_FIELDS or name not in asked:
             label = name if name in ANSWER_FIELDS else "unknown field"
             results[label] = dict(result="UNKNOWN", reason="the assignment does not ask for this field")
             continue
-        named = search.named_files(row) if named is None else named
-        results[name] = check_field(search, row, name, typed[name], named=named, issued=issued)
+        else:
+            named = search.named_files(row) if named is None else named
+            results[name] = check_field(search, row, name, typed[name], named=named, issued=issued)
         if results[name]["result"] == "PASS":
             kept[name] = {key: typed[name][key] for key in ("value", "source", "quote")}
             kept[name]["source"] = results[name]["locator"]

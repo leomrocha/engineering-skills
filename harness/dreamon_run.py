@@ -1316,7 +1316,29 @@ def same_bug(db, row):
     return json.loads(found[0]) if found and found[0] else []
 
 
-def group_occurrences(store, db, area, rows):
+def reported_cause_pairs(state, area, found, search):
+    """Use a helper link only while both finding revisions and the shared source still support it."""
+    from . import dreamon_assistance as assistance
+
+    if assistance.settings(state, area)["investigate"]["mode"] == "off":
+        return
+    by_key = {assistance.finding_key(row): row for row in found.values()}
+    for saved in state.get("dreamon_advice", {}).values():
+        field = (saved.get("fields") or {}).get(assistance.SAME_CAUSE)
+        if not field or (one := by_key.get(saved.get("finding"))) is None:
+            continue
+        target = field["value"]
+        other = found.get(target["finding_id"])
+        if (other is None or other["revision"] != target["revision"] or not one.get("component")
+                or any(one.get(name) != other.get(name) for name in ("component", "check", "kb"))):
+            continue
+        path = field["source"].rpartition(":")[0]
+        if (all(path in search.named_files(row) for row in (one, other))
+                and search.check(one, field["source"], field["quote"], issued=saved.get("issued"))["result"] == "PASS"):
+            yield 1, one["id"], other["id"]
+
+
+def group_occurrences(store, db, area, rows, state):
     """Keep one finding of each cause in the queue. Each other finding of this cause becomes an occurrence of this bug.
 
     Two findings of one report or one program with equal words from `SAME_BUG` report one bug in other words, so their causes
@@ -1333,7 +1355,9 @@ def group_occurrences(store, db, area, rows):
     # One finding of each open cause states it. A closed finding joins no other report.
     first = [max(waiting, key=lambda ident: (stored[ident] < 4, ident in held, stored[ident])) for members in causes.values()
              if (waiting := [ident for ident in members if stored[ident] != 4])]
-    pairs = same_bug_pairs([found[ident] for ident in first], local_search(store).code_files)
+    search = local_search(store)
+    pairs = same_bug_pairs([found[ident] for ident in first], search.code_files)
+    pairs.extend(reported_cause_pairs(state, area, {ident: row for ident, row in found.items() if stored[ident] != 4}, search))
     for group in joined((value, cause_of[one], cause_of[other]) for value, one, other in pairs):
         one, *others = sorted(group, key=list(causes).index)        # The earliest report comes first.
         for other in others:
@@ -1479,7 +1503,7 @@ def read_inputs(db, store, areas, compact, errors, permission=None, tools=None, 
                     if not consumed:
                         area_new.append(row)
             reopen_unproved(db, area)
-            group_occurrences(store, db, area, area_rows)
+            group_occurrences(store, db, area, area_rows, state)
             retire_findings(db, area, None if errors else area_rows)
             if permission is None or permission(area) is None:
                 cursor = digest([row["revision"] for row in area_rows])

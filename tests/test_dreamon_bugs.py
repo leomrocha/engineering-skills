@@ -256,6 +256,40 @@ class SameBug(BugTest):
         self.assertEqual(read["context"]["same_bug"], [two])
         self.assertEqual({entry["locator"] for entry in read["packet"]["material"]["records"]}, {"log:" + one, "log:" + two})
 
+    def test_helper_links_two_current_findings_with_one_sourced_cause(self):
+        from harness import dreamon_assistance as assistance
+
+        source = "pump/reader.py"
+        self.supply("first", component=source, cause="An empty input produces an output row")
+        self.supply("second", component=source, cause="The job archives a phantom result")
+        self.supply("other", component=source, cause="A timestamp loses its time zone")
+        self.call("consolidate")
+        rows = self.rows()
+        self.assertEqual(len(rows), 3)
+        reply = self.call("run", "--fixes", "0", "--finding", rows["first"]["id"])
+        packet, = [packet for run in reply["iterations"] for packet in run["pending_assignments"]]
+        selected = self.call("review", "--assignment", packet["assignment"])
+        self.assertIn("same_cause_as", selected["packet"]["answer_format"]["fields"])
+        second = rows["second"]
+        field = dict(value=dict(finding_id=second["id"], revision=second["revision"]),
+                     source=source + ":2", quote="    return 60")
+        answer = dict(selected["return_fields"], outcome="partial", text="Both failures use the constant result.",
+                      fields=dict(same_cause_as=field))
+        result = assistance.receive(self.store, answer)
+        self.assertIn(dict(field="same_cause_as", source=field["source"]), result["fields"]["accepted"])
+        self.call("consolidate")
+        rows = self.rows()
+        self.assertEqual(set(rows), {"first", "other"})
+        self.assertIn(second["id"], rows["first"]["occurrence_ids"])
+        self.assertEqual(len(self.positions()), 3)
+
+        lines = self.path.read_text().splitlines()
+        changed = dict(json.loads(lines[1]), cause="A new revision archives the output under another name")
+        lines[1] = json.dumps(changed)
+        self.path.write_text("\n".join(lines) + "\n")
+        self.call("consolidate")
+        self.assertEqual(set(self.rows()), {"first", "second", "other"})
+
     def test_a_report_whose_partner_is_gone_is_a_bug_of_its_own(self):
         self.supply("one", cause=self.ONE, component="pump/reader.py")
         self.supply("other", cause="reader.py opens the table a second time for each label", component="pump/reader.py")
