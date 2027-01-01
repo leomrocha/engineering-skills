@@ -96,7 +96,13 @@ class OwnProcess(ProcessTest):
         status = self.call("status", store=live)
         self.assertEqual(len(status["helper_assignments"]), 11)
         self.assertEqual(len(status["helper_groups"]), 10)
-        self.assertEqual(len(status["helper_groups"]["same file: shared.py"]), 2)
+        first, final = status["helper_groups"]["same file: shared.py"]
+        self.answer(self.call("review", "--assignment", first, store=live)["packet"], store=live)
+        groups = self.call("status", store=live)["helper_groups"]
+        self.assertEqual(groups["same file: shared.py"], [final])
+        self.assertEqual(len(groups), 10)
+        self.answer(self.call("review", "--assignment", final, store=live)["packet"], store=live)
+        self.assertEqual(len(self.call("status", store=live)["helper_groups"]), 9)
 
     def test_a_run_for_one_finding_takes_the_answer_of_its_helper(self):
         self.supply("a", "b")
@@ -136,39 +142,41 @@ class OwnProcess(ProcessTest):
         self.assertIn("started no second run", replies[1][1])
         self.wait(lambda: (row := self.last()) and row["finished_at"])
 
-    def test_the_end_of_a_run_gives_its_open_assignments_to_another_session(self):
+    def test_only_a_stop_returns_open_client_assignments_to_another_session(self):
         for ending in ("helpers_silent", "user_stop"):
             with self.subTest(ending=ending):
                 self.supply(ending)
                 self.limit(helper_seconds=1 if ending == "helpers_silent" else 60)
-                self.started(self.hook("/eng_sk_dreamon run"))
+                ident, _ = self.started(self.hook("/eng_sk_dreamon run"))
                 live, other = Store(self.root, session="live"), Store(self.root, session="second")
-                name = self.wait(lambda: self.call("status", store=live)["helper_assignments"])[-1]
+                name, = self.wait(lambda: self.call("status", store=live)["helper_assignments"])
                 if ending == "user_stop":
                     self.hook("/eng_sk_dreamon stop")
-                done = self.wait(lambda: (row := self.last()) and row["finished_at"] and row)
+                done = self.wait(lambda: (row := self.last()) and row["id"] == ident and row["finished_at"] and row)
                 self.assertEqual(done["ended_by"], ending)
                 self.assertEqual(self.call("review", "--assignment", name, store=live)["packet"]["assignment"], name)
                 reply = self.call("run", store=other)
-                self.assertEqual((reply["helpers_started"], len(reply["pending_assignments"])), (1, 1))
-                # The assignments of a command that waits for no answer stay with its session.
-                self.assertEqual(self.call("run", store=live)["helpers_started"], 0)
+                expected = int(ending == "user_stop")
+                self.assertEqual(reply["helpers_started"], expected)
+                self.assertEqual(len(reply.get("pending_assignments", [])), expected)
                 self.path.write_text("")
                 self.call("consolidate")
 
-    def test_a_returned_assignment_holds_no_helper_place_of_its_session(self):
+    def test_a_client_answer_frees_its_helper_place(self):
         self.supply("a", "b")
         self.limit(helper_seconds=1)
         self.call("run", "--helpers", "0")
         ids = {row["item"]: row["id"] for row in self.rows().values()}
-        live, seen = Store(self.root, session="live"), [self.last()["id"]]
-        for item in ("a", "b"):
-            self.started(self.hook(f"/eng_sk_dreamon run --helpers 1 --finding {ids[item]}"))
-            done = self.wait(lambda: (row := self.last()) and row["finished_at"] and row["id"] not in seen and row)
-            seen.append(done["id"])
-            self.assertEqual(done["ended_by"], "helpers_silent")
-        # Each run started its helper, and the session can still answer both assignments.
-        self.assertEqual(len(self.call("status", store=live)["helper_assignments"]), 2)
+        live = Store(self.root, session="live")
+        ident, _ = self.started(self.hook(f"/eng_sk_dreamon run --helpers 1 --finding {ids['a']}"))
+        self.wait(lambda: (row := self.last()) and row["id"] == ident and row["finished_at"])
+        name, = self.call("status", store=live)["helper_assignments"]
+        self.answer(self.call("review", "--assignment", name, store=live)["packet"], store=live)
+        ident, _ = self.started(self.hook(f"/eng_sk_dreamon run --helpers 1 --finding {ids['b']}"))
+        done = self.wait(lambda: (row := self.last()) and row["id"] == ident and row["finished_at"] and row)
+        self.assertEqual(done["ended_by"], "helpers_silent")
+        other, = self.call("status", store=live)["helper_assignments"]
+        self.assertNotEqual(other, name)
 
     def test_a_late_answer_serves_the_run_of_another_session(self):
         (self.root / "limit.py").write_text("LIMIT = 60\n")
