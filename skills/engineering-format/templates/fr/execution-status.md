@@ -8,6 +8,6 @@ $result
 4. Conditions and units — $conditions.
 5. Source claim — $claim ($issuer, $locator).
 
-| Vague | Nom | Définition | Tâches exécutées ici | Plan | Modèle | Statut |
-|---|---|---|---|---|---|---|
-| $wave | $component | $what | $action | $plan | $model | $state |
+| ID de tâche | Nom | Définition | Travail effectué | Travail à faire | Problèmes | Modèle | Statut |
+|---|---|---|---|---|---|---|---|
+| $task_id | $component | $what | $action | $todo | $problems | $model | $state |

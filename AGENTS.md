@@ -114,18 +114,22 @@ assignments.
 
 
 18. For a requested execution-status report, cover the current session
-    unless the author requests another period. Use exactly these columns:
-    “Wave”, “Name”, “What it is”, “Tasks executed here”, “Plan”, “Model”,
-    “Status”. Use observed states: DONE, RUNNING, WAITING, READY, BACKLOG,
-    BLOCKED, STOPPED, FAILED, SUPERSEDED, DEPRECATED or UNKNOWN. READY: the
-    plan is complete and an agent can start. BACKLOG: the plan is incomplete
-    or absent. SUPERSEDED: a later task took the place of this task, and its
-    result is no longer in use. DEPRECATED: the result still exists, and new
-    work no longer uses it. The status states the condition of the work and
-    never refers to the reader.
-    Give one table for each group: Running, Ready, Waiting, Backlog, Done.
-    A cell without a value contains only a dash.
+    unless the author requests another period. Use one table for all status
+    states and exactly these columns: “Task ID”, “Name”, “What it is”, “Work done”, “Work todo”, “Problems”, “Model”, “Status”. Task ID identifies the
+    task in the plan. Work done lists completed actions and results, including
+    completed steps on a running task. Work todo lists remaining actions,
+    including work in progress. Problems lists failures, stalled work or
+    blockers and their known causes. Use observed states: DONE, RUNNING,
+    WAITING, READY, BACKLOG, BLOCKED, STOPPED, FAILED, SUPERSEDED, DEPRECATED
+    or UNKNOWN. READY: the plan is complete and an agent can start. BACKLOG:
+    the plan is incomplete or absent. SUPERSEDED: a later task took the place
+    of this task, and its result is no longer in use. DEPRECATED: the result
+    still exists, and new work no longer uses it. The status states the
+    condition of the work and never refers to the reader.
+    A cell without a value contains only a dash. Use UNKNOWN when the record
+    lacks the executing model’s name.
     Each known error is an assignment. Each READY assignment has an agent.
+    Each WAITING assignment names its dependency.
     An open decision is an open question: give its subject, its problem, the
     facts and propositions, and no closed list of choices.
     Separate individual check failures from the overall assignment status.

@@ -29,26 +29,22 @@ The Markdown view writes successful sections to standard output and section erro
 
 Set `SKILL_DIR` to the directory containing the active `SKILL.md`. In the source checkout, `SKILL_DIR` is `skills/engineering-format`. Run `uv run --offline --no-sync python -B "$SKILL_DIR/render.py" TEMPLATE RECORD.json` for an existing template record. Use the keys shown by the selected template.
 
-The renderer renders a record that lacks a field. The text shows `(not supplied)` in place of the value. The section `Fields without a value in the record` names each absent field and the item that it affects, and standard error lists the same names. The section `Fields outside this template` shows each record field that the template does not name. The section `Notes on the record` names an evidence class outside the known classes. Add no value for an absent field.
+The renderer renders a record that lacks a field. The text shows `(not supplied)` in place of the value outside an execution-status table. The execution-status table shows `-` for an absent cell. The section `Fields without a value in the record` names each absent field and the item that it affects, and standard error lists the same names. The section `Fields outside this template` shows each record field that the template does not name. The section `Notes on the record` names an evidence class outside the known classes. Add no value for an absent field.
 
-An execution status has the column names `Wave`, `Name`, `What it is`, `Tasks executed here`, `Plan`, `Model` and `Status`. Give one table for each group of states, with one of these titles: `Running`, `Ready`, `Waiting`, `Backlog`, `Done`. Leave out a group without a row. A cell without a value contains only a dash `-`, and no word such as "None". Write each cell so that a person who reads only this row understands it:
+An execution status uses one table with these columns in order: `Task ID`, `Name`, `What it is`, `Work done`, `Work todo`, `Problems`, `Model` and `Status`. Use one row per task. Use `-` for an empty cell. The record fields `task_id`, `component`, `what`, `action`, `todo`, `problems`, `model` and `state` supply these columns in order. The `task_id` field holds the plan task identifier. The renderer accepts the older `wave` field when `task_id` has no value. Keep an old `plan` value as an outside field. The `plan` value does not specify remaining work.
 
-- `Wave`: the wave and the assignment, for example `2.3`. Name an assignment in the text by its name, never by this number alone.
-- `Name`: a name of a few words.
-- `What it is`: the kind of the item and its effect, for example "Rule that warns before a command that skips the Git hook". A count or a state is no definition.
-- `Tasks executed here`: the actions that an agent executed, or `-`.
-- `Plan`: `COMPLETE`, `INCOMPLETE` with the missing part, or `-`.
-- `Model`: the model that executed the assignment, or `UNKNOWN`. For later work, the selected model with the word `planned`. Only `BACKLOG` permits `-`.
-- `Status`: one of these words first, then the detail:
-  - `RUNNING`: an agent or a program works now.
-  - `DONE`: the assignment ended with its result. Name an absent installation.
-  - `FAILED`, `STOPPED` or `BLOCKED`: name the cause.
-  - `WAITING`: the plan is complete, and the assignment needs the result of another assignment. Name that assignment.
-  - `READY`: the plan is complete, and an agent can start now. Assign an agent to each `READY` assignment, and name its model.
-  - `BACKLOG`: the plan is incomplete or absent, so no agent can start.
-  - `UNKNOWN`: nobody verified the state.
+- `Task ID`: the plan task identifier.
+- `Name`: the task name.
+- `What it is`: the task and its effect.
+- `Work done`: completed work and results, including completed steps of a running task.
+- `Work todo`: all remaining actions, including work in progress.
+- `Problems`: failures, stalled work or blockers and their actual causes.
+- `Model`: the model that executed the work, or `UNKNOWN` when its identity is unavailable. Put future assignments in `Work todo`.
+- `Status`: the observed state of the task. Use `DONE`, `RUNNING`, `WAITING`, `READY`, `BACKLOG`, `BLOCKED`, `STOPPED`, `FAILED`, `SUPERSEDED`, `DEPRECATED` or `UNKNOWN`.
 
-A known error is an assignment as each other one: its correction gets a row with a plan, a model and a status. Write no separate list of errors without an agent.
+`RUNNING` means an agent or program works now. `DONE` means the assignment ended with its result. `WAITING` means the plan is complete and the task needs another task’s result. `BLOCKED` means a named obstacle prevents the next action. `FAILED` means an attempted action did not achieve its required result. `STOPPED` means work ceased before completion. Name the cause in `Problems`. `UNKNOWN` means nobody verified the state. `READY` means the plan is complete and an agent can start. `BACKLOG` means the plan is incomplete or absent. `SUPERSEDED` means a later task replaced the task and its result is no longer in use. `DEPRECATED` means the result exists and new work no longer uses it. Name the agent for each `READY` task and the dependency for each `WAITING` task. Keep check results separate from the task status.
+
+A known error is an assignment: its correction gets a row with remaining work, a model and a status. Write no separate list of errors without an agent.
 
 Never write `NOT STARTED`: it does not tell `READY` from `BACKLOG`. The status states the condition of the work. It never refers to the reader, for example "waiting for you".
 
@@ -131,13 +127,7 @@ Do not report the lack of a final result for a check in progress.
 **Execution status**
 
 Use the current session unless the author names another period.
-Use one table per group in this order:
-
-1. `Running`
-2. `Ready`
-3. `Waiting`
-4. `Backlog`
-5. `Done`
+Use one table for all tasks.
 
 Keep the columns in the example. Follow the status definitions in `AGENTS.md`.
 Name the work in each row. Use a dash for an empty cell.

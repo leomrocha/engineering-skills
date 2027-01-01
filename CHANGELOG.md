@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Update execution-status reports to use one eight-column task table, with separate completed work, remaining work and problems.
+
 - The cached classifier evaluates supplied task context separately from request text and reports advisory context scores.
 
 - The prompt hook keeps original character spans, checked task and plan references, every classifier score and coverage continuation in a scoped message interpretation. Bounded routes and route-source fallbacks expose an access reference while keeping private prompt text out of visible instructions. Presentation corrections no longer cancel work, and deterministic stop rules recognize unambiguous work stops in Spanish, Japanese, Ukrainian and Chinese.

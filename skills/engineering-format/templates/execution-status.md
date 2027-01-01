@@ -8,6 +8,6 @@ $result
 4. Conditions and units — $conditions.
 5. Source claim — $claim ($issuer, $locator).
 
-| Wave | Name | What it is | Tasks executed here | Plan | Model | Status |
-|---|---|---|---|---|---|---|
-| $wave | $component | $what | $action | $plan | $model | $state |
+| Task ID | Name | What it is | Work done | Work todo | Problems | Model | Status |
+|---|---|---|---|---|---|---|---|
+| $task_id | $component | $what | $action | $todo | $problems | $model | $state |

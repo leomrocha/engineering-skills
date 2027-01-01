@@ -42,30 +42,8 @@ Scope — synthetic fixture comparison
 
 ## Execution-status handoff
 
-### Running
-
-| Wave | Name | What it is | Tasks executed here | Plan | Model | Status |
-|---|---|---|---|---|---|---|
-
-### Ready
-
-| Wave | Name | What it is | Tasks executed here | Plan | Model | Status |
-|---|---|---|---|---|---|---|
-| 1.2 | Fixture report | Report that gives the result of the comparison | - | COMPLETE, comparison prerequisite DONE, planned model Fixture model | - | READY |
-
-### Waiting
-
-| Wave | Name | What it is | Tasks executed here | Plan | Model | Status |
-|---|---|---|---|---|---|---|
-
-### Backlog
-
-| Wave | Name | What it is | Tasks executed here | Plan | Model | Status |
-|---|---|---|---|---|---|---|
-| 2.1 | Second fixture comparison | The same comparison with a second fixture | - | INCOMPLETE, fixture dimensions missing | - | BACKLOG |
-
-### Done
-
-| Wave | Name | What it is | Tasks executed here | Plan | Model | Status |
-|---|---|---|---|---|---|---|
-| 1.1 | Fixture comparison | Comparison of the fixture dimensions with the recorded result | Receipt `fixture-measure-1`, comparison stage `VERIFIED`, `result_digest` check `VERIFIED` | COMPLETE | UNAVAILABLE | DONE |
+| Task ID | Name | What it is | Work done | Work todo | Problems | Model | Status |
+|---|---|---|---|---|---|---|---|
+| 1.1 | Fixture comparison | Comparison of fixture dimensions with the recorded result | Compared dimensions | - | - | UNKNOWN | DONE |
+| 1.2 | Fixture report | Report of the comparison result | - | Fixture model will write report | - | - | READY |
+| 2.1 | Second fixture comparison | Comparison with a second fixture | - | Obtain fixture dimensions and compare | Fixture dimensions are missing | - | BACKLOG |

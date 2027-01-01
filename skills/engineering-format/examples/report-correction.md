@@ -60,20 +60,12 @@ The plan is RUNNING:
 
 ## Execution status
 
-Use the current session unless the author names another period. Use one table per group in this order:
-
-1. `Running`
-2. `Ready`
-3. `Waiting`
-4. `Backlog`
-5. `Done`
+Use the current session unless the author names another period. Use one table for all tasks.
 
 Keep the columns in the example. Follow the status definitions in `AGENTS.md`. Name the work in each row. Use a dash for an empty cell. State the condition of the work in `Status`. Identify the model that did the work. Use `UNKNOWN` if the record lacks its name. Separate future assignments from work that an agent executed. Use one row for each known error. Name the agent for each `READY` assignment. Name the dependency for each `WAITING` assignment. Report each check result separately from the assignment status. Record author acceptance separately.
 
-**Running**
-
-| Wave | Name | What it is | Tasks executed here | Plan | Model | Status |
-|---|---|---|---|---|---|---|
-| - | Plan review | Check of the plan against the request | Comparison with the request<br>Reference checks | `COMPLETE` | `UNKNOWN` | `RUNNING` |
+| Task ID | Name | What it is | Work done | Work todo | Problems | Model | Status |
+|---|---|---|---|---|---|---|---|
+| - | Plan review | Check of the plan against the request | Compared the request<br>Checked references | Complete the review | - | `UNKNOWN` | `RUNNING` |
 
 Use these examples only when the evidence supports them. Compare each result with the record for the period. Check that the report identifies each error. Check its effect and the action that followed.

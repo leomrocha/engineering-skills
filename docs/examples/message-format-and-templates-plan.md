@@ -685,30 +685,24 @@ Proposition for assignments. The coordinator handles discussion, defines scope i
      **Execution status**
 
      Use the current session unless the author names another period.
-     Use one table per group in this order:
-
-     1. `Running`
-     2. `Ready`
-     3. `Waiting`
-     4. `Backlog`
-     5. `Done`
-
-     Keep the columns in the example. Follow the status definitions in `AGENTS.md`.
-     Name the work in each row. Use a dash for an empty cell.
-     State the condition of the work in `Status`.
+     Use one table for all status states. Use exactly these columns:
+     `Task ID`, `Name`, `What it is`, `Work done`, `Work todo`, `Problems`, `Model`, `Status`.
+     Use the task identifier from the plan in `Task ID`.
+     List completed actions and results in `Work done`, including completed steps on a running task.
+     List remaining actions in `Work todo`, including work in progress.
+     List failures, stalled work or blockers and their known causes in `Problems`.
+     Follow the status definitions and vocabulary in `AGENTS.md`.
+     Use a dash for an empty cell. State the condition of the work in `Status`.
      Identify the model that did the work. Use `UNKNOWN` if the record lacks its name.
-     Separate future assignments from work that an agent executed.
      Use one row for each known error.
      Name the agent for each `READY` assignment.
      Name the dependency for each `WAITING` assignment.
      Report each check result separately from the assignment status.
      Record author acceptance separately.
 
-     **Running**
-
-     | Wave | Name | What it is | Tasks executed here | Plan | Model | Status |
-     |---|---|---|---|---|---|---|
-     | - | Plan review | Check of the plan against the request | Comparison with the request<br>Reference checks | `COMPLETE` | `UNKNOWN` | `RUNNING` |
+     | Task ID | Name | What it is | Work done | Work todo | Problems | Model | Status |
+     |---|---|---|---|---|---|---|---|
+     | `1c` | Plan review | Check of the plan against the request | Compared the plan with the request | Verify references | - | `UNKNOWN` | `RUNNING` |
 
      Use these examples only when the evidence supports them.
      Compare each result with the record for the period.
@@ -717,9 +711,9 @@ Proposition for assignments. The coordinator handles discussion, defines scope i
 
   **Expected output**
 
-  The clerical worker returns the Markdown example and skill link. Compare both tables character by character outside the one cell. Check the original seven-row case for every row, column, finding and reference. On the next audit compare the expected and visible findings individually. On the next correction compare the actual prior and final revisions. If the writer lacks the prior answer, identify the affected change, state the known facts and resume the comparison when the reference returns.
+  The clerical worker returns the Markdown example and skill link. Compare both tables character by character outside the one cell. Check the original seven-row case for every row, column, finding and reference. Confirm that the example uses one table for all status states, has the exact eight columns, and takes each `Task ID` from the plan. On the next audit compare the expected and visible findings individually. On the next correction compare the actual prior and final revisions. If the writer lacks the prior answer, identify the affected change, state the known facts and resume the comparison when the reference returns.
 
-  Verify that Format loads Communication review for a report and a correction. Inspect each column in the rendered output. Match the field name and the check display to the examples. Keep the internal flags intact. Compare the progress status and two-column task table with the example. Check the execution-status groups and seven columns separately. Reject any problem or solution without evidence.
+  Verify that Format loads Communication review for a report and a correction. Inspect each column in the rendered output. Match the field name and the check display to the examples. Keep the internal flags intact. Compare the progress status and two-column task table with the example. Check the single execution-status table and its eight columns against the example. Reject any problem or solution without evidence.
 
 
 - [ ] **1d. Mapping BMAD templates to technical proposals and decision records**

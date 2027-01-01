@@ -57,9 +57,17 @@ def render(name, record):
             note = f"No `{name}` template exists for the language `{shown(language)}`. The text uses the English template."
     template = path.read_text(encoding="utf-8")
     places = field_places(template)
+    if name == "execution-status" and absent(record.get("task_id")) and not absent(record.get("wave")):
+        record = {**record, "task_id": record["wave"]}
     missing = [field for field in places if absent(record.get(field))]
-    text = Template(template).substitute(
-        {field: "(not supplied)" if field in missing else record[field] for field in places})
+    values = {field: "(not supplied)" if field in missing else record[field] for field in places}
+    if name == "execution-status":
+        # The table uses a dash for absent cells; the evidence section still names each absence.
+        text = "\n".join(Template(line).substitute(
+            {field: "-" if field in missing else record[field] for field in places}
+            if line.startswith("|") else values) for line in template.split("\n"))
+    else:
+        text = Template(template).substitute(values)
     sections = []
     if missing:
         sections.append(("Fields without a value in the record",
@@ -70,7 +78,7 @@ def render(name, record):
                      f"{', '.join(CLASSES)}.")
     if notes:
         sections.append(("Notes on the record", notes))
-    unused = [field for field in record if field not in places and field != "language"]
+    unused = [field for field in record if field not in places and field != "language" and not (name == "execution-status" and field == "wave" and record.get("task_id") == record[field])]
     if unused:
         sections.append(("Fields outside this template", [f"`{field}`: {shown(record[field])}" for field in unused]))
     for title, lines in sections:
