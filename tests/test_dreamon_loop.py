@@ -436,7 +436,7 @@ class StatusText(LoopTest):
         self.assertIn("The last DreamOn run ended at", status["text"])
         self.assertIn("because no eligible finding was left. It examined 3 of 3 findings", status["text"])
         self.assertIn("3 of them are INCOMPLETE", status["text"])
-        self.assertIn("2 helper assignments without a start, 1 started without an answer", status["text"])
+        self.assertIn("2 helper assignments without an offer, 1 offered without an answer", status["text"])
         self.assertEqual((status["incomplete"], status["stage_counts"], status["stages_total"]), (3, {"review": 3}, 3))
         self.assertEqual(status["next_action"], "Type `/eng_sk_dreamon run` to continue.")
         self.call("run")
