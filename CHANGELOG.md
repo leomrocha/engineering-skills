@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The cached classifier evaluates supplied task context separately from request text and reports advisory context scores.
+
 - The prompt hook keeps original character spans, checked task and plan references, every classifier score and coverage continuation in a scoped message interpretation. Bounded routes and route-source fallbacks expose an access reference while keeping private prompt text out of visible instructions. Presentation corrections no longer cancel work, and deterministic stop rules recognize unambiguous work stops in Spanish, Japanese, Ukrainian and Chinese.
 
 - The prompt hook reads complete active requests for word suggestions, separates a bare chat stop from a global stop, and uses cached classifier weights without training. The classifier reports batch coverage and continuation to its caller.

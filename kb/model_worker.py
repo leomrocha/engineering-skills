@@ -103,6 +103,22 @@ class Worker:
         target = local_models.cached_classifier_directory()
         return self.cached_classifier(target.name)
 
+    def context_evidence(self, model, context):
+        """Classify context separately; it never grants authority or changes text scores."""
+        if not context:
+            return None
+        try:
+            if not isinstance(context, dict):
+                raise ValueError('context must be an object')
+            text = json.dumps(context, ensure_ascii=False, sort_keys=True).lower()
+            with model.kinds.memory_zone():
+                kinds = dict(model.kinds(text).cats)
+            with model.roles.memory_zone():
+                disciplines = dict(model.roles(text).cats)
+            return dict(state='ready', kinds=kinds, disciplines=disciplines)
+        except Exception as error:
+            return dict(state='failure', reason=f'{type(error).__name__}: {error}')
+
     def cached_classifier(self, cache_identity):
         target = local_models.cached_classifier_directory()
         if cache_identity != target.name:
@@ -159,12 +175,20 @@ class Worker:
         if operation == 'classify_loaded':
             with self.parts.lock:
                 model = self.parts.values.get('classifier')
-            return dict(state='ready', **model(str(message['text']))) if model is not None else dict(state='missing')
+            if model is None:
+                return dict(state='missing')
+            answer = dict(state='ready', **model(str(message['text'])))
+            if 'context' in message:
+                answer['context_evidence'] = self.context_evidence(model, message['context'])
+            return answer
         if operation == 'classify':
             model = self.classifier()
             if model is None:
                 return dict(state='loading')
-            return dict(state='ready', **model(str(message['text'])))
+            answer = dict(state='ready', **model(str(message['text'])))
+            if 'context' in message:
+                answer['context_evidence'] = self.context_evidence(model, message['context'])
+            return answer
         if operation == 'classify_v2':
             try:
                 target = local_models.cached_classifier_directory()
@@ -179,7 +203,7 @@ class Worker:
             with model.roles.memory_zone():
                 roles = dict(model.roles(text).cats)
             return dict(state='ready', inference_version=2, weight_identity=target.name,
-                        kinds=kinds, disciplines=roles)
+                        kinds=kinds, disciplines=roles, context_evidence=self.context_evidence(model, message.get('context')))
         if operation == 'search':
             searcher = self.searcher()
             result = None if searcher is None else searcher.search(

@@ -37,7 +37,7 @@ CODE = ('harness/local_models.py', 'harness/vector_models.py', 'kb/model_worker.
         'kb/vector_index.py', *CLASSIFIER_FILES)
 # Package copies with one PROTOCOL and equal library versions share the vector process. Raise the number with each change
 # of a message, of the calculation of a vector or of the list CODE.
-PROTOCOL = 3
+PROTOCOL = 4
 LIBRARIES = {'classifier': ('spacy',), 'vectors': ('numpy', 'tokenizers', 'safetensors', 'torch', 'transformers')}
 # The socket of the versions before PROTOCOL 2.
 EARLIER_SOCKET = 'models.sock'
@@ -471,12 +471,12 @@ def status():
                 process=processes.get(own.name, dict(state='stopped')), processes=processes)
 
 
-def classify(text, timeout=0.25):
+def classify(text, timeout=0.25, *, context=None):
     """Question type and disciplines from the model with their probabilities, or None when the option gives no answer."""
     if not settings()['classifier']:
         return None
     try:
-        return request('classify', timeout, text=text)
+        return request('classify', timeout, text=text, **({'context': context} if context is not None else {}))
     except ValueError:
         return None
 
@@ -595,7 +595,8 @@ def classify_detailed(text, context=None, *, timeout=None, offset=0, continuatio
             break
         pinned_weight = weight
         rows.append(dict(start=position, end=end, weight_identity=answer.get('weight_identity'),
-                         kinds=answer.get('kinds', {}), disciplines=answer.get('disciplines', {})))
+                         kinds=answer.get('kinds', {}), disciplines=answer.get('disciplines', {}),
+                         context_evidence=answer.get('context_evidence')))
         position = end
     elapsed = round((time.monotonic() - started) * 1000, 3)
     if first_overrun is None and elapsed > wait * 1000:
@@ -609,7 +610,7 @@ def classify_detailed(text, context=None, *, timeout=None, offset=0, continuatio
                 elapsed_ms=elapsed, first_overrun_ms=first_overrun, worker_revision=revision)
 
 
-def classify_loaded(text, timeout=0.25):
+def classify_loaded(text, timeout=0.25, *, context=None):
     """Use a ready classifier, without starting a worker or directing it to train."""
     if not settings()['classifier']:
         return None
@@ -621,7 +622,8 @@ def classify_loaded(text, timeout=0.25):
         remaining = deadline - time.monotonic()
         if ready.get('same_code') is not True or remaining <= 0:
             return None
-        answer = exchange(path, dict(operation='classify_loaded', text=text, version=version), remaining)
+        answer = exchange(path, dict(operation='classify_loaded', text=text, version=version,
+                                     **({'context': context} if context is not None else {})), remaining)
     except (OSError, ValueError):
         return None
     if answer.get('state') != 'ready':

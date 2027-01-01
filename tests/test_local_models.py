@@ -172,6 +172,42 @@ class Settings(Folders):
         self.assertEqual(answer['disciplines'], {'engineering': .9, 'a': .7, 'b': .6})
         self.assertEqual(answer['kinds'], {'cause': .7, 'design': .3})
 
+    def test_worker_classifies_context_separately_and_isolates_failure(self):
+        import model_worker
+        from contextlib import nullcontext
+        seen = []
+        class Part:
+            def memory_zone(self):
+                return nullcontext()
+            def __call__(self, value):
+                seen.append(value)
+                if 'broken' in value:
+                    raise ValueError('bad context')
+                return type('Answer', (), {'cats': {'x': .7}})()
+        model = type('Model', (), {'kinds': Part(), 'roles': Part()})()
+        worker = model_worker.Worker()
+        with patch.object(local_models, 'cached_classifier_directory', return_value=Path('request-test')), \
+                patch.object(worker, 'cached_classifier', return_value=model):
+            answer = worker.answer({'operation': 'classify_v2', 'text': 'Original question',
+                                    'context': {'subject': 'motor'}})
+            failed = worker.answer({'operation': 'classify_v2', 'text': 'Original question',
+                                    'context': {'subject': 'broken'}})
+        self.assertEqual(seen[:2], ['original question', 'original question'])
+        self.assertEqual(seen[2:4], ['{"subject": "motor"}'] * 2)
+        self.assertEqual(answer['context_evidence']['state'], 'ready')
+        self.assertEqual(failed['context_evidence']['state'], 'failure')
+        self.assertEqual(failed['kinds'], answer['kinds'])
+
+    def test_legacy_classifier_calls_send_optional_context(self):
+        local_models.change(classifier=True)
+        with patch.object(local_models, 'request', return_value={'state': 'ready'}) as request:
+            local_models.classify('text', context={'subject': 'motor'})
+        self.assertEqual(request.call_args.kwargs['context'], {'subject': 'motor'})
+        replies = [{'same_code': True}, {'state': 'ready', 'question_type': 'cause'}]
+        with patch.object(local_models, 'exchange', side_effect=replies) as exchange:
+            local_models.classify_loaded('text', context={'subject': 'motor'})
+        self.assertEqual(exchange.call_args_list[1].args[1]['context'], {'subject': 'motor'})
+
     def test_existing_cached_classifier_and_loaded_caller(self):
         source = os.environ.get('ENGINEERING_SKILLS_TEST_CLASSIFIER_CACHE')
         if not source:
@@ -183,7 +219,7 @@ class Settings(Folders):
         local_models.change(classifier=True, timeout_ms=1000)
         end = time.monotonic() + 30
         while time.monotonic() < end:
-            result = local_models.classify_detailed('Why does the pump bearing overheat?')
+            result = local_models.classify_detailed('Why does the pump bearing overheat?', {'subject': 'motor'})
             if result['state'] not in ('loading', 'timeout'):
                 break
             time.sleep(.1)
@@ -191,7 +227,30 @@ class Settings(Folders):
         self.assertEqual(result['batches'][0]['weight_identity'], source.name)
         self.assertTrue(result['batches'][0]['kinds'])
         self.assertTrue(result['batches'][0]['disciplines'])
-        self.assertIsNotNone(local_models.classify_loaded('Why does the pump bearing overheat?', timeout=2))
+        self.assertEqual(result['batches'][0]['context_evidence']['state'], 'ready')
+        other = local_models.classify_detailed('Why does the pump bearing overheat?', {'subject': 'software database server'})
+        self.assertEqual(other['state'], 'success')
+        self.assertEqual(other['batches'][0]['kinds'], result['batches'][0]['kinds'])
+        self.assertNotEqual(other['batches'][0]['context_evidence'], result['batches'][0]['context_evidence'])
+        loaded = local_models.classify_loaded('Why does the pump bearing overheat?', timeout=2, context={'subject': 'motor'})
+        self.assertEqual(loaded['context_evidence']['state'], 'ready')
+        plain = local_models.classify_loaded('Why does the pump bearing overheat?', timeout=2)
+        self.assertEqual({key: value for key, value in loaded.items() if key != 'context_evidence'}, plain)
+        from harness import cli
+        from harness.state import Store
+        project = self.root / 'project'
+        project.mkdir()
+        store = Store(project)
+        captured = []
+        classify = local_models.classify_detailed
+        def capture(*args, **kwargs):
+            value = classify(*args, **kwargs)
+            captured.append(value)
+            return value
+        with patch.object(local_models, 'classify_detailed', side_effect=capture):
+            cli.prompt_hook(store, {'hook_event_name': 'UserPromptSubmit', 'prompt': 'Why does the pump overheat?',
+                                    'task_context': {'subject': 'motor'}})
+        self.assertEqual(captured[0]['batches'][0]['context_evidence']['state'], 'ready')
 
     def test_classifier_defaults_on_while_vectors_stay_off_without_a_file(self):
         self.assertEqual(local_models.settings(), local_models.DEFAULTS)
