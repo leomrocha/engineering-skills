@@ -875,7 +875,8 @@ def record_host_event(store, event, *, reconnect_only=False):
             and phase in ("dispatching", "dispatched", "executed", "unavailable", "cancelled")
             and (phase in ("dispatching", "unavailable") or isinstance(worker, str) and worker.strip())
             and project_evidence(event, texts=False) == event, "invalid DreamOn host observation")
-    with dreamon_run.dreamon.only_run(store, "project"), closing(dreamon_run.database(store, True)) as db:
+    with closing(dreamon_run.database(store, True)) as db:
+        db.execute("BEGIN IMMEDIATE")
         receiver = digest([store.key, store.actor, store.session])
         runs = [(run, packet) for run in dreamon_run._runs(db, newest=True)
                 if run.get("receiver") == receiver
@@ -1065,7 +1066,8 @@ def acknowledge_result(store, answer):
     ident, delivery_id, observed = (answer.get(key) for key in ("iteration", "delivery_id", "delivery_digest"))
     require(all(isinstance(value, str) for value in (ident, delivery_id, observed)),
             "incomplete DreamOn result acknowledgment")
-    with dreamon_run.dreamon.only_run(store, "project"), closing(dreamon_run.database(store, True)) as db:
+    with closing(dreamon_run.database(store, True)) as db:
+        db.execute("BEGIN IMMEDIATE")
         run = next(dreamon_run._runs(db, ident=ident), None)
         receiver = digest([store.key, store.actor, store.session])
         require(run and run.get("receiver") == receiver, "the result belongs to another receiver")

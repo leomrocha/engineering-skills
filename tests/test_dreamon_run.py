@@ -459,6 +459,20 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
         host.lookup.assert_called_once_with(packet["assignment"])
         host.cancel.assert_called_once_with(packet["assignment"], "helper-a")
 
+    def test_helper_records_continue_while_run_holds_project_lock(self):
+        from harness import operations
+
+        run, packet, _ = self.host_packet("partial")
+        event = dict(assignment=packet["assignment"], receipt=packet["receipt"], event="dispatching")
+        acknowledgment = dict(event="received_result", iteration=run["id"], delivery_id=run["delivery_id"],
+                              delivery_digest=run["delivery_digest"])
+        with runner.dreamon.only_run(self.store, "project", run="a" * 32):
+            self.assertEqual(operations.record_work(self.store, {"dreamon_advice": event})["event"], "dispatching")
+            self.assertFalse(operations.record_work(self.store, {"dreamon_advice": acknowledgment})["original_acknowledgment"])
+        self.assertTrue(operations.record_work(self.store, {"dreamon_advice": acknowledgment})["original_acknowledgment"])
+        with self.assertRaisesRegex(ValueError, "digest differs"):
+            operations.record_work(self.store, {"dreamon_advice": dict(acknowledgment, delivery_digest="wrong")})
+
     def test_manual_host_lost_acknowledgment_reopens_exact_receipt(self):
         from harness import operations
 
