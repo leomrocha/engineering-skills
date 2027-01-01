@@ -2826,7 +2826,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                     reason = next((name for outcome, name in (("awaiting_agent", "helper_waiting"),
                                    ("shared_assignment", "shared_assignment"), ("answer_limit", "answer_limit"))
                                    if _request_of(row, outcome)), reason)
-            count += row is not None or not complete
+            if selected and reason == "correction_refused":
+                complete = True
+            count += (row is not None or not complete) and not (selected and reason == "correction_refused")
             if complete and reason not in ENDED and not reason.startswith("automatic_") and reason != "reconcile_effect":
                 ended = reason      # This stop concerns the run. The next run continues with this finding.
             elif row and counted:

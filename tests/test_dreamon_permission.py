@@ -234,6 +234,19 @@ class RunPermission(effects.Grants):
         self.assertNotEqual(again, packet["assignment"])
         self.assertIn("DreamOn refused correction 1", runner.command(self.store, ["review", "--assignment", again])["packet"]["question"])
 
+    def test_selected_finding_refusal_asks_again_in_same_run(self):
+        _, packet = self.start()
+        unrepaired = engine_fixture.CODE.replace("\n", "\n# The limit stays.\n", 1)
+        self.patch_answer(packet, engine_fixture.diff("harness/torque.py", engine_fixture.CODE, unrepaired))
+        with mock.patch.object(dreamon_effect, "permit_correction", side_effect=ValueError("test patch refused")):
+            reply = runner.command(self.store, ["run", "--finding", packet["finding_id"]])
+        self.assertEqual(reply["stops"].get("correction_refused"), 1)
+        packets = reply.get("pending_assignments", []) + [new for run in reply["iterations"] for new in run.get("pending_assignments", ())]
+        self.assertEqual(len(packets), 1)
+        again, = packets
+        self.assertNotEqual(again["assignment"], packet["assignment"])
+        self.assertIn("DreamOn refused correction 1", again["question"])
+
     def test_each_tried_correction_enters_the_project_log_with_its_case(self):
         with runner.dreamon.open_log(self.store) as (book, log):
             ref = log.append(dict(kind="failure", author="agent", case="limit", component="harness/torque.py",
