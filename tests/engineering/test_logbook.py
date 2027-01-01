@@ -609,6 +609,106 @@ class CompactionTests(unittest.TestCase):
         self.assertEqual(self.compact()['pointer'],'1:3')
         self.assertEqual(self.compact()['read'],0)
 
+    def conflicting_segment(self):
+        self.add('Leak.')
+        self.close()
+        self.cli('compress',1)
+        self.add('Heat.')
+        plain=self.root/log.seg(1)
+        original=plain.read_bytes()
+        raw=original.replace(b'Leak',b'Lead')+original.replace(b'Leak',b'Wind')
+        plain.write_bytes(raw)
+        return plain,raw
+
+    def test_compaction_adopts_different_plain_records_and_cleanup_keeps_references(self):
+        plain,raw=self.conflicting_segment()
+        packed=self.root/(plain.name+'.gz')
+        index=self.root/f'index-{plain.name}.json'
+        original_archive=packed.read_bytes()
+        original_index=index.read_bytes()
+        original_mtime=plain.stat().st_mtime_ns
+        active=self.root/log.seg(2)
+        active_bytes=active.read_bytes()
+        self.cli('advance','status','1:1')
+
+        result=self.cli('compact')
+        target=self.root/log.seg(3)
+        self.assertEqual(result['adoption'],dict(adopted=[dict(source=plain.name,target=target.name,
+                                                               sha256=log.digest(raw),records=2)],blocked=[]))
+        self.assertEqual((result['read'],result['pointer']),(4,'3:2'))
+        self.assertFalse(plain.exists())
+        self.assertEqual(target.read_bytes(),raw)
+        self.assertEqual(target.stat().st_mtime_ns,original_mtime)
+        self.assertEqual(active.read_bytes(),active_bytes)
+        self.assertEqual(self.cli('pointers')['readers']['status']['pointer'],'1:1')
+        self.assertEqual(self.add('New.'),'4:1')
+        self.assertEqual(self.cli('compress-closed')['compressed'],[2,3])
+        plan=self.cli('preview')
+        self.assertIn(target.name,self.cli('apply',data=plan)['removed'])
+        self.assertEqual(gzip.decompress((self.root/(target.name+'.gz')).read_bytes()),raw)
+        self.assertEqual(packed.read_bytes(),original_archive)
+        self.assertEqual(index.read_bytes(),original_index)
+        for ref,text in [('1:1','Leak.'),('2:1','Heat.'),('3:1','Lead.'),('3:2','Wind.')]:
+            self.assertEqual(self.cli('original',ref)['text'],text)
+        self.assertNotIn('adoption',self.compact())
+
+    def test_compaction_recovers_adoption_before_and_after_the_rename(self):
+        rename=os.rename
+        for when in ('before','after','next active'):
+            with self.subTest(when=when):
+                self.root=self.base/when.replace(' ','-')
+                self.new_log(self.root)
+                plain,raw=self.conflicting_segment()
+                target=self.root/log.seg(3)
+
+                def stop_at_rename(*args,**kwargs):
+                    if when=='before':
+                        raise InterruptedError('before adoption rename')
+                    rename(*args,**kwargs)
+                    if when=='after':
+                        raise InterruptedError('after adoption rename')
+
+                put=log.Store.put
+                def stop_after_next(store,name,*args,**kwargs):
+                    put(store,name,*args,**kwargs)
+                    if when=='next active' and name==log.seg(4):
+                        raise InterruptedError('after next active file')
+
+                with patch.object(log.os,'rename',stop_at_rename),patch.object(log.Store,'put',stop_after_next):
+                    stopped=self.compact()
+                state=json.loads((self.root/'state.json').read_bytes())
+                self.assertEqual(state['intent'],dict(kind='adopt_segment',number=3,source=plain.name,
+                                                     target=target.name,sha256=log.digest(raw)))
+                self.assertEqual(stopped['pointer'],'2:1')
+                self.assertTrue(stopped['adoption']['blocked'])
+                self.assertEqual((target if when!='before' else plain).read_bytes(),raw)
+                self.assertEqual(self.cli('compact')['pointer'],'3:2')
+                self.assertEqual(self.cli('compact')['read'],0)
+                self.assertEqual(target.read_bytes(),raw)
+                self.assertFalse(plain.exists())
+                self.assertNotIn('intent',json.loads((self.root/'state.json').read_bytes()))
+
+    def test_compaction_keeps_invalid_and_held_plain_segments_and_reads_other_records(self):
+        for case in ('json','payload','hold','holder'):
+            with self.subTest(case=case):
+                self.root=self.base/case
+                self.new_log(self.root)
+                plain,raw=self.conflicting_segment()
+                if case=='json':
+                    raw+=b'incomplete'
+                elif case=='payload':
+                    raw+=log.encode(dict(payload='payload-'+'0'*64+'.json'))
+                elif case=='hold':
+                    self.cli('hold',1,'fixture investigation')
+                plain.write_bytes(raw)
+                with (plain.open('rb') if case=='holder' else contextlib.nullcontext()):
+                    done=self.cli('compact')
+                self.assertEqual((done['read'],done['pointer']),(2,'2:1'))
+                self.assertEqual(done['adoption']['adopted'],[])
+                self.assertEqual(done['adoption']['blocked'][0]['source'],plain.name)
+                self.assertEqual(plain.read_bytes(),raw)
+                self.assertFalse((self.root/log.seg(3)).exists())
+
     def test_each_reader_has_its_own_pointer(self):
         for i in range(5):
             self.add(f'Entry {i}.')

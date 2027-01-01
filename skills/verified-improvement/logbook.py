@@ -266,6 +266,8 @@ class Store:
         if st.get('intent'):
             intent = st['intent']
             known.add(seg(intent['number']))
+            if intent['kind']=='adopt_segment':
+                known.add(seg(intent['number']+1))
             if intent.get('object'):
                 known.add(intent['object'])
         unknown = sizes.keys()-known
@@ -418,8 +420,110 @@ class Store:
                 self.finish_close()
             elif intent['kind']=='append':
                 self.finish_append(True)
+            elif intent['kind']=='adopt_segment':
+                return self.finish_adoption()
             else:
                 raise ValueError('unsupported recovery intent')
+
+    def adoption_cursor(self,raw,st):
+        """Validate original JSON Lines and calculate metadata without changing the bytes."""
+        check(raw and raw.endswith(b'\n'),'empty or incomplete plain segment')
+        counter=tokenizer(self.state['reader'])
+        record=cursor(st)
+        record['bytes']=len(raw)
+        for line in raw.splitlines(keepends=True):
+            check(line.endswith(b'\n'),'incomplete plain record')
+            row=self.blob(json.loads(line.decode('utf-8')))
+            validate_event(row,dated=True)
+            record['count']+=1
+            record['tokens']+=counter(line)
+            record['chain']=extend(record['chain'],line)
+            record['first']=record['first'] or row['date']
+            record['last']=row['date']
+        return record
+
+    def finish_adoption(self):
+        intent=self.state['intent']
+        n=intent['number']
+        source,target=intent['source'],intent['target']
+        check(n==self.state['active']+1 and target==seg(n),'unexpected adoption target')
+        check(n not in self.state['order'] and target not in self.state['cursors'],'adoption target already registered')
+        files=os.listdir(self.fd)
+        check((source in files)!=(target in files),'ambiguous adoption paths; files preserved')
+        name=source if source in files else target
+        with self.locked(name) as fd:
+            st=os.fstat(fd)
+            with os.fdopen(os.dup(fd),'rb') as stream:
+                raw=stream.read()
+            check(digest(raw)==intent['sha256'],'adoption bytes changed; file preserved')
+            record=self.adoption_cursor(raw,st)
+            if name==source:
+                check(target not in os.listdir(self.fd),'adoption target already exists')
+                os.fsync(fd)
+                os.rename(source,target,src_dir_fd=self.fd,dst_dir_fd=self.fd)
+            os.fsync(self.fd)
+            record['ino_time']=os.fstat(fd).st_ctime_ns
+        next_name=seg(n+1)
+        if next_name not in os.listdir(self.fd):
+            self.put(next_name,b'')
+        next_stat=self.info(next_name)
+        check(next_stat.st_size==0,'unexpected next segment; preserved')
+        self.state['cursors'].update({target:record,next_name:cursor(next_stat)})
+        self.state['active']=n+1
+        del self.state['intent']
+        self.save()
+        return dict(source=source,target=target,sha256=intent['sha256'],records=record['count'])
+
+    def adopt_segments(self):
+        """Register valid lineage collisions before taking the compaction read view."""
+        adopted=[]
+        blocked=[]
+        for n in range(1,self.state['active']):
+            name=seg(n)
+            seal=self.state['archives'].get(name)
+            if not seal or self.state.get('pending_archive',{}).get('name')==name:
+                continue
+            try:
+                raw=self.read(name)
+            except FileNotFoundError:
+                continue
+            except (OSError,ValueError) as error:
+                blocked.append(dict(source=name,reason=str(error)))
+                continue
+            sha256=digest(raw)
+            if sha256==seal['sha256']:
+                continue
+            try:
+                check(str(n) not in self.state['holds'] and name not in self.state.get('interrupted',{}),
+                      'open investigation or interrupted original')
+                selected=[]
+                self.committed(n,selected=selected)
+                check(selected==[name+'.gz'],'registered archive failed verification')
+                index='index-'+name+'.json'
+                check(index in self.state['indexes'] and self.archived_rows(n)==records_for(self,n),
+                      'registered archive index failed verification')
+                with self.locked(name) as fd:
+                    st=os.fstat(fd)
+                    with os.fdopen(os.dup(fd),'rb') as stream:
+                        check(hashlib.file_digest(stream,'sha256').hexdigest()==sha256,
+                              'plain segment changed during verification')
+                    self.adoption_cursor(raw,st)
+                    active=self.state['active']
+                    self.preindex(active)
+                    target=seg(active+1)
+                    check(not {target,seg(active+2)}.intersection(os.listdir(self.fd)),
+                          'adoption or next active path already exists')
+                    self.state['intent']=dict(kind='adopt_segment',number=active+1,
+                                              source=name,target=target,sha256=sha256)
+                    self.room(len(encode(self.state))*3)
+                    self.save()
+                adopted.append(self.finish_adoption())
+            except (OSError,ValueError,KeyError,TypeError) as error:
+                blocked.append(dict(source=name,reason=str(error)))
+                self.state=load(self.fd).state
+                if self.state.get('intent'):
+                    break
+        return adopted,blocked
 
     def preindex(self,n):
         name=seg(n)
@@ -1348,7 +1452,21 @@ def compact(root, *, before_write=None):
                 return dict(state='running',read=0,pointer=store.pointer('compaction'),results=[],joined=[])
             if before_write is not None:
                 before_write()
-            store.recover()
+            adoption_blocked=[]
+            adopted=[]
+            intent=store.state.get('intent') or {}
+            if intent.get('kind')=='adopt_segment':
+                try:
+                    adopted.append(store.recover())
+                except (OSError,ValueError,KeyError,TypeError) as error:
+                    adoption_blocked.append(dict(source=intent['source'],reason=str(error)))
+                    store.state=load(fd).state
+            else:
+                store.recover()
+            if not store.state.get('intent'):
+                new_adoptions,blocked=store.adopt_segments()
+                adopted.extend(new_adoptions)
+                adoption_blocked.extend(blocked)
             readfd=os.open('.',os.O_RDONLY|os.O_DIRECTORY,dir_fd=fd)
             view=Store(readfd)
             view.state=json.loads(encode(store.state))
@@ -1405,6 +1523,8 @@ def compact(root, *, before_write=None):
                    read=len(entries), pointer=advanced, results=[name for name,_ in files],joined=joined,
                    repaired=repaired,damaged=damaged,diagnostics=diagnostics,pending=pending,
                    coverage=[{k:r[k] for k in ('first','last','entries','name')} for r in live if r['name'] in contents])
+        if adopted or adoption_blocked:
+            reply['adoption']=dict(adopted=adopted,blocked=adoption_blocked)
         if not files and advanced==pointer:
             return reply
         with directory(root) as fd:

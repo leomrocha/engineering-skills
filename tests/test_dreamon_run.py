@@ -1480,6 +1480,28 @@ class ArchiveTest(Project):
         self.segment(1, close=False)
         return {ref: self.bytes_of(ref) for ref in self.refs}
 
+    def test_consolidation_records_adoption_and_archive_keeps_both_lineages(self):
+        self.segment(1)
+        self.segment(1, close=False)
+        with self.book.directory(self.log) as fd:
+            self.book.load(fd).compress(1)
+        old = self.bytes_of("1:1")
+        conflicting = old.replace(b"Measured value 0", b"Measured value 2")
+        (self.log / self.book.seg(1)).write_bytes(conflicting)
+
+        errors, tools = [], {}
+        area = runner.owner_area_of(self.store)
+        runner.evidence(self.store, [area], {}, True, errors, tools=tools)
+        self.assertEqual(errors, [])
+        adoption = tools["DreamOn compact"]["log_recovery"]["adoption"]
+        self.assertEqual(adoption["blocked"], [])
+        receipt, = adoption["adopted"]
+        self.assertEqual(receipt["target"], self.book.seg(3))
+        found = runner.archive(self.store)
+        self.assertEqual((found["errors"], found["compressed"], found["removed"]), ([], 2, 2))
+        self.assertEqual(self.bytes_of("1:1"), old)
+        self.assertEqual(self.bytes_of("3:1"), conflicting)
+
     def test_the_archive_keeps_each_reference_and_the_segment_that_compact_has_not_passed(self):
         before, files = self.filled(), self.names()
         size = sum(path.stat().st_size for path in self.log.iterdir())

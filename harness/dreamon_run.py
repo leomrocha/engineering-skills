@@ -1269,12 +1269,15 @@ def evidence(store, areas, state, compact, errors, permission=None, tools=None, 
             done = capture.logbook().compact(dreamon.log_folder(store),
                                              before_write=check_compaction if permission else None)
             if tools is not None:
+                recovery = {key: done[key] for key in ("coverage", "pending", "pointer", "diagnostics", "damaged")
+                            if key in done} if done.get("diagnostics") or done.get("damaged") else {}
+                if "adoption" in done:
+                    recovery["adoption"] = done["adoption"]
                 note_tool(tools, dict(stage="compact", started_at=started, finished_at=time.time(), status=done["state"],
                                       inputs=done.get("read"), outputs=done.get("read"),
-                                      **({"log_recovery": {key: done[key] for key in
-                                                           ("coverage", "pending", "pointer", "diagnostics", "damaged")}}
-                                         if done.get("diagnostics") or done.get("damaged") else {})))
-            log_diagnostics(errors, done.get("diagnostics", []) + done.get("damaged", []))
+                                      **({"log_recovery": recovery} if recovery else {})))
+            log_diagnostics(errors, done.get("diagnostics", []) + done.get("damaged", []) +
+                            done.get("adoption", {}).get("blocked", []))
             if done["state"] == "running":
                 errors.append("another compaction holds the reader position")
         except FAULTS as exc:
