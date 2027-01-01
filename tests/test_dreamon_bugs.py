@@ -243,6 +243,85 @@ class SameBug(BugTest):
         self.call("consolidate")
         return {row["id"]: row for row in self.call("review")["pending"]}
 
+    def test_new_same_cause_report_retries_only_the_affected_review(self):
+        from unittest import mock
+        from harness import dreamon_assistance as assistance
+
+        one, = self.report(self.ONE)
+        common = dict(component="pump/reader.py", cause=self.ONE)
+        self.call("off", "agents")
+        self.supply("first", refs=[one], **common)
+        self.assertEqual(self.call("run", "--fixes", "0")["examined"], 1)
+        first = self.rows()["first"]
+        self.assertEqual(first["proposal"]["action"], "NO_ACTION")
+
+        two, other = self.report(self.TWO, "reader.py opens the table twice")
+        self.supply("second", refs=[two], **common)
+        self.supply("independent", refs=[other], component="pump/reader.py", cause="The table opens twice")
+        investigate = assistance.investigate
+
+        def fail_first(store, row, **options):
+            if row["item"] == "first":
+                raise OSError("the linked report is unavailable")
+            return investigate(store, row, **options)
+
+        with mock.patch.object(assistance, "investigate", side_effect=fail_first):
+            failed = self.call("run", "--fixes", "0")
+        self.assertIn("the linked report is unavailable", failed["missing"])
+        self.assertEqual(self.rows()["independent"]["proposal"]["action"], "NO_ACTION")
+        held = self.rows()["first"]
+        self.assertEqual(held["proposal"], first["proposal"])
+        self.assertEqual(held["same_bug"], [two])
+
+        read_records = dreamon_evidence.LocalSearch.records
+
+        def partial(search, row):
+            return {ref: record for ref, record in read_records(search, row).items() if ref != two}
+
+        with mock.patch.object(dreamon_evidence.LocalSearch, "records", partial):
+            self.assertEqual(self.call("run", "--fixes", "0")["examined"], 1)
+        incomplete = self.rows()["first"]
+        log_check = next(check for check in incomplete["investigation"]["local_search"]["searches"]
+                         if check["search"] == "project log")
+        self.assertEqual(log_check["unreadable"], [two])
+        self.assertEqual(incomplete["reviewed_report_refs"], [one])
+
+        retried = self.call("run", "--fixes", "0")
+        self.assertEqual(retried["examined"], 1)
+        final = self.rows()["first"]
+        self.assertEqual(final["revision"], first["revision"])
+        self.assertEqual(final["proposal"]["action"], "NO_ACTION")
+        project_log = next(check for check in final["investigation"]["local_search"]["searches"]
+                           if check["search"] == "project log")
+        self.assertEqual(project_log["query"]["records"], [one, two])
+        self.assertEqual(project_log["unreadable"], [])
+        self.assertEqual(self.call("run", "--fixes", "0")["examined"], 0)
+
+    def test_new_report_reopens_a_saved_justified_no_action_once(self):
+        one, = self.report(self.ONE)
+        common = dict(component="pump/reader.py", cause=self.ONE, valid_exception=True,
+                      investigation=dict(reasoning="The end-of-line rule does not apply to this input."))
+        self.call("off", "agents")
+        self.supply("first", refs=[one], **common)
+        self.assertEqual(self.call("run", "--fixes", "0")["stops"], {"justified_no_action": 1})
+        with closing(runner.database(self.store, True)) as db, db:
+            db.execute("UPDATE work SET body=json_remove(body,'$.reviewed_report_refs')")
+            first, = db.execute("SELECT id,revision FROM work").fetchall()
+        self.assertEqual(self.call("run", "--fixes", "0")["examined"], 0)
+
+        two, = self.report(self.TWO)
+        self.supply("second", refs=[two], **common)
+        self.supply("repeat", refs=[two], **common)
+        reviewed = self.call("run", "--fixes", "0")
+        self.assertEqual((reviewed["examined"], reviewed["stops"]), (1, {"justified_no_action": 1}))
+        with closing(runner.database(self.store, False)) as db:
+            values = db.execute("SELECT position,body FROM work WHERE id=? AND revision=?", first).fetchone()
+        self.assertEqual(values[0], 4)
+        primary = json.loads(values[1])
+        self.assertEqual(primary["same_bug"], [two])
+        self.assertEqual(primary["reviewed_report_refs"], [one, two])
+        self.assertEqual(self.call("run", "--fixes", "0")["examined"], 0)
+
     def test_two_reports_of_one_bug_in_other_words_are_one_bug_with_both_references(self):
         one, two, other = self.report(self.ONE, self.TWO, "reader.py opens the table a second time for each label")
         rows = self.queue()

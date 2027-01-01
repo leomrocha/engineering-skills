@@ -136,6 +136,18 @@ A word such as `token`, a path or a value such as `password=VALUE` refuses no an
 
 When another open finding reports the same first wrong decision, the helper can return `fields.same_cause_as`. Set `value.finding_id` and `value.revision` to the other finding's ID and revision from DreamOn review. Set `source` to the file and line of the decision and `quote` to the exact source text. Both findings must name the source file and have the same area, component, check and knowledge base. DreamOn checks the quoted source and both finding revisions during consolidation. The queue retains each finding and lists the second report as an occurrence when no active work holds that report. A changed revision or unavailable source removes the helper link during consolidation. Existing consolidation rules may still group the reports when their evidence meets those rules.
 
+Consolidation lists the distinct references of linked reports in `same_bug`, including reports with the same cause key. If a primary finding has a `NO_ACTION` proposal, the next eligible run compares its current log references with those from the previous review. For example, if the primary finding already has reference `1:1` and a linked report adds `1:2`, the run reconsiders the primary once and the local search includes both references. The next run skips that reconsideration if the review covers both references. Report membership supplies evidence for investigation. A correction still needs its own proposal, permission and proof.
+
+If the investigation fails, DreamOn preserves the last completed decision and continues with independent findings. Restore the missing source and repeat the run. The review records the distinct log references it examined and lists any unreadable references under the project log search. An unreadable new reference remains eligible for reconsideration.
+
+```mermaid
+flowchart TD
+    A["Consolidation collects linked report references"] --> B["Run compares references for the NO_ACTION proposal"]
+    B -->|new log reference| C["Run reconsiders the primary finding"]
+    C -->|completed review| D["Run records the covered references"]
+    C -->|investigation fails| E["Run keeps the previous decision and continues independent findings"]
+```
+
 A partial answer leads to a new question for the items that stay missing. DreamOn reads at most three typed answers for one finding revision. The request then has the outcome `answer_limit`. Findings with the same cause, component and check can use one answer.
 
 When a DreamOn run needs a correction, the assigned worker can return a draft with its investigation or proposal. Use `review --assignment ID` to see the optional `correction_format`. The worker changes no project file. Save the unified diff at the indicated project-relative `tmp/ID.patch` path. Return an `answer` or `discovered_source` with the affected `source`, a concrete `counterexample` and a `correction` object containing the full Git `checkpoint`, `patch_sha256` and `checks` keyed by test role. Include the failing unittest as `checks.failure`. When a commit already holds the correction, return an `answer` with `already_corrected` in place of `correction`. The test must not pass on the commit before, with the test files of the correction. When the commit changed test files only, the old test runs there. `already_corrected` holds the complete `commit` hash and the `test` of this commit, and the `source` (`FILE:LINE`) and the `quote` of the line of present code that stops the first failing step of this finding. Without a right quote the reply gives a warning that names the finding, and the work goes on: the test decides. A test closes only the finding of its answer, also when another finding names the same test.

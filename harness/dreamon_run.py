@@ -572,12 +572,13 @@ def focus_result(db, focus, rows, missing, stops, fixes):
                 rest=f"{COMMAND} review {named}" if len(still) > STATUS_ROWS else None)
 
 
-def pending(db, areas):
+def pending(db, areas, *, reconsider=False):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='work'").fetchone():
         return []
-    return [dict(json.loads(body), position=pos, fresh=not seen)
-            for area, pos, body, seen in db.execute("SELECT area,position,body,trigger_seen FROM work ORDER BY rowid")
-            if area in areas and pos < 4]
+    work = db.execute("SELECT area,position,body,trigger_seen FROM work WHERE position<4 OR "
+                      "(? AND position=4 AND json_extract(body,'$.proposal.disposition')='justified_no_action') "
+                      "ORDER BY rowid", (reconsider,))
+    return [dict(json.loads(body), position=pos, fresh=not seen) for area, pos, body, seen in work if area in areas]
 
 
 STAGE_WORDS = dict(consolidate="wait for consolidation", analyse="wait for the analysis", propose="wait for the proposal",
@@ -1305,7 +1306,7 @@ def evidence(store, areas, state, compact, errors, permission=None, tools=None, 
                         errors.append(f"source {ident}: {source['investigation_error']}")
                     # Imported evidence can never supply an effect receipt or stage position.
                     for field in ("follow_up", "interrupted_effect", "effect_state", "assistance", "agent_response",
-                                  "bug_level", "bug_findings", "same_bug"):
+                                  "bug_level", "bug_findings", "same_bug", "reviewed_report_refs"):
                         source.pop(field, None)
                     if "effect_review" in source:
                         from .dreamon_usage import follow_up
@@ -1412,7 +1413,12 @@ def group_occurrences(store, db, area, rows, state):
     join too. The finding of the bug then names the sources of these reports in `same_bug`, for the helper and the closure."""
     from .dreamon_evidence import group_key, joined, local_search, same_bug_pairs
 
-    stored = {ident: position for ident, position in db.execute("SELECT id,position FROM work WHERE area=?", (area,))}
+    stored, closed = {}, set()
+    for ident, position, disposition in db.execute(
+            "SELECT id,position,json_extract(body,'$.proposal.disposition') FROM work WHERE area=?", (area,)):
+        stored[ident] = position
+        if position == 4 and disposition != "justified_no_action":
+            closed.add(ident)
     held = {ident for ident, in db.execute("SELECT id FROM run_work WHERE active=1 AND area=?", (area,))}
     causes, cause_of, found, reports = {}, {}, {}, {}
     for row in rows:
@@ -1421,16 +1427,16 @@ def group_occurrences(store, db, area, rows, state):
             causes.setdefault(cause_of[row["id"]], []).append(row["id"])
     # One finding of each open cause states it. A closed finding joins no other report.
     first = [max(waiting, key=lambda ident: (stored[ident] < 4, ident in held, stored[ident])) for members in causes.values()
-             if (waiting := [ident for ident in members if stored[ident] != 4])]
+             if (waiting := [ident for ident in members if ident not in closed])]
     search = local_search(store)
     pairs = same_bug_pairs([found[ident] for ident in first], search.code_files)
-    pairs.extend(reported_cause_pairs(state, area, {ident: row for ident, row in found.items() if stored[ident] != 4}, search))
+    pairs.extend(reported_cause_pairs(state, area, {ident: row for ident, row in found.items() if ident not in closed}, search))
     for group in joined((value, cause_of[one], cause_of[other]) for value, one, other in pairs):
         one, *others = sorted(group, key=list(causes).index)        # The earliest report comes first.
         for other in others:
             causes[one] += causes.pop(other)
     for members in causes.values():
-        queued = [ident for ident in members if stored[ident] < 4]
+        queued = [ident for ident in members if stored[ident] <= 4 and ident not in closed]
         # The finding with the greatest progress stands for the bug. A closed bug keeps its earlier occurrences.
         bug = max(queued, key=lambda ident: (ident in held, stored[ident])) if queued else next(
             (ident for ident in members if stored[ident] == 4), None)
@@ -1438,21 +1444,34 @@ def group_occurrences(store, db, area, rows, state):
             bug = members[0]
             db.execute("UPDATE work SET position=1, trigger_seen=0, body=json_remove(body,'$.occurrence_of') "
                        "WHERE area=? AND id=?", (area, bug))
-        if names := [name for ident in members if cause_of[ident] != cause_of[bug] and stored[ident] != 4 and ident not in held
-                     for name in found[ident].get("refs") or found[ident].get("evidence") or ()]:
-            reports[bug] = encode(names).decode()
+        names = dict.fromkeys(name for ident in members if ident != bug and stored[ident] != 4 and ident not in held
+                              for name in search.report_refs(found[ident]) or found[ident].get("refs")
+                              or found[ident].get("evidence") or ()
+                              if isinstance(name, str))
+        if names:
+            reports[bug] = list(names)
         for ident in members:
             if ident != bug and stored[ident] != 4 and ident not in held:
                 db.execute("UPDATE work SET position=?, trigger_seen=1, body=json_set(body,'$.occurrence_of',?) "
                            "WHERE area=? AND id=? AND (position<>? OR json_extract(body,'$.occurrence_of') IS NOT ?)",
                            (OCCURRENCE, bug, area, ident, OCCURRENCE, bug))
-    earlier = dict(db.execute("SELECT id,json_extract(body,'$.same_bug') FROM work WHERE area=? AND position<4 "
-                              "AND json_extract(body,'$.same_bug') IS NOT NULL", (area,)))
-    for ident in earlier.keys() - reports.keys():
-        db.execute("UPDATE work SET body=json_remove(body,'$.same_bug') WHERE area=? AND id=?", (area, ident))
-    for ident, names in reports.items():
-        if earlier.get(ident) != names:
-            db.execute("UPDATE work SET body=json_set(body,'$.same_bug',json(?)) WHERE area=? AND id=?", (names, area, ident))
+    earlier = dict(db.execute(
+        "SELECT id,json_extract(body,'$.same_bug') FROM work WHERE area=? AND json_extract(body,'$.same_bug') IS NOT NULL "
+        "AND (position<4 OR position=4 AND json_extract(body,'$.proposal.disposition')='justified_no_action')", (area,)))
+    for ident in earlier.keys() | reports.keys():
+        names = reports.get(ident, [])
+        if earlier.get(ident) == encode(names).decode():
+            continue
+        body, = db.execute("SELECT body FROM work WHERE area=? AND id=?", (area, ident)).fetchone()
+        row = json.loads(body)
+        if (row.get("proposal") or {}).get("action") == "NO_ACTION":
+            # Keep the previous evidence for decisions that predate reviewed_report_refs.
+            row.setdefault("reviewed_report_refs", search.report_refs(row))
+        if names:
+            row["same_bug"] = names
+        else:
+            row.pop("same_bug", None)
+        db.execute("UPDATE work SET body=? WHERE area=? AND id=?", (encode(row), area, ident))
 
 
 def reopen_unproved(db, area):
@@ -2324,7 +2343,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         # The work on one occurrence is the work on its bug.
         selected = next((bug for (_, bug), others in occurrences(db, areas).items() if selected in others), selected)
         wanted = {selected}
-    saved_rows = pending(db, areas)
+    saved_rows = pending(db, areas, reconsider=not claim and action in ("run", "propose"))
     protected = set(db.execute("SELECT area,id,revision FROM run_work WHERE active=1"))
     queue = [row for row in saved_rows if key_of(row) not in protected
              and (row["area"], row["id"]) not in damaged_owners]
@@ -2354,6 +2373,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         refused = _request_of(row, "policy_off")
         return bool(refused and local and helper_modes[row["area"]][refused["stage"]]["mode"] != "off")
 
+    report_search = local_search(store)
     for row in queue:
         prior = revived.get(key_of(row))
         if digest([row["area"], row["id"], row["revision"]]) in stops:
@@ -2365,6 +2385,16 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         if denied.get(row["area"]):
             continue
         if row.get("eligible") is False:
+            continue
+        current = row if prior is not None else live.get((row["area"], row["id"]))
+        if (prior is None and not claim and current and current["revision"] == row["revision"]
+                and action in ("run", "propose") and row["position"] in (3, 4)
+                and (row.get("proposal") or {}).get("action") == "NO_ACTION"):
+            reviewed = row.get("reviewed_report_refs", report_search.report_refs(row))
+            updated = dict(row, refs=current.get("refs"), evidence=current.get("evidence"))
+            if set(report_search.report_refs(updated)).difference(reviewed):
+                row = dict(updated, position=2, reviewed_report_refs=reviewed)
+        if row["position"] == 4 and prior is None:
             continue
         if row["position"] == 3 and not _repair(row) and prior is None:
             if (unread(row) if complete else not resumed and not auto and action in ("run", "propose")
@@ -2382,7 +2412,6 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             returned.add(key_of(row))
         if action in STAGES[:2]:
             continue
-        current = row if prior is not None else live.get((row["area"], row["id"]))
         if not current or row["revision"] != current["revision"]:
             stale.append(row["id"])
             continue
@@ -2558,7 +2587,12 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 """Save a result only while the queue still holds the same revision."""
                 latest = db.execute("SELECT revision FROM work WHERE area=? AND id=?", (value["area"], value["id"])).fetchone()
                 if latest is not None and latest[0] == value["revision"]:
-                    save_work(db, dict(value, same_bug=names) if (names := same_bug(db, value)) else value, position, True)
+                    value = dict(value)
+                    if names := same_bug(db, value):
+                        value["same_bug"] = names
+                    else:
+                        value.pop("same_bug", None)
+                    save_work(db, value, position, True)
 
             def anchor():
                 """Create the iteration record of this finding before an assignment or a correction needs it."""
@@ -2718,6 +2752,16 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                             records = [assistance.investigate(store, row, retrieval=retrieval,
                                                               groups=shared_groups if complete else None,
                                                               correct=None if auto or claim or not fixes else action)]
+                            if records and records[0]["proposal"].get("action") == "NO_ACTION":
+                                result = records[0]
+                                reviewed = set(row.get("reviewed_report_refs", ()))
+                                refs = set(search.report_refs(row))
+                                searches = (result.get("investigation", {}).get("local_search") or {}).get("searches", ())
+                                for check in searches:
+                                    if "reviewed_report_refs" in row and check["search"] == "project log":
+                                        refs.difference_update(check["query"]["records"] if check["result"] == "UNAVAILABLE"
+                                                               else check.get("unreadable", ()))
+                                result["reviewed_report_refs"] = sorted(reviewed | refs)
                             if area == "knowledge" and row.get("acquisition_key") and records:
                                 from . import acquisition
                                 if isinstance(row["acquisition_key"], str) and row["id"] == "knowledge-" + row["acquisition_key"]:

@@ -544,10 +544,14 @@ class LocalSearch:
         return list(dict.fromkeys(value for name in ("refs", "evidence") for value in row.get(name) or ()
                                   if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*:[1-9][0-9]*", value)))
 
+    def report_refs(self, row):
+        """Return the distinct log references of the finding and its linked reports."""
+        return list(dict.fromkeys([*self.own_refs(row), *self.own_refs(dict(refs=row.get("same_bug")))]))
+
     def records(self, row):
         """Return the log records of the finding, of the other reports of its bug and of the same cases."""
-        own = [*self.own_refs(row), *self.own_refs(dict(refs=row.get("same_bug")))]
-        return self.log().linked(own) if own else {}
+        refs = self.report_refs(row)
+        return self.log().linked(refs) if refs else {}
 
     def named_files(self, row, records=None):
         """Return the project files that the finding and its records name, with each named line."""
@@ -601,17 +605,17 @@ class LocalSearch:
                                  **({"rest": "the helper packet of the finding lists the sources"}
                                     if len(sources) > STORED else {}), **extra))
 
-        own, records = self.own_refs(row), {}
+        refs, records = self.report_refs(row), {}
         try:
-            if own:
+            if refs:
                 records = self.records(row)
-                add("project log", dict(records=own, links="previous record, source cases and same case"),
-                    ["log:" + ref for ref in records], unreadable=[ref for ref in own if ref not in records])
-                facts = recorded_facts(row, {ref: records[ref] for ref in own if ref in records})
+                add("project log", dict(records=refs, links="previous record, source cases and same case"),
+                    ["log:" + ref for ref in records], unreadable=[ref for ref in refs if ref not in records])
+                facts = recorded_facts(row, {ref: records[ref] for ref in self.own_refs(row) if ref in records})
             else:
                 add("project log", dict(records=[]), result="NOT_APPLICABLE", reason="the finding names no log record")
         except (OSError, ValueError) as error:
-            add("project log", dict(records=own), result="UNAVAILABLE", reason=type(error).__name__ if
+            add("project log", dict(records=refs), result="UNAVAILABLE", reason=type(error).__name__ if
                 not isinstance(error, ValueError) else str(error))
         named = self.named_files(row, records)
         add("named files", dict(files=list(named)),
