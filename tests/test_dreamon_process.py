@@ -259,6 +259,42 @@ class KnowledgeTime(ProcessTest):
         return {row["item"]: next(search for search in row["investigation"]["local_search"]["searches"]
                                   if search["search"] == "knowledge bases") for row in self.rows().values()}
 
+    def test_two_searches_in_a_run_share_the_project_mcp_process(self):
+        from harness import knowledge_transport as transport
+        from installers.native import launch
+        from harness import local_models
+
+        self.supply("a", "b", "c", "d", kb="engineering")
+        binding = self.store.project / ".engineering-skills" / "binding.json"
+        binding.parent.mkdir(parents=True, exist_ok=True)
+        binding.write_text("{}")
+        process = mock.MagicMock()
+        replies = []
+
+        def find(store, sources, term, *, seconds, stop=None):
+            with transport.project_mcp(store, lambda: seconds) as (call, reason):
+                self.assertIsNone(reason)
+                try:
+                    replies.append(call("search_kbs", {}))
+                except transport.TransportUnavailable:
+                    replies.append("unavailable")
+            return dict(status="candidates require applicability review", matches=[], complete=True)
+
+        with mock.patch.object(transport, "permission", return_value="permitted"), \
+                mock.patch.object(transport, "binding_damage", return_value=None), \
+                mock.patch.object(local_models, "settings", return_value={"classifier": False}), \
+                mock.patch.object(transport.components, "effective", return_value=True), \
+                mock.patch.object(transport.subprocess, "Popen", return_value=process) as start, \
+                mock.patch.object(transport.ProjectMCP, "start"), \
+                mock.patch.object(transport.ProjectMCP, "call", side_effect=[({}, 0), ({}, 0),
+                                  transport.TransportUnavailable("closed"), ({}, 0)]), \
+                mock.patch.object(launch, "arguments", return_value=["python", "-B", str(binding.parent / "run.py")]), \
+                mock.patch("harness.knowledge_retrieval.find_records", side_effect=find):
+            self.call("run")
+        self.assertEqual(replies, [({}, 0), ({}, 0), "unavailable", ({}, 0)])
+        self.assertEqual(start.call_count, 2)
+        self.assertEqual(process.wait.call_count, 2)
+
     def test_a_search_without_time_runs_in_the_next_run(self):
         self.supply("a", "b", kb="engineering")
         found, original = [], dreamon_evidence.LocalSearch.search

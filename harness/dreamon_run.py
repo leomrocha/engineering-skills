@@ -24,6 +24,7 @@ from . import dreamon_assistance as assistance
 from .commands import AREAS, DREAMON_DATABASE as DATABASE
 from .failure_observation import observe as observe_failure
 from .state import Store, digest, encode, private, project_binding, require, state_connection, unique_object
+from .knowledge_transport import run_reader
 from kb.database import open_database
 
 STAGES = ("capture", "consolidate", "analyse", "propose", "implement")
@@ -1755,6 +1756,7 @@ def _resumable(run, state, receiver, action, areas):
             )) and run.get("action") == action and run["area"] in areas and run.get("reservation") is None)
 
 
+@run_reader()
 def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, captured, claim=None, ticket=None,
             selected=None, host_available=False, helpers=HELPERS, summary=None, fixes=0, wait_seconds=0, focus=()):
     from kb.dreamon_analysis import analyse, propose

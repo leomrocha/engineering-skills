@@ -1,6 +1,7 @@
 """One bounded local MCP reader and a permission-checked direct fallback."""
 
 from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 import os
 from pathlib import Path
@@ -115,7 +116,7 @@ class ProjectMCP:
 
 
 @contextmanager
-def project_mcp(store, remaining):
+def _open_project_mcp(store, remaining):
     """Open the verified project package service. The host bridge may use a different session."""
     binding = store.project / ".engineering-skills" / "binding.json"
     code = Path(__file__).resolve().parents[1]
@@ -171,6 +172,70 @@ def project_mcp(store, remaining):
             if process.stdout:
                 process.stdout.close()
 
+
+
+_RUN_READER = ContextVar("dreamon_run_reader", default=None)
+
+
+@contextmanager
+def run_reader():
+    """Keep one permitted project reader for one DreamOn execution."""
+    state = {"context": None, "key": None, "remaining": None}
+    token = _RUN_READER.set(state)
+    try:
+        yield
+    finally:
+        try:
+            if state["context"] is not None:
+                state["context"].__exit__(None, None, None)
+        finally:
+            _RUN_READER.reset(token)
+
+
+@contextmanager
+def project_mcp(store, remaining):
+    state = _RUN_READER.get()
+    if state is None:
+        with _open_project_mcp(store, remaining) as opened:
+            yield opened
+        return
+    binding = store.project / ".engineering-skills" / "binding.json"
+    try:
+        from . import local_models
+        classifier = local_models.settings()["classifier"]
+        code_pin = digest((Path(__file__).resolve().parents[1] / "kb/mcp_catalog.py").read_bytes()) if classifier else None
+        key = (str(store.project), str(store.base), store.session, permission(store), classifier, code_pin,
+               components.effective(store, store.snapshot(), "mcp", components.KNOWLEDGE),
+               binding_damage(binding), digest(binding.read_bytes()))
+    except (OSError, ValueError):
+        key = None
+    if key is None or key != state["key"]:
+        if state["context"] is not None:
+            state["context"].__exit__(None, None, None)
+        state.update(context=None, key=None)
+        if key is not None and key[-3] and not key[-2]:
+            state["remaining"] = remaining
+            context = _open_project_mcp(store, lambda: state["remaining"]())
+            opened = context.__enter__()
+            if opened[0] is not None:
+                def call(operation, args):
+                    try:
+                        return opened[0](operation, args)
+                    except OSError:
+                        state.update(context=None, key=None)
+                        context.__exit__(None, None, None)
+                        raise
+                state.update(context=context, key=key, opened=(call, opened[1]))
+            else:
+                context.__exit__(None, None, None)
+                yield opened
+                return
+        else:
+            with _open_project_mcp(store, remaining) as opened:
+                yield opened
+            return
+    state["remaining"] = remaining
+    yield state["opened"]
 
 def source_revisions(value):
     rows = value.get("aliases", value.get("sources", [])) if isinstance(value, dict) else []
