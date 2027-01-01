@@ -502,7 +502,7 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
                     reads=call.receipts)
 
 
-def investigate(store, row, *, seconds=2, stop=None):
+def investigate(store, row, *, seconds=2, stop=None, journal_recalls=None):
     """Use exact references, scoped discovery, rule proof and recall as applicable. A true `stop()` ends the time."""
     scope = row.get("scope")
     if type(scope) is not dict:
@@ -542,12 +542,20 @@ def investigate(store, row, *, seconds=2, stop=None):
             result["catalogue"] = dict(status="catalogue unavailable", error=type(exc).__name__)
     if isinstance(query.get("recall"), str) and remaining() and _scope(store) == permit:
         try:
-            reply = operations.recall_page(store, store.snapshot(), query["recall"], sources=("tasks",),
-                                           limit=8, tool="recall")
-            # Preserve stable references and mandatory conflicts. Exact records stay
-            # in their ordinary recall scope.
-            result["recall"] = project_evidence({key: reply[key] for key in
-                                                  ("status", "references", "required", "next")}, texts=False)
+            state = store.snapshot()
+            # Share only the recall page. Each investigation builds its own revision and receipt.
+            key = digest([store.key, store.session, permit, state, query]) if journal_recalls is not None else None
+            if key is not None and key in journal_recalls:
+                result["recall"] = journal_recalls[key]
+            else:
+                reply = operations.recall_page(store, state, query["recall"], sources=("tasks",),
+                                               limit=8, tool="recall")
+                # Exact records stay in their ordinary recall scope.
+                result["recall"] = project_evidence({name: reply[name] for name in
+                                                      ("status", "references", "required", "next")}, texts=False)
+                if (key is not None and reply["status"] in ("FOUND", "EMPTY")
+                        and not reply["next"] and not reply.get("diagnostics") and _scope(store) == permit):
+                    journal_recalls[key] = result["recall"]
         except CATALOGUE_ERRORS as exc:
             result["recall"] = dict(status="recall unavailable", error=type(exc).__name__)
     if isinstance(query.get("term"), str) and remaining() and _scope(store) == permit:

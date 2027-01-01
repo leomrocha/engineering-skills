@@ -2403,7 +2403,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     if missing_input:
         candidates.appendleft(None)
     summary["total"] = sum(row is not None for row in candidates)
-    recalls, recovery, ended, wave = {}, None, None, _wave_enabled(store)
+    recalls, journal_recalls = {}, {}
+    recovery, ended, wave = None, None, _wave_enabled(store)
     while True:
         row, shown, known_errors = None, None, errors
         before_finding = count, summary["examined"], dict(stop_counts)
@@ -2584,7 +2585,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                                 if question["wake"] != "matching journal revision":
                                     continue
                                 lookup = question["lookup"]
-                                if lookup in lookup_results:
+                                ref = question["observation"]
+                                if (ref, lookup) in lookup_results:
                                     continue
                                 recall = dict(recall=lookup)
                                 if original_query == recall:
@@ -2597,11 +2599,10 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                                     # Keep the original catalogue and software inventory reads on their own path.
                                     try:
                                         reply = retrieve(store, dict(revision=row["revision"], scope=dict(knowledge=recall)),
-                                                         seconds=seconds)
+                                                         seconds=seconds, journal_recalls=journal_recalls)
                                     except FAULTS as exc:
                                         reply = dict(status="local lookup failed", error=type(exc).__name__)
-                                ref = question["observation"]
-                                lookup_results[lookup] = dict(
+                                lookup_results[ref, lookup] = dict(
                                     question=lookup, log_ref=ref, result=reply,
                                     journal=event_results.get(events.get(ref), {"status": "no capture event available"}),
                                     continuation=dict(finding=row["id"], revision=row["revision"], recall=lookup),

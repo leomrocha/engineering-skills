@@ -582,7 +582,7 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
                                unresolved_journal_events={"1:10": foreign_event, "1:11": owned_event})
                 observed = []
 
-                def retrieve(store, item, *, seconds):
+                def retrieve(store, item, *, seconds, journal_recalls=None):
                     recall = (item.get("scope") or {}).get("knowledge", {}).get("recall", "")
                     observed.append(recall)
                     if "1:10" in recall:
@@ -625,6 +625,42 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
                 self.assertEqual(results[0]["result"]["status"], expected)
                 if case == "partial":
                     self.assertEqual(results[0]["result"]["recall"]["next"], "cursor")
+
+    def test_one_run_shares_completed_journal_searches_and_retries_failed_searches(self):
+        from harness import operations
+
+        refs = ["1:10", "1:11"]
+        findings = [dict(id=name, item=name, kind="failure", refs=refs, evidence=refs,
+                         unresolved_journal_refs=refs, scope={"knowledge": {"recall": name}})
+                    for name in ("first", "second", "third")]
+        searches = []
+
+        def page(store, state, text, **kwargs):
+            searches.append(text)
+            if "1:11" in text and sum("1:11" in search for search in searches) == 1:
+                raise OSError("reader interrupted")
+            return dict(status="EMPTY", references=[], required=[], next=None)
+
+        with mock.patch.object(runner, "groups", return_value=findings), mock.patch.object(
+            operations, "recall_page", side_effect=page
+        ):
+            self.call("run", "--helpers", "5")
+            rows = {row["id"]: row for row in self.call("review")["pending"]}
+
+        self.assertEqual(sum("1:10" in search for search in searches), 1)
+        self.assertEqual(sum("1:11" in search for search in searches), 2)
+        for finding in findings:
+            row = rows[finding["id"]]
+            result = row["investigation"]
+            self.assertIn(finding["id"], searches)
+            entries = result["journal_retrieval"]
+            self.assertEqual([entry["log_ref"] for entry in entries], refs)
+            for entry in entries:
+                self.assertEqual(entry["continuation"]["finding"], row["id"])
+                self.assertEqual(entry["result"]["finding_revision"], row["revision"])
+        statuses = [row["investigation"]["journal_retrieval"][1]["result"]["recall"]["status"]
+                    for row in rows.values()]
+        self.assertCountEqual(statuses, ["recall unavailable", "EMPTY", "EMPTY"])
 
     def test_missing_journal_revision_without_disposition_builds_question(self):
         with mock.patch.object(runner, "groups", return_value=[
