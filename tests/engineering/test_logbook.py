@@ -526,8 +526,8 @@ class CompactionTests(unittest.TestCase):
         self.add('Leak.',cause='seal')
         after=log.Store.after
         seen=[]
-        def during(store,pointer,limit=None):
-            rows=after(store,pointer,limit)
+        def during(store,pointer,limit=None,**options):
+            rows=after(store,pointer,limit,**options)
             seen.append(self.cli('compact')['state'])
             self.add('Leak during the compaction.',cause='seal')
             return rows
@@ -538,18 +538,76 @@ class CompactionTests(unittest.TestCase):
         self.compact()
         self.assertEqual(self.groups()['groups'][0]['count'],2)
 
-    def test_a_damaged_segment_stops_the_compaction_and_no_other_reader_position(self):
+    def test_compaction_reuses_results_on_both_sides_of_a_damaged_segment(self):
         self.add('Leak.')
         self.cli('advance','status','1:1')
         self.close()
         self.add('Noise.')
-        path=self.root/log.seg(1)
-        path.write_bytes(path.read_bytes().replace(b'Leak',b'Lead'))
-        self.assertIn(log.seg(1),self.cli('compact',error=True)['error'])
+        self.close()
+        self.add('Heat.')
+        path=self.root/log.seg(2)
+        original=path.read_bytes()
+        damaged=original.replace(b'Noise',b'Motor')
+        path.write_bytes(damaged)
+
+        first=self.compact()
+        self.assertEqual((first['state'],first['read'],first['pointer'],first['pending']),('partial',2,'1:1',1))
+        self.assertEqual([(r['first'],r['last']) for r in first['coverage']],[('1:1','1:1'),('3:1','3:1')])
+        self.assertEqual(first['diagnostics'][0]['failures'][0]['path'],log.seg(2))
         readers=self.cli('pointers')['readers']
-        self.assertEqual((readers['compaction']['pointer'],readers['compaction']['waiting'],readers['status']['waiting']),(None,2,1))
-        self.assertEqual(self.cli('read','status')['entries'][0]['text'],'Noise.')
-        self.assertEqual(self.add('Heat.'),'2:2')
+        self.assertEqual((readers['compaction']['pointer'],readers['status']['pointer']),('1:1','1:1'))
+        self.assertIn(log.seg(2),self.cli('read','status',error=True)['error'])
+
+        retry=self.compact()
+        self.assertEqual((retry['read'],retry['pending'],retry['results']),(0,1,[]))
+        self.assertEqual(retry['coverage'],first['coverage'])
+        self.assertEqual(path.read_bytes(),damaged)
+        path.write_bytes(original)
+
+        repaired=self.compact()
+        self.assertEqual((repaired['read'],repaired['pointer'],repaired['pending']),(1,'3:1',0))
+        self.assertEqual(sum(r['entries'] for r in repaired['coverage']),3)
+        self.assertEqual(self.compact()['read'],0)
+
+    def test_compaction_uses_only_a_verified_representation_of_an_archived_segment(self):
+        self.add('Leak.')
+        self.close()
+        self.cli('compress','1')
+        self.add('Heat.')
+        plain=self.root/log.seg(1)
+        packed=self.root/(log.seg(1)+'.gz')
+        original=plain.read_bytes()
+        archive=packed.read_bytes()
+        other_generation=original.replace(b'Leak',b'Lead')+original.replace(b'Leak',b'Wind')
+        plain.write_bytes(other_generation)
+        self.assertEqual([(ref,row['text']) for ref,row in self.rows(self.root)],[('1:1','Leak.'),('2:1','Heat.')])
+        self.assertEqual(plain.read_bytes(),other_generation)
+        self.assertEqual(packed.read_bytes(),archive)
+        packed.write_bytes(archive[:-1])
+        both=self.compact()
+        self.assertEqual((both['state'],both['read'],both['pending']),('partial',1,1))
+        self.assertEqual([r['path'] for r in both['diagnostics'][0]['failures']],[packed.name,plain.name])
+        plain.write_bytes(original)
+        fallback=self.compact()
+        self.assertEqual((fallback['read'],fallback['pointer'],fallback['pending']),(1,'2:1',0))
+        self.assertEqual(fallback['diagnostics'][0]['state'],'fallback')
+        self.assertEqual(fallback['diagnostics'][0]['path'],plain.name)
+        self.assertEqual(packed.read_bytes(),archive[:-1])
+
+    def test_compaction_leaves_only_the_event_with_a_damaged_payload_pending(self):
+        self.add('Leak.')
+        self.add('x'*log.allowance(log.PLAIN_READER))
+        self.add('Heat.')
+        payload,=self.root.glob('payload-*')
+        original=payload.read_bytes()
+        payload.write_bytes(b'damaged')
+        partial=self.compact()
+        self.assertEqual((partial['read'],partial['pending'],partial['pointer']),(2,1,'1:1'))
+        self.assertEqual(partial['diagnostics'],[dict(state='pending',first='1:2',last='1:2',entries=1,
+                                                     failures=[dict(path=payload.name,reason='payload digest mismatch')])])
+        payload.write_bytes(original)
+        self.assertEqual(self.compact()['pointer'],'1:3')
+        self.assertEqual(self.compact()['read'],0)
 
     def test_each_reader_has_its_own_pointer(self):
         for i in range(5):

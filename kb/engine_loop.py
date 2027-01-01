@@ -146,12 +146,18 @@ def issue_state(group):
 
 
 def read_groups(log):
-    """The ID of the log, the reply of its groups and the damage. A compaction that stops at a damaged entry keeps the
-    groups of the earlier compactions."""
+    """Return the log ID, verified groups and the ranges that could not be verified."""
     damage = []
     try:
         for _ in range(60):  # another process can compact the log now
-            if logbook.compact(log)['state'] != 'running':
+            compacted = logbook.compact(log)
+            if compacted['state'] != 'running':
+                for diagnostic in compacted.get('diagnostics', ()):
+                    if diagnostic['state'] == 'pending':
+                        damage.append(dict(diagnostic, state='not readable',
+                                           reason='damaged segment or event: '+str(diagnostic['failures'])))
+                    else:
+                        damage.append(diagnostic)
                 break
             time.sleep(0.5)
         else:
@@ -263,6 +269,8 @@ def import_groups(root, out, log, targets):
                 continue
         state, returned = issue_state(group)
         ended = state in logbook.ENDED
+        if ended and any(row['state'] == 'not readable' for row in damaged):
+            continue  # An unreadable occurrence may reopen a case that a verified event ends.
         counts['ended'] += ended
         returns = len(group['returns'])
         if same:
@@ -301,7 +309,9 @@ def import_groups(root, out, log, targets):
         end = reply['pointer']
         # An unreadable entry stays waiting: the pointer then names no entry that this reader did not read.
         if end and logbook.position(end) > logbook.position(before) and not any(
-                row['state'] == 'not readable' for row in damaged):
+                row['state'] == 'not readable' and
+                (not row.get('first') or logbook.position(row['first']) <= logbook.position(end))
+                for row in damaged):
             logbook.action(entry, argparse.Namespace(action='advance', reader=reader, ref=end, back=False))
             after = end
     improve.write_jsonl(out / 'without-target.jsonl', without)

@@ -420,12 +420,20 @@ class ProjectLog:
     def __init__(self, store):
         from . import dreamon
 
-        with dreamon.open_log(store) as (_, log):
-            self.records = dict(log.after(None))
+        self.diagnostics = []
+        with dreamon.open_log(store) as (book, log):
+            self.records = dict(log.after(None, diagnostics=self.diagnostics))
+        self.gaps = [(book.position(row["first"]), book.position(row["last"]), row)
+                     for row in self.diagnostics if row["state"] == "pending"]
+
         self.cases = defaultdict(list)
         for ref, record in self.records.items():
             if isinstance(record.get("case"), str):
                 self.cases[record["case"]].append(ref)
+
+    def gap_at(self, ref):
+        position = tuple(map(int, ref.split(":")))
+        return next((row for start, end, row in self.gaps if start <= position <= end), None)
 
     def linked(self, own):
         """Return the records that the given records name, and the records of the same cases."""
@@ -470,7 +478,7 @@ class LocalSearch:
 
         info = (dreamon.log_folder(self.store) / "state.json").stat()
         key = (info.st_ino, info.st_mtime_ns, info.st_size)
-        if key != self._log_key:
+        if key != self._log_key or self._log.gaps:
             self._log, self._log_key = ProjectLog(self.store), key
         return self._log
 
@@ -883,8 +891,11 @@ class LocalSearch:
         """Return the complete evidence texts of one finding. A receipt covers none of these texts. The list `warnings` names
         each line that can hold a private value."""
         from .capture import private_warnings
+        diagnostics = []
         try:
             records = self.records(row)
+            if self.own_refs(row):
+                diagnostics = self.log().diagnostics
         except (OSError, ValueError):
             records = {}
         entries = [dict(locator="log:" + ref, kind=record.get("kind"), date=record.get("date"), text=record_text(record),
@@ -949,6 +960,8 @@ class LocalSearch:
             knowledge=knowledge)
         for entry in (*value["commits"]["shown"], *value["tests"]["shown"], *value["probable_tests"], *knowledge):
             texts[entry["locator"]] = entry.get("subject") or entry.get("text") or ""
+        if diagnostics:
+            value["log_diagnostics"] = diagnostics
         if warnings := private_warnings(texts, self.store.project):
             value["warnings"] = warnings
         return value
@@ -1018,10 +1031,13 @@ class LocalSearch:
         if match := RECORD_REF.fullmatch(locator):
             ref = f"{int(match[1])}:{int(match[2])}"
             try:
-                record = self.log().records.get(ref)
+                log = self.log()
+                record = log.records.get(ref)
             except (OSError, ValueError):
                 return gap("the project log is unavailable")
             if record is None:
+                if missing := log.gap_at(ref):
+                    return dict(result="UNKNOWN", reason=f"the project log cannot verify record {ref}", coverage=missing)
                 return gap(f"the project log holds no record {ref}")
             texts = [value for name, value in record.items() if isinstance(value, str) and name not in ("date", "author")]
             if reason := quote_gap(quote, next((text for text in texts if flat(text) == wanted), None)):

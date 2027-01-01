@@ -757,9 +757,14 @@ To follow a correction, include an `effect_review` in the scoped finding. Supply
 
 Run `eng_sk /eng_sk_dreamon run` to run the complete process. `eng_sk /eng_sk_dreamon` has the same effect. The run takes each eligible finding in turn until none is left or a limit that the caller sets. For each finding it consolidates existing evidence, analyses one cause, investigates and proposes a correction, checks authority and verifies an authorized effect. A finding with a missing item is stored as `INCOMPLETE`, and the run takes the next finding. A pending helper assignment for one finding stops no other finding. A fault of one finding stops only this finding: the run writes the reason to the project log, `status` lists it in the field `blocked`, and the run takes the next finding. The reply states the examined count, the total, each stop with its count and the continuation. An interrupted run resumes and repeats no completed finding. Logging, DreamOn capture and DreamOn compact work during the run. The run first starts the helper assignments that earlier runs saved. A run that finds another DreamOn tool at work waits for its end. A second run stops with the ID of the present run.
 
+When a project-log read has a gap, DreamOn continues with verified records and reports the failed paths and reference ranges in `missing`. Compaction saves verified ranges on both sides of the gap and retries the pending range after a verified copy becomes available. Findings that depend on incomplete log history can proceed through evidence review. They await verified history before implementation. An unreadable run receipt retains its run ID and any independent ownership in `run_work`. Other findings can continue. DreamOn pauses a correction if the unreadable receipt could own that effect. Verify the effect and restore the receipt before retrying the affected finding.
+
 ```mermaid
 flowchart LR
-    A["Command run"] --> B["Code steps for the next eligible finding"]
+    A["Command run"] --> J["Read verified log ranges and run ownership"]
+    J --> B["Code steps for the next eligible finding"]
+    J --> K["Report log gaps and unreadable run receipts"]
+    K --> G
     B --> C{"Item missing?"}
     C -->|yes| D["Store INCOMPLETE and one assignment for each group"]
     C -->|no| E["Proposal for review"]

@@ -399,7 +399,11 @@ def run_memory(store, folder, held):
             if name == "collect":
                 collected = done["collected"]
             else:
-                compaction = dict(state=done["state"], read=done["read"])
+                compaction = {key: done[key] for key in ("state", "read", "diagnostics", "pending", "coverage", "pointer")
+                              if key in done}
+                if done.get("diagnostics") or done.get("damaged"):
+                    missing.append(dict(source="project log", diagnostics=done.get("diagnostics", []),
+                                        damaged=done.get("damaged", [])))
     else:
         missing.append(dict(source="project log", reason="the project has no project log. eng_sk capture on creates it"))
     state = operations.readable_journal(store, store.snapshot())

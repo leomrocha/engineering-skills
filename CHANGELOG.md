@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DreamOn continues with verified project-log ranges after a damaged segment, reuses compacted ranges on retry, and preserves unreadable run receipts and their effect ownership.
+
 - Add an interruption report for failed, blocked and stopped work.
 
 - Update execution-status reports to use one eight-column task table, with separate completed work, remaining work and problems.

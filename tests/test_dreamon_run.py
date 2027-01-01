@@ -781,6 +781,82 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
         self.assertEqual(len(result["missing"]), 4)
         self.assertEqual(self.call("analyse")["remaining"], 1)
 
+    def test_malformed_run_receipt_preserves_its_finding_and_continues_other_work(self):
+        self.supply("shared")
+        self.call("consolidate")
+        with closing(runner.database(self.store, True)) as db, db:
+            row, = runner.pending(db, ["project"])
+            pin = dict(id="bad-run")
+            runner.pin_work(db, pin, row, row["position"], None)
+            db.execute("INSERT INTO runs VALUES(?,?)", ("bad-run", "{"))
+        self.supply("independent")
+        result = self.call("run")
+        self.assertEqual(result["status"], "PARTIAL")
+        self.assertTrue(any("iteration bad-run: unreadable run receipt" in text for text in result["missing"]))
+        self.assertTrue(any("analyse" in run["stages"] for run in result["iterations"]))
+        with closing(runner.database(self.store, True)) as db:
+            self.assertEqual(db.execute("SELECT body FROM runs WHERE id='bad-run'").fetchone(), ("{",))
+            self.assertEqual(db.execute("SELECT id,position,active FROM run_work WHERE runner='bad-run'").fetchone(),
+                             (row["id"], row["position"], 1))
+        repair = dict(id="bad-run", area="project", action="run", item=row["id"], revision=row["revision"],
+                      stop="interrupted", stages=[])
+        with closing(runner.database(self.store, True)) as db, db:
+            db.execute("UPDATE runs SET body=? WHERE id='bad-run'", (json.dumps(repair),))
+        retry = self.call("run")
+        self.assertTrue(any(run["id"] == "bad-run" for run in retry["iterations"]))
+
+    def test_an_unowned_damaged_run_blocks_implementation_and_keeps_analysis_available(self):
+        self.supply("correction", "analysis")
+        self.call("consolidate")
+        with closing(runner.database(self.store, True)) as db, db:
+            correction = next(row for row in runner.pending(db, ["project"]) if row["item"] == "correction")
+            correction["proposal"] = dict(status="REVIEW", action="REPAIR", implementation_candidate=True)
+            runner.save_work(db, correction, 3, True)
+            db.execute("INSERT INTO runs VALUES(?,?)", ("unknown-effect", "{"))
+        stopped = self.call("implement")
+        self.assertIn("unresolved_run_ownership", stopped["missing"])
+        self.assertTrue(any("iteration unknown-effect" in text for text in stopped["missing"]))
+        self.assertFalse(any("implement" in run["stages"] for run in stopped["iterations"]))
+        self.assertTrue(any("analyse" in run["stages"] for run in self.call("analyse")["iterations"]))
+
+    def test_group_discovery_and_check_ends_continue_across_a_log_gap(self):
+        book, folder = capture.logbook(), dreamon.log_folder(self.store)
+        with book.directory(folder) as fd:
+            log = book.load(fd)
+            counter = book.tokenizer(log.state["reader"])
+            for index in range(3):
+                log.append(dict(kind="failure", text=f"Failure {index}", author="tester",
+                                case=f"check:{index}", outcome="not fixed"), counter)
+                if index == 2:
+                    log.append(dict(kind="correction", text="Fixed the check.", author="tester",
+                                    case="check:other", outcome="fixed"), counter)
+                else:
+                    log.new_segment()
+        path = folder / book.seg(2)
+        original = path.read_bytes()
+        path.write_bytes(original.replace(b"Failure", b"Missing"))
+        self.assertEqual(book.compact(folder)["read"], 3)
+        errors = []
+        groups = runner.groups(self.store, self.store.snapshot(), errors)
+        self.assertEqual({row["id"] for row in groups}, {"1:1", "3:1"})
+        self.assertTrue(all(row["log_coverage_incomplete"] for row in groups))
+        self.assertTrue(any(path.name in error for error in errors))
+        diagnostics = []
+        self.assertEqual(set(capture.check_ends(self.store, diagnostics=diagnostics)), {"check:other"})
+        self.assertEqual((diagnostics[0]["first"], diagnostics[0]["last"]), ("2:1", "2:1"))
+        from harness import dreamon_evidence
+
+        search = dreamon_evidence.local_search(self.store)
+        self.assertEqual(search.check({}, "log:3:1", "Failure 2")["result"], "PASS")
+        self.assertEqual(search.check({}, "log:2:1", "Failure 1")["coverage"]["first"], "2:1")
+        path.write_bytes(original)
+        self.assertEqual(search.check({}, "log:2:1", "Failure 1")["result"], "PASS")
+        self.assertEqual(book.compact(folder)["read"], 1)
+        errors.clear()
+        groups = runner.groups(self.store, self.store.snapshot(), errors)
+        self.assertEqual({row["id"] for row in groups}, {"1:1", "2:1", "3:1"})
+        self.assertFalse(errors)
+
     def test_bare_explicit_and_area_runs_examine_each_new_finding(self):
         for args, names in (([], ("joint", "hinge")), (["run"], ("sensor",)), (["run", "--area", "project"], ("pin", "seal"))):
             self.supply(*names)

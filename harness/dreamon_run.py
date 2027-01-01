@@ -75,6 +75,8 @@ ACTIONS = dict(
     knowledge_pending=f"type `{COMMAND} run` to continue the knowledge search",
     reconcile_interruption=f"type `{COMMAND} run`. The finding changed after the interruption",
     reconcile_effect=f"type `{COMMAND} run` to reconcile the interrupted correction",
+    unresolved_run_ownership="verify the interrupted effect and restore the unreadable run receipt before retrying",
+    incomplete_log_evidence="restore a verified copy of the pending log range before retrying the correction",
     unexamined=f"type `{COMMAND} run` to examine the next findings",
     focus_without_finding=f"type `{COMMAND} review --focus TEXT` with another file, folder, level, log reference or word",
 )
@@ -219,14 +221,41 @@ def _table(db, name):
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
 
 
-def _open_runs(db, *stops):
-    """Decode only the saved runs with one of these stops, the newest first."""
+def _open_runs(db, *stops, damaged=None):
+    """Read each eligible receipt and keep the IDs of unreadable receipts."""
     marks = ",".join("?" * len(stops))
-    # A damaged row can hold unfinished work. Its decode stops the caller.
-    for body, in db.execute(f"""SELECT body FROM runs WHERE CASE WHEN json_valid(body)
-                                THEN json_extract(body,'$.stop') IN ({marks}) ELSE 1 END ORDER BY rowid DESC""",
-                            stops).fetchall():
-        yield json.loads(body, object_pairs_hook=unique_object)
+    for ident, body in db.execute(f"""SELECT id,body FROM runs WHERE CASE WHEN json_valid(body)
+                                      THEN json_type(body)<>'object' OR coalesce(json_type(body,'$.stop'),'')<>'text'
+                                           OR json_extract(body,'$.stop') IN ({marks})
+                                      ELSE 1 END ORDER BY rowid DESC""", stops).fetchall():
+        try:
+            row = json.loads(body, object_pairs_hook=unique_object)
+            require(isinstance(row, dict) and row.get("id") == ident
+                    and isinstance(row.get("area"), str) and isinstance(row.get("action"), str)
+                    and isinstance(row.get("stop"), str) and isinstance(row.get("stages"), list)
+                    and (row.get("item") is None or all(isinstance(row.get(k), str) for k in ("item", "revision")))
+                    and all(isinstance(p, dict) and isinstance(p.get("assignment"), str)
+                            for p in row.get("pending_assignments", ())), "invalid run receipt")
+        except FAULTS as exc:
+            if damaged is not None:
+                damaged[ident] = str(exc)
+            continue
+        yield row
+
+
+def damaged_run_ownership(db, damaged, errors):
+    """Read independent ownership for each unreadable receipt without consuming it."""
+    owners, unknown = set(), False
+    for ident, reason in damaged.items():
+        pin = db.execute("SELECT area,id,position,active FROM run_work WHERE runner=?", (ident,)).fetchone()
+        if pin and pin[0] in AREAS and isinstance(pin[1], str):
+            owners.add(pin[:2])
+        else:
+            unknown = True
+        errors.append(f"iteration {ident}: unreadable run receipt ({reason}); "
+                      f"run_work ownership, position and active flag: {pin!r}; "
+                      "effect state unknown; retry after verifying and restoring the receipt")
+    return owners, unknown
 
 
 def remaining_count(db, areas):
@@ -251,6 +280,8 @@ def note_tool(tools, stage):
     for name in ("inputs", "outputs"):
         known[name] += stage.get(name) or 0
     known.update(finished_at=stage["finished_at"], status=stage["status"])
+    if "log_recovery" in stage:
+        known["log_recovery"] = stage["log_recovery"]
 
 
 def tools_used(db):
@@ -425,7 +456,10 @@ def log_correction(store, row, ident, kind, result, errors, last=None):
         method = store.snapshot().get("dreamon_advice", {}).get(ident, {}).get("text")
         short = " ".join((row.get("cause") or "").split())
         with dreamon.open_log(store) as (book, log):
-            own = [record for ref, record in log.after(None) if ref in (row.get("refs") or ())]
+            diagnostics = []
+            refs = row.get("refs") or ()
+            own = [record for ref, record in log.after(None, diagnostics=diagnostics) if ref in refs] if refs else []
+            log_diagnostics(errors, diagnostics)
             case = next((record["case"] for record in own if record.get("case")),
                         row["id"] if row.get("check") in capture.CHECK_KINDS else None)
             # DreamOn compact shortens the cause of a finding. The log record holds the complete text.
@@ -900,17 +934,30 @@ def journal_event_scope(store, state, events):
             for event, values in matches.items()}
 
 
-def groups(store, state, errors, ended=None):
+def log_diagnostics(errors, diagnostics):
+    for record in diagnostics:
+        note = "project log: " + encode(record).decode()
+        if note not in errors:
+            errors.append(note)
+
+
+def groups(store, state, errors, ended=None, *, coverage=None):
     """The open groups of the project log. ended receives the references of each group that a fixed or obsolete entry ends."""
     folder = dreamon.log_folder(store)
     if not (folder / "state.json").is_file():
         errors.append("missing project log")
+        if coverage is not None:
+            coverage["incomplete"] = True
         return []
     with dreamon.open_log(store) as (book, log):
         data = book.groups_reply(log, None, 0, None)
-        links = dict(journal_links(store, state))
-        event_ids, reported = {}, {}
-        for ref, row in log.after(None):
+        try:
+            links = dict(journal_links(store, state))
+        except FAULTS as exc:
+            errors.append(f"journal links: {exc}")
+            links = {}
+        event_ids, reported, diagnostics = {}, {}, []
+        for ref, row in log.after(None, diagnostics=diagnostics):
             if row.get("event_id"):
                 event_ids[ref] = row["event_id"]
             if row.get("kind") == "finding" and row.get("component") == "reported work":
@@ -921,16 +968,21 @@ def groups(store, state, errors, ended=None):
                 reported[ref] = int(count[1]) if count else None
         refs = {ref: dict(links[key], capture_count=reported[ref])
                 for ref, key in event_ids.items() if key in links and ref in reported}
-    errors.extend(data["damaged"])
+    log_diagnostics(errors, diagnostics + data["damaged"])
+    incomplete = any(r["state"] == "pending" for r in diagnostics) or any(
+        r["state"] == "not readable" for r in data["damaged"])
+    if coverage is not None:
+        coverage["incomplete"] = incomplete
     result = []
     for group in data["groups"]:
         if group["states"] and set(group["states"]).issubset(book.ENDED):
-            if ended is not None:
+            if ended is not None and not incomplete:
                 ended.update(group["refs"])
             continue
         if not group["defects"] and not group["candidate"]:
             continue
         result.append(dict(group, id=group["refs"][0], kind="failure", occurrences=group["count"],
+                           **({"log_coverage_incomplete": True} if incomplete else {}),
                            unresolved_journal_refs=[k for k in group["refs"] if k in reported and k not in refs],
                            unresolved_journal_events={k: event_ids[k] for k in group["refs"]
                                                       if k in reported and k not in refs and k in event_ids},
@@ -964,7 +1016,11 @@ def ordinary_findings(store, state, errors):
     try:
         # The program of a check knows no session, so each session of the project counts.
         checks = [r for r in events if r.get("project") == store.key and r.get("kind") in capture.CHECK_KINDS]
-        checks = capture.check_findings(checks, capture.check_ends(store)) if checks else []
+        gaps = []
+        checks = capture.check_findings(checks, capture.check_ends(store, diagnostics=gaps)) if checks else []
+        log_diagnostics(errors, gaps)
+        if any(gap["state"] == "pending" for gap in gaps):
+            checks = [dict(row, log_coverage_incomplete=True) for row in checks]
     except Exception as exc:        # The other findings go on.
         errors.append(f"stops and warnings: {type(exc).__name__}: {exc}")
         checks = []
@@ -1009,7 +1065,8 @@ def local_source(store, state, area, row):
     if row.get("journal") or row.get("unresolved_journal_refs"):
         source = enrich(store, source, state)
     ident = digest([area, source["kind"], source["id"]])
-    source.update(finding_revision=digest(source), investigation_id=ident)
+    source.update(finding_revision=digest({k: v for k, v in source.items() if k != "log_coverage_incomplete"}),
+                  investigation_id=ident)
     try:
         attach_investigation(store.project / dreamon.loop_folder(store, area), source, ident)
     except FAULTS as exc:
@@ -1025,7 +1082,8 @@ def local_source(store, state, area, row):
     return finalize_checks(store, state, source)
 
 
-def sources(store, area, state, common, errors, compact=False, before_write=None, ended=frozenset()):
+def sources(store, area, state, common, errors, compact=False, before_write=None, ended=frozenset(),
+            log_incomplete=False):
     """Use saved evidence only. A malformed row does not discard its neighbours. ended: the log references of ended groups. A
     row of the loop file that names only such references has ended too, also when the file still says not fixed."""
     if area == "knowledge":
@@ -1079,8 +1137,10 @@ def sources(store, area, state, common, errors, compact=False, before_write=None
                                       evidence=row.get("evidence") or [dreamon.relative(store, path) + "#" + str(n)])
                         for reserved in ("observations", "observation_dispositions", "investigation_id",
                                          "investigation_error", "journal", "journal_links", "unresolved_journal_events",
-                                         "reservation", "journal_consumed"):
+                                         "reservation", "journal_consumed", "log_coverage_incomplete"):
                             source.pop(reserved, None)
+                        if log_incomplete and row.get("refs"):
+                            source["log_coverage_incomplete"] = True
                         if "journal_links" in row or re.fullmatch(r"journal-[0-9a-f]{64}", str(row["item"])):
                             expected = scoped.get(row["item"])
                             if not expected:
@@ -1128,6 +1188,7 @@ def sources(store, area, state, common, errors, compact=False, before_write=None
 
 def work_revision(source):
     """The revision of a finding. The names that `local_source` added keep the revision that the queue stored without them."""
+    source = {key: value for key, value in source.items() if key != "log_coverage_incomplete"}
     if source.get("check") == "log.issue" and source.get("item") == source.get("id"):
         source = {key: value for key, value in source.items() if key not in ADDED_NAMES}
     return digest(source)
@@ -1183,7 +1244,7 @@ def present_finding(store, area, ident, *, state=None, db=None, last=None):
                            "AND w.position<4 AND i.mark=? AND NOT EXISTS (SELECT 1 FROM json_each(i.absent) WHERE value=w.id)",
                            (area, ident, encode(mark).decode())).fetchone()
         found = found and dict(json.loads(found[1], object_pairs_hook=unique_object), revision=found[0])
-    if found and marked(found):
+    if found and marked(found) and not found.get("log_coverage_incomplete"):
         return deepcopy(found)
     fresh = {}
     rows = evidence(store, [area], store.snapshot() if state is None else state, False, [], mark=fresh)
@@ -1208,19 +1269,24 @@ def evidence(store, areas, state, compact, errors, permission=None, tools=None, 
                                              before_write=check_compaction if permission else None)
             if tools is not None:
                 note_tool(tools, dict(stage="compact", started_at=started, finished_at=time.time(), status=done["state"],
-                                      inputs=done.get("read"), outputs=done.get("read")))
+                                      inputs=done.get("read"), outputs=done.get("read"),
+                                      **({"log_recovery": {key: done[key] for key in
+                                                           ("coverage", "pending", "pointer", "diagnostics", "damaged")}}
+                                         if done.get("diagnostics") or done.get("damaged") else {})))
+            log_diagnostics(errors, done.get("diagnostics", []) + done.get("damaged", []))
             if done["state"] == "running":
                 errors.append("another compaction holds the reader position")
         except FAULTS as exc:
             errors.append(str(exc))
     if mark is not None and owner_area in areas:
         mark.update(input_mark(store, owner_area) or {})
-    ended = set()
+    ended, coverage = set(), {}
     if owner_area in areas and (permission is None or permission(owner_area) is None):
         try:
-            common = groups(store, state, errors, ended)
+            common = groups(store, state, errors, ended, coverage=coverage)
         except FAULTS as exc:
             errors.append(str(exc))
+            coverage["incomplete"] = True
     rows = {}
     for area in areas:
         def before_write():
@@ -1231,7 +1297,8 @@ def evidence(store, areas, state, compact, errors, permission=None, tools=None, 
             continue
         try:
             for source in sources(store, area, state, common, errors, compact,
-                                  before_write=before_write if permission is not None else None, ended=ended):
+                                  before_write=before_write if permission is not None else None, ended=ended,
+                                  log_incomplete=area == owner_area and coverage.get("incomplete", False)):
                 try:
                     ident = str(source["id"])
                     if source.get("investigation_error"):
@@ -1405,7 +1472,7 @@ def retire_findings(db, area, rows):
     # A correction holds its finding. An open question to a helper does not.
     held = {ident for ident, in db.execute(
         "SELECT w.id FROM run_work w LEFT JOIN runs r ON r.id=w.runner WHERE w.active=1 AND w.area=? "
-        "AND coalesce(json_extract(r.body,'$.stop'),'')<>'assistance_pending'", (area,))}
+        "AND coalesce(CASE WHEN json_valid(r.body) THEN json_extract(r.body,'$.stop') END,'')<>'assistance_pending'", (area,))}
     for ident, position, retired in db.execute(
             "SELECT id,position,json_extract(body,'$.source_gone') FROM work WHERE area=?", (area,)).fetchall():
         if retired and ident in present:
@@ -1491,6 +1558,10 @@ def read_inputs(db, store, areas, compact, errors, permission=None, tools=None, 
                 key = (area, row["id"])
                 previous = db.execute("SELECT revision,position FROM work WHERE area=? AND id=?", key).fetchone()
                 kind = "permitted" if row.get("permitted") is True else documented_kind(store, row)
+                if row.get("log_coverage_incomplete"):
+                    if previous and previous[1] == DOCUMENTED:
+                        continue
+                    kind = None
                 if kind and previous and previous[0] == row["revision"]:
                     if previous[1] != DOCUMENTED:
                         db.execute("UPDATE work SET position=?, trigger_seen=1, body=json_set(body,'$.documented',?) "
@@ -1510,7 +1581,7 @@ def read_inputs(db, store, areas, compact, errors, permission=None, tools=None, 
                 db.execute("INSERT INTO progress VALUES(?,?) ON CONFLICT(area) DO UPDATE SET cursor=excluded.cursor "
                            "WHERE cursor<>excluded.cursor", (area, cursor))
                 if area == owner_area_of(store):
-                    save_mark(db, area, rows, mark)
+                    save_mark(db, area, rows, {} if errors else mark)
                 new.extend(area_new)
             else:
                 db.execute("ROLLBACK TO area_progress")
@@ -1757,15 +1828,19 @@ def collect_once(store, *, before_write=None):
     return reply, stage
 
 
-def prior_receipt(db, action, areas, claim, auto, budget, store=None, selected=None):
+def prior_receipt(db, action, areas, claim, auto, budget, store=None, selected=None, *, damaged=None):
     """Select only evidence that can affect this invocation, without reusing stale state."""
     if claim:
         return next(_runs(db, ident=claim["runner"]), None) if claim["runner"] else None
     if auto:
-        return next(_runs(db, newest=True), None) if budget.get("interval_seconds") else None
+        if not budget.get("interval_seconds"):
+            return None
+        # The interval depends on the newest receipt. An unreadable newest
+        # receipt cannot establish that the interval has elapsed.
+        return next(_runs(db, newest=True), None)
     receiver = digest([store.key, store.actor, store.session]) if store else None
     settings = store.snapshot() if store else {}
-    return next((row for row in _open_runs(db, "interrupted", "effect_ready", "assistance_pending")
+    return next((row for row in _open_runs(db, "interrupted", "effect_ready", "assistance_pending", damaged=damaged)
                  if _resumable(row, settings, receiver, action, areas)
                  and (selected is None or row.get("item") in selected)), None)
 
@@ -1789,6 +1864,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
 
     start, clock = usage(store), time.time()
     errors, stages, results = [], [], []
+    damaged_runs = {}
     last = dict(mark={}, rows={})       # The last read of the findings with the mark of its inputs, for the corrections of this run.
     dispatches, wave_known = {}, set()
     active_run = None
@@ -2072,15 +2148,23 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         milestone.guard(db, claim)
     else:
         # The project lock proves that no automatic tool works now. A stopped one keeps no hold on its finding.
-        for prior in _open_runs(db, "interrupted"):
+        for prior in _open_runs(db, "interrupted", damaged=damaged_runs):
             pinned = db.execute("SELECT position FROM run_work WHERE runner=? AND active=1", (prior["id"],)).fetchone()
             if prior.get("trigger") == "automatic" and pinned and pinned[0] < 3:
                 deactivate(prior, "automatic_run_interrupted")
-        for prior in _open_runs(db, "interrupted", "effect_ready", "assistance_pending"):
+        for prior in _open_runs(db, "interrupted", "effect_ready", "assistance_pending", damaged=damaged_runs):
             pinned = db.execute("SELECT body FROM run_work WHERE runner=? AND active=1 AND position<4", (prior["id"],)).fetchone()
             if pinned and not prior.get("reservation") and documented_kind(store, json.loads(pinned[0])):
                 deactivate(prior, "documented")
-    previous = prior_receipt(db, action, areas, claim, auto, budget, store, wanted)
+    try:
+        previous = prior_receipt(db, action, areas, claim, auto, budget, store, wanted, damaged=damaged_runs)
+    except FAULTS as exc:
+        if not auto or not budget.get("interval_seconds"):
+            raise
+        return dict(status="PARTIAL", stop="budget_interval_seconds", iterations=[],
+                    missing=[f"cannot verify automatic run interval from the latest receipt: {exc}"],
+                    remaining=remaining_count(db, areas))
+    damaged_owners, unknown_owner = damaged_run_ownership(db, damaged_runs, errors)
     if previous:
         active_run = previous["id"]
     blocked = permission()
@@ -2103,7 +2187,13 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     resumed = None if auto else previous
     original = None
     if resumed and resumed.get("item") is not None:
-        original = milestone.interrupted_input(db, claim) if claim else pinned_work(db, resumed)
+        try:
+            original = milestone.interrupted_input(db, claim) if claim else pinned_work(db, resumed)
+        except FAULTS as exc:
+            if claim:
+                raise
+            errors.append(f"iteration {resumed['id']}: cannot verify pinned work: {exc}")
+            resumed = None
     revived = {}
 
     def key_of(row):
@@ -2236,7 +2326,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         wanted = {selected}
     saved_rows = pending(db, areas)
     protected = set(db.execute("SELECT area,id,revision FROM run_work WHERE active=1"))
-    queue = [row for row in saved_rows if key_of(row) not in protected]
+    queue = [row for row in saved_rows if key_of(row) not in protected
+             and (row["area"], row["id"]) not in damaged_owners]
     queue[:0] = [*([original] if original is not None else []), *others]
     if claim and claim["runner"]:
         require(resumed and resumed["id"] == claim["runner"] and resumed["stop"] == "interrupted"
@@ -2295,6 +2386,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         if not current or row["revision"] != current["revision"]:
             stale.append(row["id"])
             continue
+        if row.get("log_coverage_incomplete") != current.get("log_coverage_incomplete"):
+            row = dict(row, log_coverage_incomplete=current.get("log_coverage_incomplete"))
         for name in ADDED_NAMES:
             if name in current:
                 row.setdefault(name, current[name])
@@ -2486,6 +2579,15 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                     stage = STAGES[pos]
                     if not full and stage != action:
                         break
+                    if stage == "implement" and (_repair(row) or run.get("scoped_effect") or permitted_fixes):
+                        if unknown_owner or {(area, ident) for ident in (row["id"], *same_bug(db, row))} & damaged_owners:
+                            reason = "unresolved_run_ownership"
+                        elif live.get((area, row["id"]), row).get("log_coverage_incomplete"):
+                            reason = "incomplete_log_evidence"
+                        if reason in ("unresolved_run_ownership", "incomplete_log_evidence"):
+                            errors.append(reason)
+                            effect_pending = bool(resumed_fix)
+                            break
                     if action == AFTER_EVENT and pos > 2:
                         reason = "analysis_complete"
                         break

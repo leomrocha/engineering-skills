@@ -519,38 +519,112 @@ class Store:
             return gzip.decompress(self.read(name+'.gz'))
         return self.read(name)
 
-    def committed(self,n):
-        """The committed lines of one segment, after a check of the hash chain."""
+    def committed(self,n,diagnostics=None,*,selected=None):
+        """Read one committed segment, preferring its published archive."""
         name=seg(n)
-        c=self.state['cursors'][name]
-        if name in os.listdir(self.fd):
-            raw=self.read(name)[:c['bytes']]
-        else:
+        cursor=self.state['cursors'][name]
+        seal=self.state['archives'].get(name)
+        if self.state.get('pending_archive',{}).get('name')==name:
+            seal=None
+        paths=(name+'.gz',name) if seal else (name,)
+        failures=[]
+        for path in paths:
             try:
-                raw=gzip.decompress(self.read(name+'.gz'))
-            except (EOFError,OSError,zlib.error) as error:
-                raise ValueError('damaged segment '+name+'.gz; the pointer stays') from error
-        lines=raw.splitlines(keepends=True)
-        chain=EMPTY
-        for line in lines:
-            chain=extend(chain,line)
-        check(len(lines)==c['count'] and chain==c['chain'],'damaged segment '+name+'; the pointer stays')
-        return lines
+                raw=self.read(path)
+                if path.endswith('.gz'):
+                    check(seal['segment']==n and (seal['first'],seal['last'])==(cursor['first'],cursor['last']),
+                          'archive segment or date range mismatch')
+                    check(len(raw)==seal['compressed_bytes'] and digest(raw)==seal['compressed_sha256'],
+                          'archive compressed size or digest mismatch')
+                    raw=gzip.decompress(raw)
+                    check(len(raw)==seal['bytes'] and digest(raw)==seal['sha256']
+                          and cursor['count']==seal['records'], 'archive original size, digest or count mismatch')
+                else:
+                    raw=raw[:cursor['bytes']]
+                lines=raw.splitlines(keepends=True)
+                chain=EMPTY
+                for line in lines:
+                    chain=extend(chain,line)
+                check(len(raw)==cursor['bytes'] and len(lines)==cursor['count'] and chain==cursor['chain'],
+                      'committed size, count or hash chain mismatch')
+            except (OSError,ValueError,EOFError,zlib.error,KeyError,TypeError) as error:
+                failures.append(dict(path=path,reason=str(error)))
+                continue
+            if failures and diagnostics is not None:
+                diagnostics.append(dict(state='fallback',first=f'{n}:1',last=f"{n}:{cursor['count']}",
+                                        entries=cursor['count'],path=path,failures=failures))
+            if selected is not None:
+                selected.append(path)
+            return lines
+        if diagnostics is None:
+            raise ValueError(f'damaged segment {name}; the pointer stays: {failures}')
+        diagnostics.append(dict(state='pending',first=f'{n}:1',last=f"{n}:{cursor['count']}",
+                                entries=cursor['count'],failures=failures))
+        return None
 
-    def after(self,pointer,limit=None,last=None):
-        """Each committed entry after a pointer, in the order of the log. `last` is the segment that ends the read."""
+    def after(self,pointer,limit=None,last=None,*,diagnostics=None,covered=(),through=None):
+        """Read committed events. A diagnostics list opts into continuing past gaps."""
         start,skip=position(pointer)
         found=[]
+        coverage=iter(covered)
+        interval=next(coverage,None)
         for n in range(max(1,start),(last or self.state['active'])+1):
             if limit is not None and len(found)>=limit:
                 break
             passed=skip if n==start else 0
-            if self.state['cursors'][seg(n)]['count']>passed:
-                for ordinal,line in enumerate(self.committed(n)[passed:],passed+1):
-                    row=self.blob(json.loads(line))
+            count=self.state['cursors'][seg(n)]['count']
+            if through and n==through[0]:
+                count=min(count,through[1])
+            pending=[]
+            for ordinal in range(passed+1,count+1):
+                key=(n,ordinal)
+                while interval and interval[1]<key:
+                    interval=next(coverage,None)
+                if not interval or key<interval[0]:
+                    pending.append(ordinal)
+            if not pending:
+                continue
+            selected=[]
+            lines=self.committed(n,diagnostics,selected=selected)
+            if lines is None:
+                gap=diagnostics.pop()
+                for run in self.contiguous([(f'{n}:{j}',None) for j in pending]):
+                    diagnostics.append(dict(gap,first=run[0][0],last=run[-1][0],entries=len(run)))
+                continue
+            for ordinal in pending:
+                ref=f'{n}:{ordinal}'
+                path=selected[0]
+                try:
+                    row=json.loads(lines[ordinal-1])
+                    if isinstance(row,dict) and isinstance(payload:=row.get('payload'),str) and payload in self.state['objects']:
+                        path=payload
+                    row=self.blob(row)
                     validate_event(row,dated=True)
-                    found.append((f'{n}:{ordinal}',row))
-        return found if limit is None else found[:limit]
+                except (OSError,ValueError,KeyError,TypeError) as error:
+                    if diagnostics is None:
+                        raise
+                    diagnostics.append(dict(state='pending',first=ref,last=ref,entries=1,
+                                            failures=[dict(path=path,reason=str(error))]))
+                    continue
+                found.append((ref,row))
+                if limit is not None and len(found)>=limit:
+                    return found
+        return found
+
+    def contiguous(self,entries):
+        """Group entries into adjacent runs in committed log order."""
+        run=[]
+        previous=None
+        for entry in entries:
+            segment,ordinal=position(entry[0])
+            if previous and (previous!=(segment,ordinal-1) if ordinal>1
+                             else run[-1][0]!=self.end(segment-1)):
+                yield run
+                run=[]
+            run.append(entry)
+            previous=segment,ordinal
+        if run:
+            yield run
 
     def waiting(self,pointer):
         n,ordinal=position(pointer)
@@ -595,7 +669,7 @@ class Store:
         first,last=position(record['first']),position(record['last'])
         try:
             before=f'{first[0]}:{first[1]-1}' if first[1]>1 else self.end(first[0]-1)
-            rows=[compact_row(ref,row) for ref,row in self.after(before,last=last[0]) if position(ref)<=last]
+            rows=[compact_row(ref,row) for ref,row in self.after(before,last=last[0],through=last)]
             check(len(rows)==record['entries'],'the original entries differ in number from the result')
         except (OSError,ValueError,KeyError,TypeError) as error:
             return None,f'{reason}; {error}'
@@ -735,7 +809,8 @@ class Store:
         check(review['store']==self.state['id'], 'wrong store')
         i,j = map(int,review['ref'].split(':'))
         check(j>=1 and str(i) not in self.state['holds'], 'invalid or held reference')
-        rows=self.segment(i).splitlines()
+        check(1<=i<=self.state['active'],'unknown segment')
+        rows=self.committed(i)
         check(j<=len(rows),'unknown reference')
         row=self.blob(json.loads(rows[j-1]))
         check(row['scope']=='COMMON' and row['kind']=='finding','only COMMON findings')
@@ -1250,7 +1325,7 @@ def damage(record,reason,state):
 
 
 def compact(root, *, before_write=None):
-    """Read the entries after the pointer `compaction`, write one result, join small results and move the pointer.
+    """Compact verified ranges past the reader position and advance only across continuous coverage.
 
     An absent or changed result file gets its rows from the original entries again. When these entries are damaged too, this
     result alone stays out.
@@ -1279,7 +1354,9 @@ def compact(root, *, before_write=None):
             view.state=json.loads(encode(store.state))
         # The lease spans this phase. Writers append while it runs.
         pointer=view.pointer('compaction')
-        entries=view.after(pointer)
+        diagnostics=[]
+        covered=sorted((position(r['first']),position(r['last'])) for r in view.live())
+        entries=view.after(pointer,diagnostics=diagnostics,covered=covered)
         results=[dict(r) for r in view.state.get('results',[])]
         files=[]
         contents={}
@@ -1302,8 +1379,8 @@ def compact(root, *, before_write=None):
                 if record['name']!=old['name']:
                     old['joined_into']=record['name']
                     results.append(record)
-        if entries:
-            results.append(write(0,[compact_row(ref,row) for ref,row in entries],len(entries)))
+        for run in view.contiguous(entries):
+            results.append(write(0,[compact_row(ref,row) for ref,row in run],len(run)))
         joined=[]
         for level in range(max((r['level'] for r in results),default=0)+2):
             while small:=view.neighbours([r for r in results if r['level']==level and not r['joined_into'] and r['name'] in contents]):
@@ -1312,10 +1389,23 @@ def compact(root, *, before_write=None):
                     r['joined_into']=record['name']
                     joined.append(r['name'])
                 results.append(record)
-        reply=dict(state='compacted' if entries else 'repaired' if repaired else 'nothing waits',read=len(entries),
-                   pointer=entries[-1][0] if entries else pointer,results=[name for name,_ in files],joined=joined,
-                   repaired=repaired,damaged=damaged)
-        if not files:
+        advanced=pointer
+        live=sorted((r for r in results if not r['joined_into']),key=lambda r:position(r['first']))
+        for record in live:
+            if position(record['last'])<=position(advanced):
+                continue
+            if (record['name'] not in contents or
+                    position(record['first'])>position(advanced) and view.waiting(advanced)!=view.waiting(record['first'])+1):
+                break
+            advanced=record['last']
+        pending=sum(d['entries'] for d in diagnostics if d['state']=='pending')
+        pending+=sum(min(d['entries'],view.waiting(advanced)-view.waiting(d['last']))
+                     for d in damaged if position(d['last'])>position(advanced))
+        reply=dict(state='partial' if pending else 'compacted' if entries else 'repaired' if repaired else 'nothing waits',
+                   read=len(entries), pointer=advanced, results=[name for name,_ in files],joined=joined,
+                   repaired=repaired,damaged=damaged,diagnostics=diagnostics,pending=pending,
+                   coverage=[{k:r[k] for k in ('first','last','entries','name')} for r in live if r['name'] in contents])
+        if not files and advanced==pointer:
             return reply
         with directory(root) as fd:
             store=load(fd)
@@ -1327,8 +1417,8 @@ def compact(root, *, before_write=None):
                 store.put(name,data)
             # One write publishes the results and the pointer. A stop before it leaves files that no record names.
             store.state['results']=results
-            if entries:
-                store.move('compaction',entries[-1][0])
+            if advanced!=pointer:
+                store.move('compaction',advanced)
             if before_write is not None:
                 before_write()
             store.save()
@@ -1841,15 +1931,9 @@ def candidate(store,ref,*,include_proposal=True):
             found.update(status='BLOCKED',pending=dict(kind='batch_boundary',ref=ref),
                          recovery=dict(action='compress-closed',writer_step='finish_boundary'))
         return found
-    if name in os.listdir(store.fd):
-        # Bytes after the cursor are not committed.
-        lines=store.read(name)[:c['bytes']].splitlines(keepends=True)
-        chain=EMPTY
-        for line in lines:
-            chain=extend(chain,line)
-        check(len(lines)==c['count'] and chain==c['chain'],'original chain mismatch; retained')
-    else:
-        lines=store.segment(n).splitlines()
+    diagnostics=[]
+    lines=store.committed(n,diagnostics)
+    check(lines is not None, f'damaged segment {name}: {diagnostics}')
     entry=store.blob(json.loads(lines[j-1]))
     batch=next((dict(id=k,state=job['state']) for k,job in state['jobs'].items() if n in job['segments']),None)
     # A later batch can record a disposition for an earlier entry, so read each batch.
@@ -1863,7 +1947,7 @@ def candidate(store,ref,*,include_proposal=True):
         absent.append('result')
     original_sha=digest(encode(entry))
     found=dict(ref=ref,state='recorded',entry=entry,batch=batch,results=results,absent=absent,
-               original_sha256=original_sha)
+               original_sha256=original_sha,**(dict(diagnostics=diagnostics) if diagnostics else {}))
     if include_proposal:
         found['proposal']=candidate_proposal(store,ref,entry,original_sha)
     if include_proposal and entry.get('candidate')=='knowledge':
@@ -1927,7 +2011,10 @@ def action(store,args):
     if op=='original':
         n,j=map(int,args.ref.split(':'))
         check(j>=1,'invalid ordinal')
-        return store.blob(json.loads(store.segment(n).splitlines()[j-1]))
+        check(1<=n<=state['active'],'unknown segment')
+        lines=store.committed(n)
+        check(j<=len(lines),'unknown reference')
+        return store.blob(json.loads(lines[j-1]))
     if op=='index':
         records=[]
         for i in range(1,state['active']+1):

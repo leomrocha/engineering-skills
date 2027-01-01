@@ -536,15 +536,16 @@ def _time(text):
         return None
 
 
-def check_ends(store):
-    """Return the time and the outcome of each log entry that ends a finding of `check_findings`. Its `case` is the ID."""
+def check_ends(store, *, diagnostics=None):
+    """Return verified check closures. An optional diagnostics list receives archive fallbacks and unresolved ranges."""
     from . import dreamon
 
     if not (dreamon.log_folder(store) / "state.json").is_file():
         return {}
     ends = {}
+    diagnostics = [] if diagnostics is None else diagnostics
     with dreamon.open_log(store) as (book, log):
-        for _, row in log.after(None):
+        for _, row in log.after(None, diagnostics=diagnostics):
             if str(row.get("case")).startswith("check:") and (state := book.defect_state(row)) in book.ENDED:
                 ends.setdefault(row["case"], []).append((_time(row["date"]), state))
     return ends
@@ -882,7 +883,8 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
 
 def _compact(store, **options):
     done = logbook().compact(incidents.settings(store)["log"], **options)
-    return dict(state=done["state"], read=done["read"], damaged=done.get("damaged", []))
+    return {key: done[key] for key in ("state", "read", "damaged", "diagnostics", "pending", "coverage", "pointer")
+            if key in done}
 
 
 def _collect_reply(store, transcript, before, compact, *, worker_ticket=None, launched=None, direct=None):
