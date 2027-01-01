@@ -168,6 +168,12 @@ class IntentRoutingTests(unittest.TestCase):
     def guidance(self, reply):
         return reply["hookSpecificOutput"]["additionalContext"]
 
+    def writer(self, reply):
+        context = self.guidance(reply)
+        if "Routing decision: " in context:
+            return self.route(reply)["writer_instructions"]
+        return json.JSONDecoder().raw_decode(context.split("Writer instructions: ", 1)[1])[0]
+
     def route(self, reply):
         if reply.get("decision") == "block":
             return json.loads(reply["reason"])["route"]
@@ -347,8 +353,156 @@ class IntentRoutingTests(unittest.TestCase):
         with self.no_dispatch(), patch.object(operations.local_models, "classify_detailed") as classify:
             for prompt in ("What changed in the previous answer?", "What changed in your last answer?"):
                 with self.subTest(prompt=prompt):
-                    self.assertEqual(self.hook(prompt, task_context=context), {})
+                    writer = self.writer(self.hook(prompt, task_context=context))
+                    self.assertEqual(writer["responses"][0]["question"], prompt)
             classify.assert_not_called()
+
+    def test_discussion_display_and_dispatch_keep_original_request_meaning(self):
+        with self.no_dispatch():
+            discussion, = self.writer(self.hook("we discuss point 2"))["responses"]
+            self.assertEqual((discussion["purpose"], discussion["subject"], discussion["medium"]),
+                             ("discussion", "point 2", "chat"))
+            self.assertEqual(discussion["unresolved"], ["subject of point 2"])
+            for spelling in ("josn", "JSON"):
+                display, = self.writer(self.hook(f"Hello! Show me the hook {spelling} format."))["responses"]
+                self.assertEqual((display["purpose"], display["subject"], display["access"]),
+                                 ("display", f"the hook {spelling} format", "read-only"))
+            prompt = ("ok, send sol to investigate correctly, this time the json did get previous seem like no? "
+                      "don't know and can't verify myself, send one sol to investigate all details we really need "
+                      "this fixed so investigate and get solution proposals, apply")
+            model = dict(state="success", batches=[dict(kinds={"cause": .85}, disciplines={"engineering": .9})])
+            with patch.object(operations.local_models, "classify_detailed", side_effect=OSError("private path")):
+                failure = self.writer(self.hook(prompt))
+            with patch.object(operations.local_models, "classify_detailed", return_value=model) as classifier:
+                recovered = self.writer(self.hook(prompt))
+                classifier.assert_called_once_with(prompt, None)
+            for writer in (failure, recovered):
+                self.assertFalse(writer.get("limits"))
+                dispatches = [row for row in writer["responses"] if row["purpose"] == "dispatch"]
+                self.assertEqual([row["recipient"] for row in dispatches], ["sol", "sol"])
+                self.assertEqual(dispatches[-1]["recipient_count"], 1)
+                self.assertEqual(dispatches[-1]["required_content"], ["solution proposals"])
+            record = operations.message_interpretation(self.store, self.store.snapshot(), prompt, None, None, None)
+            uncertainty, = [part for part in record["parts"] if "uncertainty" in part["intents"]]
+            self.assertEqual(uncertainty["spans"], [dict(start=89, end=123)])
+            self.assertEqual(record["authority"]["new_orders"]["permissions"]["edit"]["requested"], [])
+            self.assertEqual([position for part in record["parts"] for span in part["spans"]
+                              for position in range(span["start"], span["end"])], list(range(len(prompt))))
+
+    def test_review_and_proposal_keep_neutral_writer_duties_and_source_failure(self):
+        prompt = "Review the bearing. Draft a technical proposal."
+        with self.no_dispatch():
+            normal = self.writer(self.hook(prompt))
+            self.assertEqual([row["purpose"] for row in normal["responses"]], ["review engineering input", "document"])
+            self.assertIn("goal_id", normal["responses"][0])
+            self.assertNotIn("goal_id", normal["responses"][1])
+            with patch.object(operations, "_compact_route", side_effect=operations.package.RouteSourceError("private path")):
+                unavailable = self.writer(self.hook(prompt))
+            self.assertEqual(unavailable["responses"][1]["templates"]["reference"]["id"], "solution-design")
+            self.assertIn("procedure_gap", unavailable["responses"][0])
+            self.assertEqual(self.writer(self.hook(prompt))["responses"], normal["responses"])
+
+    def test_limited_writer_keeps_proposal_when_private_storage_fails(self):
+        prompt = "Draft a software engineering design proposal in two paragraphs with headings of Scope and Risks."
+        with self.no_dispatch(), tempfile.TemporaryDirectory() as volatile:
+            path = Path(volatile) / "scope.json"
+            capabilities = dict(context_bytes=450, references=2)
+            with patch.object(disclosure, "_runtime", side_effect=OSError("private path")):
+                limited = self.hook(prompt, host_capabilities=capabilities)
+                self.assertLessEqual(operations.hook_size(limited), 450)
+                writer = self.writer(limited)
+                self.assertIn("document", json.dumps(writer))
+                self.assertIn("original request", json.dumps(writer))
+                self.assertNotIn("private path", json.dumps(limited))
+            with patch.object(disclosure, "_runtime", return_value=path):
+                reply = self.hook(prompt)
+                restored, = self.writer(reply)["responses"]
+                self.assertEqual(restored["length"], ["two paragraphs"])
+                self.assertEqual(restored["headings"], ["headings of Scope and Risks"])
+                self.assertEqual(restored["templates"]["reference"]["id"], "solution-design")
+
+    def test_route_exceptions_keep_independent_question_and_refusal(self):
+        prompt = "Review the bearing. Explain why? Do not edit files."
+        with self.no_dispatch():
+            for name in ("classify_prompt", "render_prompt_route"):
+                with self.subTest(name=name), patch.object(operations, name, side_effect=OSError("/private/path")):
+                    reply = self.hook(prompt)
+                    writer = self.writer(reply)
+                    self.assertIn("Explain why?", json.dumps(writer))
+                    self.assertIn("Do not edit files", " ".join(writer["limits"]))
+                    self.assertNotIn("/private/path", json.dumps(reply))
+            self.assertTrue(self.writer(self.hook(prompt))["responses"])
+
+    def test_native_results_and_status_keep_purpose_without_task_context(self):
+        for prompt, purpose in (("Give me the results.", "results"), ("Report execution status.", "execution status")):
+            with self.subTest(purpose=purpose):
+                reply = self.command("eng_sk.py", "hook", data=event(prompt, cwd=str(self.project), session_id="native-fixture"))
+                writer = self.writer(reply)
+                row, = writer["responses"]
+                self.assertEqual(row["purpose"], purpose)
+                self.assertNotIn("prior_revision", row)
+                if purpose == "execution status":
+                    self.assertEqual(row["period"], "current session")
+                else:
+                    self.assertIn("task identity", row["unresolved"])
+
+    def test_scoped_previous_tables_remain_independent(self):
+        self.store = Store(self.project, session="table-fixture")
+        prompt = "Did it run? Keep the table. Why did the test fail? Keep the previous table."
+        first = self.project / "first.md"
+        second = self.project / "second.md"
+        template = "| Result | Evidence |\n| --- | --- |\n| PASS | original |\n"
+        first.write_text(template)
+        second.write_text(template)
+        def reference(path):
+            return dict(project=self.store.key, actor=self.store.actor, session=self.store.session,
+                        path=path.name, sha256=digest(path.read_bytes()), locator="| Result | Evidence |")
+        context = dict(previous_answers={"part-2": reference(first), "part-4": reference(second)})
+        second.write_text(template + "\n" + template)
+        first_row, second_row = self.writer(self.hook(prompt, task_context=context))["responses"]
+        self.assertEqual(first_row["previous_answer"]["path"], first.name)
+        self.assertIn("Preserve unaffected table cells and columns.", first_row["checks"])
+        self.assertEqual(second_row["question"], "Why did the test fail?")
+        self.assertIn("previous table reference", second_row["unresolved"])
+        context["previous_answers"]["part-4"] = reference(second)
+        self.assertNotIn("previous_answer", self.writer(self.hook(prompt, task_context=context))["responses"][1])
+        second.write_text(template)
+        context["previous_answers"]["part-4"] = reference(second)
+        recovered = self.writer(self.hook(prompt, task_context=context))["responses"]
+        self.assertEqual(recovered[0], first_row)
+        self.assertEqual(recovered[1]["previous_answer"]["path"], second.name)
+
+    def test_document_requests_in_question_form_and_exact_quoted_guide(self):
+        for prompt, guide in (("Could you draft a technical proposal?", "solution-design"),
+                              ("Use `decision-record`", "decision-record")):
+            row, = self.writer(self.hook(prompt))["responses"]
+            self.assertEqual(row["purpose"], "document")
+            self.assertNotIn("question", row)
+            self.assertEqual(row["templates"]["reference"]["id"], guide)
+            reference = row["templates"]["reference"]
+            self.assertEqual(digest((ROOT / reference["path"]).read_bytes()), reference["digest"])
+        row, = self.writer(self.hook("What does the solution-design template contain?"))["responses"]
+        self.assertNotIn("templates", row)
+        row, = self.writer(self.hook("Use mystery-layout"))["responses"]
+        self.assertEqual(row["templates"]["missing_required"], ["mystery-layout"])
+
+    def test_report_command_keeps_explicit_presentation_after_a_mapping_conflict(self):
+        from harness import template_selection
+
+        with patch.object(template_selection, "response_guidance",
+                          return_value=dict(purpose="progress", writer_view="progress")):
+            job = dict(request_id="reporting-test", project=self.store.key, actor=self.store.actor,
+                       session=self.store.session, operation="background work", input_digest=digest({}),
+                       request=dict(conditions=dict(object="report parser"), input={}))
+            with self.store.transaction() as state:
+                state["jobs"][job["request_id"]] = job
+            row, = self.writer(self.hook("Give me the results for task reporting-test."))["responses"]
+        result = self.command("eng_sk.py", "report", "--view", "json", data=dict(
+            request_id="reporting-test", original_request="Give me the results for task reporting-test.",
+            writer_response=row, response_context=dict(writer_view="decision"), view="progress",
+            sections=[dict(kind="progress", data=dict(receipt_id="run-1", stage="Review parser input", stage_state="RUNNING"))]))
+        self.assertIn("Review parser input", result["markdown"])
+        self.assertTrue(any(gap["kind"] == "presentation" and "writer_view" in gap["reason"] for gap in result["gaps"]))
 
     def test_prompt_hook_classifies_before_one_shared_state_read(self):
         original_read = Store.read_state
@@ -773,7 +927,6 @@ class IntentRoutingTests(unittest.TestCase):
         self.assertTrue(all("templates" not in row for row in value["responses"]))
 
     def test_results_context_drives_existing_writer(self):
-        from harness.reporting import report
         pointer = dict(kind="report", id="log", revision=1, locator="line 3")
         def observation(value, unit):
             return dict(value=value, unit=unit, source=pointer)
@@ -798,14 +951,11 @@ class IntentRoutingTests(unittest.TestCase):
                 state["jobs"]["writer-results"] = job
             receipt = dict(request_id="writer-results", project=self.store.key, receipt_digest=digest(job))
             with patch.object(disclosure, "_runtime", return_value=self.root / "writer-continuation.json"):
-                reply = cli.prompt_hook(self.store, event("Give me the results.", task_context=dict(current_task=receipt)))
-                access = json.loads(self.guidance(reply).split("Message access: ", 1)[1])
-                expanded = disclosure.recall(self.store, self.store.snapshot(),
-                                             **access["expand"]["arguments"], group="message_interpretation")
-                interpretation = expanded["records"][0]["value"]
-            context = interpretation["responses"][0]["writing_context"]
-            result = report(dict(request_id="writer-results", original_request="Give me the results.",
-                                 response_context=context, sections=[dict(kind=kind, data=data)]))
+                reply = self.hook("Give me the results.", task_context=dict(current_task=receipt))
+            response, = self.writer(json.loads(json.dumps(reply)))["responses"]
+            result = self.command("eng_sk.py", "report", "--view", "json",
+                                  data=dict(request_id="writer-results", original_request="Give me the results.",
+                                            writer_response=response, sections=[dict(kind=kind, data=data)]))
             self.assertIn(expected_text, result["markdown"])
             self.assertNotIn("Owner decision", result["markdown"])
             self.assertNotIn(";", result["markdown"])
@@ -838,7 +988,7 @@ class IntentRoutingTests(unittest.TestCase):
                 if prompt == "Use solution-design":
                     self.assertEqual(interpretation["responses"][0]["templates"]["explicit"], "solution-design")
                 if prompt == "Prepare a technical proposal":
-                    writer = json.JSONDecoder().raw_decode(guidance.split(" Writer instructions: ", 1)[1])[0]
+                    writer = self.writer(reply)
                     visible = writer["responses"][0]["templates"]["displayed"]
                     full = interpretation["responses"][0]["templates"]["displayed"]
                     keys = ("id", "score", "numerator", "denominator", "matches", "disagreements", "missing", "path", "revision", "digest")

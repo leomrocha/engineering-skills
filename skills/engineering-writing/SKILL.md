@@ -19,6 +19,10 @@ Apply coherence checks during live composition. Use a bounded check for drafts a
 
 ## Select an opening for the reader
 
+Match each requested output with its entry in the hook's `writer_instructions.responses`. Answer the direct question in the first sentence. Preserve the author's format, scope, restrictions and evidence requirements. Use the original request and project rules when the hook omits an entry or a reference fails. State which fact, revision or source limits the answer and continue independent outputs. Omit instructions to the writer from the answer.
+
+For a correction, verify the exact file revision or identify the exact earlier answer in the current host conversation. Match the table header and the target cell. Preserve the bytes outside that cell. If you cannot verify the table or identify one cell, name the gap and answer independent questions from current evidence. A task receipt can identify work. It supplies no prior answer revision.
+
 Use [Communication review](../engineering-controlled-language/references/communication-review.md) when drafting or reviewing an answer or document. Apply the same procedure to plan reviews and to every message the prompt hook generates. Review each item once in context. Correct each defect and check the correction before delivery.
 
 At first glance, identify the object, the purpose of the work and the supported result in that order. Give a direct fact directly. For a report, use the requested audience, purpose, stage, scope and medium. A project may choose several forms. Use its adopted example for this use or inspect applicable reporting guidance through Knowledge Search before drafting. Compare what each alternative shows, needs and omits. Keep trials separate from adopted choices. Preserve mandatory forms and the owner's wording.
@@ -28,6 +32,8 @@ Explain each result where the reader encounters it. Keep the condition, supporti
 ## Render supplied report records
 
 Use the typed report renderer when the task supplies structured result, progress, decision, inspection or diagnostic records. Send the original request, selected `view`, section kinds, structured data and requested fields to `eng_sk report --view markdown`. Use `--view json` when the caller needs section gaps and draft-review checks. Keep direct discussion answers direct; a report renderer handles supplied records and does not perform an implicit source lookup.
+
+Pass the applicable compact response as `writer_response` when it contains `writing_context`. The report command uses those fields for presentation and preserves explicit report inputs. Supply inspected evidence for every finding.
 
 Put each supplied conflict notice before the result it qualifies. Keep its alternatives, receipt IDs, selection or unresolved state, rule, work state and correction command. Keep the notice when report filters hide fields or cap references. Do not claim host display or treat acknowledgment as resolution.
 

@@ -19,6 +19,8 @@ Call `eng_sk report --view markdown` with a typed report JSON object on standard
 
 Select one `view`: `result`, `progress`, `decision`, `inspection` or `diagnostic`. Supply a matching section kind and its structured `data`. Use the registered field names in [reporting.md](../../docs/reporting.md). Add `requested_fields` for an explicit field selection. Add `visibility` rules only for display. Visibility rules never create evidence or change a stored record.
 
+For one compatible report, copy its compact response from the hook into `writer_response`. Verify its part references against the original request. The report command maps its `writing_context` to presentation fields. Explicit view, visibility, evidence and readback controls continue to apply. Read any mapping gap in the report and use the evidence that supports the independent sections.
+
 Keep each source pointer pinned by kind, ID, revision or SHA-256 digest, and locator. Retain the source identity with claims that depend on it. A result view hides an `OPEN` assessment and an `UNDEFINED` tolerance by default. A `show` rule or explicit field request can display their supplied values; it cannot establish a physical verdict. A physical verdict needs a matching numeric result, applicable tolerance, matching applicability fields and units, and pinned assessment and tolerance evidence. The reporter checks accepted assessment and tolerance source kinds and requires an identified owner for an owner decision. A measurement source supplies a numeric result; it does not establish physical acceptability.
 
 A `required_lookup` marks one section as dependent on specified source evidence. Supply an exact matching `evidence` pointer when the caller already provides the source. When evidence is absent, the reporter blocks that section and preserves other valid sections. The reporter performs no implicit catalog query. Run Knowledge Search under its own permissions, read the exact source provision and resubmit its pin.
@@ -165,6 +167,7 @@ When the document purpose determines the choice, use these templates:
 - Decision record — `decision-record`.
 
 Read the template and its Method guidance. Check the review criteria.
+Verify the guide and template with the selected reference's SHA-256, source revision and version. Check the Method and rubric digests before applying their guidance. Preserve explicit headings and length instructions. If a guide or companion fails its check, name the missing source and continue the draft or facts that the available evidence supports.
 Keep each BMAD original intact.
 Apply the project rules to the document the agent writes.
 Separate requirements from design intent.

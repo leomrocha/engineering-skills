@@ -3,6 +3,7 @@
 from collections import Counter
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
+from copy import deepcopy
 import itertools
 import hashlib
 import json
@@ -2606,7 +2607,8 @@ INACTIVE_TEXT = re.compile(
 CLAUSE_BREAK = re.compile(
     r"[!?;]+|\.(?=\s|$)|\n+"
     r"|(?:,\s*|\s+)\b(?:but|and)\s+(?=(?:please\s+)?(?:do\s+not|don['’]t|never|avoid|stop|halt|pause)\b)"
-    r"|,\s*(?=(?:please\s+)?(?:use|assign|select|review|audit|check)\b)"
+    r"|,\s*(?=(?:please\s+)?(?:use|assign|select|review|audit|check|send)\b)"
+    r"|,\s*(?=this time\s+(?:the|it|I|you|we)\b)"
     r"|(?:(?<=\bstop)|(?<=\bpause)|(?<=\bhalt)|(?<=\barrête)|(?<=\barrete)|(?<=\bcancel that)|(?<=\bcancel it))(?:,\s*|\s+)(?=(?:do\s+not|don['’]?t|never|ne\s|n['’]))"
     r"|,\s*(?=(?:please\s+)?(?:stop|halt|pause|arr[êe]te[rz]?|on s['’]arr[êe]te(?: l[àa])?)\s*(?:$|[.!?,;\n]))"
     r"|\s+(?=without\s+(?:search|read|look|quer|retriev|us(?:e|ing))\w*\b)",
@@ -2618,6 +2620,9 @@ REMINDER = re.compile(  # "do not forget to X" asks for X
 NEGATED = re.compile(
     r"^(?:please\s+)?(?:(?:do\s+not|don['’]?t|never|avoid|no|without)\b"
     r"|(?:s['’]il (?:te|vous) pla[îi]t,?\s+)?(?:ne\s+|n['’])(?=[^\n]*?\b(?:pas|rien|jamais|plus|aucune?)\b)|sans\b|[ée]vite[rz]?\b)", re.I
+)
+UNCERTAINTY = re.compile(
+    r"^(?:(?:I|we)\s+)?(?:do not know|don['’]t know|can(?:not|['’]t)\s+(?:tell|verify|confirm))\b", re.I
 )
 WORK_NOUN = (r"(?:tasks?|jobs?|runs?|operations?|work|scripts?|process(?:es)?|builds?|migrations?|exports?|imports?|uploads?|downloads?|agents?|tests?|deployments?|refactor(?:ing)?|generation|reports?|edits?|changes|d[ée]ploiements?|g[ée]n[ée]ration|rapports?|modifications?|piste|path|approach|"
              r"analys[ie]s|t[âa]ches?|op[ée]rations?|travail|ex[ée]cution|processus|calculs?|analyses?)")
@@ -2855,7 +2860,8 @@ def active_clauses(prompt, *, offsets=None):
             active, raw = body.strip(), raw_body.strip()
         if re.fullmatch(r"(?:please\s+)?(?:leave|keep)\s+.+\s+unchanged", active, re.I):
             constraints.append(raw)
-        elif NEGATED.match(active) and not (STOP_ALONE.fullmatch(active) and not RETRIEVAL_CONSTRAINT.match(active)):
+        elif NEGATED.match(active) and not UNCERTAINTY.match(active) and not (
+                STOP_ALONE.fullmatch(active) and not RETRIEVAL_CONSTRAINT.match(active)):
             constraints.append(raw)
         elif active.strip("\ufff0 "):
             add(active, raw, position)
@@ -2865,7 +2871,7 @@ def active_clauses(prompt, *, offsets=None):
 
 
 ACTION = (r"(?:audit|carry on|check|compare|continue|correct|examine|execute|explain|find|fix|inspect|investigate|open|plan"
-          r"|prepare|propose|read|repair|resume|review|show|summari[sz]e|test|verify|v[ée]rifie\w*|corrige\w*|r[ée]pare\w*)\b")
+          r"|prepare|propose|read|repair|resume|review|send|show|summari[sz]e|test|verify|v[ée]rifie\w*|corrige\w*|r[ée]pare\w*)\b")
 STOP_JOINED = re.compile(r"(?:,\s*(?:(?:and|then|et|puis|y|і)\s+)?|\s+(?:and|then|et|puis|y|і)\s+)(?=(?:" + STOP_WORDS + r"\s|cancela\b|cancele\b|det[ée]n\b|suspende\b|interrumpe\b|припини\b|зупини\b|скасуй\b|取消|停止|中止|すべて|全て|全部))", re.I)
 STOP_THEN = re.compile(
     r"\s+(?:and|et)\s+(?=(?:continue[rz]?|resume|carry on|reprends|reprenez|fix|repair|review|check|audit|explain|v[ée]rifie[rz]?)\b)", re.I
@@ -3828,6 +3834,7 @@ def hook_lead(text):
 
 
 HOOK_CORRECTION = ContextVar("hook_correction", default={})
+HOOK_WRITER_PAYLOAD = ContextVar("hook_writer_payload", default=None)
 OMITTED_RULES = re.compile(r'"recall_(?:rules|conflicts)_omitted":(\d+)')
 
 
@@ -3842,13 +3849,22 @@ def with_correction(store, prompt, answer):
     state = store.snapshot()
     if not resolve(store, state)["harness"] or not components.effective(store, state, "hook", components.HOOK):
         return answer()
+    token = HOOK_WRITER_PAYLOAD.set([])
+    try:
+        return correction_reply(store, answer)
+    finally:
+        HOOK_WRITER_PAYLOAD.reset(token)
+
+
+def correction_reply(store, answer):
+    """Try the correction notice without dropping earlier owner rules."""
     command = shlex.join(["eng_sk", *session_option(store.session), "record"])
     order = f"The user corrects earlier work. Store the correction before the work continues: send one JSON object to {command}"
     fields = ('{"object": "OBJECT", "result": "VALUE", "failures": [{"failure": "ERROR", "cause": "CAUSE", "correction": "CORRECTION"}], '
               '"replaces": "ID of the wrong record"}')
     plain = None
     for text in (f"{order}, for example {fields}. Take each value from the message and leave out each unknown field. "
-                 "The next recall gives the record.", order + "."):
+                 "Read the record in the next recall.", order + "."):
         note = dict(store_correction=text)
         token = HOOK_CORRECTION.set(note)
         try:
@@ -3922,26 +3938,78 @@ def writer_review_reference():
         ref = package.section_reference(index, "engineering-controlled-language", "draft-and-review-in-english")
         package.resolve_section(manifest, ref["skill_id"], ref["section"], ref["sha256"])
         return ref
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
+def writer_payload(store, state, prompt, selected, context, model_result,
+                   source_offsets=None, source_length=None, *, source=None, unresolved=None):
+    """Build the private interpretation and public instructions from the same scope."""
+    from .instructions import compact
+
+    cache = HOOK_WRITER_PAYLOAD.get()
+    scope = (getattr(store, "key", None), getattr(store, "actor", None), getattr(store, "session", None))
+    inputs = (scope, state, prompt, deepcopy(selected) if cache is not None else selected,
+              context, model_result, source_offsets, source_length,
+              source, unresolved)
+    if cache and cache[0] == inputs:
+        return dict(cache[1])
+    interpretation = message_interpretation(store, state, prompt, selected, context, model_result,
+                                            source_offsets, source_length)
+    if source:
+        interpretation["context"]["sources"].append(source)
+    if unresolved:
+        interpretation["context"]["unresolved"].append(unresolved)
+    payload = dict(message_interpretation=interpretation,
+                   writer_instructions=compact(interpretation, writer_review_reference()))
+    if cache is not None:
+        cache[:] = [inputs, dict(payload)]
+    return payload
+
+
+def writer_fallback(store, prompt, reason, *, source_offsets=None, source_length=None):
+    """Use only the current request when a hook dependency fails."""
+    from .instructions import compact, limited_forms
+
+    writer = {}
+    try:
+        record = message_interpretation(store, {"jobs": {}}, prompt, None, None, None,
+                                        source_offsets, source_length, use_templates=False)
+        writer = compact(record)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    for form in (dict(writer, delivery_gap=reason), *limited_forms(writer, reason)):
+        try:
+            reply = hook_context("Writer instructions: " + encode(form).decode())
+            if hook_size(reply) <= delivery_limits()[0]:
+                return reply
+        except (ValueError, TypeError, UnicodeError):
+            continue
+    return {}
+
+
 def scoped_hook_fallback(store, state, selected, reason, *, permitted, prompt, context=None,
-                         model_result=None, source_offsets=None, source_length=None):
+                         model_result=None, source_offsets=None, source_length=None, cause=None):
     """Keep the complete prompt interpretation accessible when a route source fails."""
     from . import disclosure
 
-    interpretation = message_interpretation(store, state, prompt, selected, context, model_result,
-                                            source_offsets, source_length)
     base = hook_fallback(selected, reason, permitted=permitted)
-    from .instructions import compact
-    payload = dict(message_interpretation=interpretation, writer_instructions=compact(interpretation, writer_review_reference()))
+    payload = writer_payload(store, state, prompt, dict(selected, mode="blocked", reason=reason), context,
+                             model_result, source_offsets, source_length)
     scope = disclosure.decision_memory.continuation_scope(payload)
 
     def render(row):
+        instructions = row.get("writer_instructions")
+        if instructions and "delivery_gap" in instructions:
+            summary = "Writer instructions: " + encode(instructions).decode()
+            if "message_access" in row:
+                summary += " Message access: " + encode(row["message_access"]).decode()
+            return hook_context(summary)
         value = json.loads(base["reason"])
-        if "writer_instructions" in row:
-            value["writer_instructions"] = row["writer_instructions"]
+        if cause:
+            value["route"]["cause"] = cause
+        if instructions:
+            value["writer_instructions"] = instructions
         if "message_access" in row:
             value["message_access"] = row["message_access"]
         return dict(base, reason=encode(value).decode())
@@ -3964,9 +4032,39 @@ def current_recall_task(store, state, selected, context):
     if recorded["object"] != selected["subject"] or (
             "revision" in current and current["revision"] != recorded["input_revision"]):
         return None
+    inputs = job.get("request", {}).get("input")
+    if inputs is not None and digest(inputs) != job.get("input_digest"):
+        return None
     if selected["intent"] != "continuation" and recorded["purpose"] != selected["operation"]:
         return None
     return ident
+
+
+def response_task_reference(store, state, request, context, route):
+    """Resolve a response's exact task or its compatible current receipt."""
+    jobs = state["jobs"]
+    named = [ident for ident in jobs if re.search(r"(?<![\w-])" + re.escape(ident) + r"(?![\w-])", request)]
+    current = context.get("current_task") if isinstance(context, dict) else None
+    current_id = current.get("request_id") if isinstance(current, dict) else None
+    if len(named) > 1 or named and current_id is not None and current_id != named[0]:
+        return None, "competing task references"
+    if named and route is None:
+        job = jobs[named[0]]
+        if (job.get("project") != store.key or job.get("actor") != store.actor or job.get("session") != store.session
+                or not job.get("input_digest") or digest(job.get("request", {}).get("input")) != job["input_digest"]):
+            return None, "task access or input revision"
+        if current_id is None:
+            return named[0], None
+    if isinstance(current, dict):
+        if route is None and not any(context.get(key) for key in ("prior_task", "current_plan", "tasks")):
+            job = jobs.get(current_id) if isinstance(current_id, str) else None
+            if job:
+                scope = job_recall_scope(job)
+                route = dict(subject=scope["object"], intent="continuation", operation=scope["purpose"])
+        if route and (ident := current_recall_task(store, state, route, context)):
+            return ident, None
+        return None, "current task receipt or scope"
+    return None, "task identity"
 
 
 def refresh_route_digest(route):
@@ -4136,8 +4234,10 @@ def render_goal_routes(store, state, selected, context=None, *, prompt=None,
     payload = dict(lead, goal_routes=goals, goal_route_guidance=guidance, goal_version=2,
                    task_id=task_id, advisory_status=authority, goal_revision=revision, work=work, **HOOK_CORRECTION.get())
     if prompt is not None:
-        payload["message_interpretation"] = message_interpretation(
-            store, state, prompt, selected, context, model_result, source_offsets, source_length)
+        writer_routes = [(request, dict(row, goal_id=goal["goal_id"], goal_revision=goal["revision"]))
+                         for (request, row, _), goal in zip(routes, goals)]
+        payload.update(writer_payload(store, state, prompt, dict(selected, goal_routes=writer_routes), context,
+                                      model_result, source_offsets, source_length))
     for field in ("unrouted_goals", "stopped_goals", "unavailable_goal_stops"):
         if selected.get(field):
             payload[field] = selected[field]
@@ -4150,6 +4250,10 @@ def render_goal_routes(store, state, selected, context=None, *, prompt=None,
     def render(row):
         row = dict(row)
         row.pop("message_interpretation", None)
+        if "writer_instructions" in row and "reason" not in row:
+            row["reason"] = lead["reason"]
+            if "cause" in lead:
+                row["cause"] = lead["cause"]
         refresh_route_digest(row)
         if lead["mode"] == "blocked":
             return dict(decision="block", reason=encode(dict(status="BLOCKED", reason=lead["reason"], route=row)).decode())
@@ -4489,38 +4593,29 @@ def suggestion_route(store, prompt, context=None, *, model_result=_UNCLASSIFIED,
     def finalize(reply):
         if not all(hasattr(store, key) for key in ("key", "actor", "session")):
             return reply  # A text-only caller has no project scope for a private continuation.
-        if not reply or "hookSpecificOutput" not in reply:
-            clauses = active_clauses(prompt)[0]
-            possible = any(re.search(r"\b(?:document|template|proposal|decision record)\b|\buse\s+[a-z][\w-]*-(?:design|record)\b", clause, re.I)
-                           or re.fullmatch(r"\s*(?:give|show|provide|report)\s+(?:me\s+)?(?:the\s+)?(?:results?|outcomes?|findings?)\s*[.!?]?\s*", clause, re.I)
-                           for clause in clauses)
-            from .instructions import table_correction
-            correction = any(table_correction(clause) for clause in clauses)
-            if not possible and not correction:
+        if not active_clauses(prompt)[0]:
+            return reply
+        if re.fullmatch(r"(?:hello|hi|hey|bonjour)[\s.!?,…]*", prompt.strip(), re.I):
+            return reply
+        snapshot = state if state is not None else store.snapshot()
+        if not resolve(store, snapshot)["harness"] or not components.effective(store, snapshot, "hook", components.HOOK):
+            return {}
+        if not components.effective(store, snapshot, "skills", components.ROUTER):
+            return {}
+        advisory = scoped_question and guidance.startswith("Answer the question directly. The question grants no new assignment")
+        payload = writer_payload(store, snapshot, prompt, None, context, model_result, source_offsets, source_length,
+                                 source="current advisory scope" if advisory else None,
+                                 unresolved="current advisory task or goal" if scoped_question and not advisory else None)
+        if "hookSpecificOutput" not in reply:
+            if not payload["writer_instructions"].get("responses"):
                 return reply
-            snapshot = state if state is not None else store.snapshot()
-            interpretation = message_interpretation(store, snapshot, prompt, None, context, model_result,
-                                                    source_offsets, source_length)
-            if not correction and not any("writing_context" in row or "templates" in row for row in interpretation["responses"]):
-                return reply
-            reply = hook_context("Read the response context before drafting. The context grants no authority.")
-        else:
-            snapshot = state if state is not None else store.snapshot()
-            interpretation = message_interpretation(store, snapshot, prompt, None, context, model_result,
-                                                    source_offsets, source_length)
+            reply = hook_context("")
         current = reply["hookSpecificOutput"].get("additionalContext", "")
-        if scoped_question:
-            if guidance.startswith("Answer the question directly. The question grants no new assignment"):
-                interpretation["context"]["sources"].append("current advisory scope")
-            else:
-                interpretation["context"]["unresolved"].append("current advisory task or goal")
-        from .instructions import compact
-        instructions = compact(interpretation, writer_review_reference())
-        payload = dict(summary=current, writer_instructions=instructions, message_interpretation=interpretation)
+        payload["summary"] = current
         def render(row):
             summary = row.get("summary", "")
-            if row.get("writer_instructions"):
-                summary += " Writer instructions: " + encode(row["writer_instructions"]).decode()
+            writer = ("Writer instructions: " + encode(row["writer_instructions"]).decode()
+                      if row.get("writer_instructions") else "")
             if "message_access" in row and "Earlier work: " in summary:
                 lead, raw = summary.split("Earlier work: ", 1)
                 try:
@@ -4528,14 +4623,16 @@ def suggestion_route(store, prompt, context=None, *, model_result=_UNCLASSIFIED,
                 except ValueError:
                     pass
                 else:
-                    summary = lead + "Earlier work: " + encode(dict(previous, message_access=row["message_access"])).decode() + raw[end:]
+                    summary = " ".join(filter(None, (lead.strip(), writer, "Earlier work: " +
+                                       encode(dict(previous, message_access=row["message_access"])).decode() + raw[end:])))
                     return hook_context(summary)
+            summary = " ".join(filter(None, (summary, writer)))
             return hook_context(summary + (
                 " Message access: " + encode(row["message_access"]).decode()
                 if "message_access" in row else ""))
         scope = disclosure.decision_memory.continuation_scope(payload)
         return disclosure.render(store, snapshot, payload, render, budget=budget, size=hook_size,
-                                 initial=dict(summary=current, writer_instructions=instructions), scope=scope,
+                                 initial=dict(summary=current, writer_instructions=payload["writer_instructions"]), scope=scope,
                                  private_groups=("message_interpretation",))
 
     def answer(work=None, limits=limits):
@@ -4585,6 +4682,20 @@ LANGUAGE_NOTICE = ("The stop patterns read English and French. They know no firs
                    "request, so a stop order in it has no route.")
 CAPABILITY_INVENTORY = re.compile(r"^\s*(?:register|list|catalog(?:ue)?|inventory)\b[^.!?\n]*\b(?:existing|current)\b[^.!?\n]*\b(?:capabilit\w*|features?|functions?)\b", re.I)
 STATUS_REPORT = re.compile(r"^\s*(?:report|summari[sz]e|describe)\b[^.!?\n]*\b(?:status|state)\b", re.I)
+RESULT_REQUEST = re.compile(r"^(?:please\s+)?(?:give|show|provide|report)\s+(?:me\s+)?(?:the\s+)?(?:results?|outcomes?|findings?)\b", re.I)
+DISCUSSION_REQUEST = re.compile(r"^(?:(?:please|we|let['’]s|let us)\s+)?discuss\s+(?P<subject>.+)", re.I)
+DISPLAY_REQUEST = re.compile(
+    r"^(?:please\s+)?(?:show|display)\s+(?!(?:me\s+)?(?:the\s+)?next\s+step[.!?]?$)(?:me\s+)?(?P<subject>.+)", re.I
+)
+DISPATCH_REQUEST = re.compile(
+    r"^(?:ok(?:ay)?,?\s+)?(?:please\s+)?send\s+(?P<one>one\s+)?"
+    r"(?P<recipient>[\w-]+(?:\s+(?:low|medium|high))?)\s+to\s+(?P<work>.+)", re.I
+)
+DOCUMENT_REQUEST = re.compile(
+    r"^(?:(?:(?:can|could|would|will)\s+you|please)\s+)*(?:draft|prepare|write|revise|create)\b"
+    r"[^.!?;]*\b(?:document|template|proposal|decision record|post[- ]?mortem)\b"
+    r"|^(?:please\s+)?use\s+`?[a-z][\w-]*-[\w-]+", re.I
+)
 REASON_FIRST = re.compile(r"^\s*(?:explain\s+why|why\b)", re.I)
 KEEP_OTHERS_RUNNING = re.compile(r"\b(?:keep|leave)\b[^.!?\n]*\b(?:other\s+)?(?:agents?|teams?|workflows?)\b[^.!?\n]*\b(?:running|active|going)\b", re.I)
 # Frequent words of short English and French prompts that name no object. They only show the language of a prompt.
@@ -4644,7 +4755,7 @@ def _original_spans(offsets, begin, end):
 
 
 def message_interpretation(store, state, prompt, selected, context, model_result,
-                           source_offsets=None, source_length=None):
+                           source_offsets=None, source_length=None, *, use_templates=True):
     """Describe the full visible request without exposing removed client blocks or granting rights."""
     from .requests import disciplines, question_type
     from .instructions import table_correction
@@ -4653,13 +4764,17 @@ def message_interpretation(store, state, prompt, selected, context, model_result
     original_length = len(prompt) if source_length is None else source_length
     marks = [("active", 0)] * len(prompt)
     cursor = group = 0
-    for boundary in CLAUSE_BREAK.finditer(prompt):
+    clause_bounds = []
+    delimited = INACTIVE_TEXT.sub(lambda match: _mask_instruction(match, delimiters=True), prompt)
+    for boundary in CLAUSE_BREAK.finditer(delimited):
         marks[cursor:boundary.start()] = [("active", group)] * (boundary.start() - cursor)
         punctuation = bool(re.fullmatch(r"[!?;.]+", boundary[0]))
         marks[boundary.start():boundary.end()] = [(("active" if punctuation else "boundary"), group)] * len(boundary[0])
+        clause_bounds.append((cursor, boundary.end() if punctuation else boundary.start()))
         cursor = boundary.end()
         group += 1
     marks[cursor:] = [("active", group)] * (len(prompt) - cursor)
+    clause_bounds.append((cursor, len(prompt)))
     for inactive in INACTIVE_TEXT.finditer(prompt):
         marks[inactive.start():inactive.end()] = [("quoted", inactive.start())] * len(inactive[0])
     index = 0
@@ -4677,7 +4792,10 @@ def message_interpretation(store, state, prompt, selected, context, model_result
             marks[right:end] = [("spacing", marks[index][1])] * (end - right)
         index = end
     parts = []
-    part_positions = {}
+    semantics = {}
+    interpreted = set()
+    clause_parts = [[] for _ in clause_bounds]
+    clause_position = 0
     spacing_count = 0
     start = 0
     for end in range(1, len(prompt) + 1):
@@ -4688,15 +4806,38 @@ def message_interpretation(store, state, prompt, selected, context, model_result
         if not fragment.strip() and kind == "active":
             kind = "spacing"
         intents = []
-        if kind == "active":
+        if kind == "active" and marks[start][1] not in interpreted:
+            clause = marks[start][1]
+            interpreted.add(clause)
+            _, finish = clause_bounds[clause]
+            full = prompt[start:finish].strip()
+            active = masked_text(full)
+            if active.strip(" \ufff0.!?"):
+                fragment = full
+            else:
+                fragment = active
             work = request_work(fragment)
             intents = list(work["kinds"])
+            if UNCERTAINTY.match(fragment):
+                intents.append("uncertainty")
+            if DISCUSSION_REQUEST.match(fragment):
+                intents.append("discussion")
+            if DISPLAY_REQUEST.match(fragment):
+                intents.append("display")
+            if DISPATCH_REQUEST.match(fragment):
+                intents.append("dispatch")
+                if re.search(r"\b(?:get|give|provide|prepare)\s+(?:\w+\s+)?proposals?\b", fragment, re.I):
+                    intents.append("proposals")
+            if RESULT_REQUEST.match(fragment):
+                intents.append("results")
+            if DOCUMENT_REQUEST.match(fragment):
+                intents.append("document")
             if stop_request(fragment.strip()) or STOP_ALONE.fullmatch(fragment.strip()):
                 intents.append("stop")
-            if (USAGE_RESTRICTION.search(fragment) and re.search(STOP_WORDS, fragment, re.I)
-                    or table_correction(fragment)):
+            if (USAGE_RESTRICTION.search(active) and re.search(STOP_WORDS, active, re.I)
+                    or table_correction(active)):
                 intents.append("presentation")
-            if question_type(fragment) or "?" in fragment:
+            if question_type(active) or "?" in active:
                 intents.append("question")
             if CAPABILITY_INVENTORY.match(fragment):
                 intents.append("inventory")
@@ -4713,13 +4854,19 @@ def message_interpretation(store, state, prompt, selected, context, model_result
             ident = f"spacing-{spacing_count}"
         else:
             ident = f"part-{len(parts) - spacing_count + 1}"
-        parts.append(dict(id=ident, kind=kind,
-                          spans=_original_spans(offsets, start, end), intents=list(dict.fromkeys(intents))))
-        part_positions[parts[-1]["id"]] = (start, end)
+        parts.append(dict(id=ident, kind=kind, spans=_original_spans(offsets, start, end),
+                          intents=list(dict.fromkeys(intents)),
+                          **({"basis": "request words"} if intents else {})))
+        while clause_position + 1 < len(clause_bounds) and start >= clause_bounds[clause_position + 1][0]:
+            clause_position += 1
+        begin, finish = clause_bounds[clause_position]
+        if begin <= start and end <= finish and kind != "spacing":
+            clause_parts[clause_position].append((ident, start))
+        if intents:
+            semantics[ident] = (clause_position, start, finish)
         start = end
     found = request_work(prompt)
-    active_fragments = [prompt[begin:end] for part in parts if part["kind"] == "active"
-                        for begin, end in (part_positions[part["id"]],)]
+    active_fragments = [masked_text(prompt[begin:end]) for begin, end in clause_bounds]
     def permission_state(negative, positive):
         if any(re.search(negative, fragment, re.I) for fragment in active_fragments):
             return "refused"
@@ -4754,17 +4901,6 @@ def message_interpretation(store, state, prompt, selected, context, model_result
                               classifier=max(model_kinds, key=model_kinds.get)))
     task = current_recall_task(store, state, selected, context) if selected else None
     # A subjectless active follow-up may refer to exactly one current task.
-    active = active_clauses(prompt)[0]
-    if (task is None and selected is None and isinstance(context, dict) and len(active) == 1
-            and re.fullmatch(r"\s*(?:give|show|provide|report)\s+(?:me\s+)?(?:the\s+)?(?:results?|outcomes?|findings?)\s*[.!?]?\s*", active[0], re.I)
-            and not any(context.get(key) for key in ("prior_task", "current_plan", "tasks"))):
-        current = context.get("current_task")
-        ident = current.get("request_id") if isinstance(current, dict) else None
-        job = state["jobs"].get(ident) if isinstance(ident, str) else None
-        if job:
-            scope = job_recall_scope(job)
-            followup = dict(subject=scope["object"], intent="continuation", operation=scope["purpose"])
-            task = current_recall_task(store, state, followup, context)
     supplied_task = isinstance(context, dict) and isinstance(context.get("current_task"), dict)
     routes = []
     if selected and isinstance(selected.get("goal_routes"), list) and selected["goal_routes"] and isinstance(selected["goal_routes"][0], tuple):
@@ -4781,68 +4917,115 @@ def message_interpretation(store, state, prompt, selected, context, model_result
                                      *([preserve[0]] if (preserve := KEEP_OTHERS_RUNNING.search(prompt)) else [])]))
     restrictions = [value for value in all_limits if USAGE_RESTRICTION.search(value) or re.search(
         r"\b(?:bullet|puces|format|style|language|langue|fran[çc]ais|anglais|sentence|phrase|words|mots)\b", value, re.I)]
-    lengths = [found[0] for found in re.finditer(
-        r"\b(?:\d+|one|two|une?|deux)\s+(?:sentences?|phrases?|words?|mots|paragraphs?|paragraphes?)\b", prompt, re.I)]
+    referenced_tasks = set()
     for part in parts:
         if not part["intents"]:
             continue
-        part_start, part_end = part_positions[part["id"]]
+        clause, part_start, part_end = semantics[part["id"]]
+        fragment = prompt[part_start:part_end].strip()
         route = next((row for begin, end, row in routes if begin < part_end and part_start < end), None)
         attach = (responses and (part["intents"] == ["instruction"] or
-                  part["intents"] == ["presentation"] and table_correction(prompt[part_start:part_end])
-                  and "question" in responses[-1]))
+                  part["intents"] == ["presentation"] and table_correction(masked_text(fragment))
+                  and "question" in responses[-1]
+                  and not any(table_correction(masked_text(text)) for text in responses[-1].get("presentation", ()))))
         response = (responses[-1] if attach else
                     dict(parts=[], recipient=(route.get("owner_profile") or "current chat") if route else "current chat",
                          purpose=route.get("operation") if route else "answer request", medium="chat"))
-        response["parts"].append(part["id"])
+        response["parts"].extend(ident for ident, start in clause_parts[clause] if start >= part_start)
+        if route:
+            response.update({key: route[key] for key in ("goal_id", "goal_revision") if key in route})
+            if route.get("mode") == "blocked":
+                response["procedure_gap"] = route.get("reason")
+            if route.get("subject") and ("question" not in part["intents"] or route.get("goal_id")):
+                response.setdefault("subject", route["subject"])
         if route and route.get("evidence_obligation") not in (None, "none"):
             response["evidence"] = route["evidence_obligation"]
         if isinstance(context, dict) and isinstance(context.get("reader"), str):
             response["reader"] = context["reader"]
-        if task:
-            task_scope = job_recall_scope(state["jobs"][task])
+        response_task = current_recall_task(store, state, route, context) if route else None
+        if "results" in part["intents"]:
+            from .template_selection import response_guidance
+
+            response_task, gap = response_task_reference(store, state, fragment, context, route)
+            if gap:
+                response.setdefault("unresolved", []).append(gap)
+                response.setdefault("required_content", []).extend(["available evidence", "recorded outcomes"])
+        if response_task:
+            referenced_tasks.add(response_task)
+            task_scope = job_recall_scope(state["jobs"][response_task])
             response["prior_revision"] = task_scope["input_revision"]
-            if re.search(r"\b(?:results?|outcomes?|findings?)\b", prompt[part_start:part_end], re.I):
-                from .template_selection import response_guidance
-                response["writing_context"] = response_guidance(prompt[part_start:part_end], task_scope)
+            if "results" in part["intents"]:
+                response["writing_context"] = response_guidance(fragment, task_scope)
         if restrictions:
             response["presentation"] = list(restrictions)
         if "presentation" in part["intents"]:
-            response.setdefault("presentation", []).append(prompt[part_start:part_end].strip())
+            response.setdefault("presentation", []).append(fragment)
+        lengths = [match[0] for match in re.finditer(
+            r"\b(?:\d+|one|two|une?|deux)\s+(?:sentences?|phrases?|words?|mots|paragraphs?|paragraphes?)\b", fragment, re.I)]
         if lengths:
-            response["length"] = lengths
+            response.setdefault("length", []).extend(lengths)
         if route and isinstance(route.get("plan_reference"), dict):
             response["document_revision"] = route["plan_reference"].get("revision") or route["plan_reference"]["sha256"]
-        if target := re.search(r"(?<!\w)[\w./-]+\.(?:md|py|json|txt|pdf|docx)\b", prompt[part_start:part_end], re.I):
+        if target := re.search(r"(?<!\w)[\w./-]+\.(?:md|py|json|txt|pdf|docx)\b", fragment, re.I):
             response["target"] = target[0]
-            if "execution" in part["intents"] or request_work(prompt[part_start:part_end])["permissions"]["edit"]["state"] == "requested":
+            if "execution" in part["intents"] or request_work(fragment)["permissions"]["edit"]["state"] == "requested":
                 response["medium"] = "file"
                 if route is None:
                     response["purpose"] = "write requested file"
-        if required := re.search(r"\b(?:include|cover|report|give|provide)\s+[^.!?;\n]+", prompt[part_start:part_end], re.I):
+        if required := re.search(r"\b(?:include|cover|report|give|provide)\s+[^.!?;\n]+", fragment, re.I):
             response.setdefault("required_content", []).append(required[0])
-        if checks := re.search(r"\b(?:check|verify|test)\s+[^.!?;\n]+", prompt[part_start:part_end], re.I):
+        if "uncertainty" not in part["intents"] and (checks := re.search(
+                r"\b(?:check|verify|test)\s+[^.!?;\n]+", fragment, re.I)):
             response.setdefault("checks", []).append(checks[0])
-        if headings := re.search(r"\bheadings?\s*(?::|of|named|called)\s*[^.!?;\n]+", prompt[part_start:part_end], re.I):
+        if headings := re.search(r"\bheadings?\s*(?::|of|named|called)\s*[^.!?;\n]+", fragment, re.I):
             response.setdefault("headings", []).append(headings[0])
         if "question" in part["intents"]:
-            question = prompt[part_start:part_end]
+            question = fragment
             if "preserve_work" in part["intents"] and (preserve := KEEP_OTHERS_RUNNING.search(question)):
                 question = question[:preserve.start()].rstrip(" ,;")
             response["question"] = question
+            response["purpose"] = "answer question"
         if "inventory" in part["intents"]:
             response.setdefault("required_content", []).extend(["existing capabilities", "source locations"])
         if "status" in part["intents"]:
             response.setdefault("required_content", []).extend(["available status facts", "sources"])
         if "preserve_work" in part["intents"]:
             response.setdefault("required_content", []).append("reason first")
-        fragment = prompt[part_start:part_end]
-        if ("question" not in part["intents"] and "?" not in fragment and
-                re.search(r"\b(?:document|template|proposal|decision record)\b|\buse\s+[a-z][\w-]*-(?:design|record)\b", fragment, re.I)):
+        if discussion := DISCUSSION_REQUEST.match(fragment):
+            response.update(purpose="discussion", subject=discussion["subject"].rstrip(".!?"))
+            if re.fullmatch(r"(?:point|item|step)\s+\d+", response["subject"], re.I):
+                response["unresolved"] = [f"subject of {response['subject']}"]
+        if display := DISPLAY_REQUEST.match(fragment):
+            response.update(purpose="display", subject=display["subject"].rstrip(".!?"),
+                            action=fragment, access="read-only")
+        if dispatch := DISPATCH_REQUEST.match(fragment):
+            response.update(purpose="dispatch", recipient=dispatch["recipient"], action=dispatch["work"])
+            if dispatch["one"]:
+                response["recipient_count"] = 1
+            if "proposals" in part["intents"]:
+                response.setdefault("required_content", []).append("solution proposals")
+            if re.search(r",\s*apply(?:\s+now)?[.!]?$", fragment, re.I):
+                response["constraints"] = ["Apply the stated assignment. Verify authority before any other effect."]
+        if "uncertainty" in part["intents"]:
+            response.update(purpose="uncertainty", evidence=fragment)
+        if "status" in part["intents"]:
+            response.update(purpose="execution status" if re.search(r"\bexecution\b", fragment, re.I) else "status",
+                            action=fragment)
+            if response["purpose"] == "execution status":
+                period = re.search(r"\b(?:for|during|since|from|across|over)\s+(.+?)[.!?]?$", fragment, re.I)
+                response["period"] = period[1] if period else "current session"
+                response.setdefault("required_content", []).extend(["execution evidence", "task states"])
+        if "results" in part["intents"]:
+            response.update(purpose="results", action=fragment)
+        if "document" in part["intents"]:
+            response.update(purpose="document", action=fragment)
+            if DOCUMENT_REQUEST.match(fragment).group().casefold().lstrip().startswith(("can ", "could ", "would ", "will ")):
+                response.pop("question", None)
+        if use_templates and "document" in part["intents"]:
             from .template_selection import document_guidance
             document_context = {}
-            if task:
-                job = state["jobs"][task]
+            if response_task:
+                job = state["jobs"][response_task]
                 conditions = job.get("request", {}).get("conditions", {})
                 if isinstance(conditions, dict):
                     document_context = {key: deepcopy(conditions[key]) for key in
@@ -4852,16 +5035,36 @@ def message_interpretation(store, state, prompt, selected, context, model_result
                 document_context["project"] = store.key
                 document_context.setdefault("purpose", job_recall_scope(job).get("purpose"))
                 document_context.setdefault("stage", job_recall_scope(job).get("stage"))
-            response["templates"] = document_guidance(fragment, local_models.settings()["template_results"],
-                                                       context=document_context, model_result=model_result)
+            try:
+                response["templates"] = document_guidance(fragment, local_models.settings()["template_results"],
+                                                           context=document_context, model_result=model_result)
+            except (OSError, ValueError, KeyError, TypeError):
+                response.setdefault("unresolved", []).append("document guide source or selection")
         if not responses or responses[-1] is not response:
             responses.append(response)
-    previous = checked_previous_answer(store, context.get("previous_answer")) if isinstance(context, dict) else None
-    if previous:
-        for response in responses:
-            fragments = [prompt[slice(*part_positions[ident])] for ident in response["parts"]]
-            if any(table_correction(fragment) for fragment in fragments):
-                response["previous_answer"] = previous
+    corrections = [(response, [ident for ident in response["parts"] if ident in semantics
+                               and table_correction(masked_text(prompt[slice(*semantics[ident][1:])]))])
+                   for response in responses]
+    correction_count = sum(bool(identities) for _, identities in corrections)
+    if isinstance(context, dict):
+        scoped_answers = context.get("previous_answers")
+        previous_answer = context.get("previous_answer")
+    else:
+        scoped_answers = previous_answer = None
+    for response, identities in corrections:
+        if not identities:
+            continue
+        references = [scoped_answers[ident] for ident in identities if ident in scoped_answers] \
+            if isinstance(scoped_answers, dict) else []
+        if not references and correction_count == 1 and previous_answer is not None:
+            references = [previous_answer]
+        previous = checked_previous_answer(store, references[0]) if len(references) == 1 else None
+        if previous:
+            response["previous_answer"] = previous
+        else:
+            response.setdefault("unresolved", []).append("previous table reference")
+    if not task and len(referenced_tasks) == 1:
+        task = next(iter(referenced_tasks))
     return dict(version=1, message=dict(text=prompt, source_length=original_length,
                                          source_sha256=hashlib.sha256(prompt.encode()).hexdigest(),
                                          spans=_original_spans(offsets, 0, len(prompt))),
@@ -5020,8 +5223,8 @@ def request_suggestion(store, prompt, state=None, *, context=None, model_result=
         parts.append("The local classifier gave: " + ", ".join(added) + ".")
     if conflicts:
         parts.append("Question type evidence conflicts: " + "; ".join(conflicts) + ".")
-    if model_result and model_result.get('state') not in (None, 'success'):
-        parts.append(f"Classifier {model_result['state']}: {model_result.get('reason') or 'no complete result'}. Word rules remain available.")
+    if model_result and model_result.get("state") not in (None, "success"):
+        parts.append("The classifier did not supply a complete result. Use the word evidence.")
     if cut:
         parts.append(f"It reads the first {suggestion['characters_read']} of {cut} characters.")
     return " ".join(parts)
@@ -5063,9 +5266,17 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
     selected["work"] = forms[-1]
 
     def blocked(reason):
+        private = writer_payload(store, state, prompt, selected, context, model_result, source_offsets, source_length) \
+            if prompt is not None else {}
+
         def build(work):
+            route = {key: value for key, value in selected.items() if key != "message_interpretation"}
+            if private:
+                route["writer_instructions"] = private["writer_instructions"]
+            route.update(work=work, obligation_ids=obligations)
+            refresh_route_digest(route)
             response = dict(decision="block", reason=encode({
-                "status": "BLOCKED", "reason": reason, "route": dict(selected, work=work, obligation_ids=obligations),
+                "status": "BLOCKED", "reason": reason, "route": route,
             }).decode())
             return (response if hook_size(response) <= budget else None), ()
 
@@ -5104,14 +5315,15 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
     except (ValueError, KeyError) as error:
         selected.update(mode="blocked", reason="required-component-unavailable",
                         next_action="Restore the required component before resuming the affected operation.")
-        return blocked(str(error))
-    if prompt is not None:
-        selected["message_interpretation"] = message_interpretation(
-            store, state, prompt, selected, context, model_result, source_offsets, source_length)
-        from .instructions import compact
-        selected["writer_instructions"] = compact(selected["message_interpretation"], writer_review_reference())
+        return scoped_hook_fallback(store, state, selected, "required-component-unavailable", permitted=False,
+                                    prompt=prompt or "", context=context, model_result=model_result,
+                                    source_offsets=source_offsets, source_length=source_length,
+                                    cause=safe_failure(error)["reason"])
     if mode == "blocked":
         return blocked(selected["reason"])
+    if prompt is not None:
+        selected.update(writer_payload(store, state, prompt, selected, context, model_result,
+                                       source_offsets, source_length))
     fallback = dict(selected, work=forms[-1])
 
     def render(payload):
@@ -5130,7 +5342,7 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
             scope = prompt_continuation_scope(store, state, complete, [(selected, found)], context)
             compact = {key: complete[key] for key in (
                 "owner_profile", "mode", "intent", "operation", "subject", "constraints",
-                "obligation_ids", "recall_total", "recall_next", "recall_input") if key in complete}
+                "obligation_ids", "recall_total", "recall_next", "recall_input", "writer_instructions") if key in complete}
             if related.get("commands"):
                 compact.setdefault("recall_next", related["commands"][0])
             compact["work"] = forms[-1]
@@ -5182,8 +5394,18 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
     force_scoped = len(selected.get("skill_references", ())) > references or bool(scope["effects"])
 
     def build(work):
-        response = render(dict(selected, work=work))
-        return (response if hook_size(response) <= budget else None), ()
+        payload = dict(selected, work=work)
+        response = render(payload)
+        if hook_size(response) <= budget:
+            return response, ()
+        if writer := payload.get("writer_instructions"):
+            from .instructions import limited_forms
+
+            for form in limited_forms(writer, "The host limit omits some guidance."):
+                response = render(dict(payload, writer_instructions=form))
+                if hook_size(response) <= budget:
+                    return response, ()
+        return None, ()
 
     response = None if force_scoped else fit_work(forms, build)
     if response:
@@ -5201,10 +5423,17 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
                            expand=disclosure._expand("0" * 48))
         if hook_size(render(dict(initial, **provisional))) <= budget:
             _, bounds = disclosure.retain(store, state, full, scope, required=True)
+            if writer := selected.get("writer_instructions"):
+                from .instructions import limited_forms
+
+                initial["writer_instructions"] = next((form for form in (writer, *limited_forms(
+                    writer, "The host limit omits some guidance."))
+                    if hook_size(render(dict(initial, writer_instructions=form, **provisional))) <= budget), writer)
             return disclosure.render(store, state, full, render, initial=dict(initial, **bounds),
                                      budget=budget, size=hook_size, scope=scope,
                                      private_groups=("message_interpretation",))
     return disclosure.render(store, state, full, render, budget=budget, size=hook_size, scope=scope,
+                             initial=dict(fallback, required_before_dependent_action=True),
                              private_groups=("message_interpretation",))
 
 

@@ -675,7 +675,32 @@ def render_report(store, payload):
             if check["status"] != "VERIFIED":
                 raise ValueError(f"report delivery failed at {check['field']}: {check['reason']}")
         payload = report_request
-    return report(payload, settings=read_settings(store), store=store)
+    gaps = []
+    if "writer_response" in payload:
+        payload = dict(payload)
+        response = payload.pop("writer_response")
+        supplied = payload.get("response_context")
+        proposed = response.get("writing_context") if isinstance(response, dict) else None
+        if not isinstance(proposed, dict):
+            gaps.append("The hook response supplies no report writing context.")
+        elif "response_context" in payload and not isinstance(supplied, dict):
+            gaps.append("The direct response context prevents mapping the hook writing context.")
+        else:
+            mapped = dict(supplied or {})
+            for key in ("purpose", "required_content", "writer_view", "communication_review", "unresolved", "template_gap"):
+                if key not in proposed:
+                    continue
+                value = proposed[key]
+                valid = (isinstance(value, list) and all(isinstance(item, str) for item in value)
+                         if key in {"required_content", "unresolved"} else isinstance(value, str))
+                if not valid:
+                    gaps.append(f"The hook writing context has an invalid value for {key}.")
+                elif key in mapped and mapped[key] != value:
+                    gaps.append(f"The direct response context and the hook writing context differ for {key}.")
+                else:
+                    mapped[key] = value
+            payload["response_context"] = mapped
+    return report(payload, settings=read_settings(store), store=store, presentation_gaps=gaps)
 
 
 def hook_reply(result):
@@ -767,13 +792,16 @@ def unblocked(reply):
         route["cause"] = value["reason"]
     if "vpn" in value:
         route["vpn"] = value["vpn"]
-    if "message_access" in value:
-        route["message_access"] = value["message_access"]
+    for key in ("message_access", "writer_instructions"):
+        if key in value:
+            route[key] = value[key]
     operations.refresh_route_digest(route)
     context = operations.hook_context("Routing decision: " + operations.encode(route).decode())
     if operations.hook_size(context) <= operations.delivery_limits()[0]:
         return context
-    return operations.hook_context(f"Engineering Skills gives no route for this prompt: {value['reason']}.")
+    if instructions := route.get("writer_instructions"):
+        return operations.hook_context("Writer instructions: " + operations.encode(instructions).decode())
+    return operations.hook_context("Engineering Skills could not supply the route.")
 
 
 _HOOK_EVENT_TOKEN = object()
@@ -907,19 +935,10 @@ def prompt_reply(store, event):
                                            _source_offsets=event.get("_source_offsets"),
                                            _source_length=event.get("_source_length"),
                                            _model_result=event.get("_model_result"))
-        except (ValueError, KeyError, TypeError, OSError) as exc:
-            # A failure blocks no prompt. Ordinary chat gets no text.
-            if selected is None:
-                return {}
-            try:
-                return operations.scoped_hook_fallback(
-                    store, store.snapshot(), selected, "route-unavailable", permitted=False,
-                    prompt=prompt, context=event.get("task_context"), model_result=event.get("_model_result"),
-                    source_offsets=event.get("_source_offsets"), source_length=event.get("_source_length"))
-            except (ValueError, KeyError, TypeError, OSError):
-                pass
-            return operations.hook_context(f"Engineering Skills gives no route for this prompt: {exc}. "
-                                           "Resolve this before an action that depends on the route.")
+        except (ValueError, KeyError, TypeError, OSError, AttributeError):
+            return operations.writer_fallback(
+                store, prompt, "The hook could not supply the route.",
+                source_offsets=event.get("_source_offsets"), source_length=event.get("_source_length"))
     if command.dreamon_args is not None:
         if dreamon_loop(command):
             return hook_reply(dict(status="BLOCKED", reason="Confirm a DreamOn loop in the trusted local terminal."))
@@ -1052,25 +1071,34 @@ def invoke(store, args):
             with disclosure.prompt_delivery(live=live, capabilities=capabilities, defer=True):
                 if live:
                     disclosure.invalidate(store)
-                captured = incidents.capture_hook(store, event, prompt_hook, operations.hook_size) if live else None
-                reply = captured if captured is not None else prompt_hook(store, event)
+                try:
+                    captured = incidents.capture_hook(store, event, prompt_hook, operations.hook_size) if live else None
+                    reply = captured if captured is not None else prompt_hook(store, event)
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                    if not valid_prompt:
+                        raise
+                    reply = None
                 if (_PROMPT_REFRESH_STOP.get() is False and isinstance(reply, dict)
                         and reply.get("decision") != "block"):
                     from . import project_inventory
 
                     project_inventory.refresh_from_prompt_hook(store)
                 budget, _ = disclosure.hook_limits()
-                if operations.hook_size(reply) <= budget:
-                    try:
-                        return disclosure.publish_rendered(store, reply)
-                    except (OSError, ValueError):
-                        pass
-                fallback = hook_reply(dict(status="UNAVAILABLE", reason="scoped context could not be delivered"))
                 try:
-                    disclosure.publish_rendered(store, fallback)
-                except (OSError, ValueError):
+                    if reply is not None and operations.hook_size(reply) <= budget:
+                        published = disclosure.publish_rendered(store, reply)
+                        if operations.hook_size(published) <= budget:
+                            return published
+                except (OSError, ValueError, TypeError):
                     pass
-                return fallback if operations.hook_size(fallback) <= budget else {}
+                if isinstance(reply, dict) and reply.get("decision") == "block":
+                    fallback = dict(decision="block", reason="The host limit omits the control details.")
+                    return fallback if operations.hook_size(fallback) <= budget else {}
+                if valid_prompt:
+                    prompt, offsets = incidents.user_text_with_offsets(event["prompt"])
+                    return operations.writer_fallback(store, prompt, "The hook could not deliver full guidance.",
+                                                      source_offsets=offsets, source_length=len(event["prompt"]))
+                return {}
         finally:
             _PROMPT_REFRESH_STOP.reset(token)
     given = {name: value for name, value in vars(args).items() if name not in ("action", "session")}

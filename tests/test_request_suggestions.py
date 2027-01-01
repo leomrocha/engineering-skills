@@ -248,7 +248,10 @@ class HookTests(unittest.TestCase):
         for part in ("mechanical-engineer", "Question type: cause", "grants no permission", "The owner decides"):
             self.assertIn(part, text)
         summary, annotation = text.split(" Message access: ", 1)
-        self.assertNotIn(prompt, text)
+        summary, writer = summary.split(" Writer instructions: ", 1)
+        self.assertNotIn(prompt, summary)
+        self.assertNotIn("message_interpretation", text)
+        self.assertEqual(json.loads(writer)["responses"][0]["question"], prompt)
         access = json.loads(annotation)
         self.assertEqual(access["text_characters"], len(prompt))
         self.assertEqual(access["source_spans"], [dict(start=0, end=len(prompt))])

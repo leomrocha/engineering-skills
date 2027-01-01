@@ -2911,7 +2911,8 @@ def _open_points(gaps, fields):
     return "\n\n".join(blocks)
 
 
-def report(request, *, settings=None, store=None, state=None, writer=None, cache=None, terminology=None):
+def report(request, *, settings=None, store=None, state=None, writer=None, cache=None, terminology=None,
+           presentation_gaps=()):
     """Render supplied evidence and the project records that the sections name. Isolate section failures."""
     require(type(request) is dict, "request: expected report object")
     absent = [field for field in ("request_id",) if request.get(field) is None]
@@ -2920,8 +2921,8 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
     if "report_id" in request:
         identifier(request["report_id"])
     view = request.get("view")
-    context = request.get("response_context")
-    proposed = context.get("writer_view") if isinstance(context, dict) else None
+    response_context = request.get("response_context")
+    proposed = response_context.get("writer_view") if isinstance(response_context, dict) else None
     supplied_sections = request.get("sections")
     if ("view" not in request and isinstance(proposed, str) and proposed in VIEW_SECTIONS and isinstance(supplied_sections, list) and supplied_sections
             and all(isinstance(row, dict) and row.get("kind") in VIEW_SECTIONS[proposed] for row in supplied_sections)):
@@ -3013,8 +3014,9 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
     kinds = [s.get("kind") if isinstance(s, dict) else None for s in sections]
     output = []
     errors = [dict(section="request", kind="request", reason=f"The request states no {_listed(absent)}")] if absent else []
-    if isinstance(context, dict) and isinstance(context.get("template_gap"), str):
-        errors.append(dict(section="request", kind="template", reason=context["template_gap"]))
+    errors.extend(dict(section="request", kind="presentation", reason=reason) for reason in presentation_gaps)
+    if isinstance(response_context, dict) and isinstance(response_context.get("template_gap"), str):
+        errors.append(dict(section="request", kind="template", reason=response_context["template_gap"]))
     review = request.get("engineering_review")
     if review is None and stored_job is not None and stored_job.get("status") == "VERIFIED":
         review = (stored_job.get("evidence") or {}).get("engineering_review")

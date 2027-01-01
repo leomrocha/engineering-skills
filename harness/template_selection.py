@@ -22,9 +22,10 @@ def _hash(path):
 def catalogue():
     """Read the guide's template pins and validate each template and its companions."""
     try:
-        guide = GUIDE.read_text(encoding="utf-8")
-    except OSError as exc:
-        return {"entries": [], "excluded": [], "gaps": [str(exc)]}
+        guide_bytes = GUIDE.read_bytes()
+        guide = guide_bytes.decode("utf-8")
+    except (OSError, UnicodeError):
+        return {"entries": [], "excluded": [], "gaps": ["The local document guide is unavailable."]}
     pins = dict(re.findall(r"\]\(bmad/([^)]*)\).*?`([0-9a-f]{64})`", guide))
     revision_match = re.search(r"BMAD Method supplies these originals at \[commit `([0-9a-f]{40})`\]", guide)
     revision = revision_match.group(1) if revision_match else None
@@ -60,11 +61,17 @@ def catalogue():
                                 id=fields["template"], version=fields["version"],
                                 revision=revision,
                                 digest=pins[name], path=str(path.relative_to(ROOT)),
+                                guide=dict(path=str(GUIDE.relative_to(ROOT)),
+                                           sha256=hashlib.sha256(guide_bytes).hexdigest()),
                                 description=fields["description"], not_for=fields["not_for"],
                                 domain=fields.get("domain"), reader=fields.get("reader"),
                                 output_type=fields.get("output_type"),
                                 companions={key: pins[key] for key in (fields["guidance"], fields["rubric"])}))
-        except (OSError, UnicodeError, IndexError, ValueError) as exc:
+        except (OSError, UnicodeError, IndexError):
+            reason = "The template source is missing, unreadable or has invalid metadata."
+            excluded.append(dict(path=str(path.relative_to(ROOT)), reason=reason))
+            gaps.append(f"{name}. {reason}")
+        except ValueError as exc:
             excluded.append(dict(path=str(path.relative_to(ROOT)), reason=str(exc)))
             gaps.append(f"{name}: {exc}")
     mappings = {}
@@ -165,19 +172,21 @@ def document_guidance(request, limit=3, *, context=None, model_result=None):
     found = catalogue()
     mappings = found.get("mappings", {})
     entries = [dict(row, purpose=mappings.get(row["id"])) for row in found["entries"]]
-    stated = [row for row in entries if row.get("purpose") and row["purpose"].casefold() in request.casefold()]
+    stated_purposes = {purpose for purpose in mappings.values() if purpose.casefold() in request.casefold()}
+    if re.search(r"\b(?:software|engineering|architecture|architectural)\b[^.!?;]*\bdesign proposal\b"
+                 r"|\bdesign proposal\b", request, re.I):
+        stated_purposes.add("technical proposal")
     named = [ident for ident in mappings if re.search(r"(?<![\w-])" + re.escape(ident) + r"(?![\w-])", request, re.I)]
-    if explicit := re.search(r"\buse\s+`?([a-z][a-z0-9]*-[a-z0-9-]+)`?\b", request, re.I):
-        if explicit[1] not in named:
-            named.append(explicit[1])
+    named.extend(match[1].casefold() for match in re.finditer(r"\buse\s+`?([a-z][a-z0-9]*-[a-z0-9-]+)`?\b", request, re.I)
+                 if match[1].casefold() not in named)
+    named = list(dict.fromkeys(named))
     context = context if isinstance(context, dict) else {}
     scope = {key: context[key] for key in ("stage", "domain", "reader") if isinstance(context.get(key), str) and context[key]}
     evidence = {key: "validated task receipt" for key in scope}
-    stated_purposes = {row["purpose"] for row in stated}
     if len(stated_purposes) == 1:
-        scope["purpose"] = stated_purposes.pop()
+        scope["purpose"] = next(iter(stated_purposes))
         evidence["purpose"] = "explicit request"
-    elif isinstance(context.get("purpose"), str):
+    elif not stated_purposes and isinstance(context.get("purpose"), str):
         purposes = {value for value in mappings.values() if value.casefold() in context["purpose"].casefold()}
         if len(purposes) == 1:
             scope["purpose"] = purposes.pop()
@@ -198,6 +207,11 @@ def document_guidance(request, limit=3, *, context=None, model_result=None):
                 evidence["domain"] = dict(source="classifier", score=highest)
     result = compare(scope, entries, limit, request=request)
     result.update(gaps=found["gaps"], catalogue_exclusions=found["excluded"], scope=scope, scope_evidence=evidence)
+    if len(stated_purposes) > 1:
+        result["unresolved"] = ["document purpose"]
+        result["purposes"] = sorted(stated_purposes)
+    if re.search(r"\bpost[- ]?mortem\b", request, re.I):
+        result["template_gap"] = "No pinned postmortem template exists in the local guide."
     applicable = None
     use = context.get("report_use")
     required_scope = ("project", "reader", "purpose", "medium")
@@ -230,7 +244,8 @@ def document_guidance(request, limit=3, *, context=None, model_result=None):
         if applicable and applicable.get("choice") and applicable["choice"] != named[0]:
             result["mismatch"] = "The explicit template differs from the project decision."
     elif len(named) > 1:
-        result["unresolved"] = ["multiple explicit templates"]
+        result.setdefault("unresolved", []).append("multiple explicit templates")
+        result["explicit_choices"] = named
     elif applicable and applicable.get("choice"):
         result.update(choice=applicable["choice"], basis="project decision")
     elif isinstance(context.get("prior_template"), dict):
@@ -242,4 +257,24 @@ def document_guidance(request, limit=3, *, context=None, model_result=None):
                 result["revision_conflict"] = dict(id=prior["id"], reason="template purpose differs from request")
             else:
                 result.update(choice=prior["id"], basis="revision continuity")
+    choice = result.get("choice")
+    eligible = {row["id"]: row for row in result["candidates"]}
+    if result.get("basis") == "explicit request" and not scope.get("purpose") and len(stated_purposes) < 2:
+        # An exact identifier can supply the purpose. Access and source checks still apply.
+        eligible = {row["id"]: row for row in compare(dict(scope, purpose=mappings.get(choice)), entries,
+                                                       limit, request=request)["candidates"]}
+    if choice is None and not (result.get("unresolved") or result.get("project_conflict") or result.get("revision_conflict")):
+        ranked = result["candidates"]
+        best = [row["id"] for row in ranked if row["score"] == ranked[0]["score"]]
+        if len(best) == 1:
+            choice = best[0]
+            result.update(recommendation=choice, basis="request and template properties")
+        elif best:
+            result["ties"] = best
+    if choice and choice in eligible:
+        result["reference"] = {key: eligible[choice][key] for key in
+                               ("id", "path", "version", "revision", "digest", "guide", "companions")
+                               if key in eligible[choice]}
+    elif choice:
+        result.setdefault("unresolved", []).append("usable template source or matching purpose")
     return result
