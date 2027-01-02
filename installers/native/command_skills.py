@@ -35,7 +35,8 @@ DREAMON_GUIDANCE = (
 DREAMON_PROCESS = (
     "## Complete process of a run", "",
     "1. When the context already names the run ID of this prompt, the run works in its own process. Start no second "
-    "run. Read its progress with `eng_sk /eng_sk_dreamon status`. The user stops it with `/eng_sk_dreamon stop`. "
+    "run. Read its progress with the returned status command. For a selected pass use `status --pass PASS_ID`. "
+    "The user stops it with `/eng_sk_dreamon stop`. "
     "Otherwise run `eng_sk /eng_sk_dreamon run` with the options of the user.",
     "When the user names a file, a folder, a level, a log reference or words, add `--focus TEXT` for each one. "
     "`eng_sk /eng_sk_dreamon review --focus TEXT` lists the findings of a focus without a run. When you prepare the answers "
@@ -55,13 +56,13 @@ DREAMON_PROCESS = (
     "answer with `eng_sk record` in the `dreamon_advice` envelope. Each field needs one source and one quoted "
     "text. A field without a source stays out. When `correction_format` is present, the helper also writes the "
     "smallest correction with one failing test as the patch `tmp/ID.patch`. It changes no other file.",
-    "When the field `levels` of the status counts bugs `without` a level, start one more helper before the others. It reads "
+    "For an unscoped run, when the field `levels` of the status counts bugs `without` a level, start one more helper before the others. It reads "
     "`eng_sk /eng_sk_dreamon level` and returns the levels with `eng_sk record` in the `dreamon_levels` envelope. "
     "DreamOn takes the highest level first.",
     "5. The start of the run by the user or by the coordinating agent permits its helpers, corrections, tests and local "
     "commits in this project. DreamOn applies a returned patch itself: the named test must fail before the patch and "
     "pass after it. `--fixes N` is the number of corrections of one run. The default is 5. When the run ended and an "
-    "answer came later, run `eng_sk /eng_sk_dreamon run` once. Report each committed correction, the examined count, the total, each stop "
+    "answer came later, use the returned `resume_command` for a selected pass; for an unscoped run use `eng_sk /eng_sk_dreamon run` once. Report each committed correction, the examined count, the total, each stop "
     "with its count, the refused fields with their reasons and the continuation. Report the assignments that wait "
     "beyond the limit.",
     "6. When the client can start no helper, say that helpers are unavailable. The assignments stay saved.", "",
