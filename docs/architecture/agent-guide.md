@@ -203,6 +203,8 @@ uv sync --check --locked --offline --inexact --no-python-downloads --no-build --
 
 A successful check reports no changes. A different interpreter requires correction of the launcher. A cache or permission error leaves the package check incomplete. Keep the existing cache for direct model URLs. Never interpret a failed metadata read as a stale lock or a missing package. When the check identifies missing distributions, run `uv sync --locked --inexact` with the same extras. If an authorized dependency change invalidates the lock, run `uv lock` without a general upgrade, inspect the diff and repeat the check. Verify the affected imports through `uv run --offline --no-sync python -B`. Keep isolation active when the test runner refuses a runtime. Record a failed development operation, its cause and the recovery in the same journal as the resulting correction.
 
+The [shared execution obligation](../../harness/requests.py) supplies test failure diagnosis and repair instructions to the prompt hook and delegated execution assignments. The obligation preserves the owner's authorization for each action.
+
 ## Run the tests on a PostgreSQL server
 
 The server tests need a disposable PostgreSQL server and the driver `psycopg`. Two variables name the server: `ENG_SK_TEST_POSTGRES` holds `HOST:PORT`, and `ENG_SK_TEST_POSTGRES_PASSWORD_FILE` holds the path of a file with the password of the user `postgres`. Put the password in no command and in no log. The tests create their own databases and roles, and they remove both.

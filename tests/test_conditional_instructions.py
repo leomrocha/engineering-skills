@@ -204,6 +204,19 @@ class HookInstructions(test_functional_recall.RecallProject):
                 if "digest" in route:
                     self.assertEqual(route["digest"], digest({key: value for key, value in route.items() if key != "digest"}))
 
+    def test_execution_hook_delivers_test_failure_repair_without_widening_review(self):
+        for prompt, execution in (("Fix the parser.", True), ("Review the parser. Do not edit any file.", False)):
+            work = instructions(self.hook(prompt)["hookSpecificOutput"]["additionalContext"])
+            texts = {row["id"]: row["text"] for row in work["obligations"]}
+            self.assertEqual("check-authorization-before-effect" in texts, execution)
+            self.assertEqual(work["authority"], "NONE")
+            if execution:
+                text = texts["check-authorization-before-effect"]
+                for phrase in ("fails or raises an error", "continue independent work", "A test failure alone must never stop the task.", "earlier revision", "current requirement", "authorized repair scope", "test, the code, or both", "rerun the affected checks", "Never weaken a valid check"):
+                    self.assertIn(phrase, text)
+            else:
+                self.assertEqual(work["permissions"]["edit"]["state"], "refused")
+
     def test_conversation_and_a_restriction_alone_keep_their_reply(self):
         for prompt in ("hello", "Thank you, see you tomorrow.", "Check the weather in Paris.", "Remember to buy milk.",
                        "Write a birthday poem.", "Do not touch bay 4."):
@@ -331,6 +344,18 @@ class DelegatedWork(test_functional_recall.RecallProject):
                 self.assertIn(wanted, [row["id"] for row in work["obligations"]])
                 self.assertEqual([row["path"] for row in reply["assignment"]["instructions"]["items"]], ["AGENTS.md"])
         self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    def test_execution_assignment_delivers_test_failure_repair_without_widening_review(self):
+        for request, task, execution in (("Fix the parser.", "Fix the parser.", True),
+                                         ("Review the parser. Do not edit any file.", "Review the parser.", False)):
+            work = self.send(request, task)["assignment"]["work"]
+            texts = {row["id"]: row["text"] for row in work["obligations"]}
+            self.assertEqual("check-authorization-before-effect" in texts, execution)
+            self.assertEqual(work["authority"], "NONE")
+            if execution:
+                self.assertEqual(texts["check-authorization-before-effect"], requests.OBLIGATIONS["check-authorization-before-effect"][1])
+            else:
+                self.assertEqual(work["permissions"]["edit"]["state"], "refused")
 
     def test_the_assignment_holds_no_digest_of_a_file(self):
         reply = self.review()

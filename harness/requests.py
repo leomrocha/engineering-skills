@@ -469,7 +469,7 @@ OBLIGATIONS = {
     "keep-each-possible-cause": ("investigation", "Keep each possible cause with the evidence for and against it. Name the observation that decides. State no cause as the answer before that observation."),
     "define-checks-before-inspection": ("review", "Define the checks before the inspection. Report each finding with its location. Change nothing that is under review."),
     "give-source-beside-claim": ("writing", "Give the source beside each claim. Keep the source wording, values and units. Name what is missing."),
-    "check-authorization-before-effect": ("execution", "Check the authorization for the exact action and target before the effect. Read the target back after it."),
+    "check-authorization-before-effect": ("execution", "Check the authorization for the exact action and target before the effect. Read the target back after it. When a test fails or raises an error, continue independent work. A test failure alone must never stop the task. Find the cause even if an earlier revision fails the same test. Compare the test and code with the current requirement. Within the authorized repair scope, fix the test, the code, or both, and rerun the affected checks. Never weaken a valid check to make it pass."),
     "stop-named-work-only": ("cancellation", "Stop the named work only. Keep its results and continue no stopped work."),
     "label-proposals": ("advice", "Advice gives no permission to change. Label each proposal as a proposal."),
     "leave-named-object-unchanged": ("edit", "Leave each explicitly excluded object unchanged."),
