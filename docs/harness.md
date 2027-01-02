@@ -1063,19 +1063,33 @@ For a scoped project-evidence lookup, add `"evidence_lookup": {"query": "...", "
 
 The return holds only `assignment_digest`, `read` (an object mapping each assigned input path to its observed SHA-256), `obligations` (one row per assigned ID with `state`, `reason` and `evidence` as a list of `{ "path": "project-relative/path", "sha256": "64-hex-digest" }`), `written` (a list of paths) and `retained` (a list of texts). An advertised `return_version` may also appear. Do not send a `summary`, `checks`, `report` or any other extra field inside `result`; put explanation in a named report file and cite its digest as obligation evidence. Read each input's bytes instead of copying a receipt pin. Write the report before hashing it, then keep it unchanged during the check. A rejected return retains its failed check; correct the return and run the same checker again. The check gives one of three results:
 
-- `PASS` (exit code 0): the receiver read each file, each output exists, each obligation has evidence that agrees with a project file, and the check found no named or pinned effect that the words of the request refuse. An unchanged instruction or input is no evidence.
-- `UNKNOWN` (exit code 1): a needed fact is absent. `missing` names an obligation without a row or evidence, a file that the receiver did not read, an absent output, a changed or new file in `outputs` that `written` does not name, a kept text without an object of the request, or an instruction file or owner rule that changed after the assignment.
-- `FAIL` (exit code 1): a fact contradicts the assignment, for example a digest that differs, a changed input, a change of a present file without permission, a file out of `outputs`, or a kept fact without a request to remember. `contradictions` names each one.
+- `PASS` (exit code 0): the receiver read each file, each output exists, each obligation has matching project evidence, and the check found no unexplained change or refused worker effect. Unchanged inputs, instructions and sibling writes alone supply no evidence that the worker applied an obligation.
+- `UNKNOWN` (exit code 1): a needed fact is absent. `missing` names absent obligation evidence, a missing or stale read, an absent output, an unattributed change, a kept text without an object of the request, or a changed owner rule.
+- `FAIL` (exit code 1): a fact contradicts the assignment. `contradictions` names each mismatching digest, refused worker effect, conflicting ownership claim or kept fact without a request to remember.
 
 When the memory request names a quantity dimension, the checker compares it with the dimensions of recognized units in the retained text. For `remember its voltage`, `E4: 24 V` can support a verified return. `E4: 20 kg` gives `UNKNOWN` because the text gives mass for that same panel.
 
-A malformed object gives exit code 2. The check does not prove that the work is correct. It finds no write and no kept fact that the receiver does not name, except a change of a file that the receipt pins and a new file in `outputs`. The words decide, in English and French: a synonym of a refused object stays unknown to both commands.
+A malformed object gives exit code 2. The checker verifies the return contract. Its filesystem scan covers files that the receipt pins and new files in `outputs`. The checker also checks each reported write and retained text. The English and French parsers can miss a synonym of a refused object.
 
 Run the demonstration from a source checkout. It uses invented records in a disposable project:
 
 ```sh
 uv run --offline --no-sync python -B benchmarks/conditional_instructions.py
 ```
+
+### Check writes during parallel assignments
+
+The checker lists observed filesystem changes separately in `workspace_changes` when it lacks a worker claim or receives conflicting ownership evidence. An unattributed change gives `UNKNOWN`. The checker continues to verify the worker's own output and obligations.
+
+The coordinator can supply `concurrent_writes` beside `receipt` and `result`. Each observation contains the original `receipt` from the other assignment and a `writes` object mapping the independently verified paths to their current SHA-256 digests. For example, a coordinator with both receipts and a confirmed sibling write can build the check request with `jq`.
+
+```sh
+jq --arg sha "$observed_sha256" --slurpfile sibling sibling.receipt.json \
+  '. + {concurrent_writes: [{receipt: $sibling[0], writes: {"notes.md": $sha}}]}' check.json \
+  | eng_sk delegate --check
+```
+
+The coordinator obtains the path and digest from its own observation of the sibling assignment's write. The checker requires a distinct assignment, a permitted sibling output, a common previous digest or file absence, and the exact current digest. The worker's `result` accepts no concurrent observation. A matching observation classifies the change as `concurrent` and clears the missing write for that path. If the worker and a sibling claim changes to the same file from the same previous digest, the checker reports a conflict. If the sibling digest differs from the current digest and the worker claims no change, the checker leaves ownership open while independent checks proceed. Keep the original result and retry with verified evidence. If a sibling changes a required input or instruction, issue a new assignment against the current digest and check the affected work again.
 
 ### Name installer outputs before applying a preview
 
@@ -1128,7 +1142,7 @@ For a chat return, keep the assignment receipt with the coordinator. Use the act
 
 For an issued chat return, cite the portion of the reply relevant to each duty. A span covering the entire reply does not establish a duty. The independent reviewer must match the issued reviewer, case, input, artifact revision, discipline, duties and permitted source locators. The review carries `evidence.handoff_scope` with `case`, `input_digest` and `artifact_revision`. The review status remains separate from transport, effect observation and owner decisions. A legacy receipt can show transport evidence while the current assignment remains unverified. A host library can supply a trusted live coordinator lookup when assignment metadata must remain in memory. An unavailable lookup blocks checks that require the current issue. Chat bodies remain in memory in both cases.
 
-A coordinator can supply exact observed writes from the same verified worker and assignment. An independently observed undeclared write fails the effect check. A change attributed only to unrelated concurrent work supplies no worker evidence. The checker reports unknown effects when independent observation is unavailable. The engineering reviewer still checks whether the evidence establishes the requested result. An optional independent review names the assignment and delivery digests and applies the named discipline checks. Its verdict stays separate from the return-format result.
+A coordinator can supply exact observed writes from the same verified worker and assignment. For a current issue, an independently observed undeclared write fails the effect check. A legacy return with an observed but undeclared write records the missing declaration. A change that only a concurrent assignment made supplies no evidence that the checked worker acted. The checker reports unknown effects when independent observation is unavailable. The engineering reviewer still checks whether the evidence establishes the requested result. An optional independent review names the assignment and delivery digests and applies the named discipline checks. Its verdict stays separate from the return-format result.
 
 ### Request a bounded discussion
 

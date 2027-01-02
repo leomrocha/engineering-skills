@@ -393,6 +393,9 @@ class DelegatedWork(test_functional_recall.RecallProject):
                 self.assertTrue(any(reason in row for row in found["contradictions"]), found["contradictions"])
         (self.project / "wiring.md").write_text("Panel E4 uses 12 V.\n")
         found = self.check(reply, result)
+        self.assertEqual(found["result"], "UNKNOWN")
+        self.assertEqual([(row["path"], row["state"]) for row in found["workspace_changes"]], [("wiring.md", "unattributed")])
+        found = self.check(reply, dict(result, written=[*result["written"], "wiring.md"]))
         self.assertEqual((found["result"], [row["path"] for row in found["effects"] if row["state"] == "refused"]), ("FAIL", ["wiring.md"]))
 
     def test_each_absent_fact_gives_unknown(self):
@@ -555,9 +558,11 @@ class DelegationLimits(test_functional_recall.RecallProject):
         found = self.check(reply)
         self.assertEqual((found["result"], [row["id"] for row in found["missing"] if row["field"] == "written"]), ("UNKNOWN", ["docs/new.md"]))
         self.put("docs/a.md", "b")
-        for written in (["docs/new.md"], ["docs/new.md", "docs/a.md"]):
-            found = self.check(reply, written)
-            self.assertEqual((found["result"], [row["path"] for row in found["effects"] if row["state"] == "refused"]), ("FAIL", ["docs/a.md"]))
+        found = self.check(reply, ["docs/new.md"])
+        self.assertEqual(found["result"], "UNKNOWN")
+        self.assertEqual([(row["path"], row["state"]) for row in found["workspace_changes"]], [("docs/a.md", "unattributed")])
+        found = self.check(reply, ["docs/new.md", "docs/a.md"])
+        self.assertEqual((found["result"], [row["path"] for row in found["effects"] if row["state"] == "refused"]), ("FAIL", ["docs/a.md"]))
 
     def test_return_skips_replaced_output_paths_and_checks_independent_files(self):
         for folder, place, target in (("first", "first", "docs"), ("second", "second/src", "."),

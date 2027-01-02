@@ -12,6 +12,8 @@
 
 - The delegation request parser recognizes applying an addition to a file as an edit request. The [installer assignment procedure](docs/harness.md#name-installer-outputs-before-applying-a-preview) names exact outputs from the preview before apply.
 
+- The delegation checker distinguishes independently verified concurrent writes from worker effects and keeps missing attribution and stale input checks visible.
+
 - DreamOn runs exact group or task selections and resumes them from their saved pass. The pass retains the original finding revisions and representative mappings.
 
 - DreamOn lists retained cause groups and tasks in a read-only project snapshot, with exact selectors, revision pins and evidence gaps.

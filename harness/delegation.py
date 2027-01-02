@@ -22,7 +22,8 @@ def return_protocol():
 
 
 SCOPE = ("The check compares the named files, digests and evidence with the assignment. It does not prove that the work is correct. "
-         "It finds no write and no kept text that the receiver does not name, except a change of a file of the receipt and a new file in `outputs`.")
+         "It checks reported writes and distinguishes filesystem changes from worker effects. "
+         "Its filesystem scan covers pinned files and new files in `outputs`.")
 # Words that name no object of a restriction: "any file" concerns each file.
 _GENERAL = {"anything", "nothing", "something", "everything", "file", "fichier", "aucun", "aucune", "rien", "content",
             "without", "sans", "unchanged", "untouched", "leave", "keep", "no", "never", "avoid", "must", "folder", "directory",
@@ -526,9 +527,55 @@ def _result(value, assignment):
     return read, found, value.get("written"), value.get("retained")
 
 
+def _in_outputs(store, name, outputs):
+    return _direct_output(store, name) and any(
+        name == place or name.startswith(place + "/") and (store.project / place).is_dir() for place in outputs)
+
+
+def _write_refusal(store, assignment, name, existing, outputs):
+    if not _in_outputs(store, name, outputs):
+        return "the assignment does not name the file in `outputs`"
+    edit = assignment["work"]["permissions"]["edit"]
+    if existing and edit["state"] not in ("requested", "limited"):
+        return f"the state of the permission edit is {edit['state']}"
+    limit = _refused_file(edit["refused"], name, store.project, new=not existing)
+    return f"the request refuses it: {limit}" if limit else None
+
+
+def _concurrent_writes(store, given, assignment, before, changes):
+    """Check coordinator-held sibling receipts against the exact shared file versions."""
+    require(type(given) is list, "concurrent_writes: expected a list of coordinator observations")
+    verified, alternate, gaps = {}, {}, {}
+    for row in given:
+        _fields(row, ("receipt", "writes"), (), "concurrent_writes")
+        receipt, writes = row["receipt"], row["writes"]
+        sibling = _receipt(store, receipt)
+        outputs = [place for place in sibling["outputs"] if _direct_output(store, place)]
+        require(type(writes) is dict and all(_clean(path) == path and type(pin) is str and SHA256.fullmatch(pin)
+                for path, pin in writes.items()), "concurrent_writes.writes: expected a direct path and SHA-256 for each write")
+        for path, pin in writes.items():
+            if path not in changes:
+                continue
+            previous = receipt["existing_outputs"].get(path, receipt["files"].get(path))
+            reason = (
+                "the observation names the assignment under check" if sibling["digest"] == assignment["digest"] else
+                "the observation does not match the previous file digest" if previous != before.get(path) else
+                _write_refusal(store, sibling, path, previous is not None, outputs)
+            )
+            if reason:
+                gaps.setdefault(path, []).append(reason)
+            elif pin != changes[path]:
+                gaps.setdefault(path, []).append("the observed sibling digest differs from the current file digest")
+                if pin != previous:
+                    alternate.setdefault(path, set()).add(sibling["digest"])
+            else:
+                verified.setdefault(path, set()).add(sibling["digest"])
+    return verified, alternate, gaps
+
+
 def check_delegation(store, value, *, live_current=None, observe_worker=None):
     """Check a return. A trusted host callback supplies separately observed phases and writes."""
-    _fields(value, ("receipt", "result"), ("delivery", "review", "worker_checks"), "delegate --check")
+    _fields(value, ("receipt", "result"), ("delivery", "review", "worker_checks", "concurrent_writes"), "delegate --check")
     state = store.snapshot()
     effective = resolve(store, state)
     require(effective["harness"], "harness off")
@@ -585,7 +632,6 @@ def check_delegation(store, value, *, live_current=None, observe_worker=None):
         failed.append(f"the result names the assignment {shortened(result['assignment_digest'], 64)} and the receipt holds {assignment['digest']}")
 
     policy = {os.path.relpath(path, store.project): pin for path, pin in effective["rule_files"].items()}
-    present = {name: policy.get(name) if name not in assignment["inputs"] else _file_digest(store, name) for name in receipt["files"]}
 
     direct = []
     for place in outputs:
@@ -595,18 +641,6 @@ def check_delegation(store, value, *, live_current=None, observe_worker=None):
             absent("outputs", "the output is no longer a direct project path", id=place)
     outputs = direct
 
-    def in_outputs(name):
-        return any(name == place or name.startswith(place + "/") and (store.project / place).is_dir() for place in outputs)
-
-    def edit_refusal(name):
-        """The reason why the assignment refuses a change of an existing file, or None."""
-        if not in_outputs(name):
-            return "the assignment does not name the file in `outputs`"
-        if permissions["edit"]["state"] not in ("requested", "limited"):
-            return f"the state of the permission edit is {permissions['edit']['state']}"
-        limit = _refused_file(permissions["edit"]["refused"], name, store.project)
-        return f"the request refuses it: {limit}" if limit else None
-
     effects = []
 
     def effect(path, permission, refusal, allowed, **more):
@@ -614,31 +648,67 @@ def check_delegation(store, value, *, live_current=None, observe_worker=None):
         if refusal:
             failed.append(f"{path or 'memory'}: {refusal}")
 
-    earlier = {**receipt["existing_outputs"], **{name: receipt["files"][name] for name in assignment["inputs"]}}
-    changed = [name for name, pin in earlier.items() if _file_digest(store, name) != pin]
+    earlier = {**receipt["existing_outputs"], **receipt["files"]}
+    current_files = {name: _file_digest(store, name) for name in earlier}
+    changed = {name: pin for name, pin in current_files.items() if pin != earlier[name]}
     named = {_clean(name) for name in written or ()}
-    # The result needs each new file of an output too. A receiver can leave it out.
-    added = [name for place in outputs for name in _output_files(store, place) if name not in earlier and name not in receipt["files"]]
-    for name in dict.fromkeys([*changed, *(written or ()), *(name for name in added if name not in named)]):
+    added = {name: _file_digest(store, name) for place in outputs for name in _output_files(store, place) if name not in earlier}
+    changes = {**changed, **added}
+    concurrent, alternate, attribution_gaps = _concurrent_writes(
+        store, value.get("concurrent_writes", []), assignment, earlier, changes)
+
+    observed, effect_state, review = [], "UNKNOWN", "REQUIRED"
+    if attestation:
+        delivery_record = value["delivery"]
+        if current:
+            delivery_record = dict(delivery_record, observed_writes=host_writes)
+        observed, conflicts, effect_state = observed_effects(
+            store, assignment, delivery_record,
+            lambda path: _write_refusal(store, assignment, path, path in earlier, outputs), _file_digest,
+            expected_paths=set(written or ()) if current else None)
+        failed.extend(conflicts)
+    observed_paths = {row["path"] for row in observed}
+
+    for name in dict.fromkeys(written or ()):
         clean = _clean(name)
         if clean is None:
             effect(name, "edit", "the path is out of the project", "")
-        elif clean in earlier or clean in receipt["files"]:
-            if name in changed or clean not in changed:
-                effect(clean, "edit", edit_refusal(clean), "the assignment names the file in `outputs` and the request asks for a change")
-        elif not in_outputs(clean):
-            effect(clean, "edit", "the assignment does not name the file in `outputs`", "")
         else:
-            limit = _refused_file(permissions["edit"]["refused"], clean, store.project, new=True)
-            effect(clean, None, f"the request refuses it: {limit}" if limit else None, "a new file that the assignment names in `outputs`")
-            if _file_digest(store, clean) is None:
+            existing = clean in earlier
+            refusal = _write_refusal(store, assignment, clean, existing, outputs)
+            new = not existing and _in_outputs(store, clean, outputs)
+            effect(clean, None if new else "edit", refusal, "a new file that the assignment names in `outputs`" if new else
+                   "the assignment names the file in `outputs` and the request asks for a change")
+            if new and clean not in added and _file_digest(store, clean) is None:
                 absent("written", "the effects; the file is absent, a link or out of the project", id=clean)
     if written is None:
         absent("written", "the effects; the result does not name the written files")
-    else:
-        for name in dict.fromkeys([*changed, *added]):
-            if name not in named:
-                absent("written", f"the effects; the file {'changed' if name in earlier else 'is new'} and the result does not name it", id=name)
+    if attestation and not current:
+        for name in sorted(observed_paths - named):
+            absent("written", "the effects; the worker observation names a write that the result omits", id=name)
+
+    workspace_changes, sibling_only = [], set()
+    for name, pin in changes.items():
+        siblings = sorted(concurrent.get(name, set()) | alternate.get(name, set()))
+        claimed = name in named or name in observed_paths
+        if claimed and not siblings:
+            continue
+        if claimed:
+            state_word = "conflict"
+            reason = ("the worker claims a file that a concurrent assignment changed to a different digest" if name in alternate else
+                      "the worker and a concurrent assignment claim the same file change")
+            failed.append(f"{name}: {reason}")
+        elif len(siblings) == 1 and name not in alternate:
+            state_word, reason = "concurrent", "the coordinator verified the same file change for a different assignment"
+            sibling_only.add(name)
+        else:
+            state_word = "unattributed"
+            reason = ("more than one concurrent assignment claims the file change" if siblings else
+                      "the receipt does not identify who changed the file")
+            absent("written", f"the effects; {reason}", id=name)
+        workspace_changes.append(dict(path=name, state=state_word, reason=reason, sha256=pin,
+                                      concurrent_assignments=siblings, **({"observation_gaps": attribution_gaps[name]}
+                                                                        if name in attribution_gaps else {})))
     for name in outputs:
         if not (store.project / name).exists():
             absent("outputs", "the outputs; the file is absent", id=name)
@@ -672,11 +742,13 @@ def check_delegation(store, value, *, live_current=None, observe_worker=None):
         effect(None, "memory", f"the request refuses it: {limit}" if limit else None if memory in ("requested", "limited") else
                f"the state of the permission memory is {memory}", "the request asks to keep a fact", text=kept)
     refused = {row["path"] for row in effects if row["state"] == "refused"}
-    edited = {name for name in changed if name not in refused}
+    refused.update(row["path"] for row in observed if row["permission"] != "allowed")
+    edited = (named | observed_paths) & (changed.keys() - refused - concurrent.keys() - alternate.keys())
 
     instructions = []
     for name, pin in receipt["files"].items():
-        now, seen = present[name], read.get(name)
+        now = current_files[name] if name in assignment["inputs"] else policy.get(name)
+        seen = read.get(name)
         if seen is None:
             row = "not_read", "the result gives no digest for the file"
             absent("read", "the instructions; the result gives no digest for the file", id=name)
@@ -724,10 +796,13 @@ def check_delegation(store, value, *, live_current=None, observe_worker=None):
         else:
             pins = [(proof["path"], proof["sha256"], _file_digest(store, proof["path"])) for proof in row["evidence"]]
             differs, unread = [name for name, pin, now in pins if now and now != pin], [name for name, _, now in pins if now is None]
-            given = [name for name, pin, now in pins if receipt["files"].get(_clean(name) or name) == now]
+            unchanged = {name for name, _, now in pins if receipt["files"].get(_clean(name) or name) == now}
+            concurrent_proof = {name for name, _, _ in pins if _clean(name) in sibling_only}
+            no_use = ("the evidence names only unchanged inputs, instructions or concurrent writes; they show no use"
+                      if concurrent_proof else "the evidence names only unchanged instructions or inputs; they show no use")
             answer = ("not_verified", f"the digest differs for {', '.join(differs)}") if differs else (
                 "not_verified", f"absent, a link or out of the project: {', '.join(unread)}") if unread else (
-                "not_verified", "the evidence names only unchanged instructions or inputs; they show no use") if len(given) == len(pins) else (
+                "not_verified", no_use) if all(name in unchanged or name in concurrent_proof for name, _, _ in pins) else (
                 "verified", "the project holds each named file with the stated digest")
             if differs:
                 failed.append(f"{ident}: {answer[1]}")
@@ -737,22 +812,10 @@ def check_delegation(store, value, *, live_current=None, observe_worker=None):
     unknown = [ident for ident in stated if ident not in {item["id"] for item in assignment["work"]["obligations"]}]
     if current and attestation["limits_exceeded"]:
         failed.append("the observed return exceeds the issued time or call budget")
-    observed, effect_state, review = [], "UNKNOWN", "REQUIRED"
     if attestation:
         if "review" in value:
             review = check_review(store, assignment, attestation, value["review"])
-        delivery_record = value["delivery"]
         if current:
-            delivery_record = dict(delivery_record, observed_writes=host_writes)
-        observed, conflicts, effect_state = observed_effects(
-            store, assignment, delivery_record,
-            lambda path: edit_refusal(path) if path in earlier else (
-                _refused_file(permissions["edit"]["refused"], path, store.project, new=True)
-                if in_outputs(path) else "the assignment does not name this observed write"), _file_digest,
-            expected_paths=set(written or ()) if current else None)
-        failed.extend(conflicts)
-        if current:
-            observed_paths = {row["path"] for row in observed}
             for row in effects:
                 path = row["path"]
                 if row["state"] != "allowed":
@@ -773,6 +836,7 @@ def check_delegation(store, value, *, live_current=None, observe_worker=None):
                     "chat input changed during return verification")
     word = "FAIL" if failed else "UNKNOWN" if open_facts else "PASS"
     return dict(flags(word, missing=missing), obligations=obligations, instructions=instructions, effects=effects,
+                **({"workspace_changes": workspace_changes} if workspace_changes else {}),
                 **({"contradictions": failed} if failed else {}), **({"unknown_obligations": unknown} if unknown else {}),
                 **({"delivery": attestation, "effect_observation": effect_state, "observed_writes": observed,
                     "engineering_review": review, "assignment_authority": "CURRENT" if current else "UNVERIFIED",

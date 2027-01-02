@@ -24,14 +24,107 @@ class InstructionScopeTests(test_functional_recall.RecallProject):
         (self.project / "parser.py").write_text("value = 1\n", encoding="utf-8")
         self.store = Store(self.project)
 
-    def checked_return(self, prepared, paths, evidence, *, success=True):
+    def checked_return(self, prepared, paths, evidence, *, success=True, read=None, concurrent_writes=None):
         proof = [dict(path=evidence, sha256=digest((self.project / evidence).read_bytes()))]
         result = dict(return_version=1, assignment_digest=prepared["assignment"]["digest"],
-                      read={name: digest((self.project / name).read_bytes()) for name in prepared["receipt"]["files"]},
+                      read=read if read is not None else {name: digest((self.project / name).read_bytes())
+                                                       for name in prepared["receipt"]["files"]},
                       obligations=[dict(id=row["id"], state="used", evidence=proof)
                                    for row in prepared["assignment"]["work"]["obligations"]],
                       written=paths, retained=[])
-        return self.cli("delegate", "--check", event=dict(receipt=prepared["receipt"], result=result), success=success)
+        event = dict(receipt=prepared["receipt"], result=result)
+        if concurrent_writes is not None:
+            event["concurrent_writes"] = concurrent_writes
+        return self.cli("delegate", "--check", event=event, success=success)
+
+    def test_coordinator_recovers_a_return_after_verifying_sibling_outputs(self):
+        existing, added = "notes.md", "out/sibling.md"
+        (self.project / existing).write_text("Original notes.\n")
+        (self.project / "out").mkdir()
+        worker = self.cli("delegate", event=dict(request="Fix parser.py, notes.md and the reports.",
+                          task="Fix parser.py and the reports.", outputs=["parser.py", existing, "out"]))
+        sibling = self.cli("delegate", event=dict(request="Fix notes.md and write out/sibling.md.",
+                           task="Fix notes.md and write out/sibling.md.", outputs=[existing, added]))
+        other = self.cli("delegate", event=dict(request="Fix notes.md.", task="Fix notes.md.", outputs=[existing]))
+        (self.project / "parser.py").write_text("value = 2\n")
+        (self.project / existing).write_text("Sibling notes.\n")
+        (self.project / added).write_text("Sibling report.\n")
+        observed = {path: digest((self.project / path).read_bytes()) for path in (existing, added)}
+
+        checked = self.checked_return(worker, ["parser.py"], "parser.py", success=False)
+        self.assertEqual((checked["result"], checked["information"]), ("UNKNOWN", "INCOMPLETE"))
+        self.assertEqual([row["path"] for row in checked["effects"]], ["parser.py"])
+        self.assertEqual({row["path"]: row["state"] for row in checked["workspace_changes"]},
+                         {existing: "unattributed", added: "unattributed"})
+
+        late = self.cli("delegate", event=dict(request="Fix notes.md later.", task="Fix notes.md.", outputs=[existing]))
+        for receipt, pins in ((sibling["receipt"], dict(observed, **{existing: "0" * 64})), (late["receipt"], observed),
+                              (worker["receipt"], observed)):
+            with self.subTest(writes=pins, task=receipt["assignment"]["task"]):
+                checked = self.checked_return(worker, ["parser.py"], "parser.py", success=False,
+                                              concurrent_writes=[dict(receipt=receipt, writes=pins)])
+                self.assertEqual(checked["result"], "UNKNOWN")
+                rows = {row["path"]: row for row in checked["workspace_changes"]}
+                self.assertEqual(rows[existing]["state"], "unattributed")
+                self.assertTrue(rows[existing]["observation_gaps"])
+
+        parallel = [dict(receipt=sibling["receipt"], writes=observed)]
+        ambiguous = parallel + [dict(receipt=other["receipt"], writes={existing: observed[existing]})]
+        checked = self.checked_return(worker, ["parser.py"], "parser.py", success=False, concurrent_writes=ambiguous)
+        self.assertEqual(checked["result"], "UNKNOWN")
+        self.assertEqual({row["path"]: row["state"] for row in checked["workspace_changes"]},
+                         {existing: "unattributed", added: "concurrent"})
+
+        # Only the coordinator can supply observations outside the worker's six-field result.
+        invalid = dict(receipt=worker["receipt"], result=dict(concurrent_writes=parallel))
+        self.assertIsNone(self.cli("delegate", "--check", event=invalid, success=False))
+        checked = self.checked_return(worker, ["parser.py", existing], "parser.py", success=False, concurrent_writes=parallel)
+        self.assertEqual(checked["result"], "FAIL")
+        self.assertIn("the worker and a concurrent assignment claim the same file change", checked["contradictions"][0])
+        (self.project / existing).write_text("Replacement notes.\n")
+        checked = self.checked_return(worker, ["parser.py", existing], "parser.py", success=False, concurrent_writes=parallel)
+        self.assertEqual(checked["result"], "FAIL")
+        self.assertIn("a concurrent assignment changed to a different digest", checked["contradictions"][0])
+        (self.project / existing).write_text("Sibling notes.\n")
+        checked = self.checked_return(worker, ["parser.py"], added, success=False, concurrent_writes=parallel)
+        self.assertEqual(checked["result"], "UNKNOWN")
+        self.assertTrue(all(row["state"] == "not_verified" for row in checked["obligations"]))
+        self.assertEqual(self.checked_return(sibling, [existing, added], added)["result"], "PASS")
+
+        checked = self.checked_return(worker, ["parser.py"], "parser.py", concurrent_writes=parallel)
+        self.assertEqual((checked["result"], checked["information"], checked["authority"]), ("PASS", "COMPLETE", "NONE"))
+        self.assertEqual({row["path"]: row["state"] for row in checked["workspace_changes"]},
+                         {existing: "concurrent", added: "concurrent"})
+        self.assertEqual([row["path"] for row in checked["effects"]], ["parser.py"])
+
+    def test_verified_sibling_instruction_change_preserves_the_stale_input_check(self):
+        worker = self.cli("delegate", event=dict(request="Fix parser.py. Do not edit AGENTS.md.",
+                          task="Fix parser.py.", inputs=["AGENTS.md"], outputs=["parser.py"]))
+        sibling = self.cli("delegate", event=dict(request="Update AGENTS.md.",
+                           task="Update AGENTS.md.", outputs=["AGENTS.md"]))
+        wrong_scope = self.cli("delegate", event=dict(request="Review parser.py. Do not edit AGENTS.md.",
+                               task="Review parser.py.", outputs=["report.md"]))
+        read = {name: digest((self.project / name).read_bytes()) for name in worker["receipt"]["files"]}
+        (self.project / "parser.py").write_text("value = 2\n")
+        instruction = self.project / "AGENTS.md"
+        instruction.write_text("Updated sibling instructions.\n")
+        pins = {instruction.name: digest(instruction.read_bytes())}
+
+        unauthorized = self.checked_return(worker, ["parser.py", instruction.name], "parser.py", success=False, read=read)
+        self.assertEqual(unauthorized["result"], "FAIL")
+        self.assertEqual([(row["path"], row["state"]) for row in unauthorized["effects"]],
+                         [("parser.py", "allowed"), (instruction.name, "refused")])
+
+        checked = self.checked_return(worker, ["parser.py"], "parser.py", success=False, read=read,
+                                      concurrent_writes=[dict(receipt=wrong_scope["receipt"], writes=pins)])
+        self.assertEqual(checked["workspace_changes"][0]["state"], "unattributed")
+        self.assertIn("does not name the file", checked["workspace_changes"][0]["observation_gaps"][0])
+        checked = self.checked_return(worker, ["parser.py"], "parser.py", success=False, read=read,
+                                      concurrent_writes=[dict(receipt=sibling["receipt"], writes=pins)])
+        self.assertEqual((checked["result"], checked["information"]), ("UNKNOWN", "INCOMPLETE"))
+        self.assertEqual(checked["workspace_changes"][0]["state"], "concurrent")
+        self.assertEqual({(row["field"], row.get("id")) for row in checked["missing"]}, {("read", instruction.name)})
+        self.assertTrue(all(row["state"] == "verified" for row in checked["obligations"]))
 
     def test_apply_addition_to_a_discussion_file(self):
         request = "apply the points addition to the discussion file on project config"

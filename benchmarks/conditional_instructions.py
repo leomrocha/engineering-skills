@@ -87,7 +87,9 @@ def main():
                       ("UNKNOWN", [row["id"] for row in result["obligations"][-1:]])))
         cases.append(("return that kept a fact in memory", check(dict(result, retained=["Panel E4 uses 24 V."]), receipt), ("FAIL", [])))
         (files / "wiring.md").write_text("Panel E4 uses 12 V.\n")
-        cases.append(("return that changed the reviewed file", check(result, receipt), ("FAIL", [])))
+        cases.append(("unattributed change of the reviewed file", check(result, receipt), ("UNKNOWN", [])))
+        cases.append(("worker reports a refused write to the reviewed file",
+                      check(dict(result, written=[*result["written"], "wiring.md"]), receipt), ("FAIL", [])))
 
         words, images = {"roof support": "roof bearing"}, [dict(path="front.png"), dict(path="side.png")]
         report = project.run("report", event=dict(request_id="r", original_request="Show the roof.", sections=[
