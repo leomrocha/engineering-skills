@@ -474,6 +474,10 @@ def answer_arrived(store, db, summary, result, seconds):
               for packet in part.get("pending_assignments", ())}
     if not wanted or not seconds:
         return False
+    permission = summary.get("permission", {})
+    if (permission.get("fixes") and len(summary.get("fixes", ())) >= permission["fixes"]
+            and not store.snapshot().get("dreamon_stops", {}).get(summary["id"])):
+        return False
     summary.update(finished_at=None, ended_by=None, waits_for=len(wanted))
     with db:
         save_pass(db, summary)
@@ -2423,6 +2427,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 return "no_distinct_work"
             if denial := permission():
                 return denial
+            if permitted_fixes and len(summary.get("fixes", ())) >= permitted_fixes:
+                return "fix_limit"
             if time.monotonic() - quiet > wait_seconds:
                 return "helpers_silent"
             if summary.get("waits_for") != open_now:
@@ -2454,6 +2460,10 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             if reply["stop"] == "idle":
                 reply["stop"] = "assistance_pending"
         counts = assignments(store, db, areas, accepts=accepts if exact is not None else None)
+        if ended == "fix_limit" and counts["open"]:
+            reply["status"] = "PARTIAL"
+            if reply["stop"] == "idle":
+                reply["stop"] = "assistance_pending"
         if focus:
             summary["focus"] = focus_result(db, focus, focus_rows, unmatched, focus_stops, summary.get("fixes", ()))
             reply["focus"] = summary["focus"]

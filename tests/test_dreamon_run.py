@@ -1576,3 +1576,68 @@ class ArchiveTest(Project):
         with runner.open_file_limit(300):
             self.assertEqual(resource.getrlimit(resource.RLIMIT_NOFILE)[0], 300)
         self.assertEqual(resource.getrlimit(resource.RLIMIT_NOFILE)[0], 64)
+
+
+try:
+    from .test_dreamon_loop import LoopTest as _WaitLoop
+except ImportError:
+    from test_dreamon_loop import LoopTest as _WaitLoop
+
+
+class RepairTargetWaitTest(_WaitLoop):
+    def run_with_recorded_fixes(self, count, *args):
+        original = runner.new_pass
+
+        def recorded(*values):
+            summary = original(*values)
+            summary["fixes"] = [dict(finding=f"fixture-{i}", commit="a" * 40) for i in range(count)]
+            return summary
+
+        with mock.patch.object(runner, "new_pass", side_effect=recorded), \
+                mock.patch.dict(os.environ, {runner.RUN_ID: "a" * 32}):
+            return self.call("run", "--fixes", "1", *args)
+
+    def test_target_ends_after_independent_work_and_keeps_requests_for_retry(self):
+        self.supply("first", "independent")
+        with mock.patch.object(runner.time, "sleep", side_effect=AssertionError("unexpected helper wait")), \
+                mock.patch.object(runner, "archive_after_run", return_value={"fixture": True}) as archive:
+            reply = self.run_with_recorded_fixes(1)
+        self.assertEqual((reply["ended_by"], reply["status"], reply["examined"]), ("fix_limit", "PARTIAL", 2))
+        archive.assert_called_once()
+        packets = [packet for run in reply["iterations"] for packet in run["pending_assignments"]]
+        self.assertEqual(len(packets), 2)
+        self.assertEqual(set(self.call("status")["helper_assignments"]), {p["assignment"] for p in packets})
+        self.answer(packets[0])
+        retry = self.call("run", "--fixes", "0")
+        self.assertGreaterEqual(retry["examined"], 1)
+        self.assertIn(packets[1]["assignment"], self.call("status")["helper_assignments"])
+
+    def test_target_reads_an_available_answer_before_ending(self):
+        self.supply("answered", "unanswered")
+        first = self.call("run")
+        packets = [packet for run in first["iterations"] for packet in run["pending_assignments"]]
+        self.answer(packets[0])
+        with mock.patch.object(runner.time, "sleep", side_effect=AssertionError("unexpected helper wait")):
+            reply = self.run_with_recorded_fixes(1)
+        self.assertGreaterEqual(reply["examined"], 1)
+        self.assertNotIn(packets[0]["assignment"], self.call("status")["helper_assignments"])
+        self.assertIn(packets[1]["assignment"], self.call("status")["helper_assignments"])
+
+    def test_below_target_keeps_the_helper_wait(self):
+        self.supply("first")
+        self.limit(helper_seconds=0.01)
+        reply = self.run_with_recorded_fixes(0)
+        self.assertEqual((reply["ended_by"], reply["status"]), ("helpers_silent", "PARTIAL"))
+        self.assertEqual(len(self.call("status")["helper_assignments"]), 1)
+
+    def test_selected_target_does_not_wait_and_keeps_selection(self):
+        self.supply("first", "independent")
+        self.call("consolidate")
+        row = self.rows()["first"]
+        with mock.patch.object(runner.time, "sleep", side_effect=AssertionError("unexpected helper wait")), \
+                mock.patch.object(runner, "execute", wraps=runner.execute) as execute:
+            reply = self.run_with_recorded_fixes(1, "--finding", row["id"])
+        execute.assert_called_once()
+        self.assertEqual(reply["selection"]["finding"], row["id"])
+        self.assertEqual(reply["status"], "PARTIAL")
+        self.assertTrue(self.call("status")["helper_assignments"])
