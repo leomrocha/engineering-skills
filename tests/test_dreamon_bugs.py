@@ -329,7 +329,9 @@ class SameBug(BugTest):
                          {one: ([two], [two]), other: (None, None)})
         # Equal inputs change nothing, and the assignment gives the helper both reports.
         self.assertEqual(self.queue(), rows)
-        packets = [packet for run in self.call("run", "--finding", two)["iterations"] for packet in run["pending_assignments"]]
+        result = self.call("run", "--finding", two)
+        self.assertEqual((result["selection"]["finding"], result["selection"]["representative"]), (two, one))
+        packets = [packet for run in result["iterations"] for packet in run["pending_assignments"]]
         self.assertEqual([packet["finding_id"] for packet in packets], [one])
         read = self.call("review", "--assignment", packets[0]["assignment"])
         self.assertEqual(read["context"]["same_bug"], [two])

@@ -59,6 +59,8 @@ MISSING_ITEMS = {
         "A failure that no verified remedy covers.")),
     "observation evidence review": dict(producer="the owner check journal", definition=(
         "A registered check with a result for each observation.")),
+    "valid observation review": dict(producer="the investigation file", definition=(
+        "A revision-matched review of the affected observation with a readable evidence locator.")),
 }
 RECORDED_CAUSE = "recorded_first_failing_step"
 RISK_TYPES = ("correctness", "safety", "authority", "privacy", "recovery")
@@ -846,6 +848,8 @@ def propose(findings: list[dict]) -> list[dict]:
                 missing.append("matching observation scope")
         if row.get("observation_gaps"):
             missing.append("owned observation evidence")
+        if row.get("observation_review_gaps"):
+            missing.append("valid observation review")
         if dispositions:
             if all(item["disposition"] == "VERIFIED_REMEDY" for item in dispositions):
                 missing.append("new work beyond verified remedies")

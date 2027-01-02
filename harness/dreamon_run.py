@@ -1489,6 +1489,8 @@ def evidence(store, areas, state, compact, errors, permission=None, tools=None, 
                     ident = str(source["id"])
                     if source.get("investigation_error"):
                         errors.append(f"source {ident}: {source['investigation_error']}")
+                    for gap in source.get("observation_review_gaps", ()):
+                        errors.append(f"source {ident}: observation review {gap['review_index']}: {gap['reason']}")
                     # Imported evidence can never supply an effect receipt or stage position.
                     for field in ("follow_up", "interrupted_effect", "effect_state", "assistance", "agent_response",
                                   "bug_level", "bug_findings", "same_bug", "reviewed_report_refs"):
@@ -2122,6 +2124,18 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     # The findings that this run can take. None permits each one.
     focus_rows, unmatched, focus_stops = [], [], {}
     wanted = {selected} if selected else {row["id"] for row in focused(store, db, areas, focus)[0]} if focus else None
+    requested_finding = selected
+
+    def resolve_selection():
+        nonlocal selected, wanted
+        if action == "run" and requested_finding and selected_revision is None:
+            selected = next((representative for (_, representative), members in occurrences(db, areas).items()
+                             if requested_finding in members), requested_finding)
+            wanted = {selected}
+        if requested_finding:
+            summary["selection"] = dict(operation=action, areas=areas, finding=requested_finding, revision=selected_revision)
+            if selected != requested_finding:
+                summary["selection"]["representative"] = selected
 
     # The start of a DreamOn run permits its corrections. A process after an event and a controlled round have no such permission.
     permitted_fixes = fixes if action == "run" and not auto and not claim else 0
@@ -2436,6 +2450,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         gaps = db.execute("SELECT count(*) FROM work WHERE position<4 AND json_extract(body,'$.proposal.information')='INCOMPLETE'"
                           f" AND area IN ({','.join('?' * len(areas))})", tuple(areas)).fetchone()[0]
         reply["remaining"] = remaining_count(db, areas)
+        if requested_finding:
+            reply["selection"] = summary["selection"]
         return dict(reply, batch_id=summary["id"], ended_by=ended, examined=summary["examined"], total=summary["total"], stops=dict(stop_counts),
                     fixes=summary.get("fixes", []), **{key: summary[key] for key in ("already_corrected", "log_warnings") if key in summary},
                     incomplete=gaps, helpers_started=started, helpers_waiting=counts["waiting"], helpers_open=counts["open"],
@@ -2457,6 +2473,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         if quarantined:
             summary.setdefault("damaged_queue", []).extend(quarantined)
             errors.extend(f"queue {item['area']}/{item['id']}: {item['reason']}" for item in quarantined)
+    resolve_selection()
     if claim:
         milestone.guard(db, claim)
     else:
@@ -2573,6 +2590,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             stages.append(observe("consolidate", list(live.values()), start, clock, store, errors, new))
             note_tool(tools, stages[-1])
     last["rows"] = live
+    resolve_selection()
     receiver = digest([store.key, store.actor, store.session])
     summary.setdefault("receiver", receiver)
     if focus:
@@ -2835,7 +2853,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     candidates = deque(sorted(candidates, key=lambda row: (
         order.get(key_of(row), len(order) + (key_of(row) not in returned)))))
     scheduled = candidates
-    summary["selection"] = dict(operation=action, areas=areas, finding=selected, revision=selected_revision, focus=focus)
+    summary.setdefault("selection", dict(operation=action, areas=areas, finding=selected,
+                                         revision=selected_revision, focus=focus))
     selection = summary.setdefault("selected_inputs", [])
     original_keys = {(item["area"], item["finding"], item["revision"]) for item in selection}
     selection.extend(dict(area=row["area"], finding=row["id"], revision=row["revision"])
@@ -3472,7 +3491,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         checkpoint(db, run)
                 except FAULTS as exc:
                     errors.append("report delivery: " + str(exc))
-                    if complete:
+                    if complete and not summary.get("repeat_requested"):
                         stop_counts["report_failed"] = stop_counts.get("report_failed", 0) + 1
                         if row:
                             block(row, exc)
@@ -3838,6 +3857,8 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
                     result = milestone.dispatch(store, db, milestone_request, areas, invoke, deliver)
                 else:
                     summary = new_pass(ident, automatic, action, areas)
+                    if words:
+                        summary["repeat_requested"] = True
                     summary["started_by"] = dict(way="event" if automatic else "prompt" if own_process else "command",
                                                  session=store.session)
                     wait_seconds = config.get("helper_seconds", HELPER_SECONDS) if own_process else 0

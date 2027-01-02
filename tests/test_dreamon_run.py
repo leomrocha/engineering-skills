@@ -115,7 +115,8 @@ class StageTest(Project):
         continued, = self.call("run")["iterations"]
         self.assertEqual(continued["id"], run["id"])
         pending, = self.call("review")["pending"]
-        self.assertEqual(pending["assistance"][0]["outcome"], "advice_used")
+        self.assertEqual(pending["assistance"][0]["outcome"], "partial_return")
+        self.assertEqual(pending["investigation"]["return_checks"][answer["assignment"]]["result"], "UNKNOWN")
 
     def test_manual_host_discovered_source_reopens_bytes(self):
         from harness import operations
@@ -582,7 +583,7 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
                                unresolved_journal_events={"1:10": foreign_event, "1:11": owned_event})
                 observed = []
 
-                def retrieve(store, item, *, seconds, journal_recalls=None):
+                def retrieve(store, item, *, seconds, stop=None, journal_recalls=None):
                     recall = (item.get("scope") or {}).get("knowledge", {}).get("recall", "")
                     observed.append(recall)
                     if "1:10" in recall:
@@ -604,9 +605,9 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
                                 "seconds": 1 if observed else 0
                             }
                         ):
-                            self.call("run")
+                            self.call("run", "--finding", case)
                     else:
-                        self.call("run")
+                        self.call("run", "--finding", case)
                     row = next(row for row in self.call("review")["pending"] if row["id"] == case)
                 investigation = row["investigation"]
                 self.assertEqual(investigation["local_retrieval"], {"status": "checked"})
@@ -1421,7 +1422,11 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
             path.write_text(json.dumps(bad))
             self.assertTrue(self.call("consolidate")["missing"])
             blocked, = self.call("review")["pending"]
-            self.assertFalse(blocked["eligible"])
+            if bad.get("observation_reviews") == companion["observation_reviews"]:
+                self.assertFalse(blocked["eligible"])
+            else:
+                self.assertTrue(blocked.get("eligible", True))
+                self.assertEqual(blocked["observation_review_gaps"][0]["observation_id"], "wrong")
             self.assertEqual(blocked["observations"], row["observations"])
         for units, outcome in (("mV", "CLAIMED_REMEDY"), ("V", "CLAIMED_REMEDY"),
                                ("mV", "CLAIMED_REMEDY")):

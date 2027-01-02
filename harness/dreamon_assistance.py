@@ -508,7 +508,8 @@ def proposal_state(row, proposal, dispositions, questions):
     from kb.dreamon_analysis import EFFECT_OPERATIONS, operation_assessment
 
     complete = bool(dispositions) and all(d["disposition"] == "VERIFIED_REMEDY" for d in dispositions)
-    if complete and not row.get("observation_gaps") and not proposal["contradictions"]:
+    if (complete and not row.get("observation_gaps") and not row.get("observation_review_gaps")
+            and not proposal["contradictions"]):
         wait = "verified_remedy"
     elif (operation_assessment(row, proposal, "implement")["result"] == "CONFLICT"
           or any(d["disposition"] == "CONFLICT" for d in dispositions)):

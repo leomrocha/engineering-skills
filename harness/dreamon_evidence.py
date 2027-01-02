@@ -221,10 +221,13 @@ def unlinked_observations(store, state, covered):
     """Read each unlinked owned report index without manufacturing a project log reference."""
     from . import policy
 
+    entries = reported_work.entries(state)
+    if not entries:
+        return
     access = policy.resolve(store, state)
     if not access["harness"] or "local" not in access["locations"]:
         return
-    for ident, entry in reported_work.entries(state).items():
+    for ident, entry in entries.items():
         if not isinstance(entry, dict) or not reported_work.owned(store, entry):
             continue
         try:
