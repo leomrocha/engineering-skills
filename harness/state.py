@@ -882,6 +882,11 @@ def _identifiers(terms):
                 word = terms[previous].text
                 # In "bay 04, 2 defects" the number 2 can also count defects. The reason of the match names the list.
                 basis = "list" if previous < index - 1 and numeric(index - 1) else ""
+                # In "bays 4, the damaged 5", damaged describes a member of the same list.
+                if (word == "damaged" and previous >= 3 and terms[previous - 1].text == "the"
+                        and terms[previous - 1].gap.strip() == "," and terms[previous - 2].number
+                        and (list_head := heads[previous - 2]) >= 0 and terms[list_head].text not in FUNCTION_WORDS):
+                    word, basis = terms[list_head].text, "list"
         # v3 is a version. V-3 is a code.
         if word and (word not in STATE_WORDS or word == "v" and term.gap == "-"):
             result.append(Identifier(word, term.text, suffix, code, basis, None, frozenset({term.text})))

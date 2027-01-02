@@ -1018,6 +1018,14 @@ class RelatedWorkTests(RecallProject):
         self.open("Fan 2")
         self.assertEqual(self.cli("recall", "Review the mechanical design of fans 1, 2 and 3.")["total"], 2)
 
+    def test_a_damaged_member_keeps_its_numbered_object_name(self):
+        self.open("Bay 04", "Bay 05", "Valve 05")
+        described = self.cli("recall", "Review bays 4, the damaged 5.")
+        self.assertEqual({row["object"] for row in described["objects"]}, {"Bay 04", "Bay 05"})
+        self.assertIn("number 5 read from a list", object_match("Bay 05", "bays 4, the damaged 5")["reason"])
+        explicit = self.cli("recall", "Review bay 4, the damaged valve 5.")
+        self.assertEqual({row["object"] for row in explicit["objects"]}, {"Bay 04", "Valve 05"})
+
     def test_the_short_command_keeps_a_range(self):
         self.open(*["Fan 1", "Fan 2", "Fan 3"] * 20)
         for prompt in ("Review the mechanical design of fans 1 to 3.", "Explain why the fans 1 - 3 are loud."):
