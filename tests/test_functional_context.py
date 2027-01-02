@@ -34,12 +34,13 @@ PACKAGE = operations.package
 SESSION = "019a5e89-ec87-7b11-9afd-2d955a17be03"
 WIRE_CAP = 4096
 REFERENCE_CAP = 8
+HOST_ENVELOPE = dict(context_bytes=WIRE_CAP, references=REFERENCE_CAP)
 DRAFTING = {"engineering-writing", "engineering-controlled-language"}
 BASELINE_WAITS = {
-    # The profile bodies of the independent I3 freeze. The body of cad-expert also names the external repository of its procedures.
+    # The I3 profile bodies. Commit 7a1f35eb records the later CAD catalogue wording.
     "architect": "8fa8ae98d2dfe5f827aaf21ce2b686be8e68e9acac0ec767fb7871b7fbc14773",
     "building-construction-engineer": "ef0020270752e74af4fb1a25940aa55fc8c6c55234091772c638cd4026384b52",
-    "cad-expert": "6c3c8fc0fbf13fd1142b5e9e64c93cb2f7245f7799da55414e40ddc62f84e979",
+    "cad-expert": "08fc73381d7b245f4f0ebb46c681322b4529e59cccb01be828e47952103d0709",
     "civil-engineer": "e6636d095ccbaa62493009e96f3ccca26e87f3731ada6dff3e4d1bb94a8d52d3",
     "electrical-engineer": "1750762b80b10e2fdebf5c9e3f62b0219b53f8b5aec557a165dfd29d2e8da8de",
     "electronics-engineer": "4dfc3a50ac7b3aed30403169eebc1e48c4dbcdfd07a1bde9a5fd9254dd467378",
@@ -62,7 +63,6 @@ def canonical(record):
 
 
 def prompt_event(prompt, **extra):
-    extra.setdefault("host_capabilities", dict(context_bytes=WIRE_CAP, references=REFERENCE_CAP))
     return dict(hook_event_name="UserPromptSubmit", prompt=prompt, **extra)
 
 
@@ -91,11 +91,12 @@ class ContextSelectionTests(unittest.TestCase):
         self.project = self.root / "project"
         self.project.mkdir()
         isolated = patch.dict(os.environ, HOME=str(self.root), CODEX_HOME=str(self.root / ".codex"),
-                              XDG_STATE_HOME=str(self.root / "state"))
+                              XDG_STATE_HOME=str(self.root / "state"), XDG_CONFIG_HOME=str(self.root / "config"))
         isolated.start()
         self.addCleanup(isolated.stop)
         os.environ.pop("ENGINEERING_SKILLS_BINDING", None)
         os.environ.pop("ENGINEERING_SKILLS_RUNTIME", None)
+        operations.local_models.change(classifier=False)
         self.store = Store(self.project)
         self.manifest = PACKAGE.manifest()
         self.index = PACKAGE.read_route_sections(self.manifest)
@@ -193,7 +194,6 @@ class ContextSelectionTests(unittest.TestCase):
         self.assertEqual(row["obligation_ids"][:2],
                          ["apply-project-instructions", "preserve-trusted-authorization"])
         found = row["skill_references"]
-        self.assertLessEqual(len(found), REFERENCE_CAP)
         for ref in found:
             self.assertNotIn("content", ref)
             indexed = self.index["components"][ref["skill_id"]]
@@ -265,7 +265,6 @@ class ContextSelectionTests(unittest.TestCase):
 
         def hook_response():
             raw = self.cli("eng_sk", "hook", data=prompt_event(prompt)).stdout
-            self.assertLessEqual(len(raw), WIRE_CAP)
             return self.read_route(json.loads(raw))
 
         route = hook_response()
@@ -469,11 +468,13 @@ class ContextSelectionTests(unittest.TestCase):
             route = self.read_route(self.hook("Review software architecture"))
         index_path = self.manifest["route_sections"]["path"]
         referenced = {ref["path"] for ref in route["skill_references"]}
+        self.assertIn(route["writer_instructions"]["communication_review"], route["skill_references"])
         self.assertIn(index_path, opened)
         self.assertLess(opened.index(index_path), min(opened.index(name) for name in referenced))
         source_paths = {row["path"] for row in self.index["components"].values()}
         self.assertEqual(set(opened) & source_paths, referenced)
         self.assertEqual({row[0] for row in scans}, referenced)
+        self.assertEqual(len(scans), len(referenced))
         self.assertTrue(all(bounds is None and retained == 0 for _, _, bounds, retained in scans))
         opened.clear()
         scans.clear()
@@ -497,8 +498,7 @@ class ContextSelectionTests(unittest.TestCase):
             obligations = tuple(sender["obligation_ids"])
             self.assertIn("apply-project-instructions", obligations)
             self.assertIn("preserve-trusted-authorization", obligations)
-            self.assertLessEqual(len(wire), WIRE_CAP)
-            self.assertLessEqual(len(refs), REFERENCE_CAP)
+            self.assert_compact(sender, "software-engineer", sender["mode"])
             bodies = [(ROOT / ref["path"]).read_bytes()[ref["start_byte"]:ref["end_byte"]] for ref in refs]
             for boundary in ("compaction", "version-change"):
                 with self.subTest(mode=mode, boundary=boundary):
@@ -622,21 +622,36 @@ class ContextSelectionTests(unittest.TestCase):
                 self.assertTrue(DRAFTING <= set(verified["skill_digests"]))
 
     def test_wire_limits_with_utf8_escaping_and_reference_overflow(self):
-        for subject in ("棚" * 72, "棚" * 2000, "\"\\" * 1600):
+        examples = [("Review software architecture", "Review software architecture")]
+        examples.extend(("Review software architecture using only this supplied description: " + subject, subject)
+                        for subject in ("棚" * 72, "棚" * 2000, "\"\\" * 1600))
+        for prompt, subject in examples:
             with self.subTest(length=len(subject)):
-                prompt = "Review software architecture using only this supplied description: " + subject
-                wire = self.cli("eng_sk", "hook", data=prompt_event(prompt)).stdout
+                complete = self.read_route(self.hook(prompt))
+                self.assertIn(subject, complete["subject"])
+                self.assert_compact(complete, "software-engineer", complete["mode"])
+                wire = self.cli("eng_sk", "hook", data=prompt_event(prompt, host_capabilities=HOST_ENVELOPE)).stdout
                 self.assertLessEqual(len(wire), WIRE_CAP)
                 reply = json.loads(wire)
-                self.assertEqual(len(reply), 1 if "hookSpecificOutput" in reply else 2)
+                self.assertIn("hookSpecificOutput", reply)
                 route = self.read_route(reply)
                 self.assertEqual(route["obligation_ids"][:2],
                                  ["apply-project-instructions", "preserve-trusted-authorization"])
-                if len(subject) > 1000:
+                shown = route.get("skill_references", ())
+                self.assertLessEqual(len(shown), REFERENCE_CAP)
+                self.assertTrue(all(ref in complete["skill_references"] for ref in shown))
+                missing = len(complete["skill_references"]) - len(shown)
+                self.assertEqual(route.get("skill_references_omitted", 0), missing)
+                if missing:
                     self.assertEqual(route["reason"], "compact-byte-limit")
-                    self.assertIn("--detail full", route["fallback"])
+                    self.assertEqual(route["fallback"],
+                                     f"eng_sk route software-engineer --mode {complete['mode']} --detail full")
+                    self.assertTrue(route["writer_instructions"].get("responses")
+                                    or route["writer_instructions"].get("purposes"))
                 else:
-                    self.assertLessEqual(len(route["skill_references"]), REFERENCE_CAP)
+                    self.assert_compact(route, "software-engineer", complete["mode"])
+                if len(subject) > 1000:
+                    self.assertGreater(missing, 0)
         original = PACKAGE.compact_references
 
         def extra_refs(*args, **kwargs):
@@ -644,7 +659,7 @@ class ContextSelectionTests(unittest.TestCase):
             return refs + [dict(refs[0], section=f"synthetic-{index}") for index in range(REFERENCE_CAP)]
 
         with patch.object(PACKAGE, "compact_references", side_effect=extra_refs):
-            reply = self.hook("Review software architecture")
+            reply = self.hook("Review software architecture", host_capabilities=HOST_ENVELOPE)
         self.assertEqual(self.read_route(reply)["reason"], "compact-reference-limit")
         self.assertIn("--detail full", self.read_route(reply)["fallback"])
 
@@ -661,16 +676,22 @@ class ContextSelectionTests(unittest.TestCase):
         prompt = "Review software architecture using only this supplied description: " + subject
         # The folder takes the place of the memory file system, which some hosts do not have.
         with patch.object(disclosure, "_volatile_root", return_value=self.root):
-            reply = self.hook(prompt)
+            reply = self.hook(prompt, host_capabilities=HOST_ENVELOPE)
             self.assertLessEqual(operations.hook_size(reply), WIRE_CAP)
             route = self.read_route(reply)
             self.assertTrue(route["required_before_dependent_action"])
             args = route["expand"]["arguments"]
-            exact, duties = (disclosure.recall(self.store, self.store.snapshot(), **dict(args, group=group))
-                             for group in ("subject", "obligation_ids"))
+            exact, duties, sections = (disclosure.recall(self.store, self.store.snapshot(), **dict(args, group=group))
+                                      for group in ("subject", "obligation_ids", "skill_references"))
         self.assertEqual(exact["status"], "FOUND")
         self.assertIn(subject, exact["records"][0]["value"])
         self.assertEqual([row["value"] for row in duties["records"]], route["obligation_ids"])
+        self.assertEqual(sections["status"], "FOUND")
+        self.assertEqual(sections["total"], route["skill_references_omitted"])
+        for row in sections["records"]:
+            ref = row["value"]
+            verified = operations.route_section(self.store, self.manifest, ref["skill_id"], ref["section"], ref["sha256"])
+            self.assertEqual({key: verified[key] for key in ref}, ref)
 
     def test_exact_controls_and_disabled_components_recover(self):
         prompts = ("/eng_sk_help harness", "/eng_sk_status", "/eng_sk_plan compare fixtures",
@@ -905,10 +926,13 @@ class ProjectContext(test_functional_recall.RecallProject):
         return self.cli("recall", text, *options)["context"]
 
     def hook(self, prompt):
-        reply = self.cli("hook", event=prompt_event(prompt))
+        reply = self.cli("hook", event=prompt_event(prompt, host_capabilities=HOST_ENVELOPE))
         self.assertLessEqual(operations.hook_size(reply), WIRE_CAP)
+        return self.read_hook_context(reply)
+
+    def read_hook_context(self, reply):
         text = reply.get("hookSpecificOutput", {}).get("additionalContext", "")
-        return next((json.loads(text.split(lead, 1)[1]) for lead in ("Earlier work: ", "Routing decision: ")
+        return next((json.JSONDecoder().raw_decode(text.split(lead, 1)[1])[0] for lead in ("Earlier work: ", "Routing decision: ")
                      if lead in text), {})
 
     def gaps(self, context, field):
@@ -1230,22 +1254,41 @@ class ProjectContext(test_functional_recall.RecallProject):
         self.assertIn("eng_sk recall", reply["recall_next"])
 
     def test_the_hook_gives_exclusions_causes_and_roles(self):
+        def hook_without_envelope(prompt):
+            return self.read_hook_context(cli.invoke(
+                self.store, SimpleNamespace(action="hook", hook_event=prompt_event(prompt))))
+
         self.journal_of(("one", "Bay 04", "FAILED", {"exclusions": "underground parts"}, {"gap": "photograph unreadable"}),
                         ("two", "Bay 04", "VERIFIED", {"exclusions": "underground parts"}, {}))
         for prompt in ("Audit Bay 04 again.", "The state of Bay 04 is unclear to me."):
-            with self.subTest(prompt=prompt):
-                reply = self.hook(prompt)
+            with self.subTest(prompt=prompt), patch.object(disclosure, "_runtime", side_effect=OSError):
+                reply = hook_without_envelope(prompt)
                 self.assertEqual(reply["exclusions"], ["underground parts"])
                 self.assertNotIn("recall_exclusions_omitted", reply)
                 rows = {row["reference"]["kind"]: row for row in reply["recall"]}
                 self.assertEqual(rows["failure"]["cause"], "photograph unreadable")
                 self.assertEqual({kind: row["memory"] for kind, row in rows.items()},
                                  {"failure": "episodic", "case-memory": "episodic", "working-state": "working"})
+        with patch.object(disclosure, "_volatile_root", return_value=self.root):
+            progressive = hook_without_envelope("Audit Bay 04 again.")
+            self.assertEqual(progressive["exclusions"], ["underground parts"])
+            self.assertTrue(progressive["more_references"])
+            args = progressive["message_access"]["expand"]["arguments"]
+            expanded = disclosure.recall(self.store, self.store.snapshot(), **dict(args, group="recall"))
+            self.assertEqual(expanded["status"], "FOUND")
+            failure, = [row["value"] for row in expanded["records"] if row["value"]["reference"]["kind"] == "failure"]
+            self.assertEqual((failure["cause"], failure["memory"]), ("photograph unreadable", "episodic"))
         self.assertNotIn("exclusions", self.hook("Audit Bay 77 again."))
-        self.journal_of(("long", "Bay 04", "FAILED", {"exclusions": ["x" * 5000, "roof"]}, {"gap": "y" * 5000}))
+        long_cause = "y" * 5000
+        self.journal_of(("long", "Bay 04", "FAILED", {"exclusions": ["x" * 5000, "roof"]}, {"gap": long_cause}))
+        with patch.object(disclosure, "_runtime", side_effect=OSError):
+            complete = hook_without_envelope("Audit Bay 04 again.")
+        failure, = [row for row in complete["recall"] if row["reference"]["kind"] == "failure"]
+        self.assertEqual(failure["cause"], long_cause[:300] + "...")
         reply = self.hook("Audit Bay 04 again.")
         self.assertEqual((reply["exclusions"], reply["recall_exclusions_omitted"]), (["roof"], 1))
-        self.assertTrue(reply["recall"][0]["cause"].endswith("..."))
+        recovered = self.cli(*shlex.split(reply["recall_next"])[1:])["context"]
+        self.assertEqual(recovered["failures"]["items"][0]["causes"][0]["cause"], long_cause)
         cli.control(self.store, "/eng_sk_hook off")
         self.assertEqual(self.hook("Audit Bay 04 again."), {})
 

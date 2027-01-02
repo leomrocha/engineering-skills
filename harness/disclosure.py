@@ -366,7 +366,6 @@ def render(store, state, payload, render_reply, *, budget, size, initial=None, s
         public = {key: value for key, value in payload.items() if key not in private_groups}
         if initial is not None:
             initial = {key: value for key, value in initial.items() if key not in private_groups}
-        visible = dict(initial) if initial is not None and progressive(payload) else dict(public)
         _, fields = retain(store, state, payload, scope, required=bool(
             scope["effects"] or isinstance(initial, dict) and initial.get("required_before_dependent_action")))
         if initial is not None and "expand" in initial:
@@ -375,6 +374,19 @@ def render(store, state, payload, render_reply, *, budget, size, initial=None, s
             initial.update(fields)
         access = dict(status="available" if "expand" in fields else
                       "refused" if fields.get("continuation_status") == "refused" else "unavailable")
+        # A first response can defer optional history only when its exact continuation is available.
+        visible = dict(public)
+        if initial is not None and progressive(payload) and "expand" in fields:
+            visible = dict(initial)
+            if public.get("recall"):
+                from .operations import MANDATORY_KINDS
+
+                required = [row for row in public["recall"]
+                            if row.get("reference", {}).get("kind") in (*MANDATORY_KINDS, "decision")]
+                visible.update(recall=required, more_references=len(required) < len(public["recall"]))
+                for key in ("exclusions", "recall_exclusions_omitted"):
+                    if key in public:
+                        visible[key] = public[key]
         if fields.get("required_before_dependent_action"):
             access["required_before_dependent_action"] = True
         if "expand" in fields:

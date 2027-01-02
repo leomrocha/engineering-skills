@@ -3930,8 +3930,12 @@ def hook_fallback(selected, reason, *, permitted):
     }).decode())
 
 
-def writer_review_reference():
+def writer_review_reference(verified_references=()):
     """Verify the existing section that directs writers to Communication review."""
+    for reference in verified_references:
+        if (reference["skill_id"] == "engineering-controlled-language"
+                and reference["section"] == "draft-and-review-in-english"):
+            return reference
     try:
         manifest = package.manifest()
         index = package.read_route_sections(manifest)
@@ -3960,8 +3964,9 @@ def writer_payload(store, state, prompt, selected, context, model_result,
         interpretation["context"]["sources"].append(source)
     if unresolved:
         interpretation["context"]["unresolved"].append(unresolved)
+    references = selected.get("skill_references", ()) if selected else ()
     payload = dict(message_interpretation=interpretation,
-                   writer_instructions=compact(interpretation, writer_review_reference()))
+                   writer_instructions=compact(interpretation, writer_review_reference(references)))
     if cache is not None:
         cache[:] = [inputs, dict(payload)]
     return payload
@@ -5329,6 +5334,17 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
     def render(payload):
         payload = dict(payload, **HOOK_CORRECTION.get())
         payload.pop("message_interpretation", None)
+        expected = len(selected.get("skill_references", ()))
+        shown = len(payload.get("skill_references", ()))
+        if (shown < expected and role and mode in package.ROUTE_MODES and payload.get("owner_profile")
+                and (budget < disclosure.DEFAULT_HOOK_BYTES or references < disclosure.DEFAULT_HOOK_REFERENCES)):
+            count = expected + payload.get("recall_total", 0)
+            payload.update(
+                skill_references_omitted=expected - shown,
+                reason="compact-reference-limit" if count > references else "compact-byte-limit",
+                fallback=f"eng_sk route {role} --mode {mode} --detail full",
+            )
+            payload.setdefault("digest", None)
         refresh_route_digest(payload)
         return hook_context("Routing decision: " + encode(payload).decode())
 
