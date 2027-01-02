@@ -4,6 +4,8 @@
 
 ### 0.6.032
 
+- Logbook groups reopen a defect when a new entry reports a return of the same case without an outcome. The group retains the earlier state in the defect history.
+
 - DreamOn ends an idle helper wait after it reaches the repair allowance, while it retains unanswered assignments for retry.
 
 - The native commit installer keeps each project's upgrade stage and receipt in private user state outside the project, so the upgrade can apply and the return command can restore the prior runtime.

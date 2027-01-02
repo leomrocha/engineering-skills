@@ -1324,6 +1324,8 @@ def counted(rows):
         new=key not in defects
         defect=defects.setdefault(key,dict(case=row.get('case'),state=None,history=[]))
         before=defect['state']
+        if before in ENDED and row.get('case') and row.get('outcome') is None and row['kind'] not in ('correction','test','decision'):
+            state='not fixed'
         # An entry without a state reports the defect again. A correction without a state does not.
         # A second correction after a return is no occurrence.
         again=(state==before and state not in ENDED) or (state is None and row['kind']!='correction') or (before in ENDED and state not in (*ENDED,None))

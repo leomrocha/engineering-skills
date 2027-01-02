@@ -903,6 +903,17 @@ class CompactionTests(unittest.TestCase):
         self.assertEqual([(row['ref'],row['case']) for row in group['returns']],[('1:3','leak'),('1:7','leak')])
         self.assertEqual((group['count'],group['returns'][0]['date'][:4].isdigit()),(4,True))
 
+    def test_a_return_without_an_outcome_reopens_the_same_case(self):
+        self.add('Leak.', case='leak', kind='failure', outcome='not fixed')
+        self.add('Seal replaced.', case='leak', kind='correction', outcome='fixed')
+        self.add('Leak again.', case='leak', kind='failure')
+        self.compact()
+        group = self.by_ref('1:1')
+        self.assertEqual((group['count'], group['defects'][0]['state']), (2, 'not fixed'))
+        self.assertEqual([row['ref'] for row in group['returns']], ['1:3'])
+        self.assertEqual([row['state'] for row in group['defects'][0]['history']],
+                         ['not fixed', 'fixed', 'not fixed'])
+
     def test_a_correction_ends_the_defect_that_same_cause_as_names(self):
         for text in ('Pump dry.','Pump dry again.'):
             self.add(text,cause='No water')
