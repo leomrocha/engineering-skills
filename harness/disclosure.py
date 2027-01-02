@@ -433,11 +433,23 @@ def render(store, state, payload, render_reply, *, budget, size, initial=None, s
                     reading = dict(reading)
                     for name in ("recall", "exclusions"):
                         while reading.get(name):
+                            removed = reading[name][-1]
                             reading[name] = reading[name][:-1]
                             if name == "recall":
                                 reading["more_references"] = True
+                                kind = removed.get("reference", {}).get("kind")
+                                if kind == "decision-rule":
+                                    reading["recall_rules_omitted"] = reading.get("recall_rules_omitted", 0) + 1
+                                elif kind == "conflict":
+                                    reading["recall_conflicts_omitted"] = reading.get("recall_conflicts_omitted", 0) + 1
+                                if "runs" in removed:
+                                    reading["recall_causes_omitted"] = reading.get("recall_causes_omitted", 0) + 1
                             else:
                                 reading["recall_exclusions_omitted"] = reading.get("recall_exclusions_omitted", 0) + 1
+                            if "recall_next" not in reading and "recall_next" in public:
+                                reading["recall_next"] = public["recall_next"]
+                                if "recall_input" in public:
+                                    reading["recall_input"] = public["recall_input"]
                             candidate = dict(summary=lead + "Earlier work: " + encode(reading).decode() + raw[end:],
                                              message_access=access)
                             if "writer_instructions" in public:

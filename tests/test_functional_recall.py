@@ -12,6 +12,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -50,6 +51,10 @@ class RecallProject(unittest.TestCase):
         )
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return json.loads(result.stdout) if result.stdout else None
+
+    def hook_without_continuation(self, event):
+        with patch.object(disclosure, "_runtime", side_effect=OSError):
+            return cli.invoke(self.store, SimpleNamespace(action="hook", hook_event=event))
 
     def write(self, state):
         self.store.base.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -503,10 +508,8 @@ class RecallTests(RecallProject):
 
         def hook(selector):
             event = dict(hook_event_name="UserPromptSubmit", prompt=prompt,
-                         task_context={"current_task": selector},
-                         host_capabilities={"context_bytes": operations.MAX_HOOK_BYTES})
-            reply = self.cli("hook", event=event)
-            self.assertLessEqual(operations.hook_size(reply), operations.MAX_HOOK_BYTES)
+                         task_context={"current_task": selector})
+            reply = self.hook_without_continuation(event)
             self.assertNotIn(SECRET, json.dumps(reply))
             guidance = reply["hookSpecificOutput"]["additionalContext"]
             return json.loads(guidance.rsplit("Routing decision: ", 1)[1])
@@ -518,9 +521,25 @@ class RecallTests(RecallProject):
                 route = hook(selector)
                 self.assertEqual(route["owner_profile"], selected["owner_profile"])
                 self.assertTrue(route["skill_references"])
+                self.assertEqual(route["message_access"]["status"], "unavailable")
                 refs = [row for row in route["recall"] if row["reference"]["kind"] == "case-memory"]
                 self.assertEqual(len(refs), 1)
                 self.assertEqual(refs[0]["eligibility"], expected)
+        bounded = dict(event, task_context={"current_task": current},
+                       host_capabilities={"context_bytes": operations.MAX_HOOK_BYTES})
+        expected_sections = hook(current)["skill_references"]
+        with patch.object(disclosure, "_volatile_root", return_value=self.root):
+            reply = cli.invoke(self.store, SimpleNamespace(action="hook", hook_event=bounded))
+            self.assertLessEqual(operations.hook_size(reply), operations.MAX_HOOK_BYTES)
+            route = json.loads(reply["hookSpecificOutput"]["additionalContext"].rsplit("Routing decision: ", 1)[1])
+            args = route["message_access"]["expand"]["arguments"]
+            sections = disclosure.recall(self.store, self.store.snapshot(), **args, group="skill_references")
+            self.assertEqual(sections["status"], "FOUND")
+            self.assertEqual([row["value"] for row in sections["records"]], expected_sections)
+            earlier = disclosure.recall(self.store, self.store.snapshot(), **args, group="recall")
+            self.assertEqual(earlier["status"], "FOUND")
+            memory, = [row["value"] for row in earlier["records"] if row["value"]["reference"]["kind"] == "case-memory"]
+            self.assertEqual(memory["eligibility"], "ELIGIBLE")
         self.assertEqual(self.journal.read_bytes(), before)
         self.assertFalse((self.store.base / "state.lock").exists())
 
@@ -751,19 +770,23 @@ class RelatedWorkTests(RecallProject):
         self.write(state)
         return state
 
-    def ask(self, prompt, **event):
-        event.setdefault("host_capabilities", {"context_bytes": operations.MAX_HOOK_BYTES})
-        reply = self.cli("hook", event=dict(hook_event_name="UserPromptSubmit", prompt=prompt, **event))
-        self.assertLessEqual(operations.hook_size(reply), event["host_capabilities"]["context_bytes"])
+    def ask(self, prompt, *, full=False, **event):
+        native = dict(hook_event_name="UserPromptSubmit", prompt=prompt, **event)
+        if full:
+            reply = self.hook_without_continuation(native)
+        else:
+            native.setdefault("host_capabilities", {"context_bytes": operations.MAX_HOOK_BYTES})
+            reply = self.cli("hook", event=native)
+            self.assertLessEqual(operations.hook_size(reply), native["host_capabilities"]["context_bytes"])
         self.assertNotIn(SECRET, json.dumps(reply))
         text = reply.get("hookSpecificOutput", {}).get("additionalContext", "")
         for lead in ("Earlier work: ", "Routing decision: "):
             if lead in text:
-                return json.loads(text.split(lead, 1)[1])
+                return json.JSONDecoder().raw_decode(text.split(lead, 1)[1])[0]
         return {}
 
     def found(self, prompt):
-        return {row.get("task", row["reference"]["id"]) for row in self.ask(prompt).get("recall", ())}
+        return {row.get("task", row["reference"]["id"]) for row in self.ask(prompt, full=True).get("recall", ())}
 
     def pages(self, command):
         rows = []
@@ -873,7 +896,7 @@ class RelatedWorkTests(RecallProject):
         current = dict(request_id="current", project=self.store.key, receipt_digest=digest(state["jobs"]["current"]))
 
         def rows(**event):
-            return {row["reference"]["id"]: row for row in self.ask(prompt, **event)["recall"]
+            return {row["reference"]["id"]: row for row in self.ask(prompt, full=True, **event)["recall"]
                     if row["reference"]["kind"] == "case-memory"}
 
         self.assertEqual({key: row["eligibility"] for key, row in rows().items()},
@@ -899,6 +922,14 @@ class RelatedWorkTests(RecallProject):
         self.assertTrue(self.ask("Tariff spreadsheet import")["recall_diagnostics"])
         self.journal.write_text("{", encoding="utf-8")
         self.assertEqual(self.cli("hook", event=dict(hook_event_name="UserPromptSubmit", prompt="Thank you.")), {})
+        question = "What does this fixture require?"
+        reply = self.cli("hook", event=dict(hook_event_name="UserPromptSubmit", prompt=question))
+        guidance = reply["hookSpecificOutput"]["additionalContext"]
+        self.assertIn(question, guidance)
+        self.assertIn("delivery_gap", guidance)
+        self.assertNotIn(SECRET, guidance)
+        self.write(state)
+        self.assertEqual(self.found("Tariff spreadsheet import"), {"task-0"})
 
     def test_every_reference_is_reached(self):
         self.open(self.VALVE, *[self.ANCHOR] * 230)
@@ -956,15 +987,16 @@ class RelatedWorkTests(RecallProject):
                     continuation_limit="draft", revision=1, expiry=4102444800, rationale=SECRET, owner="operator")))
 
         approve("rule-0")
-        reply = self.ask(prompt)
+        reply = self.ask(prompt, full=True)
         self.assertEqual(reply["recall"][0]["reference"]["kind"], "decision-rule")
         self.assertNotIn("recall_rules_omitted", reply)
         self.assertEqual(reply["recall_total"], 81)
         for number in range(1, 15):
             approve(f"rule-{number}")
         reply = self.ask(prompt)
-        self.assertEqual({row["reference"]["kind"] for row in reply["recall"]}, {"decision-rule"})
-        self.assertEqual(reply["recall_rules_omitted"], 15 - len(reply["recall"]))
+        shown = [row["reference"]["kind"] for row in reply.get("recall", ())]
+        self.assertTrue(all(kind == "decision-rule" for kind in shown))
+        self.assertEqual(reply.get("recall_rules_omitted", 0), 15 - len(shown))
         rows = self.pages(reply["recall_next"])
         self.assertEqual(len(rows), reply["recall_total"])
         self.assertEqual({row["reference"]["kind"] for row in rows[:15]}, {"decision-rule"})
@@ -1045,7 +1077,7 @@ class RelatedWorkTests(RecallProject):
                                  [("Fan 1", "the request names the object"), ("Fan 2", restricted)])
                 self.assertEqual([row["task"] for row in page["references"]], ["task-0"] * 2 + ["task-1"] * 2)
                 self.assertEqual({row["authority"] for row in page["references"]}, {"NONE"})
-                self.assertEqual([row["match"] for row in self.ask(prompt)["recall"]][-1], restricted)
+                self.assertEqual([row["match"] for row in self.ask(prompt, full=True)["recall"]][-1], restricted)
         for prompt in ("Review the drawing of fan 1. Do not touch fan 2.", "Do not touch fan 2, repair fan 1."):
             with self.subTest(prompt=prompt):
                 self.assertEqual(self.found(prompt), {"task-0"})
@@ -1200,10 +1232,9 @@ class NamedTaskTests(RecallProject):
 
         progressive = self.cli("hook", event=event)
         guidance = progressive["hookSpecificOutput"]["additionalContext"]
-        row = next(line for line in guidance.splitlines() if line.startswith("Earlier work: "))
-        payload = json.loads(row.removeprefix("Earlier work: "))
-        if reason in row:
-            self.assertIn("run-7", row)
+        payload = json.JSONDecoder().raw_decode(guidance.split("Earlier work: ", 1)[1])[0]
+        if payload["recall"]:
+            self.assertEqual({row["reference"]["id"]: row["match"] for row in payload["recall"]}, {"run-7": reason})
         else:
             self.assertTrue(payload["more_references"])
             command = shlex.split(payload["recall_next"])
@@ -1465,7 +1496,8 @@ class SourceRecallTests(RecallProject):
         reply = self.ask("Is the dosing pump DP-3 safe?")
         shown = [row["reference"]["kind"] for row in reply["recall"]]
         self.assertEqual(shown, ["decision-rule"] + ["conflict"] * (len(shown) - 1))
-        self.assertEqual(reply["recall_conflicts_omitted"], 31 - len(shown))
+        self.assertEqual(reply.get("recall_conflicts_omitted", 0), 30 - shown.count("conflict"))
+        self.assertEqual(reply.get("recall_rules_omitted", 0), 1 - shown.count("decision-rule"))
         self.assertEqual(len(self.pages(reply["recall_next"])), reply["recall_total"])
 
     def test_conversation_without_a_named_object_gets_no_rule(self):

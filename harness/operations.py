@@ -3982,10 +3982,15 @@ def writer_payload(store, state, prompt, selected, context, model_result,
     return payload
 
 
+CASUAL_ACKNOWLEDGMENT = re.compile(r"(?:hello|hi|hey|bonjour|thanks|thank you|merci)[\s.!?,…]*", re.I)
+
+
 def writer_fallback(store, prompt, reason, *, source_offsets=None, source_length=None):
     """Use only the current request when a hook dependency fails."""
     from .instructions import compact, limited_forms
 
+    if CASUAL_ACKNOWLEDGMENT.fullmatch(prompt.strip()):
+        return {}
     writer = {}
     try:
         record = message_interpretation(store, {"jobs": {}}, prompt, None, None, None,
@@ -4610,7 +4615,7 @@ def suggestion_route(store, prompt, context=None, *, model_result=_UNCLASSIFIED,
             return reply  # A text-only caller has no project scope for a private continuation.
         if not active_clauses(prompt)[0]:
             return reply
-        if re.fullmatch(r"(?:hello|hi|hey|bonjour)[\s.!?,…]*", prompt.strip(), re.I):
+        if CASUAL_ACKNOWLEDGMENT.fullmatch(prompt.strip()):
             return reply
         snapshot = state if state is not None else store.snapshot()
         if not resolve(store, snapshot)["harness"] or not components.effective(store, snapshot, "hook", components.HOOK):
@@ -4627,6 +4632,10 @@ def suggestion_route(store, prompt, context=None, *, model_result=_UNCLASSIFIED,
             reply = hook_context("")
         current = reply["hookSpecificOutput"].get("additionalContext", "")
         payload["summary"] = current
+        if matched and (commands := related.get("commands")):
+            payload["recall_next"] = commands[0]
+            if commands[0] == commands[-1]:
+                payload["recall_input"] = RECALL_INPUT
         def render(row):
             summary = row.get("summary", "")
             writer = ("Writer instructions: " + encode(row["writer_instructions"]).decode()
@@ -4745,7 +4754,7 @@ def language_covered(prompt):
 
 def classify_request_model(prompt, context=None):
     """Classify the full user text once after deterministic stop handling."""
-    if re.fullmatch(r"(?:hello|hi|hey|bonjour|what (?:has )?changed (?:in|since) (?:the|your) "
+    if CASUAL_ACKNOWLEDGMENT.fullmatch(prompt.strip()) or re.fullmatch(r"(?:what (?:has )?changed (?:in|since) (?:the|your) "
                     r"(?:previous|last) (?:answer|reply|response))"
                     r"[\s.!?,…]*", prompt.strip(), re.IGNORECASE):
         return None
@@ -5171,7 +5180,7 @@ def request_suggestion(store, prompt, state=None, *, context=None, model_result=
     """Return the text of the suggestion, or None."""
     from .requests import suggest
 
-    if re.fullmatch(r"(?:hello|hi|hey|bonjour|what (?:has )?changed (?:in|since) (?:the|your) "
+    if CASUAL_ACKNOWLEDGMENT.fullmatch(prompt.strip()) or re.fullmatch(r"(?:what (?:has )?changed (?:in|since) (?:the|your) "
                     r"(?:previous|last) (?:answer|reply|response))"
                     r"[\s.!?,…]*", prompt.strip(), re.IGNORECASE):
         return None
