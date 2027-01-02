@@ -93,6 +93,38 @@ def snapshot(db, areas, *, store=None):
               "group_identity_evidence", "finding_groups", "run_work", "runs", "pass_findings")}
     gaps, tasks, groups = [], [], []
     areas = set(areas)
+    current_checks = defaultdict(list)
+    if store is not None:
+        from . import reported_work
+
+        try:
+            for ident, entry in reported_work.entries(store.snapshot()).items():
+                if not isinstance(entry, dict) or not reported_work.owned(store, entry):
+                    continue
+                try:
+                    given = reported_work.present(reported_work.check_entry(entry))
+                except (ValueError, TypeError, KeyError):
+                    gaps.append(dict(source="reported_work:" + str(ident), fields=["current checks"],
+                                     reason="unreadable reported record"))
+                    continue
+                if given.get("protocol") != "dreamon-current-checks-v1":
+                    continue
+                observations = given.get("observations")
+                if not isinstance(observations, list):
+                    continue
+                for observation in observations:
+                    if not isinstance(observation, dict) or observation.get("kind") != "dreamon_current_check":
+                        continue
+                    area, finding = observation.get("area"), observation.get("finding")
+                    if not isinstance(area, str) or area not in areas or not isinstance(finding, str):
+                        continue
+                    current_checks[area, finding].append(dict(
+                        source_record=ident, source_status="REPORTED", authority="NONE",
+                        **{key: observation.get(key) for key in ("finding_revision", "test", "result", "source",
+                            "checkout_revision", "observed_date", "scope", "detail")}))
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            gaps.append(dict(source="reported_work", fields=["current checks"],
+                             reason=f"current check records unavailable: {type(error).__name__}"))
     for name in ("work", "task_identities", "group_identities", "group_identity_evidence", "finding_groups",
                  "runs", "run_work", "pass_findings"):
         if not tables[name]:
@@ -237,10 +269,18 @@ def snapshot(db, areas, *, store=None):
                 result = "refused_attempt"
         if position == 4 and result == "unknown":
             missing.append("closure proof")
+        observed = [dict(check, revision_match=isinstance(revision, str) and bool(revision) and
+                         check["finding_revision"] == revision)
+                    for check in current_checks.get((area, finding), ())]
+        outcomes = {check["result"] for check in observed if check["revision_match"] and
+                    check["result"] in ("PASS", "FAIL")}
+        applicability = ("reported_conflict" if outcomes == {"PASS", "FAIL"} else
+                         "reported_pass" if outcomes == {"PASS"} else
+                         "reported_fail" if outcomes == {"FAIL"} else "not_revalidated")
         task = dict(id=f"task_{number}" if number is not None else None, object_hash=objhash, name=name,
                     area=area, finding=finding, revision=revision, state=state, result=result, proof=proof,
                     proof_revision=revision if proof is not None and result != "receipt_unverified" else None,
-                    proof_applicability="not_revalidated", position=position, group_ids=[], missing=missing,
+                    proof_applicability=applicability, current_checks=observed, position=position, group_ids=[], missing=missing,
                     occurrence_of=body.get("occurrence_of") if body else None, reported_effects=reported_effects,
                     attempts=history, run_evidence=ownership.get((area, finding), []),
                     damaged=damaged.get((area, finding), []))

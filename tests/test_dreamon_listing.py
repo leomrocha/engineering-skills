@@ -7,10 +7,45 @@ try:
 except ImportError:
     from test_dreamon_loop import LoopTest
 
-from harness import cli, commands, dreamon_effect, dreamon_listing, dreamon_run
+from harness import cli, commands, dreamon_effect, dreamon_listing, dreamon_run, operations
+from harness.state import Store
 
 
 class ListingTest(LoopTest):
+    def test_session_reported_checks_keep_revision_scope_and_no_authority(self):
+        self.supply("pass", "fail", "stale", "independent", "conflict")
+        self.call("consolidate")
+        with closing(dreamon_run.database(self.store, False)) as db:
+            rows = {json.loads(raw)["item"]: (area, ident, revision) for area, ident, revision, raw in
+                    db.execute("SELECT area,id,revision,body FROM work")}
+        observations = []
+        for name, result in (("pass", "PASS"), ("fail", "FAIL"), ("stale", "PASS")):
+            area, ident, revision = rows[name]
+            observations.append(dict(kind="dreamon_current_check", area=area, finding=ident,
+                finding_revision="old" if name == "stale" else revision, test="case.test_bug", result=result,
+                source="fixture.log", checkout_revision=None, scope="working tree", observed_date=None))
+        area, ident, revision = rows["conflict"]
+        observations.extend(dict(kind="dreamon_current_check", area=area, finding=ident,
+                                 finding_revision=revision, test="case.test_bug", result=result,
+                                 source="fixture.log", checkout_revision=None, scope="working tree", observed_date=None)
+                            for result in ("PASS", "FAIL"))
+        operations.record_work(self.store, dict(id="fixture-checks", object="fixture checks",
+            protocol="dreamon-current-checks-v1", observations=observations))
+        other = Store(self.store.project, session="other-session")
+        operations.record_work(other, dict(id="other-checks", object="other checks",
+            protocol="dreamon-current-checks-v1", observations=[dict(observations[0], result="FAIL")]))
+        result = {row["finding"]: row for row in self.call("list", "tasks")["tasks"]}
+        passed, failed, stale, independent = (result[rows[name][1]] for name in ("pass", "fail", "stale", "independent"))
+        self.assertEqual(passed["proof_applicability"], "reported_pass")
+        self.assertEqual(failed["proof_applicability"], "reported_fail")
+        self.assertEqual(stale["proof_applicability"], "not_revalidated")
+        self.assertFalse(stale["current_checks"][0]["revision_match"])
+        self.assertEqual(independent["current_checks"], [])
+        self.assertEqual(result[rows["conflict"][1]]["proof_applicability"], "reported_conflict")
+        self.assertEqual(passed["current_checks"][0]["source_status"], "REPORTED")
+        self.assertEqual(passed["current_checks"][0]["authority"], "NONE")
+        self.assertEqual(len(passed["current_checks"]), 1)
+
     def test_routes_share_membership_and_leave_database_unchanged(self):
         self.supply("one", "two", cause="The report loses its unit", component="reader.py")
         self.supply("three", cause="The report loses its date", component="date.py")
