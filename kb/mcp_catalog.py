@@ -678,6 +678,37 @@ def following_call(tool, args, page, **more):
                                                           'offset': page['next_offset'], **more}))
 
 
+
+def fit_default_facts_page(reply, args):
+    """Fit complete facts to the compact reply size, and carry over the first unsent offset."""
+    from catalog_search import SEARCH_WIRE_LIMIT, compact_page
+    from resource_mcp import result_bytes
+
+    rows, page = reply['result'], reply['page']
+    if 'limit' in args or not rows or result_bytes(reply) <= SEARCH_WIRE_LIMIT:
+        return reply
+
+    # A time-limited continuation can change more than the offset.
+    next_args = page.get('next_call', {}).get('arguments', args)
+
+    def with_call(part):
+        new_page = {name: value for name, value in part['page'].items() if name != 'next_call'}
+        return dict(part, page=following_call('facts', next_args, new_page))
+
+    fitted = compact_page(reply, rows, 'result', wire_limit=SEARCH_WIRE_LIMIT, wrap=with_call)
+    if 'diagnostic' not in fitted:
+        return with_call(fitted)
+
+    # Deliver a large first fact intact and allow the next page to advance past it.
+    following = page['offset'] + 1
+    more = len(rows) > 1 or page['has_more']
+    next_page = dict(page, has_more=more, next_offset=following if more else None)
+    if more and len(rows) == 1 and page.get('next_offset') == page['offset']:
+        next_page['next_offset'] = page['next_offset']
+    return with_call(dict(reply, result=rows[:1], page=next_page,
+                          oversized_fact={'id': rows[0]['fact_id'], 'target_bytes': SEARCH_WIRE_LIMIT}))
+
+
 def meanings(db, args, *, probe=False, count=False, clock=None):
     """One result per meaning, including historical records unless the caller supplies a date. A meaning ID also selects its meaning.
 
@@ -1683,8 +1714,9 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                     page.update(recovered(databases, alias, name, params, page['page']))
             if catalog_revision(db, info)[0] != revision:
                 raise ValueError('catalog changed during query, retry the same operation')
-            return {'kb': alias, 'result': result, **page, 'revision': revision, 'cache_identity': None,
-                    'query': {'tool': name, **{k:v for k,v in args.items() if not k.startswith('_')}}}
+            reply = {'kb': alias, 'result': result, **page, 'revision': revision, 'cache_identity': None,
+                     'query': {'tool': name, **{k:v for k,v in args.items() if not k.startswith('_')}}}
+            return fit_default_facts_page(reply, args) if name == 'facts' else reply
         result = resource_query(db, name, params) if name in SCHEMAS else read_records(db, name, params, alias=alias)
         reply = {'kb': alias, 'result': result}
         search = getattr(result, 'search', None)

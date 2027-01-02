@@ -398,14 +398,47 @@ class Catalog(unittest.TestCase):
     def test_a_list_of_facts_has_a_default_page_and_the_call_for_the_rest(self):
         with self.list_fixture() as (_, call):
             reply = call('facts')
-            self.assertEqual((len(reply['result']), reply['page']['total'], reply['page']['next_offset']), (1000, 1205, 1000))
-            found, following = [row['fact_id'] for row in reply['result']], reply['page']['next_call']
-            rest = call(following['tool'], **{key: value for key, value in following['arguments'].items() if key != 'kb'})
-            self.assertEqual((len(rest['result']), rest['page']['has_more'], 'next_call' in rest['page']), (205, False, False))
-            found += [row['fact_id'] for row in rest['result']]
+            self.assertEqual((reply['page']['limit'], reply['page']['total']), (1000, 1205))
+            found, following = [], reply
+            while True:
+                rows = following['result']
+                self.assertGreater(len(rows), 0)
+                found += [row['fact_id'] for row in rows]
+                page = following['page']
+                if not page['has_more']:
+                    self.assertNotIn('next_call', page)
+                    break
+                self.assertEqual(page['next_offset'], len(found))
+                args = {key: value for key, value in page['next_call']['arguments'].items() if key != 'kb'}
+                following = call(page['next_call']['tool'], **args)
             self.assertEqual(found, [row['fact_id'] for row in call('facts', limit=0)['result']])
             self.assertEqual(len(call('facts', limit=1200)['result']), 1200)
             self.assertNotIn('incomplete', reply)
+
+    def test_default_fact_reply_pages_fit_the_wire_and_keep_eligible_facts(self):
+        from catalog_search import SEARCH_WIRE_LIMIT
+
+        with self.list_fixture(8) as (db, call):
+            db.execute("UPDATE kb_fact SET object = ? || fact_id WHERE fact_id LIKE 'fact-%'", ('long ' + 'x' * 24_000,))
+            db.execute("UPDATE kb_fact SET object = ? WHERE fact_id = 'fact-00005'", ('long ' + 'y' * SEARCH_WIRE_LIMIT,))
+            expected = call('facts', term='long', limit=0)['result']
+            found, reply = [], call('facts', term='long')
+            while True:
+                rows, page = reply['result'], reply['page']
+                self.assertEqual(page['total'], len(expected))
+                self.assertGreater(len(rows), 0)
+                if page['offset'] == 5:
+                    self.assertEqual(reply['oversized_fact']['id'], 'fact-00005')
+                    self.assertEqual(rows, expected[5:6])
+                else:
+                    self.assertLessEqual(resource_mcp.result_bytes(reply), SEARCH_WIRE_LIMIT)
+                found.extend(rows)
+                if not page['has_more']:
+                    break
+                self.assertEqual(page['next_offset'], len(found))
+                args = {key: value for key, value in page['next_call']['arguments'].items() if key != 'kb'}
+                reply = call(page['next_call']['tool'], **args)
+            self.assertEqual(found, expected)
 
     def test_a_complete_identity_comes_first_and_keeps_the_other_rows(self):
         with self.list_fixture(3) as (_, call):
