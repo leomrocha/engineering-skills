@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import signal
@@ -84,10 +85,10 @@ class Project(unittest.TestCase):
         return json.loads(self.run_program(LOGBOOK, "_local/project-log", "pointers").stdout)["readers"]
 
     def journal(self):
-        return next((self.home / "state/engineering-skills").glob("*/state.json"))
+        return self.root / "_local/state/state.json"
 
     def files(self):
-        """Each file below the home folder with its bytes. The log of Git and an empty lock file are no content."""
+        """Return each file below the home folder except files internal to Git."""
         return {str(path.relative_to(self.home)): path.read_bytes() for path in self.home.rglob("*") if path.is_file() and ".git/" not in str(path)}
 
     def lock(self):
@@ -103,7 +104,7 @@ class SettingsTest(Project):
     def test_each_area_goes_on_and_off_and_a_repeated_order_changes_nothing(self):
         status = self.dreamon("status")
         self.assertEqual({area: dict(on=row["on"], auto=row["auto"]) for area, row in status["areas"].items()}, OFF)
-        self.assertFalse((self.home / "state").exists())
+        self.assertEqual(self.files(), {})
         for area in AREAS:
             with self.subTest(area=area):
                 first = self.dreamon(f"on {area}")["areas"]
@@ -113,7 +114,8 @@ class SettingsTest(Project):
                 self.assertEqual(self.journal().read_bytes(), before)
                 self.assertEqual(self.dreamon(f"off {area}")["areas"], OFF)
                 self.assertEqual(self.dreamon(f"off {area}")["areas"], OFF)
-        self.assertFalse((self.root / "_local").exists())
+        self.assertEqual(json.loads(self.journal().read_bytes())["dreamon"], {})
+        self.assertEqual(set(self.files()), {"plant/_local/state/state.json", "plant/_local/state/state.lock"})
 
     def test_a_journal_of_an_earlier_version_and_a_damaged_setting_read_as_off(self):
         self.eng("/eng_sk_llm", "off")
@@ -221,9 +223,10 @@ class RunTest(Project):
     def test_a_program_that_refuses_gives_its_complete_reason(self):
         for area in ("engine", "project", "knowledge"):
             self.dreamon(f"on {area}")
+        before = self.files()
         self.assertIn("no source of the engine", self.dreamon("run engine", code=1)["reason"])
         self.assertIn("Git repository", self.dreamon("run project", code=1)["reason"])
-        self.assertFalse((self.root / "_local").exists())
+        self.assertEqual(self.files(), {**before, "plant/_local/state/dreamon.lock": b""})
         self.repository(ignore="tmp/\n")
         self.assertIn("Git does not ignore", self.dreamon("run project", code=1)["reason"])
         self.write(".gitignore", "_local/\n")
@@ -280,8 +283,9 @@ class RunTest(Project):
         self.repository()
         self.dreamon("on memory")
         stream = self.lock()
+        before = self.files()
         self.assertIn("the area knowledge runs", self.dreamon("run memory", code=2)["reason"])
-        self.assertFalse((self.root / "_local").exists())
+        self.assertEqual(self.files(), before)
         self.assertEqual(self.dreamon("status")["running"], dict(area="knowledge", start="2026-01-01T00:00:00+00:00"))
         stream.close()
         self.assertIsNone(self.dreamon("status")["running"])
@@ -411,7 +415,14 @@ class AutomaticTest(Project):
         self.eng("capture", "on")
         self.add("The seal leaks.")
         self.assertNotIn("compaction", self.eng("capture", "collect"))
-        self.assertEqual(self.eng("capture", "collect", "--compact")["compaction"], dict(state="compacted", read=1, damaged=[]))
+        compacted = self.eng("capture", "collect", "--compact")["compaction"]
+        coverage, = compacted.pop("coverage")
+        filename = coverage.pop("name")
+        self.assertRegex(filename, r"^compaction-L0-1\.1-1\.1-[0-9a-f]{64}\.json$")
+        self.assertTrue((self.root / "_local/project-log" / filename).is_file())
+        self.assertEqual(coverage, dict(first="1:1", last="1:1", entries=1))
+        self.assertEqual(compacted, dict(state="compacted", read=1, damaged=[], diagnostics=[], pending=0, pointer="1:1"))
+        self.assertEqual(self.pointers()["compaction"]["waiting"], 0)
         self.assertIn("--compact belongs to", self.eng("capture", "status", "--compact", code=2)["reason"])
 
     def test_the_session_hook_collects_always_and_compacts_only_with_the_automatic_mode(self):
@@ -448,8 +459,13 @@ class ReadTest(Project):
         self.assertEqual((value["areas"]["engine"], value["running"], value["terminal"]), (dict(on=True, auto=False), None, "eng_sk /eng_sk_dreamon area status"))
         self.assertEqual(json.loads(self.prompt("/eng_sk_dreamon area review")["reason"])["status"], "BLOCKED")
         self.assertIn("/eng_sk_help dreamon", self.prompt("/eng_sk_dreamon area on pump")["reason"])
-        self.assertNotEqual(self.prompt("DreamOn is the name of the command.").get("decision"), "block")
         self.assertEqual(self.files(), before)
+        self.assertNotEqual(self.prompt("DreamOn is the name of the command.").get("decision"), "block")
+        after = self.files()
+        classifier_cache = r"cache/engineering-skills/worker/(?:classifier-\d+-[0-9a-f]{12}\.lock|worker\.log)"
+        for path in after.keys() - before.keys():
+            self.assertIsNotNone(re.fullmatch(classifier_cache, path), path)
+        self.assertEqual({path: after[path] for path in after.keys() & before.keys()}, before)
 
     def test_status_and_review_write_nothing_and_name_a_damaged_log(self):
         self.repository(engine=True)

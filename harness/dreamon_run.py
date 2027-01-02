@@ -48,6 +48,7 @@ BUSY_SECONDS = 5            # Time that a reader waits for a commit of the prese
 COMMAND = "/eng_sk_dreamon"
 RUN_ID = "ENGINEERING_SKILLS_DREAMON_RUN"     # The ID that the prompt hook gives to the process of a DreamOn run.
 START_LOCK = "dreamon-start.lock"
+START_CONTROL = "dreamon-start-control.lock"
 RUN_OUTPUT = "dreamon-run.log"               # The reply or the fault of the last run that the prompt hook started.
 ADDED_NAMES = ("item", "check", "kb")        # `local_source` adds these names to a log finding. They hold no new evidence.
 DOCUMENTED = 5               # Position of a finding that stays readable and that no run takes.
@@ -380,14 +381,16 @@ def start(store, args):
     and False. The caller waits for no result."""
     require(policy.resolve(store, store.snapshot())["harness"], "harness off")
     ident = uuid.uuid4().hex
-    lock = os.open(private(store.base) / START_LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    try:
+    # Serialize publication with stop so it cannot read the previous reservation while the ID changes.
+    with store.lock(START_CONTROL), os.fdopen(
+            os.open(store.base / START_LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+b") as reservation:
+        lock = reservation.fileno()
         for _ in range(20):
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
-                # The other prompt writes the ID directly after it gets the lock. Before that, the file names an ended run.
+                # The process can still hold the start lock after it records its end.
                 found = os.pread(lock, 64, 0)
                 if re.fullmatch(rb"[0-9a-f]{32}", found) and not _ended(store, found.decode()):
                     return found.decode(), False
@@ -401,20 +404,40 @@ def start(store, args):
             # The process of the run holds the lock until its end.
             capture.detach(store, [COMMAND, *args], output=output, env={RUN_ID: ident}, held=(lock,))
         return ident, True
+
+
+def _starting(store):
+    """Read the live start reservation while the caller holds START_CONTROL."""
+    try:
+        fd = os.open(store.base / START_LOCK, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        found = os.pread(fd, 64, 0)
+        if re.fullmatch(rb"[0-9a-f]{32}", found):
+            ident = found.decode()
+            if not _ended(store, ident):
+                return ident
     finally:
-        os.close(lock)
+        os.close(fd)
+    return None
 
 
 def stop_run(store):
     """Ask the present DreamOn run to end after its present step. The queue keeps each result and each open finding."""
-    current = dreamon.running(store)
-    if not (current and current.get("run")):
-        current = dreamon.waiting(store)
-    require(current and current.get("run"), "no DreamOn run works or waits in this project")
-    with store.transaction() as state:
-        state.setdefault("dreamon_stops", {})[current["run"]] = True
-    return dict(status="RECORDED", run=current["run"], text=(
-        f"The DreamOn run {current['run']} ends after its present step. The queue keeps each result. "
+    absent = "no DreamOn run works or waits in this project"
+    require(store.base.is_dir(), absent)
+    with store.lock(START_CONTROL):
+        running = (dreamon.running(store) or {}).get("run")
+        waiting = (dreamon.waiting(store) or {}).get("run") if not running else None
+        ident = running or waiting or _starting(store)
+        require(ident, absent)
+        with store.transaction() as state:
+            state.setdefault("dreamon_stops", {})[ident] = True
+    return dict(status="RECORDED", run=ident, text=(
+        f"The DreamOn run {ident} ends after its present step. The queue keeps each result. "
         f"Type `{COMMAND} run` to continue later."))
 
 
@@ -2641,7 +2664,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     if blocked:
         if claim and claim["runner"]:
             raise ValueError("resume awaits budget or permission to continue")
-        if exact is not None:
+        if exact is not None or blocked == "user_stop" and counted:
             return conclude(blocked, dict(status="PARTIAL", stop=blocked, iterations=[], missing=errors))
         return dict(status="PARTIAL", stop=blocked,
                     iterations=[], remaining=remaining_count(db, areas), report=None if claim else render(store.project, []))
@@ -4138,6 +4161,8 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
     try:
         with dreamon.only_run(store, area or "project", run=waits) as held:
             state = store.snapshot()
+            if own_process and state.get("dreamon_stops", {}).get(ident):
+                raise dreamon.RunStopped(f"the user stopped the DreamOn run {ident} before its start")
             resolved = policy.resolve(store, state)
             config = run_budget(store, automatic, **mode)
             if automatic:
@@ -4227,5 +4252,14 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
                         progress.append(dict(assignment=packet["assignment"], status="host_observation_unavailable",
                                              reason=type(exc).__name__, continuation="reconnect by assignment ID"))
         return result
+    except dreamon.RunStopped:
+        if not own_process:
+            raise
+        summary = new_pass(ident, False, action, areas)
+        summary.update(finished_at=time.time(), ended_by="user_stop",
+                       started_by=dict(way="prompt", session=store.session))
+        with closing(database(store, True)) as db, db:
+            save_pass(db, summary)
+        return dict(status="IDLE", stop="user_stop", iterations=[], examined=0)
     except sqlite3.Error as exc:
         raise ValueError(f"DreamOn progress database unavailable: {exc}") from exc

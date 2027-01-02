@@ -248,7 +248,12 @@ class Rounds(Project):
             row = dict(id="1:3", area="project", revision="first", observations=[{"id": "a"}])
             runner.save_work(db, row, 1, False)
             done = dict(row, revision="second", observations=[], eligible=False, journal_consumed=True)
-            with mock.patch.object(runner, "evidence", return_value={("project", "1:3"): done}):
+
+            def evidence(*args, source_states, **kwargs):
+                source_states["project"] = dict(complete=True, retired={}, ended=set())
+                return {("project", "1:3"): done}
+
+            with mock.patch.object(runner, "evidence", side_effect=evidence):
                 _, fresh = runner.read_inputs(db, self.s, ["project"], True, [])
             self.assertEqual(fresh, [])
             self.assertFalse(runner.pending(db, ["project"]))
@@ -281,7 +286,7 @@ class Rounds(Project):
             def select(claim=None, auto=False, **budget):
                 return runner.prior_receipt(db, "run", ["engine"], claim, auto, budget)
             self.assertIsNone(select())
-            interrupted = dict(id="resume", action="run", area="engine", stop="interrupted")
+            interrupted = dict(id="resume", action="run", area="engine", stop="interrupted", stages=[])
             for row in (interrupted, dict(interrupted, id="other", area="project"),
                         dict(interrupted, id="stage", action="analyse"),
                         dict(interrupted, id="controlled", reservation="other-wave"),
@@ -298,16 +303,27 @@ class Rounds(Project):
             self.assertIsNone(select())
 
     def test_damaged_prior_receipt_does_not_replace_milestone(self):
+        self.supply("independent finding")
         with closing(runner.database(self.s, True)) as db:
             db.execute("INSERT INTO runs VALUES(?,?)", ("bad", "damaged"))
             db.commit()
-            for claim, auto, budget in ((None, False, {}), (None, True, {"interval_seconds":1}),
-                                        ({"runner":"bad"}, False, {})):
+            damaged = {}
+            self.assertIsNone(runner.prior_receipt(db, "run", ["engine"], None, False, {}, damaged=damaged))
+            self.assertEqual(set(damaged), {"bad"})
+            for claim, auto, budget in ((None, True, {"interval_seconds": 1}), ({"runner": "bad"}, False, {})):
                 with self.assertRaises(ValueError):
                     runner.prior_receipt(db, "run", ["engine"], claim, auto, budget)
-            self.assertIsNone(runner.prior_receipt(db, "run", ["engine"], {"runner":None}, False, {}))
-            runner.checkpoint(db, dict(id="fresh",action="run",area="engine",stop="interrupted"))
+            self.assertIsNone(runner.prior_receipt(db, "run", ["engine"], None, True, {}))
+            self.assertIsNone(runner.prior_receipt(db, "run", ["engine"], {"runner": None}, False, {}))
+            runner.checkpoint(db, dict(id="fresh", action="run", area="engine", stop="interrupted", stages=[]))
             self.assertEqual(runner.prior_receipt(db, "run", ["engine"], None, False, {})["id"], "fresh")
+        result = self.launch()
+        self.assertNotIn(result["runner"], {"bad", "fresh"})
+        self.assertIn(result["phase"], {"outcome", "delivered"})
+        with closing(runner.database(self.s, False)) as db:
+            self.assertEqual(db.execute("SELECT body FROM runs WHERE id='bad'").fetchone(), ("damaged",))
+            run = next(runner._runs(db, ident=result["runner"]))
+            self.assertEqual(runner.pinned_work(db, run, inactive=True)["item"], "independent finding")
 
     def test_newer_revision_remains_eligible_after_original_resume(self):
         self.supply()

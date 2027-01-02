@@ -788,7 +788,9 @@ An unreadable run receipt retains its run ID and any independent ownership in `r
 
 ```mermaid
 flowchart LR
-    A["Command run"] --> J["Read verified log ranges and run ownership"]
+    A["Command run"] --> P["Check for a stop before starting work"]
+    P -->|stop during startup| Q["Keep queued findings for the next run"]
+    P -->|continue| J["Read verified log ranges and run ownership"]
     J --> B["Draft each eligible finding and observation"]
     J --> K["Save gaps, affected operations and source continuations"]
     B --> L["Compare first-cause claims and check any earlier correction"]
@@ -848,7 +850,7 @@ The prompt client uses one place for each group in `helper_groups`. A group hold
 
 Type `/eng_sk_dreamon run`, or `/engineering-skills:eng_sk_dreamon run` with the Claude Code plugin. The prompt hook starts the run as its own process and returns at once. No hook time limits the run. The reply gives the run ID, the status command and the stop command. `/eng_sk_dreamon stop` works as a prompt too. With assistance on, the hook gives the client agent a short context. The context holds the commands that read a packet, record an answer and resume, the plugin agent `engineering-skills:dreamon-helper` and the assignment IDs that wait now. The run saves more assignments while it works, and the field `helper_assignments` of `status` lists those of the session. The context holds no evidence text. The agent keeps at most the `--helpers` number of helpers at work. The run waits for their answers, examines each answered finding again and saves the next assignment. It ends when no assignment waits, when the user stops it, or when no helper answered for `helper_seconds` of `dreamon-limits.json`. The default is 3600 seconds. With assistance off or `--helpers 0`, the hook blocks the prompt and shows the run ID and the two commands. The private file `dreamon-run.log` in the state folder holds the reply or the fault of the last run that the hook started.
 
-The process of a run holds the lock `dreamon-start.lock` until its end. A second prompt at the same time starts no process and names the run of the first prompt. A run with `--finding FINDING_ID` from a prompt waits in the same way for the answer of its helper and continues with it. The stop command also ends a wait for the knowledge server, and the next run repeats this search.
+The process of a run holds the lock `dreamon-start.lock` until its end. A second prompt at the same time starts no process and names the run of the first prompt. After the prompt returns a run ID, `stop` can record a stop for that ID while the child starts, before the child publishes its running or waiting state. The stop reply includes `status: RECORDED` and the run ID. The child checks the request before starting work and retains the queued findings for the next `run`. A run with `--finding FINDING_ID` from a prompt waits in the same way for the answer of its helper and continues with it. The stop command also ends a wait for the knowledge server, and the next run repeats this search.
 
 A helper assignment belongs to one session. A prompt run can stop waiting while the client helper keeps its place. The original receiver can still answer each issued question. An explicit stop returns client work for later assignment unless the host has reserved a dispatch. The host resolves an uncertain dispatch through lookup or cancellation. For an older packet without a client reservation or a host dispatch event, another session can ask again after the saved hold time. A new receiver gets its own request ID.
 

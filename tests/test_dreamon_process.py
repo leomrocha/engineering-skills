@@ -142,16 +142,71 @@ class OwnProcess(ProcessTest):
         self.assertIn("started no second run", replies[1][1])
         self.wait(lambda: (row := self.last()) and row["finished_at"])
 
+    def test_a_stop_before_the_child_publishes_its_run_keeps_the_findings_for_the_next_run(self):
+        self.supply("independent finding")
+        children = []
+
+        # The real child holds the start reservation while its stdin gates the command's entry point.
+        def detach(store, words, *, output, env, held):
+            gate = ("import runpy, sys; sys.stdin.read(1); sys.argv = sys.argv[1:]; "
+                    "runpy.run_path(sys.argv[0], run_name='__main__')")
+            child = subprocess.Popen([sys.executable, "-B", "-c", gate, str(PACKAGE / "scripts/eng_sk.py"),
+                                      "--session", store.session, *words],
+                                    cwd=store.project, stdin=subprocess.PIPE, stdout=output, stderr=output,
+                                    pass_fds=held, env={**os.environ, **env})
+            children.append(child)
+            return child
+
+        with mock.patch.object(capture, "detach", side_effect=detach):
+            ident, _ = self.started(self.hook("/eng_sk_dreamon run"))
+        child, = children
+        try:
+            self.assertIsNone(dreamon.running(self.store))
+            self.assertIsNone(dreamon.waiting(self.store))
+            with dreamon.only_run(self.store, "project"):
+                independent = dreamon.running(self.store)
+                reply = json.loads(self.hook("/eng_sk_dreamon stop")["reason"])
+                self.assertEqual((reply["status"], reply.get("run")), ("RECORDED", ident), reply)
+                child.communicate(input=b"go", timeout=60)
+                output = (self.store.base / runner.RUN_OUTPUT).read_text()
+                self.assertEqual(child.returncode, 0, output)
+                self.assertEqual(json.loads(output)["stop"], "user_stop")
+                self.assertEqual(dreamon.running(self.store), independent)
+            self.assertTrue(self.call("consolidate")["iterations"])
+            saved = self.last()
+            self.assertEqual((saved["id"], saved["ended_by"], saved["examined"]), (ident, "user_stop", 0))
+            self.assertEqual(self.call("status", store=Store(self.root, session="live"))["helper_assignments"], [])
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.communicate()
+        with self.assertRaisesRegex(ValueError, "no DreamOn run works or waits"):
+            self.call("stop")
+        with (self.store.base / runner.START_LOCK).open("r+") as reservation:
+            fcntl.flock(reservation, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(reservation.read(), ident)
+            with self.assertRaisesRegex(ValueError, "no DreamOn run works or waits"):
+                self.call("stop")
+        recovered = self.call("run", "--helpers", "0")
+        self.assertNotEqual(recovered["batch_id"], ident)
+        self.assertEqual(recovered["examined"], 1)
+
     def test_only_a_stop_returns_open_client_assignments_to_another_session(self):
         for ending in ("helpers_silent", "user_stop"):
             with self.subTest(ending=ending):
                 self.supply(ending)
+                self.call("consolidate")
+                finding = self.rows()[ending]["id"]
                 self.limit(helper_seconds=1 if ending == "helpers_silent" else 60)
-                ident, _ = self.started(self.hook("/eng_sk_dreamon run"))
                 live, other = Store(self.root, session="live"), Store(self.root, session="second")
-                name, = self.wait(lambda: self.call("status", store=live)["helper_assignments"])
+                earlier = set(self.call("status", store=live)["helper_assignments"])
+                ident, _ = self.started(self.hook("/eng_sk_dreamon run"))
+                name, = self.wait(lambda: set(self.call("status", store=live)["helper_assignments"]) - earlier)
+                packet = self.call("review", "--assignment", name, store=live)["packet"]
+                self.assertEqual((packet["assignment"], packet["finding_id"]), (name, finding))
                 if ending == "user_stop":
-                    self.hook("/eng_sk_dreamon stop")
+                    stop = json.loads(self.hook("/eng_sk_dreamon stop")["reason"])
+                    self.assertEqual((stop["status"], stop["run"]), ("RECORDED", ident))
                 done = self.wait(lambda: (row := self.last()) and row["id"] == ident and row["finished_at"] and row)
                 self.assertEqual(done["ended_by"], ending)
                 self.assertEqual(self.call("review", "--assignment", name, store=live)["packet"]["assignment"], name)
@@ -159,6 +214,10 @@ class OwnProcess(ProcessTest):
                 expected = int(ending == "user_stop")
                 self.assertEqual(reply["helpers_started"], expected)
                 self.assertEqual(len(reply.get("pending_assignments", [])), expected)
+                if ending == "user_stop":
+                    reassigned, = reply["pending_assignments"]
+                    self.assertEqual(reassigned["finding_id"], finding)
+                    self.assertNotEqual(reassigned["assignment"], name)
                 self.path.write_text("")
                 self.call("consolidate")
 

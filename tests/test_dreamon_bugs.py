@@ -374,17 +374,31 @@ class SameBug(BugTest):
     def test_a_report_whose_partner_is_gone_is_a_bug_of_its_own(self):
         self.supply("one", cause=self.ONE, component="pump/reader.py")
         self.supply("other", cause="reader.py opens the table a second time for each label", component="pump/reader.py")
-        kept = self.path.read_text()
         self.supply("two", cause=self.TWO, component="pump/reader.py")
         self.call("consolidate")
         self.assertEqual(sorted(self.positions().values()), [1, 1, runner.OCCURRENCE])
+        group, = self.call("list", "groups")["groups"]
+        one = self.rows()["one"]["id"]
         lines = self.path.read_text().splitlines(True)
         self.path.write_text("".join(lines[1:]))
         self.call("consolidate")
-        self.assertEqual({item: row.get("same_bug") for item, row in self.rows().items()}, {"two": None, "other": None})
-        self.path.write_text(kept)
+        rows = self.rows()
+        self.assertEqual({item: row.get("same_bug") for item, row in rows.items()}, dict(one=None, two=None, other=None))
+        self.assertEqual(rows["one"]["id"], one)
+        self.assertTrue(rows["one"]["source_unavailable"])
+        self.assertEqual({item for item, row in rows.items() if not row.get("source_unavailable")}, {"two", "other"})
+        tasks = {task["finding"]: task["missing"] for task in self.call("list", "tasks")["tasks"]}
+        self.assertEqual(tasks, {one: ["current source report"], rows["two"]["id"]: [], rows["other"]["id"]: []})
+        unavailable, = self.call("list", "groups")["groups"]
+        self.assertEqual(unavailable["membership_revision"], group["membership_revision"])
+        self.assertIsNone(unavailable["current"])
+        self.path.write_text("".join(lines))
         self.call("consolidate")
-        self.assertEqual(sorted(self.rows()), ["one", "other"])
+        restored = self.rows()
+        self.assertEqual(set(restored), {"one", "other"})
+        self.assertFalse(restored["one"].get("source_unavailable"))
+        self.assertEqual(restored["one"]["occurrence_ids"], [rows["two"]["id"]])
+        self.assertEqual(self.call("list", "groups")["groups"], [group])
 
     def test_two_bugs_of_one_commit_stay_two_bugs(self):
         reports = self.report(

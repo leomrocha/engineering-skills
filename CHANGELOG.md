@@ -4,6 +4,8 @@
 
 ### 0.6.033
 
+- DreamOn accepts a stop for the run ID that the prompt reports while the child process starts. The run preserves queued findings for the next run.
+
 - DreamOn compares first-cause claims for the exact patch or earlier commit and its parent. It preserves applicable explanations, refuses effects that conflict with the evidence and defers dependent operations when only comparison evidence is missing. Valid evidence can reopen the same saved operation.
 
 - Execution-status replies check the requested period, or the current session by default, against an independent task inventory. The writer uses the same checked table for standalone status reports and for status inside another answer.

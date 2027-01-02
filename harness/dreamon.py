@@ -91,6 +91,10 @@ def change(store, action, area):
 
 # One run at a time
 
+class RunStopped(ValueError):
+    """The owner stopped a run before it acquired the project workspace."""
+
+
 @contextmanager
 def only_run(store, area, run=None):
     """Hold the lock of the project. Each child process holds it too, so it stays until the last program ends.
@@ -109,25 +113,29 @@ def only_run(store, area, run=None):
             except BlockingIOError:
                 attempt += 1
                 if attempt >= 5:
+                    if run and store.snapshot().get("dreamon_stops", {}).get(run):
+                        raise RunStopped(f"the user stopped the DreamOn run {run} before its start")
                     found = running(store) or {}
                     require(not found.get("run"), f"the DreamOn run {found.get('run')} works in this project. "
                             "Type `/eng_sk_dreamon status` to read its progress or `/eng_sk_dreamon stop` to stop it")
                     if run:
                         place = place or _wait(store, run)
-                        require(not store.snapshot().get("dreamon_stops", {}).get(run),
-                                f"the user stopped the DreamOn run {run} before its start")
                         time.sleep(0.2)
                         continue
                     raise ValueError(f"an iteration of the area {found.get('area') or 'UNKNOWN'} runs in this project. Repeat the command "
                                      "after its end") from None
                 time.sleep(0.05)
+        if run and store.snapshot().get("dreamon_stops", {}).get(run):
+            raise RunStopped(f"the user stopped the DreamOn run {run} before its start")
         record = store.base / RUNNING
         save(record, json.dumps(dict(area=area, start=clock(), **({"run": run} if run else {}))).encode())
         if place is not None:
             os.close(place)
             place = None
-        yield fd
-        record.unlink(missing_ok=True)
+        try:
+            yield fd
+        finally:
+            record.unlink(missing_ok=True)
     finally:
         os.close(fd)
         if place is not None:

@@ -48,15 +48,31 @@ class Hybrid(Project):
         answer = dict(counterexample=remedy["counterexample"])
         with self.store.transaction() as state:
             state.setdefault("dreamon_advice", {})[request["assignment"]] = answer
-        self.assertEqual(helpdesk.fix_review(self.store, row)[1], "independent host receipt required")
-        with self.store.transaction() as state:
-            state["dreamon_advice"][request["assignment"]]["host_execution"] = digest("observed host receipt")
+        for field, value in (("host_execution", digest("observed host receipt")), ("host_worker", "reviewer")):
+            with self.subTest(field=field):
+                refused, reason = helpdesk.fix_review(self.store, row)
+                self.assertEqual(refused["outcome"], "advice_requires_check")
+                self.assertEqual(reason, "independent host receipt and correction author required")
+                with self.assertRaisesRegex(ValueError, "review or assistance settings changed"):
+                    helpdesk.guard_fix(self.store, row, refused, {"checks": {"counterexample": remedy["counterexample"]}})
+                with self.store.transaction() as state:
+                    state["dreamon_advice"][request["assignment"]][field] = value
+        refused, reason = helpdesk.fix_review(self.store, row)
+        self.assertEqual(refused["outcome"], "advice_requires_check")
+        self.assertEqual(reason, "independent host receipt and correction author required")
+        remedy["author"] = "reviewer"
+        self.assertEqual(helpdesk.fix_review(self.store, row)[1], "the correction author cannot verify the same correction")
+        remedy["author"] = "author"
         aid, reason = helpdesk.fix_review(self.store, row)
         self.assertIsNone(reason)
         self.assertEqual(aid["outcome"], "check_at_replay")
         helpdesk.guard_fix(self.store, row, aid, {"checks": {"counterexample": remedy["counterexample"]}})
         with self.assertRaisesRegex(ValueError, "differs from the granted replay"):
             helpdesk.guard_fix(self.store, row, aid, {"checks": {}})
+        with self.store.transaction() as state:
+            state["dreamon_advice"][request["assignment"]]["host_worker"] = "author"
+        with self.assertRaisesRegex(ValueError, "review or assistance settings changed"):
+            helpdesk.guard_fix(self.store, row, aid, {"checks": {"counterexample": remedy["counterexample"]}})
 
     def test_reopened_applicable_check_changes_disposition_and_wake_fingerprint(self):
         observation = dict(id="observation:" + digest("new proof"), scope=self.scope,
