@@ -424,6 +424,9 @@
       "chat_model_use": "UNKNOWN",
       "authority": "The operator launches writes in the local terminal. Only a current interactive terminal confirmation permits a DreamOn loop or a change of automatic full mode. The prompt hook starts a plain run as its own process, stops the present run and reads the status. It returns a preview for each other write.",
       "routes": [
+        {"action": "list", "suffix": "list groups", "summary": "List retained DreamOn cause groups and their evidence in the local terminal.", "mode": "stage"},
+        {"action": "list", "suffix": "list tasks", "summary": "List retained DreamOn tasks and their evidence in the local terminal.", "mode": "stage"},
+        {"action": "list", "suffix": "list tasks --group", "argument": "dreamon_options", "example": "group_1", "summary": "List the tasks in one exactly resolved DreamOn cause group.", "mode": "stage"},
         {"action": "prepare", "suffix": "prepare", "argument": "dreamon_options", "example": "0123456789abcdef0123456789abcdef correction.patch failure=test_issue.Case.test_retry", "effect": "write", "summary": "Prepare one correction for a manual iteration and name its checks.", "mode": "stage"},
         {"action": "memory-decision", "suffix": "memory-decision", "argument": "dreamon_options", "example": "0123456789abcdef0123456789abcdef reject", "effect": "write", "summary": "Record an explicit decision on one memory proposal in the original session.", "mode": "stage"},
         {"action": "authorize", "suffix": "authorize", "argument": "dreamon_options", "example": "proposal.json", "effect": "write", "summary": "Review the exact correction and grant its scope through the local terminal.", "mode": "stage"},

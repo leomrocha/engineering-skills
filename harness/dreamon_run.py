@@ -3732,6 +3732,14 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
             result = render(store.project, [run], persist=True, selected=True)
             return dict(status="OK", iteration=run["id"], paths=result["paths"],
                         delivery=run.get("delivery"), effect_repeated=False)
+    if action == "list":
+        from . import dreamon_listing
+
+        require(not automatic and (words in (["groups"], ["tasks"]) or
+                len(words) == 3 and words[:2] == ["tasks", "--group"] and words[2].strip()),
+                "use list groups or list tasks [--group SELECTOR]")
+        with closing(database(store, False)) as db:
+            return dreamon_listing.listing(db, AREAS, words[0], words[2] if len(words) == 3 else None, store=store)
     area = words.pop() if words and words[-1] in AREAS else None
     require((captured is None and ticket is None) or automatic, "only the collector supplies capture measurements")
     require(not automatic or action in ("run", AFTER_EVENT), "invalid automatic stage")

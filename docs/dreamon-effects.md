@@ -4,6 +4,10 @@
 
 The runner pins interrupted work separately from newer findings. Keep the reservation revision and the later correction checkpoint separate. A resume checks the original grant, patch, commit parent, content and ancestry. When delivery fails after the receiver might have accepted a result, check the delivery ID at that receiver before retrying. An unknown acknowledgment leaves delivery pending. Never repeat an effect to regenerate a report. A refused implementation receipt supersedes an earlier proposal readiness warning. The report shows the refusal without the private diagnostic. Inspect the saved receipt for the cause.
 
+## Read retained DreamOn evidence
+
+The local terminal commands `eng_sk /eng_sk_dreamon list groups` and `eng_sk /eng_sk_dreamon list tasks` read one SQLite snapshot. The task listing retains current finding revisions, saved attempt and run evidence, and missing evidence markers. The group listing retains the scheduler's group identity and member pins. For an applied correction, the reader compares the private receipt with the current task revision, saved run ownership and recorded checks. A saved receipt describes an earlier operation; the listing does not revalidate the receipt against the present checkout. Use the existing effect handler and grant checks before a correction or recovery.
+
 ## Trace a direct report to a scoped correction
 
 Use `eng_sk /eng_sk_dreamon capture`, then `eng_sk /eng_sk_dreamon consolidate engine`. Inspect the original record with `eng_sk /eng_sk_dreamon review engine`. Follow [observation review](harness.md#review-a-previous-correction) for each unresolved cause. Supply the tracked component path, requirement, full Git input revision and conditions in the observation scope. Include every constraint that applies. A reviewer’s `PASS` entry alone cannot establish that a check ran.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DreamOn lists retained cause groups and tasks in a read-only project snapshot, with exact selectors, revision pins and evidence gaps.
+
 - DreamOn stores readable task and cause-group IDs, names and full object hashes alongside finding and membership revisions. The database writer adds the fields to earlier databases and preserves their saved findings and receipts.
 
 - DreamOn drafts recommendations from partial evidence, records operation-specific prerequisites and continues independent findings after a correction or capture gap. Batch reports retain finding and helper coverage, exact continuations and the recovery operation for a saved proof or local report.

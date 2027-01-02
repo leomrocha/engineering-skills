@@ -26,6 +26,9 @@ See [the host handoff and return contract](../../docs/dreamon-effects.md#review-
 
 Use `/eng_sk_dreamon` for project stages and reports. Use `area` for earlier workflows and `export stats` to write HTML. Stage and run controls can operate while continuous operation is off. Use --area with run, on or off to distinguish a stage command from an earlier workflow.
 
+- `/eng_sk_dreamon list groups` — List retained DreamOn cause groups and their evidence in the local terminal. Terminal: `eng_sk /eng_sk_dreamon list groups`.
+- `/eng_sk_dreamon list tasks` — List retained DreamOn tasks and their evidence in the local terminal. Terminal: `eng_sk /eng_sk_dreamon list tasks`.
+- `/eng_sk_dreamon list tasks --group group_1` — List the tasks in one exactly resolved DreamOn cause group. Terminal: `eng_sk /eng_sk_dreamon list tasks --group group_1`.
 - `/eng_sk_dreamon prepare 0123456789abcdef0123456789abcdef correction.patch failure=test_issue.Case.test_retry` — Prepare one correction for a manual iteration and name its checks. Terminal: `eng_sk /eng_sk_dreamon prepare 0123456789abcdef0123456789abcdef correction.patch failure=test_issue.Case.test_retry`.
 - `/eng_sk_dreamon memory-decision 0123456789abcdef0123456789abcdef reject` — Record an explicit decision on one memory proposal in the original session. Terminal: `eng_sk /eng_sk_dreamon memory-decision 0123456789abcdef0123456789abcdef reject`.
 - `/eng_sk_dreamon authorize proposal.json` — Review the exact correction and grant its scope through the local terminal. Terminal: `eng_sk /eng_sk_dreamon authorize proposal.json`.

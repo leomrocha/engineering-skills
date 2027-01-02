@@ -157,6 +157,11 @@ def stage_arguments(line):
     if not args:
         return ()
     verb, *options = args
+    if verb == "list":
+        require(options in (["groups"], ["tasks"]) or
+                len(options) == 3 and options[:2] == ["tasks", "--group"] and options[2].strip(),
+                "Use list groups or list tasks [--group SELECTOR]")
+        return tuple(args)
     if verb in ("run", "review") and "--focus" in options:
         texts, options = focus_texts(options)
         if verb == "review" and options == ["--material"]:

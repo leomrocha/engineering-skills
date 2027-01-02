@@ -753,6 +753,12 @@ This demonstration in the source checkout uses three invented projects: a machin
 uv run --offline --no-sync python -B benchmarks/project_loop.py
 ```
 
+## List DreamOn groups and tasks
+
+Use `eng_sk /eng_sk_dreamon list groups` to read retained cause groups. Use `eng_sk /eng_sk_dreamon list tasks` to read retained tasks, including closed tasks and tasks whose evidence has gaps. Use `eng_sk /eng_sk_dreamon list tasks --group "GROUP"` to read the tasks of one group. The selector accepts the group name, `group_N`, a full object hash or a hash prefix. Names use Unicode normalization, case folding and normalized whitespace. Prefix a selector with `name:`, `id:` or `hash:` to select a field. An ambiguous selector returns every candidate and no tasks. The terminal reader reports missing names, membership and identity metadata in `missing`; restore the affected source or run the existing consolidation writer before retrying. The reader does not consolidate or change the database.
+
+Each task includes its current finding revision and saved attempts. For an applied correction, the reader compares the private receipt with the task, saved run ownership and recorded check outcomes. A missing or mismatched receipt leaves that proof unverified. Each group includes its saved membership revision and member revisions. `proof_applicability: not_revalidated` means the listing has not checked whether a historical receipt still applies to the present checkout. An ID or a listing grants no repair authority. DreamOn returns these private descriptions in the local terminal.
+
 ## Improve an area with DreamOn
 
 Run `eng_sk /eng_sk_dreamon review` for private selection reasons and draft recommendations. The report lists risks, comparable measures, draft operations and later outcomes. Conflicting objectives preserve queue order. DreamOn checks the prerequisites of the requested operation. A private effect receipt takes priority for reconciliation.
