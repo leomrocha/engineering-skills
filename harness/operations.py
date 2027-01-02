@@ -2961,11 +2961,12 @@ EXCLUSION_PART = re.compile(
     r"|(?:(?<=[\s,])\(\s*|(?<=[\s,(]))(?<!\bthe\s)(?<!\ban\s)(?:excluding|en\s+excluant|except|sauf|hormis|other\s+than|(?:apart|aside)\s+from)\b)"
     r"(?:(?!\s+(?:and|then|but|et|puis)\s+" + ACTION + r")[^,)])*\)?", re.I
 )
-# "The roof is out of scope", "roof out of scope": the words before the verb name the excluded object.
+# "The roof is out of scope", "the roof must not change": the words before the verb name the object.
 SCOPE_STATEMENT = re.compile(
     r"\b(?P<verb>is|are|stays?|remains?|(?<!\bto\s)be|est|sont|reste(?:nt)?)\s+(?:(?:now|currently|also|both|all|aussi)\s+)?"
     r"(?:out\s+of\s+scope|excluded|hors\s+p[\u00e9e]rim[\u00e8e]tre|exclue?s?)\b"
-    r"|\b(?:out\s+of\s+scope|hors\s+p[\u00e9e]rim[\u00e8e]tre)(?=\s*(?:[,)]|$))", re.I
+    r"|\b(?:out\s+of\s+scope|hors\s+p[\u00e9e]rim[\u00e8e]tre)(?=\s*(?:[,)]|$))"
+    r"|(?P<preserve>\b(?:must|shall)\s+not\s+change\b)(?=\s*(?:[,)]|$)|\s+(?:and|then|but)\s+" + ACTION + r")", re.I
 )
 PLURAL_VERBS = {"are", "stay", "remain", "sont", "restent"}
 STATEMENT_LEADS = (
@@ -2999,7 +3000,7 @@ def masked_text(value):
 
 
 def scope_statements(clause):
-    """Return the span of each part of a clause that states that an object is out of scope, and the state of the rest.
+    """Return the span of each scope or preservation statement, and the state of the rest.
 
     The second value is True when the words before the first part ask for work.
     """
@@ -3032,8 +3033,10 @@ def scope_statements(clause):
         subject = clause[floor if begin is None else begin:found.start()].strip(" ,:(-\u2013\u2014")
         if YES_NO_QUESTION.match(subject) or QUESTION_WORD.match(subject) and QUESTION_WORD.sub("", subject, count=1).strip():
             continue
+        if found["preserve"] and re.search(r"\b(?:that|which)$", subject, re.I):
+            continue
         if begin is None:
-            if not found["verb"] and REQUEST_START.match(head):
+            if not (found["verb"] or found["preserve"]) and REQUEST_START.match(head):
                 continue
             if REQUEST_START.match(head):
                 if QUESTION_WORD.search(head):

@@ -556,6 +556,8 @@ The field `context` groups the records for the request. Each page of one search 
 
 Each list gives `total` and its first 200 items. `--limit` sets another number. `more` gives the command for every item when a list holds more. The command recognizes a restriction by its words, such as `do not`, `never`, `without touching`, `exclude`, `except`, `skip`, `leave X alone` and `out of scope`, in English and French. `Audit Bay 04, the roof is out of scope` gives the goal `Audit Bay 04` and the exclusion `the roof is out of scope`. When no comma, bracket, dash or conjunction separates the two, both fields keep the whole text. A question about an exclusion, such as `Which parts are out of scope?`, stays a goal. A document gives an exclusion only when the line or the passage names the identifier of the request, such as `Bay 04`, or a recorded object of the request. `text` holds the sentences with the restriction. Another passage stays in `references`.
 
+The request also retains `the roof must not change` as a preservation restriction beside the audit goal. The statement supplies no edit permission. A physical performance condition such as `the roof must not leak` stays in the goal.
+
 `memory` names the role of each reference in one of five values:
 
 - `working`: the state of a task.

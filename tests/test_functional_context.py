@@ -1149,6 +1149,24 @@ class ProjectContext(test_functional_recall.RecallProject):
                      "Audit pump 4, not working since May"):
             self.assertEqual(operations.request_parts(text), ([text], []))
 
+    def test_a_preservation_statement_keeps_its_object_and_the_review(self):
+        examples = (
+            ("Audit Bay 04, the roof must not change", ["Audit Bay 04"], "the roof must not change"),
+            ("The roof must not change, audit Bay 04", ["audit Bay 04"], "The roof must not change"),
+            ("Audit Bay 04 (the roof shall not change) and propose fixes",
+             ["Audit Bay 04 and propose fixes"], "the roof shall not change"),
+        )
+        for text, goals, restriction in examples:
+            with self.subTest(text=text):
+                self.assertEqual(operations.request_parts(text), (goals, [restriction]))
+                work = operations.request_work(text)
+                self.assertEqual(work["permissions"]["edit"]["state"], "not_stated")
+        for detail in ("the roof must not leak", "the roof must not move", "the roof that must not change"):
+            text = f"Audit Bay 04, {detail}"
+            with self.subTest(text=text):
+                self.assertEqual(operations.request_parts(text), ([text], []))
+                self.assertEqual(operations.request_work(text)["permissions"]["edit"]["state"], "not_stated")
+
     def test_a_goal_ends_without_the_conjunction_of_a_removed_restriction(self):
         for text, goal in {
             "Audit Bay 04 and keep the model unchanged": "Audit Bay 04",
