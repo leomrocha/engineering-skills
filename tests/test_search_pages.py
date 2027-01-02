@@ -328,6 +328,37 @@ class Pages(Case):
                 offset = page['link_page']['next_offset']
         self.assertEqual(sorted(linked), [f's{n:04}' for n in range(1, 301)])
 
+    def test_a_link_page_with_no_progress_names_a_retry(self):
+        self.add('one', facts=0, pages=0)
+        self.write('one', *(("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,"
+                             "limits,status,acquisition) VALUES(?,'sec','definition',?,'t','','active','fixture')",
+                             (f's{n}', 'hub' if n == 0 else 'spoke')) for n in range(4)),
+                   *(("INSERT INTO statement_relationship(subject_id,predicate,object_id,scope) "
+                      "VALUES('s0','uses',?,'t')", (f's{n}',)) for n in range(1, 4)))
+        first = self.call('hub', kinds=['statement'])
+        clock, late = time.monotonic, False
+
+        def interrupt_links(*_):
+            nonlocal late
+            late = True
+            raise sqlite3.OperationalError('interrupted')
+
+        with patch.object(catalog_search, 'targets', side_effect=interrupt_links), \
+                patch.object(catalog_search.time, 'monotonic', lambda: clock() + 1000 * late):
+            pause = self.call('hub', link_offset=1, snapshot=first['page']['snapshot'], kinds=['statement'])
+        self.assertEqual((pause['outcome'], [row['id'] for row in pause['matches']]), ('incomplete', ['s0']))
+        page = pause['link_page']
+        self.assertIsNone(page['next_offset'])
+        self.assertEqual((page['has_more'], page['continuation']), (True, 'unavailable'))
+        self.assertIn('before a new link', pause['links'][0]['reason'])
+        retry = page['retry']
+        self.assertEqual((retry['tool'], retry['arguments']['link_offset'], retry['arguments']['time_limit']),
+                         ('search_kbs', 1, 0))
+        self.assertEqual(retry['arguments']['snapshot'], first['page']['snapshot'])
+        recovered = self.dispatch(self.databases, retry['tool'], retry['arguments'])
+        self.assertEqual(recovered['links'], first['links'][1:])
+        self.assertEqual(recovered['outcome'], 'complete')
+
 
 class StaleIndex(Case):
     def state(self, page):

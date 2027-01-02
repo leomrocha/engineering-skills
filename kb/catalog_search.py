@@ -231,6 +231,13 @@ def _page_receipt(result, databases, catalog, args, before):
         result['query']['related_offset'] = args['related_offset']
     if args.get('recovery_offset'):
         result['query']['recovery_offset'] = args['recovery_offset']
+    if result['link_page'].get('continuation') == 'unavailable':
+        retry = dict(result['query'], time_limit=0)
+        if snapshot:
+            retry['snapshot'] = snapshot
+        else:
+            retry.update(offset=0, link_offset=0)
+        result['link_page']['retry'] = dict(tool='search_kbs', arguments=retry)
     return result
 
 
@@ -2661,15 +2668,24 @@ def expand(databases,dispatch,records,resource_sources,known,observe,*,start=0,l
     end=None if limit is None else start+limit
     def stopped():
         return (deadline is not None and time.monotonic()>=deadline) or (cancel_event is not None and cancel_event.is_set())
-    def result(has_more):
+    def result(has_more, deadline_without_links=False):
         found=links[start:end]
         page=dict(offset=start,limit=limit,has_more=has_more,next_offset=start+len(found) if has_more else None)
+        if deadline_without_links:
+            page.update(next_offset=None, continuation='unavailable')
         return [row for number,row in expanded if start<=number and (end is None or number<end)],found+gaps,page
     while queue:
         if stopped():
-            gaps.append(dict(outcome='incomplete',reason='search cancelled' if cancel_event is not None and cancel_event.is_set()
-                             else 'interactive request deadline reached, continue with link_page.next_offset'))
-            return result(True)
+            cancelled = cancel_event is not None and cancel_event.is_set()
+            deadline_without_links = not cancelled and len(links) <= start
+            if cancelled:
+                reason = 'search cancelled'
+            elif deadline_without_links:
+                reason = 'interactive request deadline reached before a new link'
+            else:
+                reason = 'interactive request deadline reached, continue with link_page.next_offset'
+            gaps.append(dict(outcome='incomplete', reason=reason))
+            return result(True, deadline_without_links)
         key = queue.popleft()
         record = known[key]
         connections=list({id(db):db for db in databases.values()}.values())
