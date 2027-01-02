@@ -478,6 +478,25 @@ class CompactionTests(unittest.TestCase):
         self.assertEqual((leak['count'],leak['duplicates'],leak['conflicts']),(1,['1:3','1:5'],[]))
         self.assertEqual((noise['count'],noise['conflicts']),(2,[dict(event_id='e2',refs=['1:2','1:4'])]))
 
+    def test_candidate_finds_event_ids_in_archived_and_active_entries(self):
+        first = self.add('Leak.', event_id='sensor-7')
+        self.add('Noise.')
+        self.close()
+        self.cli('compress', 1)
+        latest = self.add('Another leak.', event_id='sensor-7')
+        paths = {path.name: path.read_bytes() for path in self.root.iterdir()}
+        reply = self.cli('candidate', '--event-id', 'sensor-7')
+        self.assertEqual((reply['state'], [row['ref'] for row in reply['matches']]), ('recorded', [first, latest]))
+        self.assertEqual([row['entry']['text'] for row in reply['matches']], ['Leak.', 'Another leak.'])
+        self.assertEqual(self.cli('candidate', '--event-id', 'missing')['state'], 'missing')
+        self.assertEqual({path.name: path.read_bytes() for path in self.root.iterdir()}, paths)
+
+        (self.root / log.seg(1)).write_bytes(b'damaged plain segment')
+        (self.root / (log.seg(1) + '.gz')).write_bytes(b'damaged archive')
+        reply = self.cli('candidate', '--event-id', 'sensor-7')
+        self.assertEqual((reply['state'], [row['ref'] for row in reply['matches']]), ('partial', [latest]))
+        self.assertEqual([(gap['first'], gap['last']) for gap in reply['diagnostics']], [('1:1', '1:2')])
+
     def test_joined_levels_give_the_groups_of_one_complete_compaction(self):
         other=self.base/'other'
         self.new_log(other)

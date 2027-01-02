@@ -4,6 +4,8 @@
 
 ### 0.6.032
 
+- Logbook candidate can find committed entries by exact event ID and identify unreadable ranges.
+
 - Logbook groups reopen a defect when a new entry reports a return of the same case without an outcome. The group retains the earlier state in the defect history.
 
 - DreamOn ends an idle helper wait after it reaches the repair allowance, while it retains unanswered assignments for retry.

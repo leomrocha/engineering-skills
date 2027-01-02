@@ -2077,6 +2077,23 @@ def candidate(store,ref,*,include_proposal=True):
     return found
 
 
+def candidates_for_event(store,event_id):
+    """Read all committed entries with this exact event ID and account for unreadable ranges."""
+    check(event_id.strip(),'expected a nonempty event ID')
+    pointer=None
+    diagnostics=[]
+    matches=[]
+    for segment in range(1,store.state['active']+1):
+        for ref,entry in store.after(pointer,last=segment,diagnostics=diagnostics):
+            if entry.get('event_id')==event_id:
+                matches.append(dict(ref=ref,entry=entry,original_sha256=digest(encode(entry))))
+        pointer=store.end(segment)
+    state='recorded' if matches else 'missing'
+    if any(row['state']=='pending' for row in diagnostics):
+        state='partial'
+    return dict(event_id=event_id,state=state,matches=matches,diagnostics=diagnostics)
+
+
 def reader_name(name):
     check(re.fullmatch(r'[a-z][a-z-]*',name),'a reader name holds lower-case letters and hyphens')
 
@@ -2301,7 +2318,9 @@ def main():
     sub.add_argument('ref')
     sub.add_argument('--back',action='store_true')
     subs.add_parser('original').add_argument('ref')
-    subs.add_parser('candidate',help='read one entry and its results; write nothing').add_argument('ref')
+    sub=subs.add_parser('candidate',help='read committed evidence without writing')
+    sub.add_argument('ref',nargs='?')
+    sub.add_argument('--event-id',help='find each committed entry with this exact event ID')
     for op in ('worker','improvement-start','result'):
         subs.add_parser(op).add_argument('batch')
     for op in ('compress','register-copy','hold','release'):
@@ -2315,8 +2334,12 @@ def main():
     args=p.parse_args()
     if args.action=='candidate':
         try:
+            check((args.ref is None)!=(args.event_id is None),'give one entry reference or --event-id')
             with directory(args.root,shared=True) as fd:
-                return candidate(load(fd),args.ref)
+                store=load(fd)
+                if args.event_id is not None:
+                    return candidates_for_event(store,args.event_id)
+                return candidate(store,args.ref)
         except (OSError,ValueError,KeyError,TypeError,IndexError,EOFError,zlib.error) as error:
             print(json.dumps(dict(error=str(error))),file=sys.stderr,flush=True)
             raise SystemExit(2) from error
