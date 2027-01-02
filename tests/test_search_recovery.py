@@ -294,12 +294,34 @@ class FilterAndSizeTests(Fixture):
             with self.subTest(size=size):
                 reply = self.search('zzqq', 'links', detail='references', recovery_limit=1000, reply_bytes=size)
                 self.assertLessEqual(result_bytes(reply), size)
-                self.assertEqual((reply['outcome'], [row['kb'] for row in reply['sources']]), ('complete', ['links']))
                 found = reply.get('recovery', {})
+                self.assertEqual(reply['outcome'], 'complete' if found else 'incomplete')
+                self.assertEqual([row['kb'] for row in reply['sources']], ['links'])
                 for row in found.get('causes', ()):
                     self.assertTrue(row.get('documents') or 'reply_bytes 0' in found['shortened'])
                     self.assertNotEqual(row.get('next_offset'), 0)
                 self.assertTrue('causes' in found or 'reply_bytes 0' in found.get('shortened', 'reply_bytes 0'))
+
+    def test_a_compact_reply_marks_known_recovery_it_cannot_deliver(self):
+        from resource_mcp import result_bytes
+
+        query = dict(detail='references', recovery_limit=1000)
+        full = self.search('zzqq', 'links', **query)
+        self.assertIn('recovery', full)
+        base = result_bytes({name: value for name, value in full.items() if name != 'recovery'})
+        for extra in (64, 120):
+            with self.subTest(extra=extra):
+                limit = base + extra
+                reply = self.search('zzqq', 'links', **query, reply_bytes=limit)
+                self.assertLessEqual(result_bytes(reply), limit)
+                self.assertEqual(reply['outcome'], 'incomplete')
+                self.assertEqual(reply['sources'], full['sources'])
+                self.assertEqual(reply['matches'], full['matches'])
+                self.assertNotIn('recovery', reply)
+                if extra == 120:
+                    self.assertTrue(reply['recovery_omitted'])
+        after = self.search('zzqq', 'links', **query, reply_bytes=0)
+        self.assertEqual(after['recovery'], full['recovery'])
 
     def test_a_compact_reply_gives_the_count_of_the_documents_and_the_call(self):
         reply = self.search('zzqq', 'links', detail='references')

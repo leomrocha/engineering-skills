@@ -605,14 +605,21 @@ def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT, args=None):
             name for name, value in (args or {}).items() if value is not None}):
         recovery = search_recovery.counted_causes(recovery, dict(tool='search_kbs', arguments={
             name: value for name, value in (args or {}).items() if name not in PLACES and not name.startswith('_')}))
+    def finish(base):
+        if related:
+            return compact_related(base, rows, related, wire_limit, dates, args or {})
+        return compact_page(base, rows, 'matches', wire_limit=wire_limit, diagnostic_tool='search_kbs', dates=dates)
+
     if recovery:
         recovery = compact_recovery(result, rows, recovery, wire_limit, dates, related, args)
         if recovery:
             result['recovery'] = recovery
-    if related:
-        return compact_related(result, rows, related, wire_limit, dates, args or {})
-    return compact_page(result, rows, 'matches', wire_limit=wire_limit, diagnostic_tool='search_kbs',
-                        dates=dates)
+        else:
+            result['outcome'] = 'incomplete'
+            named = finish(dict(result, recovery_omitted=True))
+            if 'sources' in named:
+                return named
+    return finish(result)
 
 
 def kinds_of(args):
