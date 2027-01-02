@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.6.032
+
+- DreamOn ends an idle helper wait after it reaches the repair allowance, while it retains unanswered assignments for retry.
+
 - The native commit installer keeps each project's upgrade stage and receipt in private user state outside the project, so the upgrade can apply and the return command can restore the prior runtime.
 
 - DreamOn retains text and structured journal scope constraints, maps known components, and continues independent findings when an observation has unavailable or conflicting scope evidence.
