@@ -151,6 +151,25 @@ def focus_texts(options):
     return list(dict.fromkeys(texts)), rest
 
 
+def repair_selectors(words):
+    """Extract exact DreamOn run selectors before area and legacy argument parsing."""
+    rest, selectors = [], []
+    words = iter(words)
+    for word in words:
+        if word in ("--group", "--task", "--resume"):
+            token = next(words, "")
+            require(token.strip() and not token.startswith("--"), f"Use run {word} SELECTOR")
+            selectors.append((word[2:], token))
+        else:
+            rest.append(word)
+    modes = {kind for kind, _ in selectors}
+    require(len(modes) <= 1 and (not modes or modes == {"task"} or len(selectors) == 1),
+            "Use one --group, one or more --task, or one --resume")
+    if modes == {"resume"}:
+        require(re.fullmatch(r"[a-f0-9]{32}", selectors[0][1]), "Use run --resume PASS_ID")
+    return selectors, rest
+
+
 def stage_arguments(line):
     """Reject ambiguous old area writes before preview, confirmation or dispatch."""
     args = shlex.split(line.removeprefix(DREAMON_SLASH))
@@ -162,6 +181,16 @@ def stage_arguments(line):
                 len(options) == 3 and options[:2] == ["tasks", "--group"] and options[2].strip(),
                 "Use list groups or list tasks [--group SELECTOR]")
         return tuple(args)
+    if verb == "run":
+        selectors, rest = repair_selectors(options)
+        if selectors:
+            require(not any(word in rest for word in
+                            ("--focus", "--finding", "--iterations", "--until-idle")),
+                    "Use exact repair selectors without legacy or repetition options")
+            require(selectors[0][0] != "resume" or not any(word in rest for word in ("--area", *AREAS)),
+                    "The saved pass determines the resume area")
+            checked = stage_arguments(shlex.join([DREAMON_SLASH, verb, *rest]))
+            return (verb, *(word for kind, token in selectors for word in ("--" + kind, token)), *checked[1:])
     if verb in ("run", "review") and "--focus" in options:
         texts, options = focus_texts(options)
         if verb == "review" and options == ["--material"]:
@@ -175,6 +204,9 @@ def stage_arguments(line):
                 and re.fullmatch(r"[a-f0-9]{64}", options[4]))
         require((len(options) == 2 or page) and re.fullmatch(r"[a-f0-9]{64}", options[1]),
                 "Use review --assignment ASSIGNMENT_ID [--material OFFSET MATERIAL_REVISION]")
+        return tuple(args)
+    if verb == "status" and options[:1] == ["--pass"]:
+        require(len(options) == 2 and re.fullmatch(r"[a-f0-9]{32}", options[1]), "Use status --pass PASS_ID")
         return tuple(args)
     if verb == "review" and options == ["--documented"]:
         return tuple(args)

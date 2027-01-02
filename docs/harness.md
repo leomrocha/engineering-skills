@@ -807,6 +807,10 @@ flowchart LR
 | `stop` | End the present run after its present step. The queue keeps each result. |
 | `run --helpers 3` | Let 3 helpers work at one time. The default is 10. |
 | `run --focus TEXT` | Take only the open findings that match a file, an ID, a word or a level. The option can stand several times. `review --focus TEXT` lists the same findings, and `--material` adds one sheet for each group with the named code and the probable tests. [Focus of a run](dreamon-effects.md#choose-a-focus-for-a-run) gives the rules. |
+| `run --group SELECTOR` | Select one cause group by its name, readable ID, full hash or unique hash prefix. Pin the saved group membership and use the scheduler representative for its shared repair. |
+| `run --task SELECTOR [--task SELECTOR ...]` | Select one or more exact tasks. DreamOn can continue an exact task when another selector is ambiguous or missing. |
+| `run --resume PASS_ID` | Restore the saved selection for this project and receiver. DreamOn checks each original revision and representative before it continues. |
+| `status --pass PASS_ID` | Show the selected pass scope and its current helper assignments. |
 | `run --fixes 3` | Commit at most 3 tested corrections in this run. DreamOn defaults to 5 corrections. The `fixes` key in `dreamon-limits.json` changes the default. The command takes precedence and allows values above 5. |
 | `run --iterations 3`, `run --until-idle` | Confirm a loop at the interactive terminal for this launch only. Read each report before the next start. A stop, a budget limit, failed delivery or lack of distinct work ends the loop. |
 

@@ -361,7 +361,7 @@ def verify_earlier(store, row, ident, earlier):
     return dict(**(dict(patch=back) if back else dict(commit=commit)), test=test, **outcomes, **({"warnings": warnings} if warnings else {}))
 
 
-def take_back_open(store):
+def take_back_open(store, *, owns=None):
     """A process that ended during a trial left its patch in the files of the project. Take this patch back before the next work.
     Return None, or the files of these trials and, in `left`, the reason for each file that keeps a part of the patch."""
     records = [path for area in AREAS
@@ -369,15 +369,30 @@ def take_back_open(store):
     if not records:
         return None
     _, improve, _ = _modules()
-    files, left = [], {}
+    files, left, deferred = [], {}, {}
     for record in records:
         try:
+            if owns is not None:
+                loc = dreamon.relative(store, record)
+                require(record.resolve() == record, "indirect trial record")
+                require(stat.S_ISREG(record.lstat().st_mode), "trial record is not a regular file")
+                trial = improve.read_json(record, "record of an open patch")
+                named = trial.get("files")
+                require(isinstance(named, list) and named and all(isinstance(name, str) and name
+                        and not Path(name).is_absolute() and ".." not in Path(name).parts for name in named),
+                        "trial file scope unavailable")
+                proposal = record.with_suffix(".json")
+                if proposal.resolve() != proposal or not owns(proposal, trial):
+                    deferred[loc] = named
+                    continue
             named, kept = improve.take_back_record(store.project, record)
         except (OSError, ValueError, TypeError, KeyError, AttributeError, improve.Refusal) as error:
             named, kept = [], {dreamon.relative(store, record): f"unreadable record of an open patch: {error}"}
+            if owns is not None:
+                deferred[dreamon.relative(store, record)] = None
         files.extend(named)
         left.update(kept)
-    return dict(files=files, left=left)
+    return dict(files=files, left=left, **({"deferred": deferred} if deferred else {}))
 
 
 def end_correction(store, run, ident, *, applied, files):
@@ -902,7 +917,7 @@ def _close_observations(store, row, receipt, engine, improve, custody, check):
 
 
 def implement(store, row, held, *, automatic=False, resource_check=None, remaining_seconds=None,
-              before_effect=None, recovery_check=None, last=None):
+              before_effect=None, recovery_check=None, last=None, trial_check=None):
     """Apply one authorized proposal, or reconcile its earlier effect within the same receipt. `last` is the last read of the
     findings of this run, so a second correction reads them again only after a change of their sources."""
     started = monotonic()
@@ -973,6 +988,8 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
         if grant["head"] != baseline:
             raise improve.ProofFailure("current Git HEAD differs from the grant", "checkpoint_changed", "checkpoint")
         path, folder, proposal, patch, files = _proposal(store, area, row, grant, improve, custody)
+        if trial_check is not None:
+            trial_check(files)
         _assess_operation(row, "implement", scoped=scoped, files=files)
         if scoped:
             _assess_operation(current, "implement", scoped=True, files=files)

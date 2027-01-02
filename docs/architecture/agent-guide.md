@@ -118,6 +118,7 @@ C4Container
     Rel(launcher, rounds, "Records finding identities and group membership during consolidation, stores drafts and assessments, and pins active attempts before effects")
     Rel(launcher, rounds, "Reads one snapshot for the private group and task lists without starting a run")
     Rel(rounds, host, "Returns unresolved questions through private review under current permissions")
+    Rel(launcher, rounds, "Saves exact repair scope before scheduling and restores the original revision pins for a selected pass")
     Rel(host, state, "Records scoped advisory evidence separately from independent checks")
     Rel(launcher, capture, "Records detector receipts and grouped findings with each span when owner capture is enabled")
     Rel(launcher, needs, "Checks local coverage and applies current permissions for each effect")

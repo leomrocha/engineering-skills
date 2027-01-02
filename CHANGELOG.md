@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DreamOn runs exact group or task selections and resumes them from their saved pass. The pass retains the original finding revisions and representative mappings.
+
 - DreamOn lists retained cause groups and tasks in a read-only project snapshot, with exact selectors, revision pins and evidence gaps.
 
 - DreamOn stores readable task and cause-group IDs, names and full object hashes alongside finding and membership revisions. The database writer adds the fields to earlier databases and preserves their saved findings and receipts.

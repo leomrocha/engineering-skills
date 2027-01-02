@@ -76,6 +76,23 @@ class RunPermission(effects.Grants):
         self.assertIn("It committed 1 correction: " + fix["commit"][:8], status["text"])
         self.assertEqual(self.run_again()["fixes"], [])
 
+    def test_selected_pass_reuses_applied_receipt_on_resume(self):
+        runner.command(self.store, ["consolidate", "project"])
+        task = next(item for item in runner.command(self.store, ["list", "tasks"])["tasks"]
+                    if item["area"] == "project")
+        first, packet = self.start("--task", "id:" + task["id"])
+        self.patch_answer(packet)
+        fixed = runner.command(self.store, ["run", "--resume", first["batch_id"]])
+        if "test sandbox is not available" in json.dumps(fixed):
+            self.skipTest("test sandbox is not available")
+        fix, = fixed["fixes"]
+        second = runner.command(self.store, ["run", "--resume", first["batch_id"]])
+        self.assertEqual(second["fixes"], [])
+        self.assertEqual(self.git("rev-parse", "HEAD"), fix["commit"])
+        saved, = second["selected_tasks"]
+        self.assertEqual(saved["saved_result"]["result"], "applied_repair")
+        self.assertEqual(saved["saved_result"]["proof"]["commit"], fix["commit"])
+
     def replay(self, patch, code, tests=""):
         """Commit the program and more tests, then run the two trials of the patch."""
         for name, text in (("harness/torque.py", code),

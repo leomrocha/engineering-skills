@@ -227,6 +227,14 @@ sequenceDiagram
 
 Use `/eng_sk_dreamon memory-decision ITERATION accept` or `reject` in the trusted terminal after the original manual memory iteration has reached review. The terminal checks the original receiver, current proposal revision, decision and authority. The approved operation records the decision in the existing proposal journal. It does not activate a memory rule. A repeated request returns the same record. A different existing decision remains in the journal and blocks the write.
 
+## Run and resume an exact repair selection
+
+Use `eng_sk /eng_sk_dreamon run --group group_1` for one retained cause group, or `eng_sk /eng_sk_dreamon run --task task_1 --task task_2` for exact tasks. Each selector accepts the same name, readable ID, full hash or unique hash prefix as the [list commands](#read-retained-dreamon-evidence). Use `id:` or `hash:` to identify a known object when missing names prevent an unqualified match. The reply reports each selector, its candidates and any gaps. When every selector lacks an exact result, DreamOn starts no repair or helper.
+
+DreamOn saves each selected finding revision and its scheduler representative before it attempts a repair. `selection` gives the original scope. `selected_tasks` gives each member's current outcome and any matching repair or closure evidence. When consolidation changes a member revision or representative, DreamOn leaves that member pending and continues independent eligible work. The current run's grant and repair checks still govern each effect.
+
+Use the reply's `resume_command`, for example `eng_sk /eng_sk_dreamon run --resume 0123456789abcdef0123456789abcdef`, in the same project and receiver session. The saved pass supplies the original revision and membership pins. Use `status --pass PASS_ID` to poll that pass for helper assignments. Before repeating an effect, DreamOn checks the prior iteration and private effect receipt. A repair that shares files with an unrelated open trial waits for that trial's recovery.
+
 ## Choose a focus for a run
 
 `eng_sk /eng_sk_dreamon run --focus TEXT` takes only the open findings that match TEXT. The order stays: the level first, then the number of findings of the same cause. The option can stand several times, and a finding that matches one TEXT belongs to the focus.

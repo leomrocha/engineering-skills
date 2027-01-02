@@ -165,14 +165,20 @@ def dreamon_prompt_run(store, command):
              if binding and not shutil.which("eng_sk") else ["eng_sk"])
     program = shlex.join([*entry, *session_option(store.session)])
     reader, stop = f"{program} {catalogue.DREAMON_SLASH} status", f"{program} {catalogue.DREAMON_SLASH} stop"
+    selected, _ = catalogue.repair_selectors(command.dreamon_args[1:])
     try:
         ident, new = (dreamon.running(store) or {}).get("run"), False
         if not ident:
             ident, new = dreamon_run.start(store, command.dreamon_args)
         state = store.snapshot()
-        with closing(dreamon_run.database(store, False)) as db:
-            named = dreamon_run.own_assignments(store, db, state)
-            groups = dreamon_run.by_group(store, db, named)
+        if selected:
+            reader += f" --pass {ident}"
+            scoped = dreamon_run.command(store, ("status", "--pass", ident))
+            named, groups = scoped["helper_assignments"], scoped["helper_groups"]
+        else:
+            with closing(dreamon_run.database(store, False)) as db:
+                named = dreamon_run.own_assignments(store, db, state)
+                groups = dreamon_run.by_group(store, db, named)
     except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as exc:
         return hook_reply(dict(status="BLOCKED", reason=str(exc)))
     first = (f"The DreamOn run {ident} works already. This prompt started no second run." if not new else
@@ -182,7 +188,8 @@ def dreamon_prompt_run(store, command):
     if not limit or all(value["mode"] == "off" for area in catalogue.AREAS
                         for value in dreamon_assistance.settings(state, area).values()):
         return hook_reply(dict(status="RUNNING", run=ident, text=first, status_command=reader, stop_command=stop))
-    resume = shlex.join([catalogue.DREAMON_SLASH, *command.dreamon_args])
+    resume = (f"{catalogue.DREAMON_SLASH} run --resume {ident}" if selected
+              else shlex.join([catalogue.DREAMON_SLASH, *command.dreamon_args]))
     lines = [first, f"Tell the user the run ID, the status command `{reader}` and the stop command `{stop}`.",
              "The run saves helper assignments while it works. The field `helper_assignments` of the status names the "
              f"assignments of this session. This run permits {limit} helpers at one time. It takes each answer and saves the "
@@ -198,9 +205,9 @@ def dreamon_prompt_run(store, command):
              "a correction only as the patch file that the packet names. DreamOn tests it and commits it.",
              f"Read one packet: `{program} {catalogue.DREAMON_SLASH} review --assignment ID`.",
              f"Return its typed answer: `{program} record` with the `dreamon_advice` JSON envelope on standard input.",
-             "When the field `levels` of the status counts bugs `without` a level, start one more helper before the others. It "
+             *([] if selected else ["When the field `levels` of the status counts bugs `without` a level, start one more helper before the others. It "
              f"reads `{program} {catalogue.DREAMON_SLASH} level` and returns the levels with `{program} record` and the "
-             "`dreamon_levels` JSON envelope on standard input. The run takes the highest level first.",
+             "`dreamon_levels` JSON envelope on standard input. The run takes the highest level first."]),
              f"When an answer comes after the end of the run, resume: `{program} {resume}`."]
     if named:
         lines.append("Assignment IDs without an answer now: " + "; ".join(map(" ".join, groups.values()))
@@ -212,11 +219,13 @@ def terminal_helpers(store, command, value):
     """A terminal starts no helper. Say so and keep the saved assignments."""
     if command.action != "run" or not isinstance(value, dict):
         return value
-    count = len(catalogue.waiting_helpers(store))
+    selected, _ = catalogue.repair_selectors(command.dreamon_args[1:])
+    count = value.get("helpers_waiting", 0) if selected else len(catalogue.waiting_helpers(store))
     if not count:
         return value
+    resume = value.get("resume_command") if selected else f"{catalogue.DREAMON_SLASH} run"
     return dict(value, helpers=f"Helpers are unavailable in this terminal. {count} assignments stay saved. "
-                               f"Type `{catalogue.DREAMON_SLASH} run` in an interactive client to start the helpers.")
+                               f"Type `{resume}` in an interactive client to start the helpers.")
 
 
 def dreamon_command(store, command, *, manual=False, deliver=None, host=None, stop=None, helpers=True):
