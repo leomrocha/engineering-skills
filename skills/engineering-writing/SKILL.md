@@ -125,7 +125,7 @@ Pass the existing task or request reference, its current revision and only the c
 3. Carry current project instructions, applicable route obligations and tool or environment constraints. Do not treat parent conversation, an earlier-session receipt or a digest string as delivery evidence.
 4. Require the result, evidence locator, unresolved input, and checks actually run. State a retry only when its input changes. Start no action without its authority. When a dependency blocks one part, try another way, finish the other parts and name the blocked one.
 
-Make each brief with `eng_sk delegate`, also for research and planning. The command adds the functions that agree with the task and the rules for the work. For research, add `documents` to the sources of `evidence_lookup`. Write a missing general rule into the project instructions. Keep the `receipt`, and send only the `assignment`. Run `eng_sk delegate --check` on the return before you use its result.
+Make each brief with `eng_sk delegate`, also for research and planning. The assignment includes the instructions and obligations for the work. For a helper lookup, put `helpers` in `evidence_lookup.sources`. For research, include `documents` in the same list. The [delegation procedure](../../docs/harness.md#delegate-a-part-of-a-request-and-check-the-return) explains how to check each candidate reference. Write a missing general rule into the project instructions. Keep the `receipt`, and send only the `assignment`. Run `eng_sk delegate --check` on the return before you use its result.
 
 Do not repeat unchanged task history. For a script-determined next action, run the script instead of creating a worker handoff.
 

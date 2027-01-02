@@ -300,6 +300,21 @@ class DelegatedWork(test_functional_recall.RecallProject):
         return self.send("Review the wiring of panel E4. Do not edit any file.", "Review panel E4 and write a report.",
                          inputs=["wiring.md"], outputs=["report.md"])
 
+    def test_writing_skill_names_the_opt_in_helper_lookup_for_delegation(self):
+        plain = self.review()["assignment"]
+        assisted = self.send(
+            "Review the wiring of panel E4.", "Review panel E4 and write a report.",
+            inputs=["wiring.md"], outputs=["report.md"],
+            evidence_lookup={"query": "review wiring", "sources": ["helpers"]},
+        )["assignment"]
+        self.assertNotIn("evidence_candidates", plain)
+        candidates = assisted["evidence_candidates"]
+        self.assertEqual(candidates["authority"], "NONE")
+        self.assertEqual([lookup["source"] for lookup in candidates["lookups"]], ["helpers"])
+        skill = (ROOT / "skills" / "engineering-writing" / "SKILL.md").read_text(encoding="utf-8")
+        brief = skill.split("## Write a brief for delegated work\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("`helpers` in `evidence_lookup.sources`", brief)
+
     def test_the_assignment_carries_the_request(self):
         before = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
         for request, task, kinds, wanted in (
