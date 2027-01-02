@@ -440,6 +440,54 @@ class Catalog(unittest.TestCase):
                 reply = call(page['next_call']['tool'], **args)
             self.assertEqual(found, expected)
 
+    def test_timed_fact_pages_report_the_number_of_delivered_rows(self):
+        from catalog_search import SEARCH_WIRE_LIMIT
+
+        with self.list_fixture(40) as (db, call):
+            db.execute("UPDATE kb_fact SET object = ? || fact_id WHERE fact_id LIKE 'fact-%'", ('long ' + 'x' * 24_000,))
+            db.execute("UPDATE kb_fact SET object = ? WHERE fact_id = 'fact-00006'", ('long ' + 'y' * SEARCH_WIRE_LIMIT,))
+            expected = call('facts', term='long', limit=0)['result']
+
+            def timed_read(clock, rows, read):
+                clock.ended = len(rows) > mcp_catalog.LIST_STEP
+                return read(rows[:mcp_catalog.LIST_STEP])
+
+            with patch.object(mcp_catalog.ListTime, 'detailed', timed_read):
+                first = call('facts', term='long', time_limit=10)
+                self.assertEqual((len(first['result']), first['page']['next_offset'], first['page']['total']), (3, 3, 40))
+                self.assertIn('The query reached the 10 s time limit. This page contains 3 of 40 rows.', first['incomplete'])
+                self.assertLessEqual(resource_mcp.result_bytes(first), SEARCH_WIRE_LIMIT)
+                first_call = first['page']['next_call']
+                self.assertEqual(first_call['arguments'], dict(kb='fixture', term='long', time_limit=10, offset=3))
+
+                second = call(first_call['tool'], term='long', time_limit=10, offset=3)
+                self.assertEqual((len(second['result']), second['page']['next_offset'], second['page']['total']), (3, 6, None))
+                self.assertIn('This page contains 3 rows. The total row count remains unknown.', second['incomplete'])
+                second_call = second['page']['next_call']
+                self.assertEqual(second_call['arguments'], dict(kb='fixture', term='long', time_limit=10, offset=6))
+
+                oversized = call(second_call['tool'], term='long', time_limit=10, offset=6)
+                self.assertEqual(oversized['oversized_fact']['id'], 'fact-00006')
+                self.assertEqual(oversized['result'], expected[6:7])
+                self.assertIn('This page contains 1 row. The total row count remains unknown.', oversized['incomplete'])
+
+                explicit = call('facts', term='long', limit=12, time_limit=7)
+                self.assertEqual(explicit['result'], expected[:10])
+                self.assertIn('The query reached the 7 s time limit. This page contains 10 rows.', explicit['incomplete'])
+                self.assertEqual(explicit['page']['next_call']['arguments'],
+                                 dict(kb='fixture', term='long', limit=12, time_limit=7, offset=10))
+
+            rows, reply = first['result'] + second['result'] + oversized['result'], oversized
+            while reply['page']['has_more']:
+                following = reply['page']['next_call']
+                args = {key: value for key, value in following['arguments'].items() if key != 'kb'}
+                self.assertEqual((args['offset'], args['time_limit']), (len(rows), 10))
+                reply = call(following['tool'], **args)
+                self.assertGreater(len(reply['result']), 0)
+                self.assertNotIn('incomplete', reply)
+                rows.extend(reply['result'])
+            self.assertEqual(rows, expected)
+
     def test_a_complete_identity_comes_first_and_keeps_the_other_rows(self):
         with self.list_fixture(3) as (_, call):
             for limit in ({}, {'limit': 1}):
@@ -449,11 +497,11 @@ class Catalog(unittest.TestCase):
             self.assertEqual(sorted(row['meaning_id'] for row in call('meanings', term='m-lower')['result']), ['m-lower', 'm-other'])
             self.assertEqual([row['meaning_id'] for row in call('meanings', term='Seal')['result']], ['m-lower', 'm-upper'])
 
-    def test_a_list_at_its_time_limit_gives_the_rows_the_reason_and_the_call(self):
+    def test_a_list_at_its_time_limit_reports_the_rows_the_reason_and_the_call(self):
         with self.list_fixture(40) as (_, call):
             complete = [row['fact_id'] for row in call('facts', term='note')['result']]
             reply = call('facts', term='note', time_limit=1e-9)
-            self.assertIn('time limit of 1e-09 s reached', reply['incomplete'])
+            self.assertIn('The query reached the 1e-09 s time limit.', reply['incomplete'])
             self.assertTrue(reply['page']['has_more'])
             found = [row['fact_id'] for row in reply['result']]
             while reply['page']['has_more']:

@@ -656,13 +656,25 @@ class ListTime:
         first = not offset and self.fetched is not None and (limit is None or self.fetched < limit)
         page = dict(offset=offset, limit=limit or 0, total=self.fetched if first else None, has_more=True,
                     next_offset=offset + (0 if self.by_key else len(rows)))
-        reason = (f'time limit of {self.seconds:g} s reached: this reply gives {len(rows)} rows, and '
-                  + (f'the list has {page["total"]}. ' if first else 'the count of all rows is unknown. ')
-                  + ('next_call gives the rows after them.' if rows and not self.by_key else
-                     ('These rows hold term as their key, and other rows can exist. ' if rows else 'Rows can exist. ')
-                     + 'next_call reads the list without a time limit, and search_kbs reads the word index of the source.'))
         page = following_call(tool, args, page, **({} if rows and not self.by_key else {'time_limit': 0}))
-        return dict(page=page, incomplete=reason)
+        return dict(page=page, incomplete=self.incomplete(len(rows), page['total']))
+
+    def incomplete(self, shown, total):
+        """Describe the rows in a time-limited reply."""
+        count = shown if total is None else total
+        unit = 'row' if count == 1 else 'rows'
+        reason = f'The query reached the {self.seconds:g} s time limit. '
+        if total is None:
+            reason += f'This page contains {shown} {unit}. The total row count remains unknown. '
+        else:
+            reason += f'This page contains {shown} of {total} {unit}. '
+        if shown and not self.by_key:
+            return reason + 'page.next_call continues after this page.'
+        if shown:
+            reason += 'The term identifies the rows on this page. Other rows can exist. '
+        else:
+            reason += 'Matching rows can exist. '
+        return reason + 'page.next_call reads the list without a time limit. search_kbs reads the source word index.'
 
     def counted(self, count):
         """The count of all rows, or 0 with ended when the time ended the count."""
@@ -679,7 +691,7 @@ def following_call(tool, args, page, **more):
 
 
 
-def fit_default_facts_page(reply, args):
+def fit_default_facts_page(reply, args, clock):
     """Fit complete facts to the compact reply size, and carry over the first unsent offset."""
     from catalog_search import SEARCH_WIRE_LIMIT, compact_page
     from resource_mcp import result_bytes
@@ -693,7 +705,10 @@ def fit_default_facts_page(reply, args):
 
     def with_call(part):
         new_page = {name: value for name, value in part['page'].items() if name != 'next_call'}
-        return dict(part, page=following_call('facts', next_args, new_page))
+        shaped = dict(part, page=following_call('facts', next_args, new_page))
+        if 'incomplete' in shaped:
+            shaped['incomplete'] = clock.incomplete(len(shaped['result']), new_page['total'])
+        return shaped
 
     fitted = compact_page(reply, rows, 'result', wire_limit=SEARCH_WIRE_LIMIT, wrap=with_call)
     if 'diagnostic' not in fitted:
@@ -1716,7 +1731,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 raise ValueError('catalog changed during query, retry the same operation')
             reply = {'kb': alias, 'result': result, **page, 'revision': revision, 'cache_identity': None,
                      'query': {'tool': name, **{k:v for k,v in args.items() if not k.startswith('_')}}}
-            return fit_default_facts_page(reply, args) if name == 'facts' else reply
+            return fit_default_facts_page(reply, args, clock['clock']) if name == 'facts' else reply
         result = resource_query(db, name, params) if name in SCHEMAS else read_records(db, name, params, alias=alias)
         reply = {'kb': alias, 'result': result}
         search = getattr(result, 'search', None)
