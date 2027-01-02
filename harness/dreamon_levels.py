@@ -175,12 +175,24 @@ def focused(store, db, areas, focus):
     return rank_inputs(found), [text for text in focus if text not in used]
 
 
+def finding_name(row):
+    """Return one sentence from the first observation statement or the recorded finding."""
+    observations = row.get("observations")
+    if not isinstance(observations, (list, tuple)):
+        observations = ()
+    said = next((entry["statement"] for entry in observations if isinstance(entry, dict)
+                 and isinstance(entry.get("statement"), str) and entry["statement"].strip()), None)
+    cause = row.get("cause")
+    text = said or (row.get("text") if cause in (None, "builder", "content", "test", "tool") else cause)
+    if isinstance(text, str) and text.strip():
+        return re.split(r"(?<=[.!?])\s", " ".join(text.split()), maxsplit=1)[0]
+    return None
+
+
 def listed(row):
     """Show a finding of a focus: its ID, its level, its file and one sentence."""
-    said = next((entry["statement"] for entry in row.get("observations") or () if entry.get("statement")), None)
-    text = said or (row.get("text") if row.get("cause") in (None, "builder", "content", "test", "tool") else row["cause"])
     return dict(id=row["id"], level=row.get("bug_level"), file=row.get("component"), findings=row["bug_findings"],
-                text=re.split(r"(?<=[.!?])\s", " ".join(str(text or "").split()), maxsplit=1)[0])
+                text=finding_name(row) or "")
 
 
 def sources_of(row):

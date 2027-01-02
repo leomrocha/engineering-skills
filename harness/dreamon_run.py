@@ -18,7 +18,7 @@ import sys
 import time
 import uuid
 
-from . import capture, commit_service, dreamon, incidents, policy, reported_work, workflow_usage
+from . import capture, commit_service, dreamon, dreamon_identity, incidents, policy, reported_work, workflow_usage
 from . import dreamon_milestone as milestone
 from . import dreamon_assistance as assistance
 from .commands import AREAS, DREAMON_DATABASE as DATABASE
@@ -191,6 +191,11 @@ def database(store, write):
           area TEXT, id TEXT, revision TEXT, body_digest TEXT, body TEXT, position INTEGER, trigger_seen INTEGER,
           PRIMARY KEY(area,id,revision,body_digest));
         """)
+        try:
+            dreamon_identity.migrate(db)
+        except BaseException:
+            db.close()
+            raise
     return db
 
 
@@ -1512,6 +1517,7 @@ def save_work(db, row, pos, seen):
     value = {k: v for k, v in row.items() if k not in ("position", "fresh")}
     db.execute("INSERT OR REPLACE INTO work VALUES(?,?,?,?,?,?)",
                (row["area"], row["id"], row["revision"], pos, encode(value), seen))
+    dreamon_identity.save_task(db, row["area"], row["id"], row["revision"], row)
 
 
 def pin_work(db, run, row, pos, claim):
@@ -1586,7 +1592,7 @@ def reported_cause_pairs(state, area, found, search):
             yield 1, one["id"], other["id"]
 
 
-def group_occurrences(store, db, area, rows, state):
+def group_occurrences(store, db, area, rows, state, *, complete):
     """Keep one finding of each cause in the queue. Each other finding of this cause becomes an occurrence of this bug.
 
     Two findings of one report or one program with equal words from `SAME_BUG` report one bug in other words, so their causes
@@ -1615,6 +1621,7 @@ def group_occurrences(store, db, area, rows, state):
         one, *others = sorted(group, key=list(causes).index)        # The earliest report comes first.
         for other in others:
             causes[one] += causes.pop(other)
+    memberships = {}
     for members in causes.values():
         queued = [ident for ident in members if stored[ident] <= 4 and ident not in closed]
         # The finding with the greatest progress stands for the bug. A closed bug keeps its earlier occurrences.
@@ -1628,8 +1635,10 @@ def group_occurrences(store, db, area, rows, state):
             membership = dict(representative=bug, members=[
                 dict(finding=ident, revision=found[ident]["revision"]) for ident in members],
                 reason="common reported cause and component")
+            revision = digest(membership)
             db.execute("INSERT OR IGNORE INTO finding_groups VALUES(?,?,?,?)",
-                       (area, bug, digest(membership), encode(membership)))
+                       (area, bug, revision, encode(membership)))
+            memberships[bug, revision] = membership
         names = dict.fromkeys(name for ident in members if ident != bug and stored[ident] != 4 and ident not in held
                               for name in search.report_refs(found[ident]) or found[ident].get("refs")
                               or found[ident].get("evidence") or ()
@@ -1659,6 +1668,7 @@ def group_occurrences(store, db, area, rows, state):
         else:
             row.pop("same_bug", None)
         db.execute("UPDATE work SET body=? WHERE area=? AND id=?", (encode(row), area, ident))
+    dreamon_identity.save_groups(db, area, memberships, found, cause_of, complete=complete)
 
 
 def settle_group(db, row):
@@ -1797,7 +1807,7 @@ def read_inputs(db, store, areas, compact, errors, permission=None, tools=None, 
                     if not consumed:
                         area_new.append(row)
             reopen_unproved(db, area)
-            group_occurrences(store, db, area, area_rows, state)
+            group_occurrences(store, db, area, area_rows, state, complete=not errors)
             retire_findings(db, area, None if errors else area_rows)
             if permission is None or permission(area) is None:
                 cursor = digest([row["revision"] for row in area_rows])
