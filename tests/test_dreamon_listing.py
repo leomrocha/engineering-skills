@@ -100,6 +100,27 @@ class ListingTest(LoopTest):
         self.assertEqual(task["proof_applicability"], "not_revalidated")
         self.assertEqual([attempt["revision"] for attempt in task["attempts"]], ["earlier-revision", revision])
 
+    def test_reported_effect_and_closed_duplicate_do_not_create_proof(self):
+        self.supply("one")
+        self.call("consolidate")
+        with closing(dreamon_run.database(self.store, True)) as db, db:
+            area, ident, revision, raw = db.execute("SELECT area,id,revision,body FROM work").fetchone()
+            body = json.loads(raw)
+            body.update(receipt=dict(status="applied", commit="recorded"), occurrence_of="representative")
+            db.execute("UPDATE work SET position=4,body=? WHERE area=? AND id=?", (json.dumps(body), area, ident))
+            db.execute("INSERT INTO run_work VALUES(?,?,?,?,?,?,?,?,?)",
+                       ("runner", None, 1, area, ident, revision, 4, json.dumps(body), 0))
+            stage = dict(id="stage", stage="implement", status="COMPLETE", records=[body])
+            run = dict(id="runner", area=area, item=ident, revision=revision, stages=[stage])
+            db.execute("INSERT INTO runs VALUES(?,?)", ("runner", json.dumps(run)))
+        task, = self.call("list", "tasks")["tasks"]
+        self.assertEqual(task["occurrence_of"], "representative")
+        self.assertEqual(task["reported_effects"][0]["commit"], "recorded")
+        self.assertEqual(task["reported_effects"][0]["evidence"], "reported")
+        self.assertEqual(task["result"], "receipt_unverified")
+        self.assertIsNone(task["proof_revision"])
+        self.assertIn("matching private applied receipt", task["missing"])
+
     def test_listing_has_no_fixed_row_limit(self):
         self.supply(*(f"finding-{number}" for number in range(125)))
         self.call("consolidate")
@@ -125,6 +146,19 @@ class ListingTest(LoopTest):
                        journal_links=row.get("journal_links"), finding_revision=row.get("finding_revision"),
                        cause_key=row.get("cause_key"), isolation="bwrap",
                        verification=dict(before={test: "failure"}, after={test: "passed"}))
+        saved = dict(id="runner", area=area, item=ident, revision=revision,
+                     stages=[dict(id="stage", stage="implement", records=[dict(row, receipt=receipt)])])
+        with closing(dreamon_run.database(self.store, True)) as db, db:
+            db.execute("INSERT INTO runs VALUES(?,?)", ("runner", json.dumps(saved)))
+        task = next(item for item in self.call("list", "tasks")["tasks"] if item["finding"] == ident)
+        self.assertEqual(task["proof"]["status"], "matched")
+        self.assertEqual(task["proof"]["locator"], "runs:runner")
+        saved["stages"][0]["records"][0]["receipt"]["verification"]["after"][test] = "failure"
+        with closing(dreamon_run.database(self.store, True)) as db, db:
+            db.execute("UPDATE runs SET body=? WHERE id=?", (json.dumps(saved), "runner"))
+        task = next(item for item in self.call("list", "tasks")["tasks"] if item["finding"] == ident)
+        self.assertEqual(task["proof"]["status"], "mismatch")
+        receipt["verification"]["after"][test] = "passed"
         folder = self.store.base / "dreamon-effects"
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / dreamon_effect._receipt_name(area, row)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DreamOn task listings expose revision-matched historical effect claims and retained representative links while keeping missing proof explicit.
+
 - The delegation request parser recognizes applying an addition to a file as an edit request. The [installer assignment procedure](docs/harness.md#name-installer-outputs-before-applying-a-preview) names exact outputs from the preview before apply.
 
 - DreamOn runs exact group or task selections and resumes them from their saved pass. The pass retains the original finding revisions and representative mappings.

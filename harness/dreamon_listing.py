@@ -47,16 +47,19 @@ def resolve(objects, selector, *, gaps=()):
     return dict(selector=selector, outcome=outcome, candidates=matches, gaps=relevant if not exact else [])
 
 
-def _applied_receipt(store, row, owners):
+def _applied_receipt(store, row, owners, *, saved=None):
     """Compare a private saved receipt with this finding and its saved run ownership."""
     from . import dreamon_effect as effect
 
     if store is None:
         return dict(status="unavailable", reason="project receipt reader unavailable")
-    try:
-        receipt = effect.read_receipt(store, row)
-    except (OSError, ValueError, TypeError) as error:
-        return dict(status="unavailable", reason=f"private effect receipt: {type(error).__name__}")
+    if saved is None:
+        try:
+            receipt = effect.read_receipt(store, row)
+        except (OSError, ValueError, TypeError) as error:
+            return dict(status="unavailable", reason=f"private effect receipt: {type(error).__name__}")
+    else:
+        receipt = saved
     try:
         grant = receipt["grant"]
         result = receipt["result"]
@@ -149,6 +152,34 @@ def snapshot(db, areas, *, store=None):
             missing.append("name")
         history = attempts.get((area, finding), [])
         current_attempts = [x for x in history if x.get("revision") == revision]
+        reported_effects, guarded_effects = [], []
+        for owner in ownership.get((area, finding), []):
+            run = owner.get("receipt")
+            if not isinstance(run, dict) or (run.get("id"), run.get("area"), run.get("item"), run.get("revision")) != (
+                    owner["runner"], area, finding, owner["revision"]):
+                continue
+            stages = run.get("stages")
+            if not isinstance(stages, list):
+                continue
+            for stage in stages:
+                if not isinstance(stage, dict) or stage.get("stage") != "implement":
+                    continue
+                records = stage.get("records")
+                if not isinstance(records, list):
+                    continue
+                for record in records:
+                    if not isinstance(record, dict) or (record.get("area"), record.get("id"), record.get("revision")) != (
+                            area, finding, owner["revision"]):
+                        continue
+                    effect = record.get("receipt")
+                    if isinstance(effect, dict) and effect.get("status") == "applied":
+                        effect_result = effect.get("result") if isinstance(effect.get("result"), dict) else {}
+                        reported_effects.append(dict(runner=owner["runner"], revision=owner["revision"],
+                            stage_id=stage.get("id"), stage_status=stage.get("status"),
+                            commit=effect.get("commit") or effect_result.get("commit"),
+                            evidence="reported", locator="runs:" + owner["runner"]))
+                        if "grant" in effect and "verification" in effect and "result" in effect:
+                            guarded_effects.append((owner["runner"], effect))
         if body is not None and position not in (0, 1, 2, 3, 4, 5, 6):
             missing.append("position")
         state = "unknown" if body is None or position not in (0, 1, 2, 3, 4, 5, 6) else (
@@ -187,6 +218,14 @@ def snapshot(db, areas, *, store=None):
                     missing.append("justified no action evidence")
             elif isinstance(body.get("receipt"), dict) and body["receipt"].get("status") == "applied":
                 proof = _applied_receipt(store, body, ownership.get((area, finding), []))
+                if proof.get("reason") == "private effect receipt: FileNotFoundError" and guarded_effects:
+                    candidates = [(runner, _applied_receipt(store, body, ownership.get((area, finding), []), saved=effect))
+                                  for runner, effect in guarded_effects]
+                    if all(candidate["status"] == "matched" for _, candidate in candidates):
+                        runner, proof = candidates[0]
+                        proof["locator"] = "runs:" + runner
+                    else:
+                        proof = dict(status="mismatch", reason="saved guarded run evidence differs from the task or checks")
                 if proof["status"] == "matched":
                     result = "applied_repair"
                 else:
@@ -202,6 +241,7 @@ def snapshot(db, areas, *, store=None):
                     area=area, finding=finding, revision=revision, state=state, result=result, proof=proof,
                     proof_revision=revision if proof is not None and result != "receipt_unverified" else None,
                     proof_applicability="not_revalidated", position=position, group_ids=[], missing=missing,
+                    occurrence_of=body.get("occurrence_of") if body else None, reported_effects=reported_effects,
                     attempts=history, run_evidence=ownership.get((area, finding), []),
                     damaged=damaged.get((area, finding), []))
         tasks.append(task)
