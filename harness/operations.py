@@ -2740,11 +2740,23 @@ def foreign_stop_request(clause):
     return None
 
 
+
+def reads_stop_orders(clause, joined, start):
+    """Recognize stop orders as the object of a request to read orders from text."""
+    before = clause[start:joined.start()].lstrip()
+    return (joined[0].strip().casefold() == "and" and RETRIEVAL_CONSTRAINT.match(before)
+            and re.search(r"\borders\b", before, re.I)
+            and re.match(r"stop\s+orders\s+from\s+(?:a|the|this|that)\s+(?:sentence|paragraph|prompt|message|text)\b",
+                         clause[joined.end():], re.I))
+
+
 def stop_parts(clause, source=None):
     """Split "review A and stop B" and "stop A and stop B" before each further stop order."""
     source = clause if source is None else source
     parts, start = [], 0
     for joined in STOP_JOINED.finditer(clause):
+        if reads_stop_orders(clause, joined, start):
+            continue
         described = STOP_DUTY.search(clause[start:joined.start()]) and (
             re.search(r"\w", joined[0]) or re.match(r"\w+\s+(?:and|or|et|ou)\s", clause[joined.end():], re.I))
         if not described and (stop_request(clause[joined.end():]) or foreign_stop_request(clause[joined.end():])):
@@ -2839,6 +2851,8 @@ def active_clauses(prompt, *, offsets=None):
     # A boundary must not consume spaces used to mask the tail of a quoted value.
     delimited = INACTIVE_TEXT.sub(lambda part: _mask_instruction(part, delimiters=True), prompt)
     for boundary in (*CLAUSE_BREAK.finditer(delimited), None):
+        if boundary and reads_stop_orders(delimited, boundary, start):
+            continue
         end = boundary.start() if boundary else len(masked)
         active = masked[start:end].strip()
         chunk = prompt[start:end]

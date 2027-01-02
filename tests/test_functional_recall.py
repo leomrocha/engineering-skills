@@ -1365,6 +1365,20 @@ class DescribedFunctionTests(RecallProject):
         page = self.cli("recall", "Stop the pump test.", "--source", "helpers")
         self.assertEqual([row["reference"]["id"] for row in page["references"]], ["tools.py#L1"])
 
+    def test_reading_stop_orders_from_text_requests_no_cancellation(self):
+        requests = (
+            ("Read orders about the VPN and stop orders from a sentence and find functions in minified JavaScript", "not_stated"),
+            ("Read orders about the VPN and stop the pump test", "requested"),
+            ("Read orders about the VPN and stop orders now", "requested"),
+        )
+        for text, state in requests:
+            with self.subTest(text=text):
+                page = self.cli("recall", text, "--source", "tasks", "--source", "helpers")
+                work = page["context"]["work"]
+                self.assertEqual(work["permissions"]["cancellation"]["state"], state)
+                has_stop = "stop-named-work-only" in {row["id"] for row in work["obligations"]}
+                self.assertEqual(has_stop, state == "requested")
+
 
 class SourceRecallTests(RecallProject):
     """Search every source of a project, and give the owner rules and the conflicts in each reply."""
