@@ -2606,12 +2606,13 @@ INACTIVE_TEXT = re.compile(
 )
 CLAUSE_BREAK = re.compile(
     r"[!?;]+|\.(?=\s|$)|\n+"
-    r"|(?:,\s*|\s+)\b(?:but|and)\s+(?=(?:please\s+)?(?:do\s+not|don['’]t|never|avoid|stop|halt|pause)\b)"
+    # Start at the first whitespace character so search scans each whitespace run once.
+    r"|(?:,\s*|(?<!\s)\s+)\b(?:but|and)\s+(?=(?:please\s+)?(?:do\s+not|don['’]t|never|avoid|stop|halt|pause)\b)"
     r"|,\s*(?=(?:please\s+)?(?:use|assign|select|review|audit|check|send)\b)"
     r"|,\s*(?=this time\s+(?:the|it|I|you|we)\b)"
     r"|(?:(?<=\bstop)|(?<=\bpause)|(?<=\bhalt)|(?<=\barrête)|(?<=\barrete)|(?<=\bcancel that)|(?<=\bcancel it))(?:,\s*|\s+)(?=(?:do\s+not|don['’]?t|never|ne\s|n['’]))"
     r"|,\s*(?=(?:please\s+)?(?:stop|halt|pause|arr[êe]te[rz]?|on s['’]arr[êe]te(?: l[àa])?)\s*(?:$|[.!?,;\n]))"
-    r"|\s+(?=without\s+(?:search|read|look|quer|retriev|us(?:e|ing))\w*\b)",
+    r"|(?<!\s)\s+(?=without\s+(?:search|read|look|quer|retriev|us(?:e|ing))\w*\b)",
     re.I,
 )
 REMINDER = re.compile(  # "do not forget to X" asks for X
@@ -2768,7 +2769,7 @@ SERVICE_ARCHITECTURE = re.compile(r"\b(?:service\s+architecture|architecture\s+f
 DESIGN_REFERENCE = re.compile(r"\b(?:its\s+implementation|implementation\s+of\s+(?:that|this|the\s+proposed)\s+(?:design|architecture))\b", re.I)
 COMPARISON = re.compile(r"^(?:please\s+)?compare\b|\b(?:trade-offs?|tradeoffs?)\b", re.I)
 GOAL_JOIN = re.compile(
-    rf"(?:,\s*(?:(?:and(?: then)?|then|et(?: puis)?|puis)\s+)?|\s+(?:and(?: then)?|then|et(?: puis)?|puis)\s+)"
+    rf"(?:,\s*(?:(?:and(?: then)?|then|et(?: puis)?|puis)\s+)?|(?<!\s)\s+(?:and(?: then)?|then|et(?: puis)?|puis)\s+)"
     rf"(?={GOAL_ACTION.pattern}|{GOAL_SUBJECT}|{PLAN_OUTCOME.pattern})", re.I,
 )
 ROLE_ORDER = re.compile(
@@ -2872,7 +2873,7 @@ def active_clauses(prompt, *, offsets=None):
 
 ACTION = (r"(?:audit|carry on|check|compare|continue|correct|examine|execute|explain|find|fix|inspect|investigate|open|plan"
           r"|prepare|propose|read|repair|resume|review|send|show|summari[sz]e|test|verify|v[ée]rifie\w*|corrige\w*|r[ée]pare\w*)\b")
-STOP_JOINED = re.compile(r"(?:,\s*(?:(?:and|then|et|puis|y|і)\s+)?|\s+(?:and|then|et|puis|y|і)\s+)(?=(?:" + STOP_WORDS + r"\s|cancela\b|cancele\b|det[ée]n\b|suspende\b|interrumpe\b|припини\b|зупини\b|скасуй\b|取消|停止|中止|すべて|全て|全部))", re.I)
+STOP_JOINED = re.compile(r"(?:,\s*(?:(?:and|then|et|puis|y|і)\s+)?|(?<!\s)\s+(?:and|then|et|puis|y|і)\s+)(?=(?:" + STOP_WORDS + r"\s|cancela\b|cancele\b|det[ée]n\b|suspende\b|interrumpe\b|припини\b|зупини\b|скасуй\b|取消|停止|中止|すべて|全て|全部))", re.I)
 STOP_THEN = re.compile(
     r"\s+(?:and|et)\s+(?=(?:continue[rz]?|resume|carry on|reprends|reprenez|fix|repair|review|check|audit|explain|v[ée]rifie[rz]?)\b)", re.I
 )

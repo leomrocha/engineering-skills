@@ -70,6 +70,21 @@ class SuggestionTests(unittest.TestCase):
                 result = suggest("hello " * (length // 6) + question)
                 self.assertEqual((result["question_type"], "characters_total" in result), ("cause", False))
 
+    def test_classifying_one_whitespace_run_takes_bounded_time(self):
+        clause = "Review bay 04"
+        restriction = "without changing bay 05."
+        prompts = [clause + " " * size + restriction for size in (600, 6000)]
+        short, long = [process_seconds(operations.classify_prompt, text) for text in prompts]
+        self.assertLess(long, 20 * max(short, .01))
+
+        for tail in (" and stop the drawing export.", " and review bay 05.", " without reading bay 05."):
+            with self.subTest(tail=tail):
+                normalized = lambda parts: [" ".join(part.split()) for part in parts]
+                compact = clause + tail
+                padded = clause + " " * 6000 + tail
+                for split in (operations.stop_parts, lambda text: operations.request_names(text)[0]):
+                    self.assertEqual(normalized(split(padded)), normalized(split(compact)))
+
     def test_the_hook_reads_the_final_question_of_a_long_request(self):
         with tempfile.TemporaryDirectory() as work, patch.dict(os.environ, XDG_STATE_HOME=str(Path(work).resolve() / "state")):
             project = Path(work).resolve() / "project"
