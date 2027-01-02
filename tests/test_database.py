@@ -83,6 +83,32 @@ class Settings(Case):
         code = "import mcp_catalog, database, sys; sys.exit(bool({'psycopg', 'postgres_database'} & sys.modules.keys()))"
         self.assertEqual(subprocess.run([sys.executable, '-B', '-c', code], cwd=ROOT / 'kb').returncode, 0)
 
+    def test_list_replies_name_the_scope_of_postgresql_time_limits(self):
+        from mcp_catalog import TOOL_ARGUMENTS
+
+        identifier = {'facts': 'fact_id', 'meanings': 'meaning_id'}
+        for tool, field in identifier.items():
+            args = dict(kb=KB, term='pool', time_limit=0, limit=1, offset=0)
+            file_reply = dict(result=[{field: 'file'}], page=dict(total=1, has_more=False, next_offset=None))
+            server_reply = dict(result=[{field: 'server'}], page=dict(total=1, has_more=False, next_offset=None))
+            for readers in (('postgresql',), ('sqlite', 'postgresql')):
+                with self.subTest(tool=tool, readers=readers):
+                    self.choose(readers[0], *readers)
+                    with patch('postgres_database.PostgresDatabase') as server:
+                        server.return_value.call.return_value = server_reply
+                        reply = database.answer(self.project.root, tool, args, lambda *_: file_reply, lambda: None)
+                        server.return_value.call.assert_called_once_with(tool, args)
+                    states = {row['database']: row for row in reply['databases']}
+                    self.assertEqual(states['postgresql'].get('time_limit_scope'),
+                                     'The list time limit applies between batches of row details. '
+                                     'The PostgreSQL profile setting statement_seconds limits each SQL statement.')
+                    self.assertEqual([row[field] for row in reply['result']],
+                                     ['file', 'server'] if 'sqlite' in readers else ['server'])
+                    if 'sqlite' in readers:
+                        self.assertNotIn('time_limit_scope', states['sqlite'])
+            with self.subTest(tool=tool):
+                self.assertIn('statement_seconds', TOOL_ARGUMENTS[tool]['time_limit'])
+
     def test_the_warning_names_two_active_databases(self):
         for main, read, expected in (('sqlite', ['sqlite'], ''), ('postgresql', ['postgresql'], ''), ('sqlite', ['sqlite', 'postgresql'], database.WARNING),
                                      ('postgresql', ['sqlite'], database.WARNING)):

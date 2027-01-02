@@ -298,8 +298,10 @@ LIST_ARGUMENTS = {
     'limit': 'Count of rows per page. Without it, or with 0, the reply holds every row. page.total counts all. Example: 200.',
     'offset': 'Row offset of the page; take it from page.next_offset. Example: 200.',
 }
-LIST_TIME = {'time_limit': 'Seconds for the rows of the list; 0 means no limit. Default 30. At the limit the reply gives the rows read so far, '
-                           'incomplete with the reason, and page.next_call. Example: 120.'}
+LIST_TIME = {'time_limit': 'Time limit in seconds for the list. The default is 30. The value 0 removes the list limit. '
+                           'SQLite uses this limit for list scans. The list checks the limit between batches of row details. '
+                           'The PostgreSQL profile setting statement_seconds limits each SQL statement. '
+                           'At the list limit the reply includes the rows read so far, incomplete and page.next_call. Example: 120.'}
 TOOL_ARGUMENTS.update({
     'find_rules': rule_search.ARGUMENTS,
     'search_kbs': {

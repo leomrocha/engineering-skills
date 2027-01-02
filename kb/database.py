@@ -222,7 +222,13 @@ def answer(project, tool, args, call, permitted):
             states.append(_state(name, 'no result', reason=_cause(error)))
             continue
         page = reply.get('page') or reply.get('search') or {} if isinstance(reply, dict) else {}
-        states.append(_state(name, **{key: page[key] for key in ('total', 'next_offset') if page.get(key) is not None}))
+        coverage = {key: page[key] for key in ('total', 'next_offset') if page.get(key) is not None}
+        if name == 'postgresql' and tool in ('facts', 'meanings'):
+            coverage['time_limit_scope'] = (
+                'The list time limit applies between batches of row details. '
+                'The PostgreSQL profile setting statement_seconds limits each SQL statement.'
+            )
+        states.append(_state(name, **coverage))
         replies.append((name, reply))
     if not replies:
         raise faults[0]
