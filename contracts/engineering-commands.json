@@ -295,7 +295,7 @@
       "description": "Compare procedure routes using a planning case or a decision description.",
       "menu_choices": "Compare local engineering procedure routes.",
       "scopes": ["project"],
-      "result_fields": ["version", "request", "alternatives", "comparison_groups", "criteria", "recommendation", "unavailable", "revision_conflict", "prior_route", "proposed_method", "source_guidance", "functional_context", "digest"],
+      "result_fields": ["version", "request", "alternatives", "comparison_groups", "criteria", "recommendation", "unavailable", "revision_conflict", "prior_route", "proposed_method", "source_guidance", "functional_context", "control", "digest"],
       "recovery": "eng_sk plan < CASE.json",
       "host_routes": ["terminal", "prompt-hook"],
       "model_use": "The local command handler requests zero model calls.",
