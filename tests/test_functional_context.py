@@ -1209,6 +1209,23 @@ class ProjectContext(test_functional_recall.RecallProject):
         self.journal_of(("north", "Pump", "VERIFIED", {"occurrence": "north"}, {}), ("plain", "Pump", "FAILED", {}, {"gap": "leak"}))
         self.assertEqual(self.context("Audit the pump")["subject"]["state"], "named")
 
+    def test_a_private_rule_rationale_keeps_only_its_reference(self):
+        self.journal_of(("one", "Bay 04", "VERIFIED", {}, {}))
+        rationale = "See /home/fixture/marked.txt."
+        public = "Review the supplied drawing."
+        self.approve("private", conditions={"object": "Bay 04"}, rationale=rationale)
+        self.approve("public", conditions={"object": "Bay 04"}, rationale=public)
+        state = self.store.snapshot()
+        reply = operations.recall_page(self.store, state, "Audit Bay 04.")
+        context = reply["context"]
+        rules = {row["reference"]["id"]: row for row in context["instructions"]["items"]
+                 if row["origin"] == "decision-rule"}
+        self.assertIsNone(rules["private"]["text"])
+        self.assertEqual(rules["public"]["text"], public)
+        self.assertNotIn(rationale, json.dumps(reply))
+        [gap] = [row for row in context["gaps"] if row["field"] == "instructions.rationale"]
+        self.assertEqual(gap["reference"], rules["private"]["reference"])
+
     def test_an_exclusion_gives_its_origin(self):
         self.journal_of(
             ("text", "Bay 04", "FAILED", {"Exclusions": "underground parts"}, {}),

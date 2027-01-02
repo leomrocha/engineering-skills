@@ -13832,7 +13832,12 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
         if row["reference"]["kind"] == "decision-rule":
             original = next((item for item in state["decision_rules"].get(row["reference"]["id"], ())
                              if digest(item) == row["reference"]["digest"]), {})
-            instructions.append(dict(text=original.get("rule", {}).get("rationale"), field=row["rule_scope"]["field"],
+            rationale = original.get("rule", {}).get("rationale")
+            if isinstance(rationale, str) and private_report(rationale):
+                rationale = None
+                gaps.append(dict(field="instructions.rationale", reference=row["reference"],
+                                 reason="the recorded rule rationale contains private text"))
+            instructions.append(dict(text=rationale, field=row["rule_scope"]["field"],
                                      owner=original.get("rule", {}).get("owner"), event_id=original.get("event_id"),
                                      origin="decision-rule", memory=row["memory"], reference=row["reference"],
                                      eligibility=row["eligibility"], reason=row["reason"]))
