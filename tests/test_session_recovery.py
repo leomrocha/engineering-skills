@@ -217,10 +217,28 @@ class DefectiveRecordTests(Recovery):
                              (lambda state: state["active"].update(audit=5), "malformed active revision of the procedure audit"),
                              (lambda state: state["attempts"].update(a="text"), "malformed record in attempts"),
                              (self.field(failed_attempts=[5]), "malformed attempt record of task bad"),
-                             (self.field(completed=float("nan"), request=float("nan")), "malformed task record")):
+                             (self.field(completed=float("nan"), request=float("nan")), "malformed task record of task bad")):
             with self.subTest(text=text):
                 page, *_ = self.read(change)
                 self.assertIn(text, page["diagnostics"])
+
+    def test_recall_names_only_owned_nonprivate_malformed_task_records(self):
+        self.add("good", gap=RARE)
+        self.add("bad")
+        jobs = self.state["jobs"]
+        jobs["bad"]["request"] = [1]
+        jobs["foreign-task"] = dict(jobs["bad"], session="different-session")
+        jobs["private-key-task"] = dict(jobs["bad"])
+        jobs["owner-unknown"] = [1]
+        self.write(self.state)
+
+        for args in (("recall",), ("recall", f"Audit the {SUBJECTS[0]}.")):
+            with self.subTest(args=args):
+                reply = self.cli(*args)
+                self.assertEqual(reply["diagnostics"], ["malformed task record", "malformed task record of task bad"])
+                self.assertIn("good", {row["task"] for row in reply["references"]})
+                for hidden in ("foreign-task", "private-key-task", "owner-unknown"):
+                    self.assertNotIn(hidden, json.dumps(reply))
 
     def test_a_defective_task_of_another_session_has_no_name(self):
         page, *_ = self.read(self.field(session="one", guard="text"))

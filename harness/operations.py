@@ -13171,7 +13171,8 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
             record = state["unreadable"]["jobs"].get(ident, job)
             digest(record)
         except RECORD_ERRORS:
-            diagnostics.append("malformed task record")
+            named = ident.isprintable() and not private_report(ident)
+            diagnostics.append(f"malformed task record of task {ident}" if named else "malformed task record")
             continue
         direct = {"match": tasks[ident]} if ident in tasks else {}
         if reported_work.is_view(job):

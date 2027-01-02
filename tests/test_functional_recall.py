@@ -917,7 +917,8 @@ class RelatedWorkTests(RecallProject):
         self.write(state)
         page = self.cli("recall", "tariff spreadsheet import")
         self.assertEqual(page["total"], 2)
-        self.assertEqual(page["diagnostics"], ["malformed task record", "unsupported or malformed phase1 references"])
+        self.assertEqual(page["diagnostics"],
+                         ["malformed task record of task task-1", "unsupported or malformed phase1 references"])
         self.assertEqual(page["searched"], dict(tasks=2, without_object=1))
         self.assertTrue(self.ask("Tariff spreadsheet import")["recall_diagnostics"])
         self.journal.write_text("{", encoding="utf-8")

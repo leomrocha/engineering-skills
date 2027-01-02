@@ -1321,8 +1321,8 @@ class ProjectContext(test_functional_recall.RecallProject):
         found = reply["context"]
         self.assertEqual([row["task"] for row in found["failures"]["items"]], ["old"])
         self.assertEqual([row["task"] for row in found["earlier_work"]["items"]], ["mine"])
-        self.assertEqual(reply["diagnostics"], ["malformed task record"])
-        self.assertIn("malformed task record", self.gaps(found, "sources"))
+        self.assertEqual(reply["diagnostics"], ["malformed task record of task broken"])
+        self.assertIn("malformed task record of task broken", self.gaps(found, "sources"))
         self.assertEqual(self.journal.read_bytes(), before)
 
     def test_a_source_without_a_search_gives_its_command(self):
