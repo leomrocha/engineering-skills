@@ -24,6 +24,109 @@ class InstructionScopeTests(test_functional_recall.RecallProject):
         (self.project / "parser.py").write_text("value = 1\n", encoding="utf-8")
         self.store = Store(self.project)
 
+    def checked_return(self, prepared, paths, evidence, *, success=True):
+        proof = [dict(path=evidence, sha256=digest((self.project / evidence).read_bytes()))]
+        result = dict(return_version=1, assignment_digest=prepared["assignment"]["digest"],
+                      read={name: digest((self.project / name).read_bytes()) for name in prepared["receipt"]["files"]},
+                      obligations=[dict(id=row["id"], state="used", evidence=proof)
+                                   for row in prepared["assignment"]["work"]["obligations"]],
+                      written=paths, retained=[])
+        return self.cli("delegate", "--check", event=dict(receipt=prepared["receipt"], result=result), success=success)
+
+    def test_apply_addition_to_a_discussion_file(self):
+        request = "apply the points addition to the discussion file on project config"
+        target = "tmp/discussion-project-and-session-context.md"
+        item = self.project / target
+        item.parent.mkdir()
+        item.write_text("Original discussion.\n", encoding="utf-8")
+
+        prepared = self.cli("delegate", event=dict(request=request, task=f"Append the points to {target}.", outputs=[target]))
+        assignment = prepared["assignment"]
+        self.assertEqual(prepared["status"], "READY")
+        self.assertEqual(assignment["work"]["permissions"]["edit"],
+                         dict(state="requested", requested=[request], refused=[]))
+        self.assertEqual(assignment["work"]["authority"], "NONE")
+        with item.open("a", encoding="utf-8") as output:
+            output.write("Additional point.\n")
+        checked = self.checked_return(prepared, [target], target)
+        self.assertEqual((checked["result"], checked["information"]), ("PASS", "COMPLETE"))
+        self.assertEqual([(row["path"], row["state"]) for row in checked["effects"]], [(target, "allowed")])
+
+        denied = self.cli("delegate", event=dict(request=f"Do not {request}.",
+                                                 task=f"Append the points to {target}.", outputs=[target]), success=False)
+        self.assertEqual(denied["status"], "CONFLICT")
+        self.assertEqual(denied["assignment"]["outputs"], [])
+        self.assertEqual(denied["assignment"]["work"]["permissions"]["edit"]["state"], "refused")
+
+    def test_apply_addition_keeps_questions_quotations_and_non_file_operations(self):
+        for request in (
+            "Explain “apply the points addition to the discussion file on project config”.",
+            "Should I apply the points addition to the discussion file on project config?",
+            "Apply addition to the total from the file.",
+            "Apply addition to 1.2.",
+            "Apply the method to the discussion file on project config.",
+        ):
+            with self.subTest(request=request):
+                self.assertEqual(operations.request_work(request)["permissions"]["edit"]["state"], "not_stated")
+        request = "Apply the addition to notes.md. Do not edit parser.py."
+        permission = operations.request_work(request)["permissions"]["edit"]
+        self.assertEqual(permission, dict(state="limited", requested=["Apply the addition to notes.md"],
+                                          refused=["Do not edit parser.py"]))
+
+    def test_installer_assignment_names_exact_preview_outputs(self):
+        runtime = ".engineering-skills/runtime/example"
+        runtime_paths = [f"{runtime}/engineering-package.json", f"{runtime}/scripts/eng_sk.py"]
+        binding = ".engineering-skills/binding.json"
+        hooks = ".codex/hooks.json"
+        launcher = ".engineering-skills/run.py"
+        upgrade_plan = {"paths": [
+            {"path": binding, "before": ["file", "before"], "after": ["file", "after"]},
+            {"path": launcher, "before": ["file", "same"], "after": ["file", "same"]},
+            {"path": runtime, "before": None, "after": ["directory", "after"]},
+        ]}
+        hook_plan = {"files": [{"path": str(self.project / hooks),
+                                "before": ["before", 0o644], "after": ["after", 0o644]}]}
+        staged = self.root / "stage" / "after"
+        for output in runtime_paths:
+            path = staged / output
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture runtime file\n")
+        for output in (binding, hooks, launcher):
+            path = self.project / output
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture old installation\n")
+        outputs = []
+        for row in upgrade_plan["paths"]:
+            if row["before"] == row["after"]:
+                continue
+            if row["after"][0] == "directory":
+                outputs.extend(file.relative_to(staged).as_posix()
+                               for file in sorted((staged / row["path"]).rglob("*")) if file.is_file())
+            else:
+                outputs.append(row["path"])
+        outputs.extend(Path(row["path"]).relative_to(self.project).as_posix() for row in hook_plan["files"])
+        self.assertEqual(outputs, [binding, *runtime_paths, hooks])
+        prepared = self.cli("delegate", event=dict(
+            request=f"EXECUTE the project upgrade and activation. Update {binding} and {hooks}.",
+            task="Install the runtime and register the project hook using the reviewed previews.", outputs=outputs))
+        self.assertEqual(prepared["status"], "READY")
+        self.assertEqual(prepared["assignment"]["outputs"], outputs)
+        for output in outputs:
+            path = self.project / output
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture new installation\n")
+        checked = self.checked_return(prepared, outputs, binding)
+        self.assertEqual((checked["result"], checked["information"]), ("PASS", "COMPLETE"))
+        self.assertTrue(all(row["state"] == "allowed" for row in checked["effects"]))
+
+        unrelated = f"{runtime}/unrelated.txt"
+        (self.project / unrelated).write_bytes(b"fixture unrelated installation write\n")
+        checked = self.checked_return(prepared, [*outputs, unrelated], binding, success=False)
+        self.assertEqual((checked["result"], checked["information"]), ("FAIL", "COMPLETE"))
+        self.assertEqual([row["path"] for row in checked["effects"] if row["state"] == "refused"], [unrelated])
+        self.assertEqual([row["reason"] for row in checked["effects"] if row["path"] == unrelated],
+                         ["the assignment does not name the file in `outputs`"])
+
     def test_explicit_exclusion_does_not_block_an_exact_permitted_write(self):
         request = "Fix parser.py. Do not edit tests/test_parser.py."
         prepared = self.cli("delegate", event=dict(request=request, task="Fix parser.py.",

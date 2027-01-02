@@ -294,6 +294,11 @@ _KIND_VERBS = dict(
     execution=(r"(?:re-?)?(?:execute|implement|run(?!\s+time\b)|build)|install|deploy|ex[ée]cute[rsz]?|lance[rsz]?|construi(?:s|sez|re)"
                r"|installe[rsz]?|d[ée]ploie[rsz]?|commit(?![^\n]*\bmemory\b)|push|merge"),
 )
+# Applying an addition to a file asks for an edit. Other uses of "apply" still need a recognized operation.
+_APPLY_FILE_ADDITION = (
+    r"apply(?=\s+(?:(?!(?:and|or|to|into)\b)[\w-]+\s+)*additions?\s+(?:to|into)\s+"
+    r"(?:(?!(?:and|or|from|in|of|on|to|with)\b)[\w-]+\s+)*(?:files?\b|(?:[\w.-]+/)*[\w.-]+\.[a-z][\w-]*\b))"
+)
 _EDIT_VERBS = (r"change[rsz]?|fix|repair|correct|implement|(?:re-?)?update|modify|edit|delete|remove|rename|replace|rewrite|refactor|overwrite"
                r"|corrige[rsz]?|r[ée]pare[rsz]?|modifie[rsz]?|supprime[rsz]?|remplace[rsz]?|renomme[rsz]?|impl[ée]mente[rsz]?"
                r"|met(?:s|tez|tre)\s+[àa]\s+jour|add(?=\s[^\n]*\s(?:to|into)\s)"
@@ -301,7 +306,8 @@ _EDIT_VERBS = (r"change[rsz]?|fix|repair|correct|implement|(?:re-?)?update|modif
                r"|d[ée]place[rsz]?|ajuste[rsz]?|nettoie[rsz]?"
                # "write the corrections into wiring.md" changes a file; "write the corrections into the report" writes a document.
                r"|(?:write|put|enter|insert)(?=\s+(?:(?:the|your|each|all|any)\s+)*(?:\w+\s+)?(?:corrections?|fix(?:es)?|changes?|updates?|modifications?|edits?)"
-               r"\s+(?:in)?to\s+(?!(?:(?:an?|the|your)\s+)?(?:\w+\s+)?reports?\b))|ajoute[rsz]?(?=\s[^\n]*\s(?:[àa]|aux?|dans)\s)")
+               r"\s+(?:in)?to\s+(?!(?:(?:an?|the|your)\s+)?(?:\w+\s+)?reports?\b))|ajoute[rsz]?(?=\s[^\n]*\s(?:[àa]|aux?|dans)\s)|"
+               + _APPLY_FILE_ADDITION)
 _ADVICE_VERBS = r"recommend|propose[rsz]?|suggest|advise|recommande[rsz]?|conseille[rsz]?|sugg[èée]re[rsz]?"
 _MEMORY_VERBS = (r"remember|memori[sz]e|retain|keep|save|store|record|put|commit|add|note|souviens-toi|souvenez-vous|rappelle-toi|rappelez-vous"
                  r"|reten(?:ez|ir)|retiens|m[ée]morise[rsz]?|garde[rsz]?|enregistre[rsz]?|conserve[rsz]?|leave|laisse[rz]?")
@@ -376,7 +382,7 @@ _ADVICE_QUESTION = re.compile(
 _NOT_ALLOWED = r"you(?:\s+are|['’]re)\s+not\s+(?:allowed|permitted|authori[sz]ed)\s+to\b"
 _NEGATION = re.compile(
     r"(?:please\s+)?(?:(?:i|we)\s+(?:do\s+not|don['’]?t)\s+(?:want|need)\s+(?:you\s+)?to|you\s+(?:must|should|may|can|shall)\s*(?:not|n['’]?t)|you\s+cannot"
-    r"|" + _NOT_ALLOWED + r"|don['’]?t\s+you\s+dare\b(?:\s+to\b)?|do\s+not\b|don['’]?t\b|never\b|avoid\b|no\b|without\b|not\s+to\b|not(?=\s+(?:an?|the)\s)|ne\b|n['’]|sans\b|[ée]vite[rz]?(?:\s+de)?)\s*(?:(?:ever|even|pas|jamais|rien|\w+ly)\s+)?", re.I)
+    r"|" + _NOT_ALLOWED + r"|don['’]?t\s+you\s+dare\b(?:\s+to\b)?|do\s+not\b|don['’]?t\b|never\b|avoid\b|no\b|without\b|not\s+to\b|not(?=\s+(?:an?|the)\s)|ne\b|n['’]|sans\b|[ée]vite[rz]?(?:\s+de)?)\s*(?:(?:ever|even|pas|jamais|rien|(?!apply\b)\w+ly)\s+)?", re.I)
 _INLINE_NEGATION = re.compile(
     r"(?:(?:^|[,:(]\s*|\s+(?:and|but|et|mais)\s+)(?=(?:(?:i|we)\s+(?:do\s+not|don['’]?t)\s+(?:want|need)|you\s+(?:must|should|may|can|shall)\s*(?:not|n['’]?t)\b|you\s+cannot\b|" + _NOT_ALLOWED + r"|do\s+not\b|don['’]?t\b|never\b"
     r"|no\s|not\s+(?:to|an?|the)\s|ne\s+\w|n['’]\w|[ée]vite|avoid\b))|\s+(?=(?:without|sans)\s)|(?<!\s)(?<!\bare)(?<!\bwere)(?<!\bbe)\s+(?=no\s+edits\.?\s*$))", re.I)
@@ -393,7 +399,7 @@ _REFUSED = dict(
     edit=(r"(?:alter|chang|delet|edit|modif|mov|overwrit|remov|renam|replac|touch|supprim|d[ée]plac|fix|repair|correct|implement|updat|rewrit|refactor"
           r"|corrig|r[ée]par|impl[ée]ment|remplac|renomm)\w*|(?:write|writing|[ée]cri\w+)\s+(?:(?:in)?to|in|on|dans|sur|(?:(?:any|the|a|to)\s+)*(?:project\s+)?(?:files?|model|drawings?))\b"
           r"|(?:mak|do|execut|appl|perform|carry\w*\s+out|start|fai|appliqu|ex[ée]cut)\w*\s+(?:(?!to\b|of\b)[\w-]+\s+){0,3}?" + _CHANGE_NOUN + r"|met(?:s|tez|tre)\s+[àa]\s+jour|"
-          + _NEW_FILE + r"|writes?\s*(?:$|[,;])"),
+          + _NEW_FILE + r"|writes?\s*(?:$|[,;])|" + _APPLY_FILE_ADDITION),
     memory=(r"(?:remember|memori[sz]|retain|reten|m[ée]moris)\w*|(?:keep|sav|stor|record|put|commit|add|not|writ|leav|gard|enregistr|conserv|cr[ée]e?|updat|us)\w*\s+[^\n]*?"
             r"(?:\bmemory\b|\bmemories\b|\bm[ée]moire\b)|(?:keep|tak)\w*\s+(?:any\s+)?notes?\b|memory\b"),
 )

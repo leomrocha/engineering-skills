@@ -1075,6 +1075,24 @@ Run the demonstration from a source checkout. It uses invented records in a disp
 uv run --offline --no-sync python -B benchmarks/conditional_instructions.py
 ```
 
+### Name installer outputs before applying a preview
+
+The coordinator uses the owner-authorized installer preview to name each exact project-relative file in the assignment's `outputs` before the installer applies that preview. The coordinator checks the project and the owner's scope, retains the preview identity with the receipt, and stops the installer step if a planned target exceeds that scope.
+
+For a [project upgrade](../installers/multiclient/README.md#update-or-roll-back-an-installed-project) with `--keep-runtimes`, read the rows of `plan.json` under `paths` whose `before` and `after` differ. Copy paths for files that exist after apply. For a directory that exists after apply, list each file from the preview's staged `after` tree under that directory, including the package manifest. For example, when a preview changes the binding and adds a runtime with two files, the assignment names all three files.
+
+```json
+{"outputs":[".engineering-skills/binding.json",".engineering-skills/runtime/example/engineering-package.json",".engineering-skills/runtime/example/scripts/eng_sk.py"]}
+```
+
+For a [project-only hook activation](../installers/multiclient/README.md#install-the-project-owned-codex-sessionstart-hook), use the `files[].path` entries of the activation preview's `plan.json` and convert each absolute target to a path relative to the selected project. A preview that changes the hook definition and SessionStart ownership record gives these outputs.
+
+```json
+{"outputs":[".codex/hooks.json",".engineering-skills/native-session-hook.json"]}
+```
+
+When activation depends on the upgraded runtime, prepare its assignment after its own preview and before activation. Name any separately authorized generated package metadata in the assignment that generates it. If the preview changes, prepare the assignment again before apply and retain the prior preview and receipt. After apply, compare the actual writes with the named files and send the return to `eng_sk delegate --check`. The checker reports `FAIL` for a reported write outside `outputs`, including an extra file in a runtime directory whose expected files each have an exact entry. Installer checks verify retired paths if an upgrade includes cache retirement, since the delegation checker expects paths in `outputs` to exist after apply.
+
 ### Check a chat answer without a plan file
 
 For an ordinary read-only review, supply the existing `handoff` with `format` set to `chat`. Omit `plan`, `requirements` and artifact outputs. For example, a coordinator can send this assignment through `eng_sk delegate` in a named session.
