@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The native commit installer keeps each project's upgrade stage and receipt in private user state outside the project, so the upgrade can apply and the return command can restore the prior runtime.
+
 - DreamOn retains text and structured journal scope constraints, maps known components, and continues independent findings when an observation has unavailable or conflicting scope evidence.
 
 - DreamOn task listings show same-session reported current check outcomes alongside historical proof and retain revision mismatches.

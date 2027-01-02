@@ -6,7 +6,7 @@
 The program exports the package files of the commit, adds the commit hash to the version, for example 1.2.003-0a1b2c3d,
 replaces the project runtime and the registered Claude Code plugin, and starts the installed program once as a check.
 It reads no file of the working tree for the installed package. Each earlier runtime folder stays, because a running
-program can use it. The receipt stands in the state folder of the project, below installations/VERSION.
+program can use it. The receipt and upgrade stage stand in private user state outside the project.
 """
 import argparse
 from datetime import datetime, timezone
@@ -25,9 +25,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from harness.checks import record_stop  # noqa: E402
-from harness.state import Store, binding_damage, digest, require, save  # noqa: E402
+from harness.state import Store, binding_damage, digest, private, require, save  # noqa: E402
 from installers.multiclient.adapter.bind_runtime import VERSION, read_manifest, stage_runtime, tree_hash  # noqa: E402
-from installers.native.build import ClaudeHost, PACKAGE, replace_claude  # noqa: E402
+from installers.native.build import ClaudeHost, PACKAGE, direct_file, replace_claude  # noqa: E402
 
 MANIFEST = "engineering-package.json"
 UPGRADE = "installers/multiclient/adapter/project_upgrade.py"
@@ -130,15 +130,51 @@ def plugin_versions(market, profile, work):
     return sorted({row["version"] for row in ClaudeHost(market, profile, work).entries().values()})
 
 
-def roll_back(project, folder, plan):
-    return change_project(ROOT / UPGRADE, "rollback", "--stage-dir", folder / "stage", "--approval", plan, cwd=project)
+def installation_homes(store):
+    default = Path.home() / ".local/state"
+    configured = Path(os.environ.get("XDG_STATE_HOME") or default)
+    return tuple(state / "engineering-skills" / "installations" / store.key
+                 for state in dict.fromkeys((configured, default)))
+
+
+def external_path(path, project):
+    return path.resolve() == path and not path.is_relative_to(project) and not project.is_relative_to(path)
+
+
+def prepare_installation_home(store):
+    reasons = []
+    for home in installation_homes(store):
+        try:
+            require(external_path(home, store.project), "choose a direct state directory outside the project")
+            private(home.parent)
+            private(home)
+            require(os.access(home, os.W_OK | os.X_OK), "the installer needs write and search access")
+            return home
+        except (OSError, ValueError) as error:
+            reasons.append(f"{home}: {error}")
+    raise ValueError("no private state directory for commit installations: " + "; ".join(reasons))
+
+
+def roll_back(project, stage, plan):
+    saved = json.loads(direct_file(stage / "plan.json"))
+    require(saved["project"] == str(project), f"upgrade stage belongs to another project: {stage}")
+    return change_project(ROOT / UPGRADE, "rollback", "--stage-dir", stage, "--approval", plan, cwd=project)
 
 
 def install(project, commit, *, checkout=ROOT, plugin=True, profile=None):
+    store = Store(project)
+    with store.lock(f"install-{store.key}.lock", wait=False) as held:
+        require(held, "another commit installation or return holds the project lock")
+        return install_locked(store, commit, checkout, plugin, profile)
+
+
+def install_locked(store, commit, checkout, plugin, profile):
+    project = store.project
     commit = git(checkout, "rev-parse", "--verify", commit + "^{commit}").decode().strip()
     before = active(project)
-    home = Store(project).base / "installations"
-    home.mkdir(mode=0o700, exist_ok=True)
+    journal = project / ".engineering-skills/update-journal.json"
+    require(not journal.exists() and not journal.is_symlink(), f"recover the interrupted project update first: {journal}")
+    home = prepare_installation_home(store)
     with tempfile.TemporaryDirectory(prefix=".export-", dir=home) as work:
         source = Path(work).resolve() / "package"
         source.mkdir()
@@ -146,43 +182,77 @@ def install(project, commit, *, checkout=ROOT, plugin=True, profile=None):
         folder = home / version
         require(before["version"] != version, f"the project already uses {version}")
         # A receipt of an earlier installation of this commit describes another start version.
-        if folder.exists():
-            folder.rename(home / f"{version}.{datetime.now(timezone.utc):%Y%m%dT%H%M%S}")
+        if folder.exists() or folder.is_symlink():
+            private(folder)
+            folder.rename(home / f"{version}.{datetime.now(timezone.utc):%Y%m%dT%H%M%S%f}")
         folder.mkdir(mode=0o700)
         market = registered_market(checkout, profile) if plugin else None
         if market:
             candidate = source.parent / "marketplace"
             program(source / "installers/native/build.py", "claude", candidate, "--checkout", checkout)
         place_runtime(project, source)
-        plan = program(source / UPGRADE, "stage", "--project", project, "--stage-dir", folder / "stage",
+        stage = folder / "stage"
+        receipt_path = folder / "receipt.json"
+        plan = program(source / UPGRADE, "stage", "--project", project, "--stage-dir", stage,
                        "--runtime", source, "--keep-runtimes", cwd=project)["plan_id"]
         try:
-            change_project(source / UPGRADE, "apply", "--stage-dir", folder / "stage", "--approval", plan, cwd=project)
+            change_project(source / UPGRADE, "apply", "--stage-dir", stage, "--approval", plan, cwd=project)
             after = check(project, version)
             result = replace_claude(market, candidate, profile) if market else None
+            receipt = dict(status="INSTALLED", commit=commit, version=version, before=before, after=after, plan=plan,
+                           plugin=None if result is None else dict(marketplace=str(market), old_version=result["old_version"],
+                                                                   version=result["version"], prior_source=result["prior_source"]),
+                           date=datetime.now(timezone.utc).isoformat(timespec="seconds"), receipt=str(receipt_path),
+                           sessions="A running session keeps its loaded hooks, skills and agents. A new session loads the new ones.")
+            save(receipt_path, json.dumps(receipt, indent=2).encode())
         except BaseException:
-            if active(project)["version"] == version:
-                roll_back(project, folder, plan)
+            if not receipt_path.exists() and not journal.exists() and active(project)["version"] == version:
+                roll_back(project, stage, plan)
             raise
         # The runtime stands in the project. The stage needs no second copy for a return.
-        shutil.rmtree(folder / "stage/after")
-        receipt = dict(status="INSTALLED", commit=commit, version=version, before=before, after=after, plan=plan,
-                       plugin=None if result is None else dict(marketplace=str(market), old_version=result["old_version"],
-                                                               version=result["version"], prior_source=result["prior_source"]),
-                       date=datetime.now(timezone.utc).isoformat(timespec="seconds"), receipt=str(folder / "receipt.json"),
-                       sessions="A running session keeps its loaded hooks, skills and agents. A new session loads the new ones.")
-        save(folder / "receipt.json", json.dumps(receipt, indent=2).encode())
+        try:
+            shutil.rmtree(stage / "after")
+        except OSError as error:
+            receipt["stage_cleanup"] = dict(path=str(stage / "after"), reason=str(error))
     return receipt
 
 
 def go_back(project, *, profile=None):
     """Return the project and the plugin to the version before the present one."""
+    store = Store(project)
+    with store.lock(f"install-{store.key}.lock", wait=False) as held:
+        require(held, "another commit installation or return holds the project lock")
+        return go_back_locked(store, profile)
+
+
+def go_back_locked(store, profile):
+    project = store.project
     before = active(project)
-    folder = Store(project).base / "installations" / before["version"]
-    require((folder / "receipt.json").is_file(), f"no receipt of an installation of {before['version']}")
-    receipt = json.loads((folder / "receipt.json").read_text())
-    require(receipt["status"] == "INSTALLED", "the project returned from this installation before")
-    roll_back(project, folder, receipt["plan"])
+    version = before["version"]
+    require(VERSION.fullmatch(version), f"invalid installed package version: {version}")
+    homes = dict.fromkeys((*installation_homes(store), store.base / "installations"))
+    matches = []
+    unavailable = []
+    for home in homes:
+        folder = home / version
+        path = folder / "receipt.json"
+        try:
+            if not external_path(folder, project) or not (path.exists() or path.is_symlink()):
+                continue
+            private(folder)
+            receipt = json.loads(direct_file(path))
+        except OSError as error:
+            unavailable.append(f"{path}: {error}")
+            continue
+        if receipt["status"] == "INSTALLED" and receipt["version"] == version:
+            matches.append((folder, receipt))
+    locations = ", ".join(map(str, homes))
+    if unavailable:
+        locations += "; unavailable: " + "; ".join(unavailable)
+    require(matches, f"no active installation receipt matches {version} in {locations}")
+    require(len(matches) == 1, f"multiple active installation receipts match {version}")
+    (folder, receipt), = matches
+    roll_back(project, folder / "stage", receipt["plan"])
     after = check(project, receipt["before"]["version"])
     plugin = None
     if receipt["plugin"]:

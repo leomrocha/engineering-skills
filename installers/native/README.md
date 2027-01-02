@@ -106,7 +106,15 @@ uv run --offline --no-sync python -B installers/native/install_commit.py --retur
 
 The installed version names the commit, for example `1.2.003-0a1b2c3d`. The package files come from the commit. The working tree supplies the installer program only. Two builds of one release have no order, so each one can replace the other. The plugin starts the launcher of the checkout, as each other build does.
 
-`--return` installs the runtime and the plugin that were active before. Each earlier runtime folder stays in the runtime folder of the project, because a running program can use it. The reply gives the version before and after. The receipt stands in the state folder of the project, in `installations/VERSION/receipt.json`. A failed check returns the project to the earlier version. A stop signal also returns the project to the earlier version. While the installer writes the project runtime, the signal waits for the end of this step, because a half-written runtime blocks each installed program of the project.
+`--return` restores the previous project runtime and plugin. The installer keeps each earlier runtime folder so a running program can continue to use it. The reply gives the version before and after.
+
+The installer keeps the receipt and upgrade stage together under `${XDG_STATE_HOME}/engineering-skills/installations/PROJECT_KEY/VERSION/`. `PROJECT_KEY` identifies the user and the project path. The installer uses `~/.local/state` when `XDG_STATE_HOME` is absent or cannot provide a direct, owner-private directory outside the project. If both locations fail, the installer reports the reasons before changing the project runtime. Keep `receipt.json`, `stage/plan.json` and `stage/before/` for subsequent returns. The installation reply gives the receipt's full path. The return command checks the configured and default state locations and the earlier `installations/VERSION/` layout in external project state.
+
+A failed runtime check or a stop signal after the update and before the receipt write returns the project runtime to its earlier version. The installer defers stop signals during the project write. A `stage_cleanup` entry in a successful reply gives the path and cause of a remaining copy of installed files. If a forced process stop or power loss leaves `.engineering-skills/update-journal.json`, locate the stage whose `plan.json` names the project and has the same `plan_id` as the journal. Recover the project with that stage and approval before retrying the commit installation. If the upgrade finished but the forced stop prevented the receipt write, use `rollback` with the same stage and approval. The upgrade command verifies the approval and snapshots before restoring files.
+
+```sh
+uv run --offline --no-sync python -B installers/multiclient/adapter/project_upgrade.py recover --stage-dir STAGE --approval PLAN_ID
+```
 
 `--project PROJECT` selects another project with a runtime binding. `--no-plugin` leaves the plugin as it is. A running session keeps its loaded hooks, skills and agents. A new session loads the new ones.
 

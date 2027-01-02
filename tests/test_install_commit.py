@@ -71,8 +71,6 @@ class InstallTest(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def install(self, commit):
-        (self.root / "state/engineering-skills").mkdir(parents=True, exist_ok=True)
-        program.Store(self.project).base.mkdir(mode=0o700, exist_ok=True)
         return program.install(self.project, commit, checkout=self.checkout)
 
     def test_the_commit_reaches_the_project_and_the_return_gives_the_version_before(self):
@@ -84,6 +82,13 @@ class InstallTest(unittest.TestCase):
         self.assertEqual((receipt["before"]["version"], receipt["after"]["version"], receipt["after"]["dreamon"]),
                          ("0.6.026", f"0.6.027-{second[:8]}", "second"))
         self.assertEqual(receipt["after"]["commit"], second[:8])
+        folder = Path(receipt["receipt"]).parent
+        self.assertTrue(folder.is_relative_to(self.root / "state/engineering-skills/installations"))
+        self.assertFalse(folder.is_relative_to(self.project))
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+        plan = json.loads((folder / "stage/plan.json").read_text())
+        self.assertEqual((plan["project"], plan["plan_id"]), (str(self.project), receipt["plan"]))
+        self.assertTrue((folder / "stage/before/.engineering-skills/binding.json").is_file())
         self.assertTrue((self.project / old["runtime"]).is_dir(), "a running program can use the earlier runtime")
         # Another commit of the same release is no downgrade.
         self.assertEqual(self.install(third)["after"]["dreamon"], "third")
@@ -93,6 +98,42 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(program.go_back(self.project)["after"]["version"], "0.6.026")
         self.assertEqual(self.install(third)["after"]["dreamon"], "third")
 
+    def test_an_invalid_stage_location_uses_external_default_state_and_preserves_each_project(self):
+        second = self.release("0.6.027", "second")
+        other = self.root / "other"
+        other.mkdir()
+        bind_runtime.bind(other, self.checkout)
+
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=str(self.project / "state")):
+            receipt = self.install(second)
+        self.assertTrue(Path(receipt["receipt"]).is_relative_to(self.root / ".local/state"))
+        self.assertFalse((self.project / "state").exists())
+        other_commit = self.release("0.6.027", "other project commit")
+        other_receipt = program.install(other, other_commit, checkout=self.checkout, plugin=False)
+        self.assertNotEqual(Path(receipt["receipt"]).parents[1], Path(other_receipt["receipt"]).parents[1])
+        self.assertEqual(program.go_back(self.project)["after"]["dreamon"], "first")
+        self.assertEqual(program.check(other, other_receipt["version"])["dreamon"], "other project commit")
+
+    def test_installation_refuses_when_both_state_locations_are_inside_the_project(self):
+        second = self.release("0.6.027", "second")
+        with mock.patch.dict(os.environ, HOME=str(self.project), XDG_STATE_HOME=str(self.project / "state")):
+            with self.assertRaisesRegex(ValueError, "outside the project"):
+                self.install(second)
+        self.assertFalse((self.project / "state").exists())
+        self.assertFalse((self.project / ".local").exists())
+        self.assertEqual(program.check(self.project, "0.6.026")["dreamon"], "first")
+
+    def test_return_reads_a_receipt_from_earlier_external_project_state(self):
+        second = self.release("0.6.027", "second")
+        receipt = self.install(second)
+        legacy = self.root / "old-state"
+        with mock.patch("harness.state.STATE_FOLDER", str(legacy)):
+            legacy.mkdir(mode=0o700)
+            (legacy / "installations").mkdir(mode=0o700)
+            folder = Path(receipt["receipt"]).parent
+            folder.rename(legacy / "installations" / folder.name)
+            self.assertEqual(program.go_back(self.project)["after"]["dreamon"], "first")
+
     def test_a_package_that_fails_its_check_leaves_the_earlier_version(self):
         broken = self.release("0.6.027", "broken", code=3)
         with self.assertRaisesRegex(ValueError, "run.py"):
@@ -100,9 +141,24 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(program.active(self.project)["version"], "0.6.026")
         self.assertEqual(program.check(self.project, "0.6.026")["dreamon"], "first")
 
+    def test_a_stage_cleanup_failure_leaves_the_installation_and_return_available(self):
+        second = self.release("0.6.027", "second")
+        rmtree = shutil.rmtree
+
+        def refuse_after(path, *args, **kwargs):
+            if Path(path).name == "after":
+                raise PermissionError("fixture prevents removal of the after snapshot")
+            return rmtree(path, *args, **kwargs)
+
+        with mock.patch.object(shutil, "rmtree", side_effect=refuse_after):
+            receipt = self.install(second)
+        self.assertEqual(receipt["status"], "INSTALLED")
+        self.assertTrue(Path(receipt["stage_cleanup"]["path"]).is_dir())
+        self.assertEqual(program.check(self.project, receipt["version"])["dreamon"], "second")
+        self.assertEqual(program.go_back(self.project)["after"]["dreamon"], "first")
+
     def test_a_stopped_installation_leaves_the_earlier_version(self):
         second = self.release("0.6.027", "second")
-        program.Store(self.project).base.mkdir(mode=0o700, parents=True, exist_ok=True)
         code = ("import functools, os, pathlib, signal, sys, time; root, checkout, commit = sys.argv[1:]; sys.path.insert(0, root)\n"
                 "from installers.native import install_commit as program\n"
                 "program.check = lambda *_: (os.kill(os.getpid(), signal.SIGTERM), time.sleep(5))\n"
@@ -113,11 +169,13 @@ class InstallTest(unittest.TestCase):
                               capture_output=True, text=True)
         self.assertEqual(program.active(self.project)["version"], "0.6.026", done.stderr)
         self.assertEqual(done.returncode, 128 + 15)
+        plan, = (self.root / "state/engineering-skills/installations").glob("*/*/stage/plan.json")
+        self.assertTrue((plan.parent / "before/.engineering-skills/binding.json").is_file())
         self.assertEqual(self.install(second)["after"]["dreamon"], "second")
+        self.assertEqual(len(list(plan.parents[2].glob("*/stage/plan.json"))), 2)
 
     def test_a_stop_during_the_runtime_step_blocks_no_program(self):
         second = self.release("0.6.027", "second")
-        program.Store(self.project).base.mkdir(mode=0o700, parents=True, exist_ok=True)
         journal = self.project / ".engineering-skills" / "update-journal.json"
         code = ("import functools, os, pathlib, sys; root, checkout, commit = sys.argv[1:]; sys.path.insert(0, root)\n"
                 "from installers.native import install_commit as program\n"
