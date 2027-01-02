@@ -1,6 +1,8 @@
 """Exercise the DreamOn list route against a temporary project."""
 from contextlib import closing
 import json
+from types import SimpleNamespace
+from unittest import mock
 
 try:
     from .test_dreamon_loop import LoopTest
@@ -23,7 +25,8 @@ class ListingTest(LoopTest):
             area, ident, revision = rows[name]
             observations.append(dict(kind="dreamon_current_check", area=area, finding=ident,
                 finding_revision="old" if name == "stale" else revision, test="case.test_bug", result=result,
-                source="fixture.log", checkout_revision=None, scope="working tree", observed_date=None))
+                source="fixture.log", checkout_revision="a" * 40 if name == "pass" else None,
+                scope="working tree", observed_date=None))
         area, ident, revision = rows["conflict"]
         observations.extend(dict(kind="dreamon_current_check", area=area, finding=ident,
                                  finding_revision=revision, test="case.test_bug", result=result,
@@ -34,7 +37,8 @@ class ListingTest(LoopTest):
         other = Store(self.store.project, session="other-session")
         operations.record_work(other, dict(id="other-checks", object="other checks",
             protocol="dreamon-current-checks-v1", observations=[dict(observations[0], result="FAIL")]))
-        result = {row["finding"]: row for row in self.call("list", "tasks")["tasks"]}
+        with mock.patch("harness.dreamon.git", return_value=SimpleNamespace(returncode=0, stdout="b" * 40)):
+            result = {row["finding"]: row for row in self.call("list", "tasks")["tasks"]}
         passed, failed, stale, independent = (result[rows[name][1]] for name in ("pass", "fail", "stale", "independent"))
         self.assertEqual(passed["proof_applicability"], "reported_pass")
         self.assertEqual(failed["proof_applicability"], "reported_fail")
@@ -43,6 +47,7 @@ class ListingTest(LoopTest):
         self.assertEqual(independent["current_checks"], [])
         self.assertEqual(result[rows["conflict"][1]]["proof_applicability"], "reported_conflict")
         self.assertEqual(passed["current_checks"][0]["source_status"], "REPORTED")
+        self.assertFalse(passed["current_checks"][0]["checkout_match"])
         self.assertEqual(passed["current_checks"][0]["authority"], "NONE")
         self.assertEqual(len(passed["current_checks"]), 1)
 

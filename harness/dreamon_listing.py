@@ -125,6 +125,17 @@ def snapshot(db, areas, *, store=None):
         except (OSError, ValueError, TypeError, KeyError) as error:
             gaps.append(dict(source="reported_work", fields=["current checks"],
                              reason=f"current check records unavailable: {type(error).__name__}"))
+    checkout = None
+    if store is not None and any(check.get("checkout_revision") is not None
+                                 for checks in current_checks.values() for check in checks):
+        from . import dreamon
+
+        try:
+            head = dreamon.git(store, "rev-parse", "--verify", "HEAD")
+            if head.returncode == 0:
+                checkout = head.stdout.strip()
+        except OSError:
+            pass
     for name in ("work", "task_identities", "group_identities", "group_identity_evidence", "finding_groups",
                  "runs", "run_work", "pass_findings"):
         if not tables[name]:
@@ -270,7 +281,9 @@ def snapshot(db, areas, *, store=None):
         if position == 4 and result == "unknown":
             missing.append("closure proof")
         observed = [dict(check, revision_match=isinstance(revision, str) and bool(revision) and
-                         check["finding_revision"] == revision)
+                         check["finding_revision"] == revision,
+                         checkout_match=(check["checkout_revision"] == checkout if checkout is not None and
+                                         isinstance(check["checkout_revision"], str) else None))
                     for check in current_checks.get((area, finding), ())]
         outcomes = {check["result"] for check in observed if check["revision_match"] and
                     check["result"] in ("PASS", "FAIL")}
