@@ -1,6 +1,7 @@
 """Checks for captured observations recovered from exact private journal revisions."""
 
 from contextlib import closing
+import json
 import os
 from pathlib import Path
 import re
@@ -9,8 +10,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from harness import capture, dreamon_evidence, dreamon_run, reported_work
+from harness import capture, dreamon, dreamon_evidence, dreamon_run, operations, reported_work
 from harness.state import Store, digest
+from tests import test_engine_loop as fixture
 
 
 class JournalEvidenceTests(unittest.TestCase):
@@ -176,6 +178,7 @@ class JournalEvidenceTests(unittest.TestCase):
             [dict(good, authority="APPLY")],
             [dict(good, remedy_scope={})],
             [dict(good, scope={"different_scope": "wrong"})],
+            [dict(good, scope={"constraints": 17})],
             [dict(good, scope={"conditions": {"reading": {"private": True, "value": "fixture secret"}}})],
             [dict(good, verification_receipts=[{"result": "VERIFIED"}])],
         ):
@@ -200,7 +203,8 @@ class JournalEvidenceTests(unittest.TestCase):
         source = self.recover(self.link(ident, capture_count=2))
         first, second = source["observations"]
         self.assertEqual(first["scope"]["component"], "caller")
-        self.assertEqual(first["unknown_scope_constraints"], ["constraints"])
+        self.assertEqual(first["scope"]["constraints"], {"edition": "R1"})
+        self.assertNotIn("unknown_scope_constraints", first)
         revised = dreamon_evidence.apply_reviews(source, [
             dict(observation_id=first["id"], evidence="../hidden.txt"),
             dict(observation_id=second["id"], evidence="review.json", scope={"component": "independent"}),
@@ -222,14 +226,18 @@ class JournalEvidenceTests(unittest.TestCase):
                 source = self.recover(self.link(ident))
                 observation, = source["observations"]
                 scope = dict(requirement="count one object", component="fixture", revision="R1",
-                             conditions={"fixture": "assembled"})
+                             conditions={"fixture": "assembled"}, constraints={"installation": {"disposable": False}})
                 item = dict(discipline="software", subject=scope["component"], requirement=scope["requirement"],
-                            conditions=scope["conditions"], software=dict(revision=scope["revision"],
+                            conditions=scope["conditions"], constraints=scope["constraints"],
+                            software=dict(revision=scope["revision"],
                                 tickets=[dict(id="count", test="count", expected=1)]))
 
                 def count():
                     return 1
 
+                different = dict(item, constraints={"installation": {"disposable": True}})
+                with self.assertRaisesRegex(ValueError, "wrong check scope"):
+                    dreamon_evidence.observe_check(store, observation["id"], scope, different, "count", "wrong", count)
                 key = dreamon_evidence.observe_check(store, observation["id"], scope, item, "count", "first", count)
                 state = store.snapshot()
                 proof = state["dreamon_checks"][key]
@@ -282,3 +290,52 @@ class JournalEvidenceTests(unittest.TestCase):
                     self.assertEqual(new, [])
                     self.assertEqual(db.execute("SELECT COUNT(*) FROM work").fetchone()[0], 1)
                     self.assertEqual(db.execute("SELECT COUNT(*) FROM runs").fetchone()[0], 0)
+
+
+class JournalConstraintProjectionTests(fixture.EngineCase):
+    def test_available_observations_map_while_restricted_scope_stays_open(self):
+        store = Store(self.root)
+        store.base = self.base / "state"
+        capture.turn_on(store, "_local/project-log")
+        scope = dict(component="harness/torque.py", requirement="Compare the limit", revision=self.head,
+                     conditions={"torque": 60})
+        restriction = "No disposable installation or installer changes"
+        structured = {"edition": "R1", "operation": {"offline": True}}
+        partial = {**scope, "conditions": None, "constraints": restriction}
+        denied = {**structured, "withheld": {"permitted": False, "text": "hidden constraint"}}
+        conflicting = {**scope, "edition": "R2", "constraints": structured}
+        operations.record_work(store, dict(id="constraints", failures=[
+            dict(failure=f"failure {index}", cause="comparison", scope=value)
+            for index, value in enumerate((dict(scope, constraints=restriction),
+                                           dict(scope, constraints=structured),
+                                           dict(scope, constraints=denied), partial, conflicting))]))
+        dreamon_run.command(store, ["capture", "engine"])
+
+        def consolidate():
+            reply = dreamon_run.command(store, ["consolidate", "engine"])
+            self.assertFalse(reply.get("missing"), reply)
+            return dreamon_run.command(store, ["review", "engine"])["pending"]
+
+        rows = consolidate()
+        effects = {row["journal_links"][0]["index"]: row for row in rows if row.get("journal_links")}
+        self.assertEqual(set(effects), {0, 1})
+        self.assertEqual(effects[0]["scope"]["constraints"], restriction)
+        self.assertEqual(effects[1]["scope"]["constraints"], structured)
+        parent, = [row for row in rows if row.get("journal") and row["observations"]]
+        restricted, incomplete, conflict = parent["observations"]
+        self.assertEqual([row["target"] for row in parent["observations"]], ["harness"] * 3)
+        self.assertEqual(restricted["scope"]["constraints"], structured)
+        self.assertEqual(restricted["unknown_scope_constraints"], ["constraints"])
+        self.assertNotIn("hidden constraint", repr(rows))
+        self.assertEqual(incomplete["mapping_gap"], "missing conditions")
+        self.assertEqual(conflict["scope_conflicts"][0]["field"], "edition")
+
+        path = self.root / dreamon.loop_folder(store, "engine") / "investigations" / (parent["investigation_id"] + ".json")
+        path.parent.mkdir()
+        path.write_text(json.dumps(dict(finding_revision=parent["finding_revision"], observation_reviews=[
+            dict(observation_id=incomplete["id"], scope={"conditions": scope["conditions"]}, evidence="tests/test_torque.py")
+        ])))
+        rows = consolidate()
+        self.assertEqual({row["journal_links"][0]["index"] for row in rows if row.get("journal_links")}, {0, 1, 3})
+        parent, = [row for row in rows if row.get("journal") and row["observations"]]
+        self.assertEqual([row["id"] for row in parent["observations"]], [restricted["id"], conflict["id"]])

@@ -53,6 +53,8 @@ MISSING_ITEMS = {
         "Evidence that a remedy of another scope applies to this scope.")),
     "matching observation scope": dict(producer="the observation review", definition=(
         "One equal scope for the finding and for each of its journal observations.")),
+    "complete observation constraints": dict(producer="the observation review", definition=(
+        "Readable scope constraints for each journal observation that the correction depends on.")),
     "owned observation evidence": dict(producer="the owner journal", definition=(
         "The journal revision of this project, user and session that each log reference names.")),
     "new work beyond verified remedies": dict(producer="the owner check journal", definition=(
@@ -70,7 +72,7 @@ REMEDY_SCOPE = ("component", "requirement", "revision", "conditions")
 
 OBSERVATION_CONSTRAINTS = (*SCOPE_FIELDS, "tolerances", "tolerance", "stage", "witness", "source_revision",
                 "policy", "expiry", "method", "protocol", "object", "edition", "time_basis",
-                "operating_conditions")
+                "operating_conditions", "constraints")
 
 
 def _mapping(value):
@@ -458,7 +460,7 @@ def _observation_disposition(observation):
     missing = scope_check["missing"]
     missing.extend(observation.get("unknown_scope_constraints") or ())
     if observation.get("scope_conflicts"):
-        disposition, reason = "CONFLICT", "The source and review disagree on the observation scope."
+        disposition, reason = "CONFLICT", "The observation scope has conflicting evidence."
         next_fact = "resolve conflicting scope"
     elif "CONFLICT" in outcomes or {"PASS", "FAIL"} <= outcomes:
         disposition, reason = "CONFLICT", "Applicable verification receipts report conflicting results."
@@ -786,6 +788,13 @@ def operation_assessment(row, proposal, operation, *, scoped=False, files=()):
         check("current effect target is eligible", "PASS" if eligible else "FAIL", target,
               None if eligible else "The current finding excludes this effect",
               "Reassess the exact finding under its current revision and policy")
+        unresolved = [dict(observation=item.get("id"), fields=item["unknown_scope_constraints"])
+                      for item in row.get("observations") or ()
+                      if isinstance(item, dict) and item.get("unknown_scope_constraints")]
+        if unresolved:
+            check("complete observation constraints", "UNKNOWN", unresolved,
+                  "The correction depends on unavailable observation scope",
+                  "Review the original observation scope under current access", unresolved)
         missing = [field for field in proposal.get("missing", ()) if field not in ECONOMIC_FIELDS]
         if not scoped:
             check("ordinary correction has scoped proof requirements", "UNKNOWN" if missing else "PASS", target,
@@ -850,6 +859,9 @@ def propose(findings: list[dict]) -> list[dict]:
             missing.append("owned observation evidence")
         if row.get("observation_review_gaps"):
             missing.append("valid observation review")
+        if any(isinstance(item, dict) and item.get("unknown_scope_constraints")
+               for item in row.get("observations") or ()):
+            missing.append("complete observation constraints")
         if dispositions:
             if all(item["disposition"] == "VERIFIED_REMEDY" for item in dispositions):
                 missing.append("new work beyond verified remedies")

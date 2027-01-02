@@ -49,23 +49,31 @@ def _single_file(given, failures):
 
 
 def _observation(store, ident, revision, index, ref, event, item, given, component):
+    from .engineering_review import project_evidence
+
     read = reported_work.readable
     correction = read(item.get("correction"))
     scope = dict(requirement=None, revision=None, component=component, conditions=None)
     links = item.get("scope")
-    scope_gap = {}
-    if type(links) is dict:
-        explicit, unknown = {}, []
+    unknown = []
+    if type(links) is dict and project_evidence(links, texts=False) is not None:
         for field, value in links.items():
+            if field in ("private", "permitted"):
+                continue
             try:
-                explicit.update(_review_scope({field: value}))
+                scope.update(_review_scope({field: value}))
             except ValueError:
                 unknown.append(field)
-        scope.update(explicit)
-        if unknown:
-            scope_gap = dict(scope_gap="observation scope contains unverified constraints",
-                             unknown_scope_constraints=unknown)
+                if field == "constraints":
+                    visible = project_evidence({field: value}, texts=False).get(field)
+                    if visible and visible != value:
+                        scope[field] = visible
+    elif links is not None:
+        unknown.append("scope")
+    scope_gap = dict(scope_gap="observation scope contains unverified constraints",
+                     unknown_scope_constraints=unknown) if unknown else {}
     evidence = [ref, event] if ref else [f"journal:{ident}@{revision}#{index}"]
+    conflicts = _constraint_conflicts(scope, evidence, "observation")
     return dict(
         id="observation:" + digest([store.key, ident, revision, index]),
         source=dict(project=store.key, record_id=ident, revision=revision, observation_index=index, log_ref=ref),
@@ -75,6 +83,7 @@ def _observation(store, ident, revision, index, ref, event, item, given, compone
         scope=scope, verification_receipts=[], correction_status="reported" if correction else "missing",
         target=None, commit=read(given.get("commit")), time=read(item.get("time")),
         source_status="resolved" if ref else "unresolved", authority="NONE", **scope_gap,
+        **({"scope_conflicts": conflicts} if conflicts else {}),
     )
 
 
@@ -132,11 +141,24 @@ def _review_scope(value):
         raise ValueError("invalid observation review scope")
     if project_evidence(value, texts=False) != value:
         raise ValueError("observation review scope contains restricted evidence")
+    constraints = value.get("constraints")
+    if constraints is not None and type(constraints) not in (str, dict, list):
+        raise ValueError("observation constraints need text, an object or an array")
     for field in ("requirement", "revision", "component"):
         if value.get(field) is not None and not reported_work.readable(value[field]):
             check_warning(False, "invalid observation review scope identity")
             raise ValueError(f"invalid observation scope identity: {field}")
     return value
+
+
+def _constraint_conflicts(scope, evidence, basis):
+    """Retain disagreements when the scope names the same constraint twice."""
+    constraints = scope.get("constraints")
+    if not isinstance(constraints, dict):
+        return []
+    return [dict(field=field, source=scope[field], review=constraints[field], basis=basis, evidence=evidence)
+            for field in OBSERVATION_CONSTRAINTS if field != "constraints" and scope.get(field) is not None
+            and constraints.get(field) is not None and scope[field] != constraints[field]]
 
 
 def _review_evidence(value):
@@ -157,6 +179,8 @@ def _merge_review_scope(original, additions, evidence, basis):
             scope[field] = value
         elif scope[field] != value:
             conflicts.append(dict(field=field, source=scope[field], review=value, basis=basis, evidence=evidence))
+    if scope != original:
+        conflicts.extend(_constraint_conflicts(scope, evidence, basis))
     return scope, conflicts
 
 
@@ -164,6 +188,7 @@ def _apply_review(observation, review):
     evidence = _review_evidence(review.get("evidence"))
     additions = _review_scope(review.get("scope", {}))
     scope, conflicts = _merge_review_scope(observation["scope"], additions, evidence, "observation")
+    conflicts = [*observation.get("scope_conflicts", []), *conflicts]
     prior = observation["prior_remedy"]
     if "remedy_scope" in review:
         if prior is None:
@@ -264,6 +289,7 @@ def observe_check(store, observation_id, scope, item, ticket_id, run_id, operati
             scope["requirement"] == item["requirement"] and
             scope["component"] == item["subject"] and
             scope["conditions"] == item["conditions"] and
+            scope.get("constraints") == item.get("constraints") and
             scope.get("dependencies") == item["software"].get("dependencies"), "wrong check scope")
     def owner(state):
         allowed = policy.resolve(store, state)
@@ -350,7 +376,8 @@ def resolve_checks(store, state, observation):
         scope = entry["scope"]
         props = dict(origin=entry["producer"], origin_verification="owner registration",
                      integrity_verification="registration and execution digests", traceability=key,
-                     applicability="MATCH" if scope == observation["scope"] else "UNKNOWN",
+                     applicability="MATCH" if scope == observation["scope"]
+                     and not observation.get("unknown_scope_constraints") else "UNKNOWN",
                      revision_compatibility=scope["revision"] == observation["scope"].get("revision"),
                      validity="NO_DATE_IN_QUESTION", independence="UNKNOWN",
                      completeness="COMPLETE" if outcome in ("PASS", "FAIL") else "INCOMPLETE",
@@ -378,6 +405,7 @@ def verify_route_observations(store, row, *, permit=None):
 
     observations = [observation for observation in row.get("observations", ())
                     if observation.get("prior_remedy") and not observation.get("scope_conflicts")
+                    and not observation.get("unknown_scope_constraints")
                     and observation.get("scope", {}).get("component") == package.ROUTE_SECTIONS]
     if not observations or (permit is not None and permit() is not None):
         return []

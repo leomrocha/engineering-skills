@@ -12,9 +12,19 @@ The task field `current_checks` also shows matching observations from the curren
 
 ## Trace a direct report to a scoped correction
 
-Use `eng_sk /eng_sk_dreamon capture`, then `eng_sk /eng_sk_dreamon consolidate engine`. Inspect the original record with `eng_sk /eng_sk_dreamon review engine`. Follow [observation review](harness.md#review-a-previous-correction) for each unresolved cause. Supply the tracked component path, requirement, full Git input revision and conditions in the observation scope. Include every constraint that applies. A reviewer’s `PASS` entry alone cannot establish that a check ran.
+Use `eng_sk /eng_sk_dreamon capture`, then `eng_sk /eng_sk_dreamon consolidate engine`. Inspect the original record with `eng_sk /eng_sk_dreamon review engine`. Follow [observation review](harness.md#review-a-previous-correction) for each unresolved cause. Supply the tracked component path, requirement, full Git input revision and conditions in the observation scope. Include applicable constraints as text, an object or an array under `scope.constraints`. For example, use `"constraints": "No disposable installation or installer changes"` or `"constraints": {"edition": "R1", "installation": {"disposable": false}}`. DreamOn includes the supplied constraints in scope comparisons. Include the same constraints when supplying evidence that a remedy applies. A reviewer’s `PASS` entry alone cannot establish that a check ran.
 
-Consolidate again after the investigation changes. The [observation reader](../harness/dreamon_observations.py) checks the project, actor, session, event, journal revision, log reference and observation index. It looks up the component in the engine map or an existing project target map. Each match carries the finding item, `check` value `log.issue`, explicit `kb` value `null` and the original links. The reader keeps unmatched observations under the parent. Inspect `mapping_gap` or `observation_gaps` to identify a missing input. The reader never treats a reference in a findings file as proof of ownership.
+Consolidate again after the investigation changes. The [observation reader](../harness/dreamon_observations.py) checks the project, actor, session, event, journal revision, log reference and observation index. It looks up the known component in the engine map or an existing project target map even when other scope fields are missing. Each scoped finding carries the finding item, `check` value `log.issue`, explicit `kb` value `null` and the original links. When a restriction is unavailable or conflicts with another scope value, the reader keeps the observation under the parent and continues with independent observations. It uses the permitted portion for analysis and requires complete scope evidence before a dependent correction. Inspect `mapping_gap`, `scope_gap` or `observation_gaps` and read the original evidence under the current access policy. When a review supplies a missing scope field, consolidate again to map the completed observation. A reference in a findings file supplies no proof of ownership.
+
+```mermaid
+flowchart TD
+    A["Reader checks the owned journal link"] --> B["Reader retains permitted scope and records gaps"]
+    B --> C["Reader maps a known tracked component"]
+    C -->|Complete scope, reported cause and no prior remedy| D["Reader projects the scoped finding"]
+    C -->|Missing or conflicting scope| E["Reader retains the observation under its parent"]
+    E -->|Review supplies missing evidence| B
+    D --> F["Effect handler checks the exact scope, grant and proof"]
+```
 
 For example, two different direct reports can identify the same failing comparison in the same component, revision and operating conditions. Each can also report a separate defect. DreamOn counts the distinct reports for that comparison, keeps the other defects open and refuses to count a repeated submission twice. The single-target generic rule requires at least two occurrences. A later recurrence can reference a prior commit when the private receipt confirms the earlier scope and checks. A correction claim alone supplies no independent check.
 

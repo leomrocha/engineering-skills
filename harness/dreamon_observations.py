@@ -3,6 +3,8 @@
 from collections import defaultdict
 import json
 
+from kb.dreamon_analysis import REMEDY_SCOPE
+
 from . import dreamon, dreamon_effect
 from .state import digest, require, unique_object
 
@@ -39,17 +41,22 @@ def project(store, area, parents, compact, errors, *, before_write=None):
     ownership nor proof of a correction. Unresolved siblings retain their parent.
     """
     candidates = []
+    scopes = {}
     for parent in parents:
         for obs in parent.get("observations", []):
             scope = obs["scope"]
-            if (obs.get("prior_remedy") or obs.get("scope_conflicts") or obs.get("unknown_scope_constraints")
-                    or not obs["reported_cause"]):
-                continue
-            if all(scope.get(k) for k in ("component", "conditions", "revision", "requirement")):
-                if parent.get("eligible") is not False:
-                    candidates.append((obs, parent))
-            else:
-                obs["mapping_gap"] = "missing component, conditions, revision or requirement"
+            unknown = obs.get("unknown_scope_constraints", ())
+            conflicts = obs.get("scope_conflicts", ())
+            if "component" in unknown or any(item["field"] == "component" for item in conflicts):
+                obs["mapping_gap"] = "component evidence is unresolved"
+            elif not scope.get("component"):
+                if not obs.get("prior_remedy") and obs["reported_cause"]:
+                    obs["mapping_gap"] = "missing component"
+            elif parent.get("eligible") is not False:
+                candidates.append((obs, parent))
+                if (not unknown and not conflicts and not obs.get("prior_remedy") and obs["reported_cause"]
+                        and all(scope.get(field) for field in REMEDY_SCOPE)):
+                    scopes[obs["id"]] = scope
     if not candidates:
         return {}, set()
     engine, improve, custody = dreamon_effect._modules()
@@ -77,6 +84,15 @@ def project(store, area, parents, compact, errors, *, before_write=None):
                 obs["mapping_gap"] = str(error)
                 continue
             obs["target"] = target
+            missing = [field for field in REMEDY_SCOPE if not scope.get(field)]
+            if obs.get("scope_conflicts"):
+                obs["mapping_gap"] = "observation scope evidence conflicts"
+            elif obs.get("unknown_scope_constraints"):
+                obs["mapping_gap"] = "observation scope contains unverified constraints"
+            elif missing:
+                obs["mapping_gap"] = "missing " + ", ".join(missing)
+            if obs.get("mapping_gap") or obs.get("prior_remedy") or not obs["reported_cause"]:
+                continue
             invariant = {key: value for key, value in scope.items() if key != "revision"}
             cause = digest([store.key, store.actor, store.session, target, invariant, obs["statement"],
                             obs["reported_cause"], obs["code"]])
@@ -84,7 +100,6 @@ def project(store, area, parents, compact, errors, *, before_write=None):
         rows, history = {}, defaultdict(list)
         path = custody.local_path(root, folder / "findings.jsonl")
         closed = set()
-        scopes = {obs["id"]: obs["scope"] for obs, _ in candidates}
         if path.exists():
             for old in improve.read_findings(path):
                 if not old.get("journal_links") or old.get("status") != "closed":

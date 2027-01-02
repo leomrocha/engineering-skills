@@ -455,7 +455,8 @@ class ObservationDispositions(unittest.TestCase):
     def test_reject_proof_with_a_different_requirement_revision_component_condition_or_dependency(self):
         item = self.item(0)
         item["scope"].update(discipline="software", operation="check", units="count",
-                             timing="preflight", protocol_revision="v1")
+                             timing="preflight", protocol_revision="v1",
+                             constraints={"installation": {"disposable": False}})
         item["prior_remedy"] = dict(claim="private remedy", scope=item["scope"])
         for field in item["scope"]:
             with self.subTest(field=field):
@@ -466,6 +467,23 @@ class ObservationDispositions(unittest.TestCase):
         item["verification_receipts"] = [self.proof(item)]
         row, = self.resolve(item)
         self.assertEqual(row["disposition"], "VERIFIED_REMEDY")
+
+    def test_unavailable_constraint_affects_only_its_observation_and_effect(self):
+        affected = self.item(0, unknown_scope_constraints=["constraints"])
+        independent = self.item(1)
+        for item in (affected, independent):
+            item["prior_remedy"] = dict(claim="private remedy", scope=item["scope"])
+            item["verification_receipts"] = [self.proof(item)]
+        rows = self.resolve(affected, independent)
+        self.assertEqual([row["disposition"] for row in rows], ["CLAIMED_REMEDY", "VERIFIED_REMEDY"])
+        self.assertEqual(rows[0]["next_fact"], "constraints")
+
+        blocked = operation_assessment(record(observations=[affected]), {}, "authorize", scoped=True)
+        allowed = operation_assessment(record(observations=[independent]), {}, "authorize", scoped=True)
+        self.assertEqual((blocked["result"], blocked["information"], blocked["validity"]),
+                         ("UNKNOWN", "INCOMPLETE", "NO_DATE_IN_SOURCE"))
+        self.assertEqual(allowed["result"], "PASS")
+        self.assertEqual(allowed["authority"], "NONE")
 
     def test_conflicting_applicable_receipts_leave_only_the_affected_observation_open(self):
         conflict, independent = self.item(0), self.item(1)
