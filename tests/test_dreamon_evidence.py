@@ -193,6 +193,25 @@ class JournalEvidenceTests(unittest.TestCase):
         self.assertEqual(second["statement"], "independent failure")
         self.assertNotIn("hidden setup", str(first))
 
+    def test_review_isolates_the_invalid_observation_and_keeps_known_scope(self):
+        ident = self.journal("partial", dict(failures=[
+            {"failure": "omission", "scope": {"component": "caller", "constraints": {"edition": "R1"}}},
+            {"failure": "independent failure"}]))
+        source = self.recover(self.link(ident, capture_count=2))
+        first, second = source["observations"]
+        self.assertEqual(first["scope"]["component"], "caller")
+        self.assertEqual(first["unknown_scope_constraints"], ["constraints"])
+        revised = dreamon_evidence.apply_reviews(source, [
+            dict(observation_id=first["id"], evidence="../hidden.txt"),
+            dict(observation_id=second["id"], evidence="review.json", scope={"component": "independent"}),
+        ], strict=False)
+        self.assertEqual(revised["observations"][1]["scope"]["component"], "independent")
+        self.assertEqual(revised["observation_review_gaps"][0]["observation_id"], first["id"])
+        with patch("harness.policy.resolve", return_value={"harness": True, "locations": ["local"]}):
+            alternate, = dreamon_evidence.unlinked_observations(self.store, self.state, {second["id"]})
+        self.assertIsNone(alternate["source"]["log_ref"])
+        self.assertEqual(alternate["id"], first["id"])
+
     def test_owner_proof_matches_final_scope_and_isolates_malformed_registration(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

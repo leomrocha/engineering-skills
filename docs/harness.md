@@ -755,29 +755,30 @@ uv run --offline --no-sync python -B benchmarks/project_loop.py
 
 ## Improve an area with DreamOn
 
-Run `eng_sk /eng_sk_dreamon review` for private selection reasons and alternatives. The report lists risks, comparable measures, proposed action and later outcomes without exporting free text. Conflicting objectives preserve queue order. Only a current repair proposal can proceed to grant checks. Reassess earlier proposals that lack an action. A private effect receipt takes priority for reconciliation.
+Run `eng_sk /eng_sk_dreamon review` for private selection reasons and draft recommendations. The report lists risks, comparable measures, draft operations and later outcomes. Conflicting objectives preserve queue order. DreamOn checks the prerequisites of the requested operation. A private effect receipt takes priority for reconciliation.
 
 To follow a correction, include an `effect_review` in the scoped finding. Supply the correction revision and time, baseline and later ordinary exposures, local goal check receipts and observed costs. See [the comparison rules](../kb/IMPROVEMENT-LOOP.md). Missing checks, recurrence or uncertain benefit require review. DreamOn never replays work for measurement or reverses a change on that basis.
 
 Run `eng_sk /eng_sk_dreamon run` to run the complete process. `eng_sk /eng_sk_dreamon` has the same effect. The run takes each eligible finding in turn until none is left or a limit that the caller sets. For each finding it consolidates existing evidence, analyses one cause, investigates and proposes a correction, checks authority and verifies an authorized effect. A finding with a missing item is stored as `INCOMPLETE`, and the run takes the next finding. A pending helper assignment for one finding stops no other finding. A fault of one finding stops only this finding: the run writes the reason to the project log, `status` lists it in the field `blocked`, and the run takes the next finding. The reply states the examined count, the total, each stop with its count and the continuation. An interrupted run resumes and repeats no completed finding. Logging, DreamOn capture and DreamOn compact work during the run. The run first starts the helper assignments that earlier runs saved. A run that finds another DreamOn tool at work waits for its end. A second run stops with the ID of the present run.
 
-When a project-log read has a gap, DreamOn continues with verified records and reports the failed paths and reference ranges in `missing`. Compaction saves verified ranges on both sides of the gap and retries the pending range after a verified copy becomes available. Findings that depend on incomplete log history can proceed through evidence review. They await verified history before implementation. An unreadable run receipt retains its run ID and any independent ownership in `run_work`. Other findings can continue. DreamOn pauses a correction if the unreadable receipt could own that effect. Verify the effect and restore the receipt before retrying the affected finding.
+When a project-log read has a gap, DreamOn continues with verified records and reports the failed paths and reference ranges in `missing`. Capture records each damaged complete frame, conflict and pending submission before advancing the intake position. `coverage` gives the contiguous byte position, the independent verified byte ranges and the starting offset of a partial tail. Compaction retains verified ranges and retries the pending range when a verified copy returns. `review` exposes the owner session's observation trace from the journal to the parent or component finding. A report without a matching capture record can still support a draft. The trace gives that case an unresolved disposition and leaves the log reference empty.
+
+An unreadable run receipt retains its run ID and any independent ownership in `run_work`. DreamOn defers the corrections that depend on that receipt or on incomplete log history. Other findings continue through their applicable stages. Restore the affected source or receipt and use its recorded continuation. DreamOn keeps malformed queue bodies in `damaged_work` and restores an item from its original evidence when the source still supplies it.
 
 ```mermaid
 flowchart LR
     A["Command run"] --> J["Read verified log ranges and run ownership"]
-    J --> B["Code steps for the next eligible finding"]
-    J --> K["Report log gaps and unreadable run receipts"]
-    K --> G
-    B --> C{"Item missing?"}
-    C -->|yes| D["Store INCOMPLETE and one assignment for each group"]
-    C -->|no| E["Proposal for review"]
-    D --> F{"Finding left and no limit?"}
+    J --> B["Draft each eligible finding and observation"]
+    J --> K["Save gaps, affected operations and source continuations"]
+    B --> C["Assess the prerequisites of each requested operation"]
+    C --> D["Keep the draft and defer each dependent effect"]
+    C --> E["Check the exact grant and replay for eligible effects"]
+    D --> F["Continue independent findings"]
     E --> F
-    F -->|yes| B
-    F -->|no| G["Reply: examined, total, stops, continuation"]
-    G --> H["Interactive client starts the helpers"]
-    H --> I["Run again to use the typed answers"]
+    F --> G["Save finding attempts and report coverage"]
+    K --> G
+    C --> H["Offer scoped analyst, author or review work"]
+    H --> I["Reopen evidence and reconsider the affected finding"]
 ```
 
 | Command after `eng_sk /eng_sk_dreamon` | Action |
@@ -792,6 +793,7 @@ flowchart LR
 | `implement`, `fix` | Check an existing proposal and the [owner grant](dreamon-effects.md). Apply and verify the correction once. [The start of a run is the permission for its corrections](#permission-of-a-run). |
 | `status`, `review` | Read saved choices, effective settings, cursors, budget and stop condition, or inspect evidence and decisions. |
 | `stats`, `report` | Read existing measures or render [Markdown and JSON](reporting.md). Use `report analyse` or `report ITERATION_ID` for one stage or iteration. |
+| `recover-report ITERATION_ID` | Rebuild one local report from the saved evidence of the original receiver. Return the earlier delivery state. |
 | `on automatic-full`, `off automatic-full` | Permit or stop the [complete process after an event](#automatic-full-mode). Only the owner types these two commands and confirms at the terminal. |
 | `stop` | End the present run after its present step. The queue keeps each result. |
 | `run --helpers 3` | Let 3 helpers work at one time. The default is 10. |
@@ -802,6 +804,8 @@ flowchart LR
 Use `run --area engine` to examine each eligible finding of the engine area. Use `area run engine` for the [legacy engine workflow](#legacy-area-controls). The terminal rejects `run engine`, `on engine` and `off engine` because earlier clients used those forms for other operations. Run `eng_sk /eng_sk_help dreamon` for the replacement forms. In `eng_sk menu`, paste the DreamOn command with or without the `eng_sk` launcher name. Check the command before confirming a write. Bare `stats`, `status`, `report` and `review` read existing evidence. Only `export stats` requests the legacy HTML page. When an area includes journal findings, follow the review command. Use the guarded `implement` stage for journal corrections.
 
 Append an area to limit a single stage, for example `eng_sk /eng_sk_dreamon analyse knowledge`. Manual stages work while continuous operation is off. They leave settings intact and never launch a prerequisite. When a stage lacks current input, inspect `review` and the named prerequisite. A changed finding needs consolidation. A failed implementation retains its evidence. Check the original receipt before retrying. Technical checks grant no publication rights and establish no physical capacity or user acceptance.
+
+Use `review --finding FINDING_ID --area engine` to read the exact finding and any representative. Pass the same finding and optional `--revision REVISION` to `analyse`, `propose`, `implement` or `run`. A stale revision yields the recorded and requested revisions. A correction allowance limits corrections. Draft and evidence work for other findings continues. The batch report separates selected finding revisions, attempts, helper events and verified effects. `resume_from` gives the next unexamined finding when a run-wide resource limit stops the pass.
 
 ### Request help for one DreamOn decision
 
@@ -824,6 +828,10 @@ Run `eng_sk /eng_sk_dreamon run`. Use `run --finding FINDING_ID` to select one e
 Before DreamOn asks a helper, it searches the local sources of the finding: the project log records and their linked records, the files and lines that these records name, the Git history of these files, the tracked tests and each knowledge base that the finding names. `investigation.local_search` in `review` lists each search with its query, result, total and sources. A record that states its component, expected behavior or first failing step fills the matching item. Two records with different values fill no item. The knowledge search has no time limit of its own. The number `seconds` in `dreamon-limits.json` limits the run and its searches. The result `NOT_RUN` names a search that this limit stopped, and the next run does this search.
 
 `proposal.information` is `INCOMPLETE` when an item is missing, and `proposal.missing` names each one. The helper packet gives one definition for each missing item and the readable evidence. A [typed answer](dreamon-effects.md#answer-each-missing-item) gives a value, a source and a quoted text for each item. DreamOn opens each source itself. A field without a checked source stays missing, and the reply names the field and the reason.
+
+`review` shows `proposal.draft` for the finding and each linked observation. For example, a source that identifies an earlier remedy supports a comparison through the original caller at the predecessor and the current revision. The draft keeps the source claim, planned check and executed results in separate fields. When the draft lacks a fact, read `unresolved` for the supporting producer and `next_check` for the proposed comparison. `report BATCH_ID` lists the recommendations from the original pass. The originating session can read its saved drafts and assessment revisions.
+
+`proposal.assessment.operations` lists conditions for drafting, economic claims and the guarded correction operations. An incomplete cost estimate affects the economic claim. A conflict over the target branch withholds the affected correction. An [exact effect grant and guarded replay](dreamon-effects.md) still govern each repository change.
 
 For a failure with a known component, include a `scope` object on that failure in `eng_sk record`. Give the requirement, component, revision, conditions and applicable constraints. The journal returns a notice for a mismatched duty. Inspect the named duty in that revision, correct the observation and retain the original. The detached collector cannot send a same-turn notice.
 

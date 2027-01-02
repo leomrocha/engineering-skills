@@ -3315,6 +3315,14 @@ def leave_out_settings(tree):
 NO_SANDBOX = '--no-sandbox'
 
 
+class ProofFailure(ValueError):
+    """Keep the failed proof operation and its completed comparison results."""
+
+    def __init__(self, reason, code, operation, *, completed=None):
+        super().__init__(reason)
+        self.details = dict(code=code, operation=operation, completed=completed or {})
+
+
 def run_tests(tree, ids, output, required=(), *, in_place=False):
     """Run the tests ids in the folder tree (tree/tests is on the module path, so the identifiers of unittest discover
     -s tests resolve). required: the tests of the finding; each one also runs. passed needs the exit code 0, at least
@@ -3330,7 +3338,8 @@ def run_tests(tree, ids, output, required=(), *, in_place=False):
         for name in ids:
             loop_custody.validate_test_id(Path(tree).resolve(), name)
     except ValueError as error:
-        return dict(ids=ids, returncode=None, ran=0, passed=False, output=None, reason=str(error))
+        return dict(ids=ids, returncode=None, ran=0, passed=False, output=None, reason=str(error),
+                    failure_code='invalid_test')
     env = dict(os.environ)
     env['PYTHONPATH'] = os.pathsep.join(str(p) for p in loop_custody.test_search_roots(tree))
     context = CHILD_CONTEXT.get()
@@ -3349,11 +3358,13 @@ def run_tests(tree, ids, output, required=(), *, in_place=False):
         except loop_sandbox.SandboxTimeout as error:
             Path(output).write_text(error.args[1], encoding='utf-8')
             return dict(ids=ids, returncode=None, ran=0, passed=False, output=str(output),
+                        failure_code='proof_timeout',
                         reason=f'{error.args[0]} (key time_limits.trial of the run configuration, output {output})')
         except loop_sandbox.SandboxUnavailable as error:
             Path(output).write_text(f'Test sandbox unavailable: {error}\n', encoding='utf-8')
             return dict(ids=ids, returncode=126, ran=0, passed=False, output=str(output), isolation=None,
-                        sandbox_unavailable=True, reason=f'no test ran: the test sandbox is not available ({error}). '
+                        sandbox_unavailable=True, failure_code='sandbox_unavailable',
+                        reason=f'no test ran: the test sandbox is not available ({error}). '
                         f'The option {NO_SANDBOX} of the command runs the tests of a patch with all rights of the user')
         isolation = dict(isolation=result.isolation)
         Path(output).write_text(result.stdout + result.stderr, encoding='utf-8')
@@ -3370,6 +3381,7 @@ def run_tests(tree, ids, output, required=(), *, in_place=False):
     open_items = [f'the test of the finding {item} has the outcome {outcome}'
                   for item, outcome in record['finding_test'].items() if outcome != 'passed']
     if outcomes is None:
+        record['failure_code'] = 'test_outcome_unavailable'
         record['reason'] = (f'the test process gave no outcome of its tests (exit code {result.returncode}, output '
                             f'{output})')
     elif result.returncode != 0:
@@ -3654,7 +3666,7 @@ def trial_in_place(root, patch, files, tests, folder, message=None):
     the commit at the start and the message of the correction. The patch stays in the files; correct_in_place commits it or takes it back. Result: as replay."""
     runs, cause, written, record, head = [], None, [], Path(patch).with_suffix(OPEN_PATCH), head_commit(root)
     part = [] if tests_only(files) else [name for name in files if any(covers(place, name) for place in TEST_FOLDERS)]
-    named = {}
+    named, failure_code = {}, None
     for step, names in (('before', part), ('after', [name for name in files if name not in part])):
         if names:
             written += names
@@ -3662,6 +3674,7 @@ def trial_in_place(root, patch, files, tests, folder, message=None):
             made = git(root, 'apply', *(f'--include={name}' for name in names), str(Path(patch).resolve()))
             if made.returncode != 0:
                 cause = f'git apply: {made.stderr.strip()}'
+                failure_code = 'invalid_patch'
                 break
         (Path(folder) / step).mkdir(parents=True, exist_ok=True)
         start = time.monotonic()
@@ -3671,11 +3684,15 @@ def trial_in_place(root, patch, files, tests, folder, message=None):
         named[step] = {name: named_outcome(result.get('outcomes'), name) for name in tests}
         if result.get('outcomes') is None:
             cause = result['reason']
+            failure_code = result.get('failure_code', 'test_outcome_unavailable')
         else:
             cause = no_failure_before(named[step]) if step == 'before' else no_pass_after(named[step], result)
+            if cause:
+                failure_code = 'baseline_passed' if step == 'before' else 'correction_test_failed'
         if cause:
             break
     return dict(before=named.get('before', {}), after=named.get('after', {}), patch_sha256=sha256(patch), cause=cause, warnings=[],
+                failure_code=failure_code, operation=f'sandbox_{step}',
                 test_result=runs[1] if len(runs) > 1 else None)
 
 
@@ -3685,7 +3702,7 @@ def correct_in_place(root, patch, files, tests, folder, message, *, before_effec
     first write. Each other end without a commit takes back this patch only (take_back). Result: the commit. ValueError with the cause."""
     with COMMIT_LOCK:
         if error := dirty_error(root, files):
-            raise ValueError(f'{commit_service.OPEN_CHANGE}: {error}')
+            raise ProofFailure(f'{commit_service.OPEN_CHANGE}: {error}', 'open_change', 'affected_files')
         check = git(root, 'apply', '--check', str(Path(patch).resolve()))
         if check.returncode != 0:
             raise ValueError(f'git apply --check: {check.stderr.strip()}')
@@ -3693,9 +3710,11 @@ def correct_in_place(root, patch, files, tests, folder, message, *, before_effec
         try:
             proof = trial_in_place(root, patch, files, tests, folder, message)
             if proof['cause']:
-                raise ValueError(proof['cause'])
+                raise ProofFailure(proof['cause'], proof['failure_code'], proof['operation'],
+                                   completed={name: proof[name] for name in ('before', 'after')})
             if names := foreign_changes(root, patch, files):
-                raise ValueError(f'{commit_service.OPEN_CHANGE}: it entered {", ".join(names)} during the trial')
+                raise ProofFailure(f'{commit_service.OPEN_CHANGE}: it entered {", ".join(names)} during the trial',
+                                   'open_change', 'affected_files')
             before_effect(proof)
             if tests_only(files):
                 warn([dict(file=name, reason='the patch changes tests only, so it proves no change of a program') for name in files])

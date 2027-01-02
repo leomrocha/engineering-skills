@@ -1,7 +1,7 @@
 """Ranking, proposal and ordinary-use review for DreamOn consolidated evidence."""
 import unittest
 
-from kb.dreamon_analysis import SCOPE_FIELDS, analyse, propose, rank_inputs
+from kb.dreamon_analysis import PROPOSAL_FIELDS, SCOPE_FIELDS, analyse, operation_assessment, propose, rank_inputs
 
 
 def scope(**overrides):
@@ -181,6 +181,49 @@ class Investigation(unittest.TestCase):
                 self.assertTrue(proposal["action_reason"])
                 self.assertEqual(action == "REPAIR", proposal["implementation_candidate"])
                 self.assertEqual("NONE", proposal["authority"])
+
+    def test_partial_drafts_keep_original_recommendations_and_independent_observations(self):
+        complete = dict.fromkeys(PROPOSAL_FIELDS, "checked requirement")
+        known = dict(id="separate", scope={"component": "caller"},
+                     statement="The retry fails when the dependency arrives.",
+                     evidence=["journal:two"], prior_remedy={"claim": "Check the incoming rule before use."})
+        for absent in (*PROPOSAL_FIELDS, "scope", "cause", "journal"):
+            with self.subTest(absent=absent):
+                row = record("first", text="The result changes with an invalid incoming rule.",
+                             scope=scope(), observations=[known], revision="source-one",
+                             investigation=dict(checks={"knowledge": self.check("FAIL")}, remedy=complete))
+                initial = propose([row])[0]["proposal"]["draft"]
+                if absent in PROPOSAL_FIELDS:
+                    row["investigation"]["remedy"] = {key: value for key, value in complete.items() if key != absent}
+                elif absent == "scope":
+                    row.pop("scope")
+                elif absent == "cause":
+                    row["investigation"]["checks"] = {}
+                else:
+                    row["observation_gaps"] = [{"reason": "journal entry absent"}]
+                result = propose([row])[0]["proposal"]
+                self.assertEqual("NONE", result["draft"]["authority"])
+                self.assertEqual(initial["observations"], result["draft"]["observations"])
+                self.assertEqual("compare_prior_remedy",
+                                 result["draft"]["observations"][0]["recommendation"]["operation"])
+                self.assertTrue(result["draft"]["next_check"]["value"])
+                self.assertNotEqual(initial, result["draft"])
+
+    def test_operation_assessment_separates_branch_and_economic_conflicts(self):
+        row = record("one", revision="R1")
+        price = {"field": "cost", "values": [3, 5]}
+        branch = {"field": "branch", "target": {"file": "harness/torque.py"}, "values": ["main", "test"]}
+        for operation in ("permit_correction", "authorize", "implement", "verify_earlier"):
+            with self.subTest(operation=operation):
+                for conflicts, files, expected in (([price], ["harness/torque.py"], "PASS"),
+                                                   ([branch], ["harness/torque.py"], "CONFLICT"),
+                                                   ([branch], ["harness/other.py"], "PASS")):
+                    result = operation_assessment(row, {"contradictions": conflicts, "missing": ["cost"]},
+                                                  operation, scoped=True, files=files)
+                    self.assertEqual(expected, result["result"])
+                    self.assertEqual("NONE", result["authority"])
+        self.assertEqual("CONFLICT", operation_assessment(row, {"contradictions": [price]},
+                                                         "claim_economic_benefit")["result"])
 
     def test_uncertainty_or_nonlocal_action_never_allows_implementation(self):
         for change in (dict(valid_exception=True), dict(effect_state="UNCERTAIN"),

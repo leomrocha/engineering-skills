@@ -189,6 +189,28 @@ class RunPermission(effects.Grants):
             raise
         self.assertEqual((proof["before"], proof["after"]), ("failure", "passed"))
 
+    def test_namespace_denial_keeps_the_earlier_answer_for_the_next_proof(self):
+        self.update_baseline("harness/torque.py", engine_fixture.FIXED)
+        _, packet = self.start()
+        self.earlier_answer(packet, self.head, effects.CHECKS["failure"])
+        original = self.improve.run_tests
+        denied = dict(failure_code="sandbox_unavailable", sandbox_unavailable=True, outcomes=None,
+                      reason="the test sandbox is not available (namespace denied)")
+        with mock.patch.object(self.improve, "run_tests", return_value=denied):
+            first = runner.command(self.store, ["run", "project"])
+        self.assertEqual(first["stops"], {"proof_retry": 1})
+        self.assertEqual(first["helpers_started"], 0)
+        pending = runner.command(self.store, ["review", "project"])["pending"]
+        row, = pending
+        self.assertEqual(row["proof_retry"]["assignment"], packet["assignment"])
+        self.assertEqual(row["proof_retry"]["operation"], "sandbox_before")
+        with mock.patch.object(self.improve, "run_tests", wraps=original) as replay:
+            restored = self.run_again()
+        self.assertEqual(restored["stops"], {"already_corrected": 1})
+        self.assertEqual(replay.call_count, 2)
+        self.assertEqual(restored["helpers_started"], 0)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+
     def test_a_patch_without_a_failing_test_gives_its_reason_to_the_next_helper(self):
         _, packet = self.start()
         self.patch_answer(packet, checks=dict(failure=effects.CHECKS["unaffected"]))
@@ -600,6 +622,19 @@ class RunPermission(effects.Grants):
             reply = self.run_again()
         self.assertEqual((len(reply["fixes"]), read.call_count), (2, 1))
 
+    def test_correction_allowance_retains_second_patch_and_continues_drafting(self):
+        self.two_patches()
+        folder = self.root / dreamon.loop_folder(self.store, "project") / "findings.jsonl"
+        with folder.open("a") as stream:
+            stream.write(json.dumps(dict(item="separate-draft", check="draft", evidence=["docs/other.md"])) + "\n")
+        first = self.run_again("--fixes", "1")
+        self.assertEqual(len(first["fixes"]), 1)
+        deferred, = [item for item in first["deferred"] if item["reason"] == "fix_limit"]
+        rows = runner.command(self.store, ["review", "project"])["pending"]
+        self.assertTrue(any(row["item"] == "separate-draft" and row.get("proposal", {}).get("draft") for row in rows))
+        second, = self.run_again("--fixes", "1")["fixes"]
+        self.assertEqual(second["finding"], deferred["finding"])
+
     def test_a_log_entry_of_another_agent_starts_a_new_read(self):
         self.log_area()
         self.two_patches()
@@ -616,7 +651,7 @@ class RunPermission(effects.Grants):
             reply = self.run_again()
         self.assertEqual((len(reply["fixes"]), read.call_count), (2, 2))
 
-    def test_one_correction_closes_both_reports_of_one_bug_and_names_them(self):
+    def test_one_correction_names_both_reports_and_keeps_unproved_member_open(self):
         path = self.root / dreamon.loop_folder(self.store, self.area) / "findings.jsonl"
         path.write_text("".join(json.dumps(dict(item=item, check="limit", component="harness/torque.py", evidence=[source], cause=cause)) + "\n"
                                 for item, source, cause in (
@@ -631,7 +666,9 @@ class RunPermission(effects.Grants):
         self.patch_answer(packet)
         fix, = self.run_again()["fixes"]
         self.assertEqual((fix["finding"], fix["same_bug"]), (packet["finding_id"], ["docs/two.md"]))
-        self.assertEqual([row["item"] for row in runner.command(self.store, ["review", "project"])["pending"]], ["other"])
+        pending = {row["item"]: row for row in runner.command(self.store, ["review", "project"])["pending"]}
+        self.assertEqual(set(pending), {"two", "other"})
+        self.assertEqual(pending["two"]["previous_representative"]["result"], "own proof required")
         with runner.dreamon.open_log(self.store) as (_, log):
             entry = [record for _, record in log.after(None) if record["author"] == "DreamOn"][-1]
         self.assertIn("Other reports of this bug: docs/two.md.", entry["text"])

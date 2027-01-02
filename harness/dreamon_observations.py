@@ -42,7 +42,8 @@ def project(store, area, parents, compact, errors, *, before_write=None):
     for parent in parents:
         for obs in parent.get("observations", []):
             scope = obs["scope"]
-            if obs.get("prior_remedy") or obs.get("scope_conflicts") or not obs["reported_cause"]:
+            if (obs.get("prior_remedy") or obs.get("scope_conflicts") or obs.get("unknown_scope_constraints")
+                    or not obs["reported_cause"]):
                 continue
             if all(scope.get(k) for k in ("component", "conditions", "revision", "requirement")):
                 if parent.get("eligible") is not False:

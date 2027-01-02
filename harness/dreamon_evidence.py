@@ -55,20 +55,26 @@ def _observation(store, ident, revision, index, ref, event, item, given, compone
     links = item.get("scope")
     scope_gap = {}
     if type(links) is dict:
-        try:
-            explicit = _review_scope(links)
-            scope.update(explicit)
-        except ValueError:
-            scope_gap = {"scope_gap": "observation scope evidence unavailable"}
+        explicit, unknown = {}, []
+        for field, value in links.items():
+            try:
+                explicit.update(_review_scope({field: value}))
+            except ValueError:
+                unknown.append(field)
+        scope.update(explicit)
+        if unknown:
+            scope_gap = dict(scope_gap="observation scope contains unverified constraints",
+                             unknown_scope_constraints=unknown)
+    evidence = [ref, event] if ref else [f"journal:{ident}@{revision}#{index}"]
     return dict(
         id="observation:" + digest([store.key, ident, revision, index]),
         source=dict(project=store.key, record_id=ident, revision=revision, observation_index=index, log_ref=ref),
-        evidence=[ref, event],
+        evidence=evidence,
         statement=read(item.get("failure")), reported_cause=read(item.get("cause")), code=read(item.get("code")),
         prior_remedy=dict(claim=correction, scope=dict(scope)) if correction else None,
         scope=scope, verification_receipts=[], correction_status="reported" if correction else "missing",
         target=None, commit=read(given.get("commit")), time=read(item.get("time")),
-        source_status="resolved", authority="NONE", **scope_gap,
+        source_status="resolved" if ref else "unresolved", authority="NONE", **scope_gap,
     )
 
 
@@ -128,8 +134,8 @@ def _review_scope(value):
         raise ValueError("observation review scope contains restricted evidence")
     for field in ("requirement", "revision", "component"):
         if value.get(field) is not None and not reported_work.readable(value[field]):
-            # TODO: the code after this check must handle the missing value
             check_warning(False, "invalid observation review scope identity")
+            raise ValueError(f"invalid observation scope identity: {field}")
     return value
 
 
@@ -183,22 +189,65 @@ def _apply_review(observation, review):
                 scope_conflicts=conflicts, review_evidence=evidence)
 
 
-def apply_reviews(source, reviews):
+def apply_reviews(source, reviews, *, strict=True):
     """Attach private observation evidence from a caller-validated investigation revision."""
     if type(reviews) is not list:
         raise ValueError("invalid observation reviews")
     observations = source.get("observations", [])
     by_id = {row["id"]: row for row in observations}
-    applied = {}
-    for review in reviews:
-        if (type(review) is not dict or review.keys() - REVIEW_FIELDS
-                or type(ident := review.get("observation_id")) is not str
-                or ident not in by_id or ident in applied):
-            raise ValueError("unknown or duplicate observation review")
-        applied[ident] = _apply_review(by_id[ident], review)
+    counts = Counter(review["observation_id"] for review in reviews
+                     if isinstance(review, dict) and isinstance(review.get("observation_id"), str))
+    applied, errors = {}, []
+    for index, review in enumerate(reviews):
+        ident = review.get("observation_id") if isinstance(review, dict) else None
+        try:
+            if (not isinstance(ident, str) or review.keys() - REVIEW_FIELDS
+                    or ident not in by_id or counts[ident] != 1):
+                raise ValueError("unknown or duplicate observation review")
+            applied[ident] = _apply_review(by_id[ident], review)
+        except ValueError as error:
+            if strict:
+                raise
+            errors.append(dict(observation_id=ident if isinstance(ident, str) else None,
+                               review_index=index, reason=str(error)))
     if applied:
         source["observations"] = [applied.get(row["id"], row) for row in observations]
+    if errors:
+        source["observation_review_gaps"] = errors
     return source
+
+
+def unlinked_observations(store, state, covered):
+    """Read each unlinked owned report index without manufacturing a project log reference."""
+    from . import policy
+
+    access = policy.resolve(store, state)
+    if not access["harness"] or "local" not in access["locations"]:
+        return
+    for ident, entry in reported_work.entries(state).items():
+        if not isinstance(entry, dict) or not reported_work.owned(store, entry):
+            continue
+        try:
+            entry = reported_work.check_entry(entry)
+        except (ValueError, KeyError, TypeError):
+            continue
+        for revision in range(1, len(entry["revisions"]) + 1):
+            given, failures, _, ambiguous = _new_failures(entry, revision)
+            reported = reported_work.parts(given, "failures")
+            component = _single_file(given, reported)
+            known = {index for index, _ in failures}
+            candidates = list(failures)
+            if ambiguous:
+                previous = reported_work.present({"revisions": entry["revisions"][:revision - 1]})
+                changes = reported_work.failure_items(given) - reported_work.failure_items(previous)
+                candidates += [(index, item) for index, item in reported
+                               if index not in known and changes[_fingerprint(item)]]
+            for index, item in candidates:
+                observation = _observation(store, ident, revision, index, None, None, item, given, component)
+                if index not in known:
+                    observation["scope_gap"] = "the capture count cannot distinguish identical report indexes"
+                if observation["id"] not in covered:
+                    yield observation
 
 
 def observe_check(store, observation_id, scope, item, ticket_id, run_id, operation, *, permit=None):
@@ -601,9 +650,8 @@ class LocalSearch:
         def add(name, query, sources=(), **extra):
             sources = list(sources)
             result = extra.pop("result", "FOUND" if sources else "NOT_FOUND")
-            searches.append(dict(search=name, query=query, result=result, total=len(sources), sources=sources[:STORED],
-                                 **({"rest": "the helper packet of the finding lists the sources"}
-                                    if len(sources) > STORED else {}), **extra))
+            searches.append(dict(search=name, query=query, result=result, total=len(sources), sources=sources,
+                                 **extra))
 
         refs, records = self.report_refs(row), {}
         try:
@@ -611,7 +659,8 @@ class LocalSearch:
                 records = self.records(row)
                 add("project log", dict(records=refs, links="previous record, source cases and same case"),
                     ["log:" + ref for ref in records], unreadable=[ref for ref in refs if ref not in records])
-                facts = recorded_facts(row, {ref: records[ref] for ref in self.own_refs(row) if ref in records})
+                facts = recorded_facts(row, {ref: records[ref] for ref in self.own_refs(row) if ref in records},
+                                       all_candidates=True)
             else:
                 add("project log", dict(records=[]), result="NOT_APPLICABLE", reason="the finding names no log record")
         except (OSError, ValueError) as error:
@@ -819,6 +868,35 @@ class LocalSearch:
             self._all_tests = texts, tests, Counter(word for test in tests.values() for word in test[3])
         return self._all_tests
 
+    def earlier_remedy_leads(self, row, reports):
+        """Recover named test and commit leads from scoped source text without asserting a proof result."""
+        leads = []
+        expressions = [r"(?:[\w-]+\.)*test_[\w-]+\.[A-Z]\w*\.test_\w+", r"\b[a-f0-9]{7,40}\b"]
+        if not any(all(re.search(expr, text) for expr in expressions) for _, text in reports):
+            return leads
+        texts, tests, _ = self.all_tests()
+        named = set(self.code_files(row))
+        for source, text in reports:
+            for name in dict.fromkeys(re.findall(expressions[0], text)):
+                entry = tests.get(name) or tests.get("tests." + name)
+                if not entry or self.allowed_file(row, entry[0]):
+                    continue
+                file, start, body, _, _ = entry
+                location = f"{file}:{texts[file].count(chr(10), 0, start) + 1}"
+                for revision in dict.fromkeys(re.findall(expressions[1], text)):
+                    commit = (self.git("rev-parse", "--verify", revision + "^{commit}") or "").strip()
+                    if not re.fullmatch(r"[a-f0-9]{40}", commit):
+                        continue
+                    changed = set((self.git("diff-tree", "--no-commit-id", "--name-only", "-r", commit) or "").splitlines())
+                    if not named.intersection(changed):
+                        continue
+                    candidate = dict(source=source, test=name, test_locator=location, test_digest=digest(body),
+                                     commit=commit, changed_files=sorted(named.intersection(changed)),
+                                     verification=None)
+                    if candidate not in leads:
+                        leads.append(candidate)
+        return leads
+
     def probable_tests(self, row, text):
         """Return the tests that share the most and the rarest words with a finding, by name, with their place and their text.
         A test of an earlier correction is probably one of them. A test whose file names a file of the finding comes first."""
@@ -830,7 +908,7 @@ class LocalSearch:
                 size = 0.3 + 0.9 * words.total() / 120
                 marks[name] = (1.5 if file in near else 1) * sum(log(1 + len(tests) / known[word]) * (
                     words[word] * 2.2 / (words[word] + size) + 2 * (word in title)) for word in shared)
-        best = sorted(marks, key=lambda name: (-marks[name], name))[:PROBABLE_TESTS]
+        best = sorted(marks, key=lambda name: (-marks[name], name))
         return {name: (f"{tests[name][0]}:{texts[tests[name][0]].count(chr(10), 0, tests[name][1]) + 1}", tests[name][2]) for name in best}
 
     def sheets(self, rows):
@@ -863,35 +941,49 @@ class LocalSearch:
                        reason="the finding names no knowledge base")
         own = [records[ref] for ref in self.own_refs(row) if ref in records]
         items = [match for record in own for match in re.findall(r'"item": "([^"\\]+)"', record.get("text") or "")]
-        term = items[0] if items else flat(group_text(row) or str(row.get("item") or ""))
-        query = dict(sources=sources, term=term)
-        if not term:
+        terms = list(dict.fromkeys(items or [flat(group_text(row) or str(row.get("item") or ""))]))
+        if not any(terms):
             return add("knowledge bases", dict(sources=sources), result="NOT_RUN",
                        reason="the finding gives no search term")
-        key = digest(query)
-        if key not in self.knowledge:
-            if self.knowledge_left <= 0:
-                return add("knowledge bases", query, result="NOT_RUN", reason=(
-                    "the time budget of the knowledge search of this run ended. A later run continues"), continues=True)
-            started = time.monotonic()
-            try:
-                self.knowledge[key] = knowledge_retrieval.find_records(self.store, sources, term,
-                                                                       seconds=self.knowledge_left, stop=self.stopped)
-            except knowledge_retrieval.CATALOGUE_ERRORS as error:
-                self.knowledge[key] = dict(status=type(error).__name__, matches=[], complete=False)
-            self.knowledge_left -= time.monotonic() - started
-            if self.stopped and self.stopped():
-                del self.knowledge[key]
-                return add("knowledge bases", query, result="NOT_RUN", reason=(
-                    "a stop order ended the knowledge search. A later run continues"), continues=True)
-        found = self.knowledge[key]
-        add("knowledge bases", query, [match["locator"] for match in found["matches"]],
-            result="FOUND" if found["matches"] else "NOT_FOUND" if found["complete"] else "UNAVAILABLE",
-            status=found["status"])
+        previous = {digest(search["query"]): search for search in
+                    ((row.get("investigation") or {}).get("local_search") or {}).get("searches", ())
+                    if search.get("search") == "knowledge bases"}
+        for source in sources:
+            for term in terms:
+                query = dict(sources=[source], term=term)
+                key = digest(query)
+                earlier = previous.get(key) or {}
+                if key not in self.knowledge or not self.knowledge[key]["complete"]:
+                    if self.knowledge_left <= 0 or self.stopped and self.stopped():
+                        add("knowledge bases", query, result="NOT_RUN", complete=False, continues=True,
+                            continuation=earlier.get("continuation") or dict(query=query, remainder="unknown"))
+                        continue
+                    started = time.monotonic()
+                    try:
+                        cursor = (earlier.get("continuation") or {}).get("cursor")
+                        self.knowledge[key] = knowledge_retrieval.find_records(
+                            self.store, [source], term, seconds=self.knowledge_left, stop=self.stopped,
+                            **({"continuation": cursor} if cursor else {}))
+                    except knowledge_retrieval.CATALOGUE_ERRORS as error:
+                        self.knowledge[key] = dict(status=type(error).__name__, matches=[], complete=False,
+                                                   continuation=dict(query=query, remainder="unknown"))
+                    self.knowledge_left -= time.monotonic() - started
+                found = self.knowledge[key]
+                stopped = self.stopped and self.stopped()
+                if found["status"] in ("catalogue continuation changed", "catalogue revision changed"):
+                    earlier = {}
+                locators = list(dict.fromkeys(
+                    [*earlier.get("sources", ()), *(match["locator"] for match in found["matches"])]))
+                add("knowledge bases", query, locators,
+                    result="FOUND" if locators else "NOT_RUN" if stopped else
+                    "NOT_FOUND" if found["complete"] else "UNAVAILABLE",
+                    status=found["status"], complete=found["complete"], continuation=found.get("continuation"),
+                    pages=found.get("pages", []), source_states=found.get("unavailable", []),
+                    **({"continues": True} if stopped else {}))
 
     # Packet of one helper assignment
 
-    def material(self, row):
+    def material(self, row, *, offset=0, expected=None):
         """Return the complete evidence texts of one finding. A receipt covers none of these texts. The list `warnings` names
         each line that can hold a private value."""
         from .capture import private_warnings
@@ -932,11 +1024,12 @@ class LocalSearch:
                     places = [number for number, line in enumerate(rows, 1) if word in line]
                     named_code[word] = len(places)
                     # A word on many lines is a field of a data file. The count stands without the lines.
-                    picked.update(places if len(places) <= SHOWN and (around or not lines) else ())
+                    picked.update(places if around or not lines else ())
             picked = sorted(number for number in picked - inside[name] if 0 < number <= len(rows) and rows[number - 1].strip())
-            passages = [dict(locator=f"{name}:{number}", text=rows[number - 1]) for number in picked[:10 * SHOWN]]
+            visible_page = picked[offset:offset + SHOWN]
+            passages = [dict(locator=f"{name}:{number}", text=rows[number - 1]) for number in visible_page]
             # The empty lines keep the line numbers of the file.
-            visible = inside.pop(name, set()) | set(picked[:10 * SHOWN])
+            visible = inside.pop(name, set()) | set(visible_page)
             texts[name] = "\n".join(line if number in visible else "" for number, line in enumerate(rows, 1))
             files.append(dict(file=name, lines=len(rows), sha256=digest(text.encode()), passages=passages,
                               passages_total=len(picked), named_code=named_code, rest=f"read {name} in the project"))
@@ -949,20 +1042,31 @@ class LocalSearch:
                 commits.setdefault(commit, dict(locator="commit:" + commit, date=date, subject=subject, files=[]))
                 commits[commit]["files"].append(name)
         tests = {f"{name}:{line}": text for file in public for name, line, text in self.tests(file)}
-        knowledge = []
+        knowledge = {}
         for search in ((row.get("investigation") or {}).get("local_search") or {}).get("searches", ()):
             if search["search"] == "knowledge bases":
-                knowledge = self.knowledge.get(digest(search["query"]), {}).get("matches") or [
-                    dict(locator=locator) for locator in search["sources"]]
+                fetched = self.knowledge.get(digest(search["query"]), {}).get("matches", [])
+                for entry in [*(dict(locator=locator) for locator in search["sources"]), *fetched]:
+                    knowledge[entry["locator"]] = entry
+        probable = self.probable_tests(row, own)
+        version = digest([row.get("revision"), [(entry["locator"], digest(entry["text"])) for entry in entries],
+                          [(item["file"], item.get("sha256")) for item in files],
+                          list(commits), tests, probable, knowledge])
+        if expected is not None and version != expected:
+            return dict(status="material changed", revision=version, next_offset=0)
+        total = max([len(entries), len(commits), len(tests), len(probable), len(knowledge),
+                     *(item.get("passages_total", 0) for item in files)])
+        page = slice(offset, offset + SHOWN)
         value = dict(
-            records=entries, files=files,
-            commits=dict(total=len(commits), shown=list(commits.values())[:SHOWN], rest="git log -- FILE"),
-            tests=dict(total=len(tests), shown=[dict(locator=name, text=text) for name, text in tests.items()][:SHOWN],
-                       rest="search the tests for the file name"),
+            records=entries[page], files=files,
+            commits=dict(total=len(commits), shown=list(commits.values())[page]),
+            tests=dict(total=len(tests), shown=[dict(locator=name, text=text) for name, text in list(tests.items())[page]]),
             functions=[dict(name=name, locator=place, text=body) for place, (name, body) in functions.items()],
-            probable_tests=[dict(name=name, locator=place, text=body) for name, (place, body) in self.probable_tests(row, own).items()],
-            knowledge=knowledge)
-        for entry in (*value["commits"]["shown"], *value["tests"]["shown"], *value["probable_tests"], *knowledge):
+            probable_tests=[dict(name=name, locator=place, text=body) for name, (place, body) in
+                            list(probable.items())[page]],
+            knowledge=list(knowledge.values())[page],
+            page=dict(offset=offset, revision=version, next_offset=offset + SHOWN if total > offset + SHOWN else None))
+        for entry in (*value["commits"]["shown"], *value["tests"]["shown"], *value["probable_tests"], *value["knowledge"]):
             texts[entry["locator"]] = entry.get("subject") or entry.get("text") or ""
         if diagnostics:
             value["log_diagnostics"] = diagnostics
@@ -1146,21 +1250,24 @@ def local_search(store):
     return search
 
 
-def recorded_facts(row, records):
-    """Return the items that the records of the finding state themselves. Two different values fill no item."""
+def recorded_facts(row, records, *, all_candidates=False):
+    """Return quoted source statements. A quote alone establishes neither causation nor a test result."""
     from kb.dreamon_analysis import RECORDED_CAUSE
 
     facts = []
     components = {row["component"]} if isinstance(row.get("component"), str) and row["component"].strip() else set()
     components.update(name for name in row.get("components") or () if isinstance(name, str) and name.strip())
 
-    def only(name):
-        found = {}
+    def candidates(name):
+        found = []
         for ref, record in records.items():
             value = record.get(name)
             if isinstance(value, str) and value.strip():
-                found.setdefault(value.strip(), ref)
-        return next(iter(found.items())) if len(found) == 1 else (None, None)
+                found.append((value.strip(), ref, {field: record[field] for field in ("revision", "conditions")
+                                                   if field in record}))
+        if all_candidates:
+            return found
+        return found[:1] if len({value for value, _, _ in found}) == 1 else []
 
     if len(components) == 1:
         component, = components
@@ -1168,10 +1275,10 @@ def recorded_facts(row, records):
         if ref:
             facts.append(dict(field="scope", value=dict(component=component), source="log:" + ref, quote=component))
     for name, field in (("expected_behavior", "protected_behavior"), ("first_failing_step", "first_cause")):
-        value, ref = only(name)
-        if ref:
+        for value, ref, conditions in candidates(name):
             facts.append(dict(field=field, source="log:" + ref, quote=value,
-                              value=dict(step=RECORDED_CAUSE, text=value) if field == "first_cause" else value))
+                              value=dict(step=RECORDED_CAUSE, text=value) if field == "first_cause" else value,
+                              conditions=conditions))
     return facts
 
 

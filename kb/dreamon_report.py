@@ -11,11 +11,11 @@ from tempfile import NamedTemporaryFile
 
 try:
     from . import goal_comparison
-    from .dreamon_analysis import OBSERVATION_CONSTRAINTS, REMEDY_SCOPE
+    from .dreamon_analysis import NEXT_OPERATIONS, OBSERVATION_CONSTRAINTS, REMEDY_SCOPE
     from .wave_metrics import observed, union_seconds, reliability
 except ImportError:  # Callers that put kb on sys.path use top-level modules.
     import goal_comparison
-    from dreamon_analysis import OBSERVATION_CONSTRAINTS, REMEDY_SCOPE
+    from dreamon_analysis import NEXT_OPERATIONS, OBSERVATION_CONSTRAINTS, REMEDY_SCOPE
     from wave_metrics import observed, union_seconds, reliability
 
 
@@ -232,6 +232,15 @@ def _selection(record):
     if isinstance(proposal, dict) and proposal.get("action") in (
             "REUSE", "REPAIR", "CONTROLLED_RESEARCH", "PROCEDURE_PROPOSAL", "NO_ACTION"):
         result["choice"] = proposal["action"]
+        draft = proposal.get("draft")
+        if isinstance(draft, dict) and isinstance(draft.get("recommendation"), dict):
+            operation = draft["recommendation"].get("operation")
+            if isinstance(operation, str) and operation in NEXT_OPERATIONS:
+                result["draft_operation"] = operation
+            if isinstance(draft.get("unresolved"), list):
+                result["unresolved_count"] = len(draft["unresolved"])
+            if isinstance(draft.get("observations"), list):
+                result["draft_observations"] = len(draft["observations"])
         if proposal.get("disposition") in ("verified_remedy", "justified_no_action", "evidence_required",
                 "resolve_conflict", "check_grant", "observe_cost", "review_reuse", "review_controlled_research",
                 "review_procedure_proposal"):
@@ -728,7 +737,14 @@ def _markdown(title, iterations, summary):
         lines.append(f"**Selection for {_cell(iteration['id'])}**")
         if factors:
             lines.append("Selection factors — " + ", ".join(factors) + ".")
-        if "choice" in decision:
+        if "draft_operation" in decision:
+            lines.append("Draft recommendation — " + NEXT_OPERATIONS[decision["draft_operation"]] +
+                         ". The proposal grants no permission.")
+            if "unresolved_count" in decision:
+                lines.append(f"Unresolved draft requirements — {decision['unresolved_count']}.")
+            if "draft_observations" in decision:
+                lines.append(f"Observation drafts — {decision['draft_observations']}.")
+        elif "choice" in decision:
             lines.append("Proposed action — " + decision["choice"].lower().replace("_", " ") +
                          ". The proposal grants no permission.")
         if "follow_up" in decision:
@@ -923,14 +939,72 @@ def _pair(root, base, content, stats):
            json.dumps(stats, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
 
 
+def _batch_coverage(batch, attempts, decisions):
+    """Reconcile the populations without inferring the membership of a historical pass."""
+    def key(item):
+        return item.get("area"), item.get("finding") or item.get("finding_id"), item.get("revision")
+
+    identity = {key(attempt) for attempt in attempts}
+    scheduled = batch.get("selected_inputs")
+    eligible = {key(row) for row in scheduled} if isinstance(scheduled, list) else None
+    states = {}
+    for attempt in attempts:
+        states[key(attempt)] = attempt["outcome"]
+    for item in batch.get("unexamined", ()):
+        states.setdefault(key(item), "unexamined")
+    for item in batch.get("stale_inputs", ()):
+        states.setdefault(key(item), "stale source")
+    distinct = None if eligible is None else len(eligible)
+    disposition = None if eligible is None else Counter(states.get(item, "unknown") for item in eligible)
+    hosts = defaultdict(set)
+    for value in decisions:
+        assignment = value.get("assignment")
+        if not assignment:
+            continue
+        if value.get("outcome") == "offered":
+            hosts["offered"].add(assignment)
+        for event in value.get("host_events") or ():
+            hosts[event].add(assignment)
+        if value.get("answer"):
+            hosts["returned"].add(assignment)
+    for attempt in attempts:
+        for check in attempt.get("answer_checks", ()):
+            if check.get("assignment") and check.get("independent_outcome") not in (None, "UNKNOWN"):
+                hosts["checked"].add(check["assignment"])
+        for request in attempt.get("requests", ()):
+            if request.get("assignment") and request.get("outcome") == "advice_used":
+                hosts["used"].add(request["assignment"])
+    return dict(
+        eligible_findings=distinct, observed_finding_revisions=len(identity), attempts=batch.get("examined"),
+        retained_attempts=len(attempts), finding_dispositions=dict(disposition) if disposition is not None else None,
+        missing_selected_findings=None if eligible is None else [
+            dict(area=area, finding=ident, revision=revision) for area, ident, revision in
+            sorted((part for part in eligible if part not in states), key=repr)],
+        repeated_attempts=len(attempts) - len(identity),
+        helpers={event: len(ids) for event, ids in sorted(hosts.items())},
+        correction_commits=len(batch["fixes"]) if "fixes" in batch else None,
+        verified_earlier_remedies=len(batch["already_corrected"]) if "already_corrected" in batch else None,
+        missing_attempts=batch.get("unreadable_attempts") or [],
+        ordinary_evidence_records=sum(attempt.get("ordinary_records", 0) for attempt in attempts),
+    )
+
+
 def batch_report(batch, attempts, *, decisions=()):
     """Render every retained attempt in order, together with the original pass totals."""
     ident = batch["id"]
+    coverage = _batch_coverage(batch, attempts, decisions)
     lines = [f"# DreamOn batch `{ident}`", "",
              f"DreamOn examined {batch.get('examined', 0)} attempts and offered "
              f"{batch.get('helpers_started', 0)} helper assignments.", ""]
     if len(attempts) != batch.get("examined"):
         lines += [f"The ledger contains {len(attempts)} attempt records. The pass total comes from the original summary.", ""]
+    distinct = coverage["eligible_findings"]
+    lines += [f"The ledger identifies {coverage['observed_finding_revisions']} distinct finding revisions. " +
+              (f"The initial selection contains {distinct} finding revisions." if distinct is not None
+               else "The historical pass gives no complete selection."), ""]
+    if coverage["missing_attempts"]:
+        lines += ["Unreadable attempt sequences — " +
+                  ", ".join(str(item["sequence"]) for item in coverage["missing_attempts"]) + ".", ""]
     if batch.get("stops"):
         lines += ["| Outcome | Attempts |", "|---|---:|",
                   *(f"| `{outcome}` | {count} |" for outcome, count in sorted(batch["stops"].items())), ""]
@@ -938,7 +1012,10 @@ def batch_report(batch, attempts, *, decisions=()):
         lines += ["| Attempt | Finding | Revision | Operation | Stages | Outcome | Proposal | Iteration |",
                   "|---:|---|---|---|---|---|---|---|"]
         for item in attempts:
-            proposal = item.get("proposal_action")
+            operation = item.get("draft_operation")
+            proposal = NEXT_OPERATIONS.get(operation) if isinstance(operation, str) else None
+            if proposal is None:
+                proposal = item.get("proposal_action")
             reason = (item.get("proposal_reason") or "").replace("|", r"\|").replace("\n", " ")
             lines.append(f"| {item['sequence']} | `{item['area']}/{item['finding_id']}` | `{item['revision']}` | "
                          f"`{item['operation']}` | {', '.join(item['stages']) or '-'} | `{item['outcome']}` | "
@@ -958,7 +1035,13 @@ def batch_report(batch, attempts, *, decisions=()):
     if batch.get("stale_inputs"):
         lines += ["", "DreamOn skipped these inputs because the current finding source or revision did not match.", ""]
         lines.extend(f"- `{row['area']}/{row['id']}` revision `{row['revision']}`" for row in batch["stale_inputs"])
-    return dict(status="OK", batch_id=ident, batch=batch, attempts=attempts, helper_decisions=decisions,
+    if batch.get("resume_from"):
+        row = batch["resume_from"]
+        lines += ["", f"Continue `{row['operation']}` for `{row['area']}/{row['finding']}` revision "
+                  f"`{row['revision']}` after resolving `{row['reason']}`."]
+    for recovery in batch.get("report_recovery") or ():
+        lines += ["", f"Recover iteration `{recovery['iteration']}` with `{recovery['command']}`."]
+    return dict(status="OK", batch_id=ident, batch=batch, attempts=attempts, helper_decisions=decisions, coverage=coverage,
                 markdown="\n".join(lines) + "\n")
 
 

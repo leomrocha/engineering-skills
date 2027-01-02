@@ -454,13 +454,14 @@ def _observation_disposition(observation):
     verified = any(check["verified"] and check["result"] == "MATCH" and check["outcome"] == "PASS"
                    for check in checks)
     missing = scope_check["missing"]
+    missing.extend(observation.get("unknown_scope_constraints") or ())
     if observation.get("scope_conflicts"):
         disposition, reason = "CONFLICT", "The source and review disagree on the observation scope."
         next_fact = "resolve conflicting scope"
     elif "CONFLICT" in outcomes or {"PASS", "FAIL"} <= outcomes:
         disposition, reason = "CONFLICT", "Applicable verification receipts report conflicting results."
         next_fact = "resolve conflicting verification results"
-    elif claim and remedy_scope["result"] == "MATCH" and verified:
+    elif claim and remedy_scope["result"] == "MATCH" and verified and not missing:
         disposition, reason = "VERIFIED_REMEDY", "An applicable verification receipt supports the reported remedy."
         next_fact = None
     elif claim:
@@ -585,7 +586,13 @@ def _select_action(row, remedy, matches, missing, contradictions):
         return "NO_ACTION", "The finding identifies a valid exception."
     if requested == "NO_ACTION":
         return "NO_ACTION", "The investigation recommends leaving the behavior unchanged."
-    if missing or contradictions:
+    scope = _mapping(row.get("scope") or _mapping(row.get("investigation")).get("scope"))
+    component = scope.get("component")
+    files = [component] if isinstance(component, str) else []
+    gaps = missing if requested != "REPAIR" else [name for name in missing if name not in ECONOMIC_FIELDS]
+    disputed = (contradictions if requested != "REPAIR" else
+                [item for item in contradictions if _material_conflict(item, "implement", row, files)])
+    if gaps or disputed:
         return "NO_ACTION", "The investigation lacks evidence or contains contradictory results."
     for source in (row, *matches):
         review = _mapping(source.get("follow_up"))
@@ -610,6 +617,188 @@ def _select_action(row, remedy, matches, missing, contradictions):
     if requested == "PROCEDURE_PROPOSAL":
         return requested, "The investigation requests a procedure review before any implementation."
     return "REPAIR", "The investigation supports a local remedy and identifies no matching prior proposal."
+
+
+NEXT_OPERATIONS = {
+    "compare_prior_remedy": "Compare the earlier remedy with the current finding",
+    "design_local_correction": "Design a local correction and check the existing caller",
+    "compare_callers": "Compare the reported operation with its predecessors",
+    "locate_observation": "Locate the reported input and compare its expected and observed behavior",
+    "keep_behavior": "Keep the behavior because the recorded exception or check supports it",
+    "reconcile_effect": "Reconcile the existing effect before considering another",
+    "outside_scope": "Keep the record outside the eligible proposal queue",
+}
+
+
+def _draft_claim(value, kind, sources=None):
+    return dict(value=value, kind=kind, sources=sources)
+
+
+def _draft_case(row, scope, investigation, remedy, cause, matches, missing, observation=None, disposition=None):
+    """Keep the original claims and propose the first testable comparison."""
+    observed = _mapping(observation)
+    evidence = observed.get("evidence") if observation is not None else row.get("evidence")
+    target = (observed.get("scope") if observation is not None else scope) or None
+    symptom = (observed.get("statement") if observation is not None
+               else row.get("text") or row.get("summary") or row.get("item"))
+    prior = observed.get("prior_remedy") or (investigation.get("earlier_remedies") if observation is None else None)
+    if observation is None and not prior:
+        prior = matches or row.get("prior_remedy")
+    exception = bool(row.get("valid_exception") and row.get("evidence") and investigation.get("reasoning"))
+    reported_cause = (observed.get("reported_cause") if observation is not None else
+                      _mapping(_mapping(investigation.get("reported_first_failure")).get("value")).get("text")
+                      or row.get("cause"))
+    cause = cause if observation is None else None
+    if row.get("eligible") is False:
+        operation = "outside_scope"
+    elif _rank_factors(row)["interrupted_effect"]:
+        operation = "reconcile_effect"
+    elif exception or (disposition or {}).get("disposition") == "VERIFIED_REMEDY":
+        operation = "keep_behavior"
+    elif prior:
+        operation = "compare_prior_remedy"
+    elif cause and target:
+        operation = "design_local_correction"
+    elif target or reported_cause:
+        operation = "compare_callers"
+    else:
+        operation = "locate_observation"
+    if operation == "compare_prior_remedy":
+        check = "Compare the same input through the original caller at the predecessor and the current revision."
+        if isinstance(prior, list) and any(isinstance(item, dict) and item.get("test") for item in prior):
+            check = dict(method=check, comparisons=[
+                dict(test=item["test"], locator=item.get("test_locator"),
+                     before=item["commit"] + "^", after=row.get("revision"))
+                for item in prior if isinstance(item, dict) and item.get("test") and item.get("commit")],
+                expected=dict(before="failure", after="pass"))
+    elif operation == "design_local_correction":
+        check = "Check that the reported input fails at the named operation and that an independent input still works."
+    elif operation == "compare_callers":
+        check = "Replay the reported input and compare the operation with the first predecessor whose result differs."
+    elif operation == "locate_observation":
+        check = "Read the original input and compare the recorded outcome with its requirement at the same revision."
+    else:
+        check = None
+    if observation is not None:
+        missing = [disposition["next_fact"]] if disposition and disposition.get("next_fact") else []
+        remedy = _mapping(prior)
+    alternatives = list(investigation["alternatives"]) if isinstance(investigation.get("alternatives"), list) else []
+    if operation in ("compare_callers", "locate_observation") and not cause:
+        alternatives += ["An earlier operation produced the wrong input.",
+                         "The named operation handled a valid input incorrectly."]
+    return dict(
+        scope=target, recommendation=dict(operation=operation, text=NEXT_OPERATIONS[operation], kind="proposition"),
+        symptom=_draft_claim(symptom, "source_statement", evidence),
+        intended_result=_draft_claim(
+            remedy.get("intended_result") or remedy.get("protected_behavior") or row.get("expected_behavior"),
+            "source_statement", evidence),
+        candidate_cause=_draft_claim(cause or reported_cause, "inference" if cause else "source_statement", evidence),
+        remedy=_draft_claim(prior or remedy.get("change") or remedy.get("description"), "source_statement", evidence),
+        protected_behavior=_draft_claim(remedy.get("protected_behavior"), "source_statement", evidence),
+        counterexample=_draft_claim(remedy.get("counterexample"), "source_statement", evidence),
+        test_design=_draft_claim(remedy.get("independent_check") or check, "proposition"),
+        executed_checks=_draft_claim(
+            disposition.get("verification_scope_checks") if disposition else None, "check_result"),
+        recovery=_draft_claim(remedy.get("recovery"), "source_statement", evidence),
+        alternatives=[_draft_claim(value, "proposition") for value in alternatives],
+        unresolved=describe_missing(missing),
+        next_check=_draft_claim(check, "proposition"),
+    )
+
+
+def _draft(row, scope, investigation, remedy, cause, matches, missing, dispositions):
+    result = _draft_case(row, scope, investigation, remedy, cause, matches, missing)
+    result.update(version=1, finding=row.get("id"), revision=row.get("revision"), authority="NONE",
+                  source_claims=investigation.get("source_claims"))
+    given = row.get("observations")
+    observations = (item for item in (given if isinstance(given, list) else ()) if isinstance(item, dict))
+    result["observations"] = [
+        dict(_draft_case(row, scope, investigation, remedy, cause, matches, missing, item, disposition),
+             observation_id=item.get("id"), source=item.get("source"), disposition=disposition["disposition"])
+        for item, disposition in zip(observations, dispositions, strict=True)
+    ]
+    return result
+
+
+EFFECT_OPERATIONS = ("permit_correction", "authorize", "implement", "verify_earlier")
+ECONOMIC_FIELDS = {"cost", "price", "expense", "avoidable_expenditure", "intervention_cost", "currency", "billing_basis"}
+
+
+def _material_conflict(conflict, operation, row, files):
+    if not isinstance(conflict, dict):
+        return True
+    fields = conflict.get("fields")
+    if not fields and isinstance(conflict.get("field"), str):
+        fields = [conflict["field"]]
+    if isinstance(fields, list) and fields and all(isinstance(field, str) and field in ECONOMIC_FIELDS for field in fields):
+        return operation == "claim_economic_benefit"
+    applies = conflict.get("operations")
+    if (isinstance(applies, list) and applies and all(item in (*EFFECT_OPERATIONS, "claim_economic_benefit")
+                                                    for item in applies) and operation not in applies):
+        return False
+    target = conflict.get("target")
+    if isinstance(target, dict):
+        if target.get("finding") and row.get("id") and target["finding"] != row["id"]:
+            return False
+        if target.get("revision") and row.get("revision") and target["revision"] != row["revision"]:
+            return False
+        if target.get("file") and files and target["file"] not in files:
+            return False
+    return True
+
+
+def operation_assessment(row, proposal, operation, *, scoped=False, files=()):
+    """Assess one operation against the current finding without granting an effect."""
+    scope = row.get("scope") or _mapping(row.get("investigation")).get("scope")
+    component = _mapping(scope).get("component")
+    files = files or ([component] if isinstance(component, str) else [])
+    target = dict(area=row.get("area"), finding=row.get("id"), revision=row.get("revision"), scope=scope,
+                  files=list(files))
+    checks = []
+
+    def check(prerequisite, result, source, consequence, recovery, missing=None):
+        checks.append(dict(prerequisite=prerequisite, source=source, condition=target, result=result,
+                           information="INCOMPLETE" if missing else "COMPLETE", validity="NO_DATE_IN_SOURCE",
+                           missing=missing, consequence=consequence, recovery=recovery))
+
+    investigation = _mapping(row.get("investigation"))
+    conflicts = list(proposal.get("contradictions") or ())
+    # A caller checking a finding without a rebuilt proposal must still consult the source.
+    if not proposal:
+        supplied = investigation.get("contradictions")
+        conflicts.extend(supplied if isinstance(supplied, list) else [supplied] if supplied else [])
+        conflicts.extend(dict(value, step=step) for step, value in _mapping(investigation.get("checks")).items()
+                         if isinstance(value, dict) and value.get("result") == "CONFLICT")
+    conflicts.extend(dict(scope_conflicts=item["scope_conflicts"], observation=item.get("id"))
+                     for item in row.get("observations") or () if isinstance(item, dict) and item.get("scope_conflicts"))
+    material = [value for value in conflicts if _material_conflict(value, operation, row, files)]
+    if operation in EFFECT_OPERATIONS or operation == "claim_economic_benefit":
+        check("applicable evidence agrees", "CONFLICT" if material else "PASS", material,
+              "The finding contains a conflict that affects " + operation if material else None,
+              "Compare the conflicting source conditions and repeat the affected check")
+    if operation in EFFECT_OPERATIONS:
+        eligible = (row.get("eligible") is not False and not row.get("valid_exception")
+                    and row.get("transfer") is None
+                    and not _mapping(row.get("follow_up")).get("reuse_invalidated")
+                    and _mapping(investigation.get("remedy")).get("action", "REPAIR") == "REPAIR")
+        check("current effect target is eligible", "PASS" if eligible else "FAIL", target,
+              None if eligible else "The current finding excludes this effect",
+              "Reassess the exact finding under its current revision and policy")
+        missing = [field for field in proposal.get("missing", ()) if field not in ECONOMIC_FIELDS]
+        if not scoped:
+            check("ordinary correction has scoped proof requirements", "UNKNOWN" if missing else "PASS", target,
+                  "The ordinary correction lacks evidence for its effect" if missing else None,
+                  "Supply evidence for the missing requirement or use the exact scoped correction route", missing)
+    elif operation == "claim_economic_benefit":
+        missing = [field for field in ("avoidable_expenditure", "intervention_cost") if _cost_basis(row, field) is None]
+        check("comparable cost evidence", "UNKNOWN" if missing else "PASS", target,
+              "The estimate lacks comparable cost evidence" if missing else None,
+              "Read a measurement with a compatible currency and billing basis", missing)
+    failures = [item["result"] for item in checks if item["result"] != "PASS"]
+    result = next((flag for flag in ("CONFLICT", "FAIL", "UNKNOWN") if flag in failures), "PASS")
+    return dict(operation=operation, target=target, result=result,
+                information="INCOMPLETE" if any(item["missing"] for item in checks) else "COMPLETE",
+                validity="NO_DATE_IN_SOURCE", checks=checks, authority="NONE")
 
 
 def propose(findings: list[dict]) -> list[dict]:
@@ -642,7 +831,12 @@ def propose(findings: list[dict]) -> list[dict]:
             missing.append("applicable transfer evidence")
         supplied = investigation.get("contradictions")
         contradictions = list(supplied) if isinstance(supplied, list) else [supplied] if supplied else []
+        if isinstance(investigation.get("field_conflicts"), list):
+            contradictions.extend(investigation["field_conflicts"])
         contradictions.extend(check for check in checks if check["result"] == "CONFLICT")
+        known_conflicts = {item["step"] for item in checks if item["result"] == "CONFLICT"}
+        contradictions.extend(dict(item, step=step) for step, item in _mapping(investigation.get("checks")).items()
+                              if isinstance(item, dict) and item.get("result") == "CONFLICT" and step not in known_conflicts)
         dispositions = _observation_dispositions(row)
         row["observation_dispositions"] = dispositions
         if row.get("journal_links"):
@@ -658,6 +852,7 @@ def propose(findings: list[dict]) -> list[dict]:
             elif any(item["disposition"] in ("CONFLICT", "CLAIMED_REMEDY", "UNRESOLVED")
                      for item in dispositions):
                 missing.append("observation evidence review")
+        draft = _draft(row, scope, investigation, remedy, cause, matches, missing, dispositions)
         action, reason = _select_action(row, remedy, matches, missing, contradictions)
         row["proposal"] = dict(
             status="OPEN" if action == "NO_ACTION" else "REVIEW",
@@ -671,7 +866,7 @@ def propose(findings: list[dict]) -> list[dict]:
             reused_proposal=matches[0] if action == "REUSE" else None, remedy=remedy,
             alternatives=["leave behavior unchanged", *(investigation.get("alternatives") or [])]
             if isinstance(investigation.get("alternatives"), list) else ["leave behavior unchanged"],
-            missing=missing, information="INCOMPLETE" if missing else "COMPLETE",
+            missing=missing, information="INCOMPLETE" if missing else "COMPLETE", draft=draft,
         )
         proposals.append(row)
     return proposals

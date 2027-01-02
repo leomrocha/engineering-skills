@@ -166,8 +166,10 @@ def stage_arguments(line):
         rest = stage_arguments(shlex.join([DREAMON_SLASH, verb, *options]))
         return (rest[0], *(word for text in texts for word in ("--focus", text)), *rest[1:])
     if verb == "review" and options[:1] == ["--assignment"]:
-        require(len(options) == 2 and re.fullmatch(r"[a-f0-9]{64}", options[1]),
-                "Use review --assignment ASSIGNMENT_ID")
+        page = (len(options) == 5 and options[2] == "--material" and options[3].isascii() and options[3].isdecimal()
+                and re.fullmatch(r"[a-f0-9]{64}", options[4]))
+        require((len(options) == 2 or page) and re.fullmatch(r"[a-f0-9]{64}", options[1]),
+                "Use review --assignment ASSIGNMENT_ID [--material OFFSET MATERIAL_REVISION]")
         return tuple(args)
     if verb == "review" and options == ["--documented"]:
         return tuple(args)
@@ -178,10 +180,6 @@ def stage_arguments(line):
         require(number and number[0].isascii() and number[0].isdecimal() and options.count(name) == 1, f"Use run {name} N")
         rest = stage_arguments(shlex.join([DREAMON_SLASH, verb, *options[:start], *options[start + 2:]]))
         return (rest[0], name, number[0], *rest[1:])
-    if verb == "run" and options[:1] == ["--finding"]:
-        require(len(options) == 2 and re.fullmatch(r"[a-zA-Z0-9._:-]+", options[1]),
-                "Use run --finding FINDING_ID")
-        return tuple(args)
     if verb in ("on", "off") and AUTOMATIC_FULL in options:
         require(options == [AUTOMATIC_FULL], f"Use {verb} {AUTOMATIC_FULL} without an area")
         return tuple(args)
@@ -202,6 +200,10 @@ def stage_arguments(line):
     if verb == "authorize":
         require(len(options) == 1 and options[0].strip(), "Use authorize PROPOSAL")
         return tuple(args)
+    if verb == "recover-report":
+        require(len(options) == 1 and re.fullmatch(r"[a-f0-9]{32}", options[0]),
+                "Use recover-report ITERATION")
+        return tuple(args)
     if options and options[-1] in AREAS:
         area = options.pop()
         if options and options[-1] == "--area":
@@ -211,6 +213,11 @@ def stage_arguments(line):
                              f"or {DREAMON_SLASH} area {verb} {area} for the earlier workflow.")
     else:
         area = None
+    if verb in ("run", "analyse", "propose", "implement", "fix", "review") and options[:1] == ["--finding"]:
+        require(len(options) in (2, 4) and re.fullmatch(r"[a-zA-Z0-9._:-]+", options[1])
+                and (len(options) == 2 or options[2] == "--revision" and re.fullmatch(r"[a-f0-9]{64}", options[3])),
+                f"Use {verb} --finding FINDING_ID [--revision REVISION] [--area AREA]")
+        return (verb, *options, *([area] if area else []))
     if options:
         from .dreamon_run import STAGES
         from .dreamon_assistance import FLAGS

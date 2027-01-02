@@ -590,24 +590,43 @@ def investigate(store, row, *, seconds=2, stop=None, journal_recalls=None):
     return result
 
 
-def find_records(store, sources, term, *, seconds, stop=None):
-    """Search the named knowledge bases for one term through the permitted reader. Return the exact references."""
-    reply = investigate(store, dict(revision=None, scope=dict(knowledge=dict(sources=list(sources), term=term))),
-                        seconds=seconds, stop=stop)
-    catalogue = reply.get("catalogue") or {}
-    discovery = catalogue.get("discovery") or {}
-    matches = []
-    for match in discovery.get("matches") or ():
-        expand = match.get("expand") or {}
-        inputs = expand.get("arguments") or {}
-        if expand.get("tool") in PINNED_READS and isinstance(inputs.get("id"), str):
-            revision = f":{inputs['rev']}" if type(inputs.get("rev")) is int else ""
-            matches.append(dict(locator=f"knowledge:{match.get('kb')}:{expand['tool']}:{inputs['id']}{revision}",
-                                text=match.get("excerpt")))
-    status = discovery.get("status") or catalogue.get("status") or reply.get("status")
-    complete = status == "candidates require applicability review" and not discovery.get("continuation")
-    return dict(status=status, matches=matches, complete=complete,
-                unavailable=[row for row in catalogue.get("sources") or ()])
+def find_records(store, sources, term, *, seconds, stop=None, continuation=None):
+    """Follow the permitted catalogue cursor and keep the exact query when a search has a remainder."""
+    query = dict(sources=list(sources), term=term, operation_version="1")
+    deadline = time.monotonic() + seconds
+    matches, seen, pages, unavailable = {}, set(), [], []
+    status, complete = "time budget exhausted", False
+    while (remaining := deadline - time.monotonic()) > 0 and not (stop and stop()):
+        reply = investigate(store, dict(revision=None, scope=dict(knowledge={
+            **query, **({"continuation": continuation} if continuation else {})})), seconds=remaining, stop=stop)
+        catalogue = reply.get("catalogue") or {}
+        discovery = catalogue.get("discovery") or {}
+        unavailable = catalogue.get("sources") or []
+        status = discovery.get("status") or catalogue.get("status") or reply.get("status")
+        for match in discovery.get("matches") or ():
+            expand = match.get("expand") or {}
+            inputs = expand.get("arguments") or {}
+            if expand.get("tool") in PINNED_READS and isinstance(inputs.get("id"), str):
+                revision = f":{inputs['rev']}" if type(inputs.get("rev")) is int else ""
+                locator = f"knowledge:{match.get('kb')}:{expand['tool']}:{inputs['id']}{revision}"
+                matches.setdefault(locator, dict(locator=locator, text=match.get("excerpt")))
+        if discovery.get("page"):
+            pages.append(discovery["page"])
+        next_page = discovery.get("continuation")
+        if not next_page:
+            complete = (status == "candidates require applicability review" and not unavailable
+                        and not discovery.get("gaps") and not (discovery.get("page") or {}).get("has_more"))
+            continuation = None
+            break
+        signature = digest(next_page)
+        if signature in seen:
+            status = "catalogue cursor did not advance"
+            break
+        seen.add(signature)
+        continuation = next_page
+    return dict(status=status, matches=list(matches.values()), complete=complete, unavailable=unavailable,
+                pages=pages, continuation=None if complete else dict(query=query, cursor=continuation,
+                                                                     remainder="unknown" if not continuation else None))
 
 
 def read_record(store, kb, tool, ident, *, revision=None, seconds):

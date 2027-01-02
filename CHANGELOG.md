@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DreamOn drafts recommendations from partial evidence, records operation-specific prerequisites and continues independent findings after a correction or capture gap. Batch reports retain finding and helper coverage, exact continuations and the recovery operation for a saved proof or local report.
+
 - DreamOn continues with verified project-log ranges after a damaged segment, reuses compacted ranges on retry, and preserves unreadable run receipts and their effect ownership.
 
 - Add an interruption report for failed, blocked and stopped work.

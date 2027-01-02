@@ -72,6 +72,55 @@ class LoopTest(Project):
 
 
 class ManualRun(LoopTest):
+    def test_damaged_queue_body_keeps_independent_finding_and_original_bytes(self):
+        self.call("off", "agents")
+        self.supply("first", "independent")
+        self.call("consolidate")
+        ident = self.rows()["first"]["id"]
+        with closing(runner.database(self.store, True)) as db, db:
+            db.execute("UPDATE work SET body=? WHERE id=?", ("{truncated", ident))
+        reply = self.call("run")
+        self.assertEqual(reply["examined"], 2)
+        self.assertTrue(self.rows()["independent"]["proposal"]["draft"])
+        with closing(runner.database(self.store, False)) as db:
+            retained, = db.execute("SELECT body FROM damaged_work WHERE id=?", (ident,)).fetchone()
+        self.assertEqual(retained, "{truncated")
+
+    def test_exact_stage_selection_does_not_change_the_other_finding(self):
+        self.call("off", "agents")
+        self.supply("first", "independent")
+        self.call("consolidate")
+        selected = self.rows()["first"]
+        row = dict(finding=selected["id"], revision=selected["revision"])
+        stale = self.call("analyse", "--finding", row["finding"], "--revision", "obsolete", "project")
+        self.assertEqual(stale["stop"], "selected_finding_unavailable")
+        analysed = self.call("analyse", "--finding", row["finding"], "--revision", row["revision"], "project")
+        self.assertEqual(analysed["iterations"][0]["stages"], ["analyse"])
+        self.assertEqual({name: item["position"] for name, item in self.rows().items()}, {"first": 2, "independent": 1})
+
+    def test_failed_callback_preserves_attempts_and_recovers_the_local_report(self):
+        self.call("off", "agents")
+        self.supply("first", "independent")
+        calls = []
+
+        def deliver(report):
+            calls.append(report)
+            if len(calls) == 1:
+                raise OSError("receiver acknowledgement unavailable")
+
+        reply = self.call("run", deliver=deliver)
+        report = self.call("report", reply["batch_id"])
+        self.assertEqual(reply["examined"], 2)
+        self.assertEqual(report["coverage"]["observed_finding_revisions"], 2)
+        self.assertEqual(report["batch"]["report_recovery"][0]["delivery"]["state"], "unknown")
+        iteration = calls[0]["id"]
+        markdown = self.root / calls[0]["paths"]["iteration"]
+        markdown.unlink()
+        rebuilt = self.call("recover-report", iteration)
+        self.assertTrue(markdown.is_file())
+        self.assertEqual(rebuilt["delivery"]["id"], calls[0]["delivery_id"])
+        self.assertEqual(len(calls), 2)
+
     def test_a_blocked_finding_never_stops_the_next_one(self):
         self.call("off", "agents")
         self.supply("blocked", risk="safety")
@@ -207,6 +256,10 @@ class ManualRun(LoopTest):
         self.assertEqual({row["finding_id"] for row in attempts}, {row["id"] for row in self.rows().values()})
         self.assertEqual({row["outcome"] for row in attempts}, {"helper_waiting"})
         self.assertNotIn("iteration", attempts[100])
+        self.assertEqual(report["coverage"]["eligible_findings"], 101)
+        self.assertEqual(report["coverage"]["retained_attempts"], 101)
+        self.assertEqual(attempts[100]["draft_operation"], attempts[0]["draft_operation"])
+        self.assertIn("source_evidence", attempts[100])
         self.assertEqual({row["outcome"] for row in report["helper_decisions"] if row["source"] == "finding"},
                          {"explicit_zero"})
         self.call("run", "--helpers", "1")

@@ -232,6 +232,27 @@ class CaptureTests(unittest.TestCase):
         self.add(event_id="next", kind="operation", operation="measure", status="FAILED")
         self.assertEqual(self.launcher("capture", "collect")["collected"], 1)
 
+    def test_collection_replays_only_the_damaged_complete_frame(self):
+        self.launcher("capture", "on")
+        self.add(event_id="first", kind="operation", operation="measure", status="FAILED")
+        self.add(event_id="gap", kind="operation", operation="measure", status="FAILED")
+        self.add(event_id="last", kind="operation", operation="measure", status="FAILED")
+        first, gap, last = self.events_file.read_bytes().splitlines(keepends=True)
+        damaged = gap.replace(b'"event_id"', b'"event-ix"')
+        self.assertNotEqual(damaged, gap)
+        self.events_file.write_bytes(first + damaged + last + b"ENGSK")
+        initial = self.launcher("capture", "collect")
+        self.assertEqual(initial["collected"], 2)
+        self.assertEqual(initial["coverage"]["contiguous"], len(first))
+        self.assertEqual(initial["coverage"]["verified_ranges"], [[0, len(first)], [len(first + gap), len(first + gap + last)]])
+        self.assertEqual(initial["coverage"]["partial_start"], len(first + gap + last))
+        self.events_file.write_bytes(first + gap + last)
+        retry = self.launcher("capture", "collect")
+        self.assertEqual(retry["collected"], 1)
+        self.assertEqual(retry["coverage"]["pending"], [])
+        self.assertEqual(retry["coverage"]["contiguous"], len(first + gap + last))
+        self.assertCountEqual([row["event_id"] for row in self.entries()], ["first", "gap", "last"])
+
     def test_parallel_collections_add_each_entry_once(self):
         self.launcher("capture", "on")
         for number in range(30):

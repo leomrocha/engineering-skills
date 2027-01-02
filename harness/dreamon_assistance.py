@@ -173,7 +173,7 @@ def _milestone_receipts(db, ident):
     """, (ident,))}
 
 
-ANSWER_LIMIT = 3
+ROLES = {"investigate": "analyst", "propose": "proposal_author", "fix": "independent_reviewer"}
 
 
 def finding_key(row):
@@ -192,7 +192,7 @@ def missing_items(row):
 SAME_CAUSE = "same_cause_as"
 
 
-def answer_format(items):
+def answer_format(items, role=None):
     """State the typed return of one helper answer."""
     fields = {item["field"]: dict(value=item["value"], source="one locator", quote="the exact text at this source")
               for item in items if item.get("field")}
@@ -201,13 +201,18 @@ def answer_format(items):
                              quote="the exact text at this source")
     return dict(
         fields=fields,
+        claim_format=dict(version=1, role=role, claims=[dict(
+            target="finding ID and revision", field="one requested field", value="source-supported candidate",
+            source="permitted locator", quote="exact source text", conditions="applicable conditions",
+            competing_interpretation="alternative explanation or null")]),
         locators=["log:SEGMENT:LINE", "PROJECT/RELATIVE/FILE:LINE", "commit:HASH", "knowledge:KB:TOOL:ID"],
         rules=["Give one source and one quoted text for each field.",
                "The quoted text starts on the named line of a file.",
                "Leave out a field without a source. The program then keeps the item as missing."])
 
 
-def delivery(store, row, pending, *, state=None, include_received=False, material=False, refuse=None):
+def delivery(store, row, pending, *, state=None, include_received=False, material=False, refuse=None,
+             material_offset=0, material_revision=None):
     """Offer the exact current investigation to the authorized record receiver.
 
     `material` adds the readable evidence. The receipt covers the question and the references, not this copy.
@@ -241,13 +246,14 @@ def delivery(store, row, pending, *, state=None, include_received=False, materia
             refuse("evidence_restricted")
         return None
     items = missing_items(row)
-    result = dict(packet, receipt=digest(packet), stage=pending["stage"], missing_items=items,
-                  answer_format=answer_format(items),
+    role = ROLES[pending["stage"]]
+    result = dict(packet, receipt=digest(packet), stage=pending["stage"], role=role, missing_items=items,
+                  answer_format=answer_format(items, role),
                   return_operation=dict(command="eng_sk record", envelope="dreamon_advice"),
                   read_operation=f"eng_sk /eng_sk_dreamon review --assignment {ident}")
     if material:
         from .dreamon_evidence import local_search
-        result["material"] = dict(local_search(store).material(row),
+        result["material"] = dict(local_search(store).material(row, offset=material_offset, expected=material_revision),
                                   searches=((row.get("investigation") or {}).get("local_search") or {}).get("searches", []))
         checked = project_evidence(result["material"], texts=False)
         if checked != result["material"]:
@@ -327,7 +333,8 @@ def contribution(store, row, pending, answer, *, delegated=None):
         candidate = answer["correction"]
         require(outcome in ("answer", "discovered_source") and answer.get("source")
                 and answer.get("counterexample", "").strip() and pending["stage"] in ("investigate", "propose")
-                and type(candidate) is dict and set(candidate) == {"patch_sha256", "checkpoint", "checks"}
+                and type(candidate) is dict and set(candidate) - {"patch_path"} == {"patch_sha256", "checkpoint", "checks"}
+                and ("patch_path" not in candidate or isinstance(candidate["patch_path"], str))
                 and HEX.fullmatch(str(candidate["patch_sha256"])) and isinstance(candidate["checkpoint"], str)
                 and len(candidate["checkpoint"]) in (40, 64)
                 and all(c in "0123456789abcdef" for c in candidate["checkpoint"]),
@@ -339,7 +346,9 @@ def contribution(store, row, pending, answer, *, delegated=None):
         from .dreamon_effect import _check_roles
         earlier = answer["already_corrected"]
         require(outcome == "answer" and "correction" not in answer and pending["stage"] in ("investigate", "propose")
-                and type(earlier) is dict and earlier.keys() - {"source", "quote"} in ({"commit", "test"}, {"patch_sha256", "test"})
+                and type(earlier) is dict and earlier.keys() - {"source", "quote", "patch_path"} in (
+                    {"commit", "test"}, {"patch_sha256", "test"})
+                and ("patch_path" not in earlier or "patch_sha256" in earlier and isinstance(earlier["patch_path"], str))
                 and re.fullmatch(r"[a-f0-9]{64}" if "patch_sha256" in earlier else r"[a-f0-9]{40}|[a-f0-9]{64}",
                                  str(earlier.get("commit") or earlier.get("patch_sha256"))), "invalid earlier correction")
         _check_roles(dict(failure=earlier["test"]), scoped=True)
@@ -364,6 +373,25 @@ def contribution(store, row, pending, answer, *, delegated=None):
     if typed is not None:
         require(packet is not None, "typed fields need the current assignment receipt")
         checks = check_answer(store, row, typed, issued_position(store, pending["assignment"]))
+    if "claims" in answer:
+        require(packet is not None and answer.get("claim_version") == 1 and answer.get("role") == ROLES[pending["stage"]]
+                and isinstance(answer["claims"], list), "claim return differs from the assignment role or version")
+        issued = issued_position(store, pending["assignment"])
+        claim_checks = []
+        for claim in answer["claims"]:
+            result = dict(result="UNKNOWN", reason="claim needs the assigned finding, revision, field and applicable conditions")
+            if (isinstance(claim, dict) and claim.get("target") == {"finding": row["id"], "revision": row["revision"]}
+                    and isinstance(name := claim.get("field"), str)
+                    and isinstance(claim.get("conditions", {}), dict)):
+                given = {k: claim.get(k) for k in ("value", "source", "quote")}
+                assessed = check_answer(store, row, {name: given}, issued)
+                result = assessed["field_checks"].get(name, result)
+            claim_checks.append(dict(claim=claim, check=result))
+        checks.setdefault("finding", finding_key(row))
+        checks.setdefault("group", row.get("assistance_group"))
+        checks.setdefault("fields", {})
+        checks.setdefault("field_checks", {})
+        checks.update(claim_checks=claim_checks, issued=issued, role=answer["role"], claim_version=1)
     return dict(assignment=pending["assignment"], references=refs, authority="NONE",
                 route="unverified delegation" if delegated is not None else "current agent",
                 status="requires independent check", **{k:answer[k] for k in fields},
@@ -477,10 +505,13 @@ def investigation_questions(row):
 
 def proposal_state(row, proposal, dispositions, questions):
     """Update readiness and its continuation fingerprint from the rebuilt proposal."""
+    from kb.dreamon_analysis import EFFECT_OPERATIONS, operation_assessment
+
     complete = bool(dispositions) and all(d["disposition"] == "VERIFIED_REMEDY" for d in dispositions)
     if complete and not row.get("observation_gaps") and not proposal["contradictions"]:
         wait = "verified_remedy"
-    elif proposal["contradictions"] or any(d["disposition"] == "CONFLICT" for d in dispositions):
+    elif (operation_assessment(row, proposal, "implement")["result"] == "CONFLICT"
+          or any(d["disposition"] == "CONFLICT" for d in dispositions)):
         wait = "resolve_conflict"
     elif row.get("valid_exception") is True and proposal.get("reasoning") and row.get("evidence"):
         wait = "justified_no_action"
@@ -499,7 +530,17 @@ def proposal_state(row, proposal, dispositions, questions):
         inputs.append(proposal["checked_sources"])
     if proposal.get("sources"):
         inputs.append(proposal["sources"])
+    if (draft := proposal.get("draft")) and draft.get("recommendation"):
+        inputs.append([draft["recommendation"], draft["remedy"], draft["candidate_cause"]])
     proposal["wake_on"] = digest(inputs)
+    previous = (row.get("proposal") or {}).get("assessment") or {}
+    assessments = {operation: operation_assessment(
+        row, proposal, operation, scoped=operation != "implement")
+        for operation in ("draft", "compare_sources", "claim_economic_benefit", *EFFECT_OPERATIONS)}
+    revision = digest(assessments)
+    prior = previous.get("revision")
+    proposal["assessment"] = dict(version=1, revision=revision, operations=assessments,
+                                  previous=previous.get("previous") if revision == prior else prior)
     return wait
 
 
@@ -514,7 +555,7 @@ def supplied_investigation(row):
         for name in DERIVED:
             investigation.pop(name, None)
         investigation.update(base)
-    for name in ("fields", "refused_fields"):
+    for name in ("fields", "refused_fields", "field_candidates", "field_conflicts"):
         investigation.pop(name, None)
     return investigation
 
@@ -536,9 +577,12 @@ def add_fields(investigation, fields):
             investigation.setdefault("scope", field["value"])
         elif name == "first_cause":
             step = field["value"]["step"]
-            checks[step] = dict(result="FAIL", evidence=[field["source"]], applicability="required",
-                                reason=field["value"]["text"])
-            dependencies[step] = []
+            investigation["reported_first_failure"] = field
+            if step not in checks:
+                checks[step] = dict(result="FAIL", evidence=[field["source"]], applicability="required",
+                                    reason=field["value"]["text"])
+                if step in CAUSE_STEPS and CAUSE_STEPS.index(step) > 0:
+                    dependencies[step] = list(CAUSE_STEPS[:CAUSE_STEPS.index(step)])
         elif name in PROPOSAL_FIELDS:
             remedy.setdefault(name, field["value"])
     investigation.update(remedy=remedy, checks=checks, dependencies=dependencies, fields=fields)
@@ -550,19 +594,23 @@ def checked_fields(store, state, row, missing, facts, investigation):
     from .dreamon_evidence import local_search
 
     asked = {item["field"] for item in describe_missing(missing) if item.get("field")}
-    fields, refused = {}, {}
+    fields, refused, candidates = {}, {}, {}
     search, named = local_search(store), None
     present = {step for step, check in (investigation.get("checks") or {}).items()
                if isinstance(check, dict) and check.get("result") is not None}
     for fact in facts:
         if fact["field"] in asked and search.check(row, fact["source"], fact["quote"])["result"] == "PASS":
-            fields[fact["field"]] = dict({key: fact[key] for key in ("value", "source", "quote")}, origin="project log")
+            candidates.setdefault(fact["field"], []).append(dict(
+                {key: fact[key] for key in ("value", "source", "quote")}, origin="project log",
+                conditions=fact.get("conditions") or {}))
     for ident, saved in typed_answers(state, row):
         for name, check in saved["field_checks"].items():
             if check["result"] != "PASS" and name in asked and saved["finding"] == finding_key(row):
                 refused[name] = check["reason"]
-        for name, field in saved["fields"].items():
-            if name not in asked or name in fields:
+        checked_claims = [(entry["claim"]["field"], dict(entry["claim"], source=entry["check"]["locator"]))
+                          for entry in saved.get("claim_checks", ()) if entry["check"]["result"] == "PASS"]
+        for name, field in [*saved["fields"].items(), *checked_claims]:
+            if name not in asked:
                 continue
             if name == "first_cause" and field["value"]["step"] in present:
                 refused[name] = "the investigation already holds a result for the step " + field["value"]["step"]
@@ -574,9 +622,28 @@ def checked_fields(store, state, row, missing, facts, investigation):
                                  named={**named, **dict.fromkeys(saved.get("evidence_files", ()), [])},
                                  issued=saved.get("issued", {}))
             if found["result"] == "PASS":
-                fields[name] = dict(field, origin="helper answer", assignment=ident)
+                candidates.setdefault(name, []).append(dict(field, origin="helper answer", assignment=ident,
+                                                           conditions=field.get("conditions") or {}))
             else:
                 refused[name] = found["reason"]
+    contradictions = []
+    scope = row.get("scope") or investigation.get("scope") or {}
+    for name, options in candidates.items():
+        applicable = [item for item in options if all(scope.get(key) in (value, None)
+                                                     for key, value in item["conditions"].items())]
+        groups = {}
+        for item in applicable:
+            groups.setdefault(digest(item["conditions"]), []).append(item)
+        disagreements = [group for group in groups.values() if len({digest(item["value"]) for item in group}) > 1]
+        for conflict in disagreements:
+            contradictions.append(dict(field=name, target=dict(finding=row["id"], revision=row["revision"]),
+                                       conditions=conflict[0]["conditions"], claims=conflict))
+        if applicable and len({digest(item["value"]) for item in applicable}) == 1:
+            fields[name] = applicable[0]
+        elif applicable:
+            refused[name] = "the candidate claims disagree or require different conditions"
+    investigation["field_candidates"] = candidates
+    investigation["field_conflicts"] = contradictions
     return fields, {name: reason for name, reason in refused.items() if name not in fields}
 
 
@@ -622,11 +689,11 @@ def correction_question(store, row):
     """Name the reason of the last refused correction, so the next helper changes the patch."""
     if not row.get("corrections"):
         return CORRECTION
-    reason = list(row["corrections"].values())[-1]["reason"].replace(str(store.project) + "/", "")[:1000]
+    reason = list(row["corrections"].values())[-1]["reason"].replace(str(store.project) + "/", "")
     return f"{CORRECTION} DreamOn refused correction {len(row['corrections'])}: {reason}"
 
 
-def item_question(proposal, answers):
+def item_question(proposal):
     """Name the missing items that a helper can supply. The question changes with the items and the answer count."""
     from kb.dreamon_analysis import describe_missing
 
@@ -634,7 +701,7 @@ def item_question(proposal, answers):
     if not names:
         return "compare alternatives against the protected behavior"
     question = "Supply each missing item with its source: " + "; ".join(names) + "."
-    return question + (f" This is answer {answers + 1} of {ANSWER_LIMIT}." if answers else "")
+    return question
 
 
 def investigate(store, row, *, retrieval=None, groups=None, correct=None):
@@ -663,21 +730,38 @@ def investigate(store, row, *, retrieval=None, groups=None, correct=None):
     if not investigation.get("alternatives"):
         investigation["alternatives"] = ["check an existing remedy", "obtain the missing evidence"]
     investigation.setdefault("source_claims", row.get("evidence", []))
-    if "checks" not in investigation:
-        investigation.update(checks={}, dependencies={})
-        for item in row.get("observations", []):
-            for receipt in item.get("verification_receipts", []):
-                if receipt.get("properties", {}).get("applicability") == "MATCH":
-                    key = "execution." + digest([item["id"], receipt["evidence"]])
-                    investigation["checks"][key] = dict(result=receipt["result"], evidence=receipt["evidence"],
-                                                        applicability="required", reason="direct caller check")
-                    investigation["dependencies"][key] = []
+    checks = dict(investigation.get("checks") or {})
+    dependencies = investigation.get("dependencies")
+    if not isinstance(dependencies, dict):
+        from kb.dreamon_analysis import CAUSE_STEPS
+
+        dependencies = {step: list(CAUSE_STEPS[:index]) for index, step in enumerate(CAUSE_STEPS) if step in checks}
+    investigation.update(checks=checks, dependencies=dict(dependencies))
+    for item in row.get("observations", []):
+        for receipt in item.get("verification_receipts", []):
+            if receipt.get("properties", {}).get("applicability") == "MATCH":
+                key = "execution." + digest([item["id"], receipt["evidence"]])
+                investigation["checks"].setdefault(key, dict(result=receipt["result"], evidence=receipt["evidence"],
+                                                              applicability="required", reason="direct caller check"))
+                investigation["dependencies"].setdefault(key, [])
+    if policy_allows(store, state):
+        owner = digest([store.key, store.actor, store.session])
+        advice = state.get("dreamon_advice", {})
+        reports = [(ident, answer["text"]) for ident in (req.get("assignment") for req in earlier)
+                   if isinstance(answer := advice.get(ident), dict) and answer.get("receiver") == owner
+                   and isinstance(answer.get("text"), str)
+                   and answer.get("gap_revision") == _gap_revision(row)]
+        if reports and (leads := local_search(store).earlier_remedy_leads(row, reports)):
+            investigation["earlier_remedies"] = leads
     first, = propose([dict(row, investigation=investigation)])
     fields = {}
     if (first["proposal"]["missing"] and row.get("valid_exception") is not True
             and policy_allows(store, state)):
         # Code reads the local sources before any helper receives a question.
-        investigation["local_search"], facts = local_search(store).search(dict(row, investigation=investigation))
+        search_input = dict(investigation)
+        if old_search := (given.get("investigation") or {}).get("local_search"):
+            search_input["local_search"] = old_search
+        investigation["local_search"], facts = local_search(store).search(dict(row, investigation=search_input))
         fields, refused = checked_fields(store, state, row, first["proposal"]["missing"], facts, investigation)
         if refused:
             investigation["refused_fields"] = refused
@@ -695,20 +779,21 @@ def investigate(store, row, *, retrieval=None, groups=None, correct=None):
     wait = proposal_state(row, proposal, result["observation_dispositions"], questions)
     needs = wait in ("resolve_conflict", "evidence_required")
     gap_question = next((q["lookup"] for q in questions if q["wake"] == "matching journal revision"), None)
-    answers = len([saved for _, saved in typed_answers(state, row) if saved["finding"] == finding_key(row)])
-    question = gap_question or item_question(proposal, answers)
+    question = gap_question or item_question(proposal)
     if correct and (wait == "evidence_required" or wait == "check_grant" and correct == "run"):
         patch = correction_question(store, row)
         question, needs = f"{patch} {question}" if wait == "evidence_required" else patch, True
     stage = "investigate" if gap_question or not proposal["first_cause"] else "propose"
+    if needs:
+        previous = given.get("proposal") or {}
+        diagnostics = investigation.get("refused_fields") or {}
+        content = digest([proposal["wake_on"], diagnostics])
+        question += f" Evidence revision {content}."
+        if previous.get("wake_on") == proposal["wake_on"] and diagnostics:
+            question += " Open the cited source and supply the missing quotation."
     result["assistance"] = [request(store, row, name, question if needs and name == stage else None, state=state)
                             for name in ("investigate", "propose")]
     waiting = next((req for req in result["assistance"] if req.get("assignment") or req.get("confirmation")), None)
-    refused = len(row.get("corrections") or ())
-    if waiting is not None and max(answers, refused) >= ANSWER_LIMIT and (refused or not gap_question):
-        waiting.clear()
-        waiting.update(stage=stage, mode="on", outcome="answer_limit", calls=0, authority="NONE",
-                       reason=f"the program read {answers} answers and refused {refused} corrections for this finding revision")
     result["assistance_group"] = group_key(row)
     if read := [ident for ident, _ in typed_answers(state, row)]:
         investigation["answers_read"] = read
@@ -746,10 +831,12 @@ def investigate(store, row, *, retrieval=None, groups=None, correct=None):
                 result["assistance_receipts"][-1]["independent_outcome"] = "PASS" if accepted else checked["result"]
             if checked.get("result") == "PASS" and "field_checks" not in saved:
                 checked_sources.append({key: checked[key] for key in ("locator", "source_digest")})
-            if checked.get("result") == "PASS" or accepted or saved["outcome"] in ("partial", "missing_source"):
+            if checked.get("result") == "PASS" or accepted:
                 req["outcome"] = "advice_used"
             else:
                 req["reason"] = checked["reason"]
+                if saved["outcome"] in ("partial", "missing_source"):
+                    req["outcome"] = "partial_return"
             if "field_checks" in saved:
                 req["fields"] = dict(accepted=accepted, missing=[
                     entry for entry in field_report(saved)["missing"] if entry["field"] not in accepted])
@@ -856,7 +943,7 @@ def _head(store):
     return found.stdout.strip() if found.returncode == 0 else None
 
 
-def read_assignment(store, ident):
+def read_assignment(store, ident, *, material_offset=0, material_revision=None):
     """Read only one pending question. A read neither reserves nor confirms a launch."""
     from contextlib import closing
     import re
@@ -873,15 +960,20 @@ def read_assignment(store, ident):
         row, fresh = _current_assignment(store, db, run, packet)
         if names := dreamon_run.same_bug(db, row):
             row = dict(row, same_bug=names)
-        fresh = delivery(store, row, next(req for req in row["assistance"] if req.get("assignment") == ident), material=True)
+        fresh = delivery(store, row, next(req for req in row["assistance"] if req.get("assignment") == ident), material=True,
+                         material_offset=material_offset, material_revision=material_revision)
     context = {key: value for key in ("item", "check") if isinstance(value := row.get(key), str)}
     if names:
         context["same_bug"] = names
+    page = fresh["material"].get("page") or {}
+    if page.get("next_offset") is not None:
+        page["continuation"] = f"{fresh['read_operation']} --material {page['next_offset']} {page['revision']}"
     optional = {}
     if (run.get("trigger") == "manual" and not run.get("reservation") and run.get("action") == "run"
             and fresh["stage"] in ("investigate", "propose")
             and settings(store.snapshot(), row["area"])["propose"]["mode"] == "on"):
-        optional["correction_format"] = dict(patch=f"tmp/{ident}.patch", authority="NONE",
+        optional["correction_format"] = dict(patch=f"tmp/{ident}.patch",
+            worker_patch=f"tmp/{ident}/PROPOSAL.patch", worker_patch_field="patch_path", authority="NONE",
             checkpoint=_head(store), test="tests.test_MODULE.CLASS.test_NAME", required=["source", "counterexample", "correction.patch_sha256", "correction.checkpoint",
                       "correction.checks.failure"],
             already_corrected=dict(commit="the complete hash of the commit that corrected this finding",
@@ -1192,6 +1284,7 @@ def receive(store, answer, *, host=None):
                         executed = events.get("executed")
                         if executed and events.get("dispatched") == executed:
                             checked["host_execution"] = digest([run["id"], packet["receipt"], executed])
+                            checked["host_worker"] = executed["worker"]
 
         replies = state.setdefault("dreamon_advice", {})
         require(replies.setdefault(req["assignment"], checked) == checked, "conflicting return")
@@ -1252,8 +1345,13 @@ def fix_review(store, row, state=None):
         return aid, "agent evidence required"
     if answer.get("counterexample") != remedy.get("counterexample"):
         return dict(aid, outcome="advice_requires_check"), "counterexample differs from the reviewed repair"
-    if remedy.get("independent_agent_required") and not answer.get("host_execution"):
-        return dict(aid, outcome="advice_requires_check"), "independent host receipt required"
+    if remedy.get("independent_agent_required"):
+        worker = answer.get("host_worker")
+        author = remedy.get("author") or row.get("correction_author")
+        if not answer.get("host_execution") or not worker or not author:
+            return dict(aid, outcome="advice_requires_check"), "independent host receipt and correction author required"
+        if worker == author:
+            return dict(aid, outcome="advice_requires_check"), "the correction author cannot verify the same correction"
     return dict(aid, outcome="check_at_replay", evidence=digest(answer)), None
 
 

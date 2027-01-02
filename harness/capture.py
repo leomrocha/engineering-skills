@@ -410,18 +410,40 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
     from .failure_observation import recover
 
     recovery = recover(store)
-    raw = incidents.read_capture(store)
+    capture_bytes = incidents.read_capture(store)
     # The capture appends complete lines. A line without its end waits for the next call.
-    raw = raw[:raw.rfind(b"\n") + 1]
+    raw = capture_bytes[:capture_bytes.rfind(b"\n") + 1]
     book, place = logbook(), setting["path"].name
-    rows = [(event, end) for event, _, end in incidents.frames(raw) if event and event.get("project") == store.key]
+    rows, diagnostics, seen_events = [], {}, {}
+
+    def diagnose(end, reason, event=None, kind="frame"):
+        start = raw.rfind(b"\n", 0, end - 1) + 1
+        diagnostics[end, kind] = dict(start=start, end=end, reason=reason, kind=kind, event=event,
+                                      sha256=digest(raw[start:end]))
+
+    for event, error, end in incidents.frames(raw):
+        if error:
+            diagnose(end, error)
+        if event and event.get("project") == store.key:
+            ident = event["event_id"]
+            if ident in seen_events and seen_events[ident] != event:
+                diagnose(end, "capture event ID has conflicting complete frames", ident, "conflict")
+            else:
+                seen_events[ident] = event
+                rows.append((event, end))
     def position(state):
         end = _position(state, setting, len(raw))
         cursor = state.get("collected") or {}
         slot = cursor.get("slot", float("inf")) if cursor.get("bytes") == end else float("inf")
         return end, slot
 
-    start, start_slot = position(_log_state(setting))
+    initial = _log_state(setting)
+    start, start_slot = position(initial)
+    coverage = initial.get("capture_coverage") or {}
+    retry_ends = {item["end"] for item in coverage.get("pending", ())
+                  if coverage.get("path") == place and item["end"] <= len(raw)}
+    retry_ends.update(item["end"] for item in initial.get("capture_pending", {}).values()
+                      if item["path"] == place and item["end"] <= len(raw))
     added, conflicts, reached, due = {}, [], len(raw), False
     delivered, warnings = [], []
 
@@ -436,21 +458,43 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
                 before_write()
             return work(log)
 
+    def save_diagnostics(log):
+        history = log.state.setdefault("capture_diagnostics", {})
+        records = {digest([place, item]): dict(path=place, **item) for item in diagnostics.values()}
+        if any(key not in history for key in records):
+            history.update(records)
+            log.state.setdefault("capture_pending", {}).update(records)
+            log.save()
+
+    entries_to_add = list(entries(rows, Path(store.project).name, setting["message_text"]))
+    for entry, end in entries_to_add:
+        if entry is None:
+            diagnose(end, "submission still awaits a route event", kind="submission")
+    if diagnostics:
+        open_log(save_diagnostics)
+
     last_end, slot = None, 0
-    for entry, end in entries(rows, Path(store.project).name, setting["message_text"]):
+    for entry, end in entries_to_add:
         slot = slot + 1 if last_end == end else 0
         last_end = end
-        if (end, slot) <= (start, start_slot):
+        if entry is None or ((end, slot) <= (start, start_slot) and end not in retry_ends):
             continue
-        if entry is None:
-            reached = max((event_end for _, event_end in rows if event_end < end), default=start)
-            break
 
         def add(log):
-            if position(log.state) >= (end, slot):
-                return {}, False      # Another call has added it.
+            previous = position(log.state) >= (end, slot)
+            if previous:
+                if end not in retry_ends:
+                    return {}, False
+                matches = [saved for _, saved in log.after(None) if saved.get("event_id") == entry["event_id"]]
+                if matches:
+                    original = book.storable(entry)[0]
+                    if any({key: value for key, value in saved.items() if key != "date"} != original
+                           for saved in matches):
+                        raise ValueError("retry event differs")
+                    return {}, False
             log.finish_boundary()
-            receipt = log.append(entry, book.tokenizer(log.state["reader"]), dict(path=place, bytes=end, slot=slot))
+            cursor = None if previous else dict(path=place, bytes=end, slot=slot)
+            receipt = log.append(entry, book.tokenizer(log.state["reader"]), cursor)
             return receipt, book.compaction_due(log)
 
         try:
@@ -459,6 +503,8 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
             if str(error) != "retry event differs":
                 raise
             conflicts.append(entry["event_id"])
+            diagnose(end, str(error), entry["event_id"], "conflict")
+            open_log(save_diagnostics)
             continue
         due = due or due_now
         if ref := receipt.get("ref"):
@@ -468,16 +514,35 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
             added[entry["kind"]] = added.get(entry["kind"], 0) + 1
 
     def store_position(log):
+        pending = sorted(diagnostics.values(), key=lambda item: (item["start"], item["end"], item["kind"]))
+        verified, cursor = [], 0
+        for item in pending:
+            if item["start"] > cursor:
+                verified.append([cursor, item["start"]])
+            cursor = max(cursor, item["end"])
+        if cursor < reached:
+            verified.append([cursor, reached])
+        latest = dict(path=place, pending=pending, verified_ranges=verified,
+                      contiguous=pending[0]["start"] if pending else reached,
+                      partial_start=reached if len(capture_bytes) > reached else None)
+        changed = log.state.get("capture_coverage") != latest
+        if log.state.get("capture_pending"):
+            log.state["capture_pending"] = {key: item for key, item in log.state["capture_pending"].items()
+                                            if item["path"] != place}
+            changed = True
         if _position(log.state, setting, len(raw)) < reached:
             log.state["collected"] = dict(path=place, bytes=reached)
+            changed = True
+        if changed:
+            log.state["capture_coverage"] = latest
             log.save()
-        return _position(log.state, setting, len(raw))
+        return latest
 
-    passed = open_log(store_position)
+    progress = open_log(store_position)
     result = dict(collected=sum(added.values()), kinds=added, log=str(setting["log"].relative_to(store.project)),
-                  waiting=sum(end > reached for _, end in rows))
+                  waiting=len(progress["pending"]) + (progress["partial_start"] is not None), coverage=progress)
     try:
-        if parts := incidents.compress_parts(store, passed):
+        if parts := incidents.compress_parts(store, progress["contiguous"]):
             result["compressed_parts"] = parts
     except (OSError, ValueError) as error:      # The raw part stays, and the next collection tries again.
         print(f"incident capture gap: compress an event part ({error})", file=sys.stderr, flush=True)
@@ -488,13 +553,13 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
     if recovery["delivered"] or recovery["pending"]:
         result["failure_recovery"] = recovery
     if accounting is not None:
-        from .state import digest, encode
+        from .state import encode
 
-        received = [event for event, end in rows if start < end <= reached]
+        received = [event for event, end in rows if end <= reached and (start < end or end in retry_ends)]
         ids = [event["event_id"] for event in received]
         accounting.update(inputs=len(ids), received=len(ids) + result["waiting"], examined=len(ids),
                           outputs=len(delivered), unique=len(set(ids)), duplicates=len(ids)-len(set(ids)),
-                          pending=result["waiting"], failed=len(conflicts), revision=digest(raw[start:reached]),
+                          pending=result["waiting"], failed=len(progress["pending"]), revision=digest(raw[start:reached]),
                           output_revision=digest(delivered), evidence=[ref for ref, _ in delivered],
                           bytes_read=reached-start, bytes_written=sum(len(encode(row)) for _, row in delivered))
     if due and dispatch:

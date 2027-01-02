@@ -36,7 +36,6 @@ SEARCH_CAPS = {"calls": "model_calls", "tokens": "tokens", "cost": "cost"}
 HELPERS = 10                # Helpers that work at one time. The option --helpers N of the caller replaces this number.
 FIXES = 5                   # Corrections that one run commits. `fixes` in the limits file or --fixes N replaces this number.
 HELPER_SECONDS = 3600       # An own process waits this time for the next helper answer. `helper_seconds` replaces it.
-HEAD_ATTEMPTS = 3           # Another commit during a check starts the check again. This is the number of checks.
 SCOPE = ("helpers", "corrections", "tests", "local commits")     # What the start of a DreamOn run permits.
 AUTOMATIC_FULL = "automatic-full"
 AUTOMATIC_SECONDS = 60      # Time of the process after one event in full mode. The limits file can hold another number.
@@ -58,6 +57,7 @@ ENDED = ("complete", "decision_required", "evidence_required", "resolve_conflict
          "review_controlled_research", "knowledge_pending", "independent_review_required", "authority_required",
          "answer_limit", "correction_refused", "file_with_open_change", "already_corrected", "recovered_effect",
          "reconcile_interruption", "analysis_complete")
+LOCAL_DEFERRALS = {"incomplete_log_evidence", "unresolved_run_ownership", "fix_limit", "proof_retry"}
 _ANSWER = f"record each answer with `eng_sk record`, then type `{COMMAND} run`"
 _SUPPLY = f"add the missing evidence to the finding, then type `{COMMAND} run`"
 _REVIEW = f"read the proposal with `{COMMAND} review`"
@@ -79,6 +79,8 @@ ACTIONS = dict(
     reconcile_effect=f"type `{COMMAND} run` to reconcile the interrupted correction",
     unresolved_run_ownership="verify the interrupted effect and restore the unreadable run receipt before retrying",
     incomplete_log_evidence="restore a verified copy of the pending log range before retrying the correction",
+    fix_limit="resume the affected correction with an available correction allowance",
+    proof_retry="restore the required test facility and retry the saved proof for this finding",
     unexamined=f"type `{COMMAND} run` to examine the next findings",
     focus_without_finding=f"type `{COMMAND} review --focus TEXT` with another file, folder, level, log reference or word",
 )
@@ -180,6 +182,14 @@ def database(store, write):
         CREATE INDEX IF NOT EXISTS helper_decisions_finding ON helper_decisions(area,id,revision);
         CREATE INDEX IF NOT EXISTS helper_decisions_batch ON helper_decisions(batch);
         CREATE TABLE IF NOT EXISTS blocked(run TEXT, area TEXT, id TEXT, reason TEXT, at REAL);
+        CREATE TABLE IF NOT EXISTS observation_trace(
+          receiver TEXT, observation TEXT, version TEXT, body TEXT,
+          PRIMARY KEY(receiver,observation,version));
+        CREATE TABLE IF NOT EXISTS finding_groups(
+          area TEXT, representative TEXT, revision TEXT, body TEXT, PRIMARY KEY(area,representative,revision));
+        CREATE TABLE IF NOT EXISTS damaged_work(
+          area TEXT, id TEXT, revision TEXT, body_digest TEXT, body TEXT, position INTEGER, trigger_seen INTEGER,
+          PRIMARY KEY(area,id,revision,body_digest));
         """)
     return db
 
@@ -214,8 +224,11 @@ def history(db, area=None, *, missing_rows=None):
 
 def _repair(row):
     proposal = row.get("proposal", {})
+    from kb.dreamon_analysis import operation_assessment
+
     return (proposal.get("status") == "REVIEW" and proposal.get("action") == "REPAIR"
             and proposal.get("implementation_candidate") is True
+            and operation_assessment(row, proposal, "implement")["result"] == "PASS"
             and not row.get("follow_up", {}).get("reuse_invalidated"))
 
 
@@ -512,7 +525,7 @@ def _request_of(row, *outcomes):
     return next((req for req in row.get("assistance") or () if req.get("outcome") in outcomes), None)
 
 
-_AWAITING = """FROM work w, json_each(w.body,'$.assistance') r
+_AWAITING = """FROM work w, json_each(CASE WHEN json_valid(w.body) THEN w.body ELSE '{}' END,'$.assistance') r
                WHERE w.position=3 AND json_extract(r.value,'$.outcome')='awaiting_agent'"""
 
 
@@ -558,7 +571,7 @@ def queue_counts(db, areas):
                     AND json_extract(body,'$.proposal.status')='REVIEW' AND json_extract(body,'$.proposal.action')='REPAIR'
                     AND NOT coalesce(json_extract(body,'$.follow_up.reuse_invalidated'),0) THEN 'implement'
                    ELSE 'review' END"""
-    queued = f"FROM work WHERE position<4 AND area IN ({marks})"
+    queued = f"FROM work WHERE json_valid(body) AND position<4 AND area IN ({marks})"
     for following_stage, gap, count in db.execute(
             f"SELECT {following}, json_extract(body,'$.proposal.information')='INCOMPLETE', count(*) {queued} GROUP BY 1,2",
             tuple(areas)):
@@ -602,10 +615,45 @@ def focus_result(db, focus, rows, missing, stops, fixes):
 def pending(db, areas, *, reconsider=False):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='work'").fetchone():
         return []
-    work = db.execute("SELECT area,position,body,trigger_seen FROM work WHERE position<4 OR "
-                      "(? AND position=4 AND json_extract(body,'$.proposal.disposition')='justified_no_action') "
+    work = db.execute("SELECT area,position,body,trigger_seen FROM work WHERE CASE WHEN json_valid(body) "
+                      "THEN json_type(body)='object' AND (position<4 OR "
+                      "(? AND position=4 AND json_extract(body,'$.proposal.disposition')='justified_no_action')) ELSE 0 END "
                       "ORDER BY rowid", (reconsider,))
     return [dict(json.loads(body), position=pos, fresh=not seen) for area, pos, body, seen in work if area in areas]
+
+
+def selected_work(db, areas, ident):
+    """Read the exact finding and disclose its representative separately when one exists."""
+    if not _table(db, "work"):
+        return []
+    selected = []
+    for area, position, body in db.execute(
+            "SELECT area,position,body FROM work WHERE id=? AND json_valid(body)", (ident,)):
+        if area not in areas:
+            continue
+        row = json.loads(body)
+        if not isinstance(row, dict):
+            continue
+        if position == OCCURRENCE:
+            position = row.get("occurrence_previous_position", 3 if row.get("proposal") else 1)
+        selected.append(dict(row, position=position))
+    return selected
+
+
+def damaged_work(db, areas):
+    """Isolate malformed queue bodies before any query tries to read their fields."""
+    for area, ident, revision, body, position, seen in db.execute(
+            "SELECT area,id,revision,body,position,trigger_seen FROM work WHERE CASE WHEN json_valid(body) "
+            "THEN json_type(body)<>'object' OR json_extract(body,'$.id') IS NOT id "
+            "OR json_extract(body,'$.revision') IS NOT revision ELSE 1 END").fetchall():
+        if area not in areas:
+            continue
+        signature = digest(body) if isinstance(body, bytes) else digest([body])
+        db.execute("INSERT OR IGNORE INTO damaged_work VALUES(?,?,?,?,?,?,?)",
+                   (area, ident, revision, signature, body, position, seen))
+        db.execute("DELETE FROM work WHERE area=? AND id=? AND body IS ?", (area, ident, body))
+        yield dict(area=area, id=ident, revision=revision, stage=STAGES[min(max(position + 1, 0), 4)],
+                   reason="queue body does not identify its stored finding and revision", sha256=signature)
 
 
 STAGE_WORDS = dict(consolidate="wait for consolidation", analyse="wait for the analysis", propose="wait for the proposal",
@@ -831,7 +879,15 @@ def _inspect(store, action, area, selector):
             others = occurrences(db, areas)
             rows = [dict(row, occurrence_ids=others[row["area"], row["id"]]) if (row["area"], row["id"]) in others else row
                     for row in pending(db, areas)]
+            trace = []
+            if owner_area_of(store) in areas and _table(db, "observation_trace"):
+                receiver = digest([store.key, store.actor, store.session])
+                trace = [json.loads(body) for body, in db.execute(
+                    "SELECT body FROM observation_trace WHERE receiver=? AND rowid IN ("
+                    "SELECT max(rowid) FROM observation_trace WHERE receiver=? GROUP BY observation) ORDER BY rowid",
+                    (receiver, receiver))]
             return dict(status="OK", pending=rows, decisions=decisions,
+                        observation_trace=trace,
                         pending_assignments=assistance.pending_deliveries(store, rows, state=state))
         selected_id = selector if selector and selector not in STAGES else None
         missing_rows = []
@@ -845,10 +901,27 @@ def _inspect(store, action, area, selector):
                 if saved:
                     from kb.dreamon_report import batch_report
 
-                    attempts = [json.loads(body) for body, in db.execute(
-                        "SELECT body FROM pass_findings WHERE batch=? ORDER BY sequence", (selected_id,))] \
-                        if _table(db, "pass_findings") else []
-                    return batch_report(json.loads(saved[0]), attempts,
+                    batch = json.loads(saved[0])
+                    attempts, damaged = [], []
+                    if _table(db, "pass_findings"):
+                        for seq, body in db.execute(
+                                "SELECT sequence,body FROM pass_findings WHERE batch=? ORDER BY sequence", (selected_id,)):
+                            try:
+                                attempt = json.loads(body, object_pairs_hook=unique_object)
+                                require(isinstance(attempt, dict) and attempt.get("sequence") == seq,
+                                        "attempt body does not match its stored sequence")
+                            except FAULTS as exc:
+                                damaged.append(dict(sequence=seq, reason=str(exc)))
+                            else:
+                                attempts.append(attempt)
+                    if damaged:
+                        batch["unreadable_attempts"] = damaged
+                    if batch.get("receiver") != digest([store.key, store.actor, store.session]):
+                        for attempt in attempts:
+                            attempt.pop("draft", None)
+                            attempt.pop("assessment", None)
+                            attempt.pop("source_evidence", None)
+                    return batch_report(batch, attempts,
                                         decisions=batch_helper_decisions(db, selected_id, attempts, state))
             require(runs, "unknown DreamOn iteration")
         report = render(store.project, runs, missing_rows=missing_rows)
@@ -1122,7 +1195,7 @@ def attach_investigation(folder, source, ident):
         if "observation_reviews" in extra:
             from .dreamon_evidence import apply_reviews
             require(source.get("observations"), "no journal observation to review")
-            apply_reviews(source, extra.pop("observation_reviews"))
+            apply_reviews(source, extra.pop("observation_reviews"), strict=False)
         source.update(extra)
 
 
@@ -1150,7 +1223,7 @@ def local_source(store, state, area, row):
 
 
 def sources(store, area, state, common, errors, compact=False, before_write=None, ended=frozenset(),
-            log_incomplete=False):
+            log_incomplete=False, observation_trace=None):
     """Use saved evidence only. A malformed row does not discard its neighbours. ended: the log references of ended groups. A
     row of the loop file that names only such references has ended too, also when the file still says not fixed."""
     if area == "knowledge":
@@ -1172,6 +1245,20 @@ def sources(store, area, state, common, errors, compact=False, before_write=None
     path = folder / "findings.jsonl"
     owned_area = area == ("engine" if (store.project / dreamon.TARGETS).is_file() else "project")
     local, scoped, resolved = [], {}, set()
+    dispositions = {}
+
+    def trace(row, destination, kind):
+        for observation in row.get("observations", ()):
+            ident = observation["id"]
+            trace = dict(observation["source"], actor=store.actor, session=store.session,
+                         observation_id=ident, disposition=kind, area=area,
+                         finding=destination["id"], finding_revision=destination.get("finding_revision"),
+                         reason=observation.get("mapping_gap") or observation.get("scope_gap"))
+            if ident in dispositions and dispositions[ident] != trace:
+                errors.append(f"observation {ident}: conflicting destinations")
+                trace = dict(trace, disposition="conflict", destinations=[dispositions[ident], trace])
+            dispositions[ident] = trace
+
     if owned_area:
         from . import dreamon_observations
         for row in common:
@@ -1224,6 +1311,7 @@ def sources(store, area, state, common, errors, compact=False, before_write=None
                             from .dreamon_evidence import finalize_checks
                             source = finalize_checks(store, state, source)
                             resolved.update(obs["id"] for obs in source["observations"])
+                            trace(source, source, "component")
                         else:
                             covered.update(row.get("refs", []))
                         yield source
@@ -1244,13 +1332,35 @@ def sources(store, area, state, common, errors, compact=False, before_write=None
         for row in local:
             if row.get("observations"):
                 remaining = [obs for obs in row["observations"] if obs["id"] not in resolved]
+                closed = [obs for obs in row["observations"]
+                          if obs["id"] in resolved and obs["id"] not in dispositions]
+                if closed:
+                    trace(dict(observations=closed), row, "closed_component")
                 row = dict(row, observations=remaining)
+                trace(row, row, "parent")
                 if not remaining and not row.get("observation_gaps"):
                     # Retain this parent in SQLite but retire it from the candidate queue.
                     row.update(eligible=False, journal_consumed=True)
             elif not row.get("observation_gaps") and set(row["refs"]).issubset(covered):
                 continue
             yield row
+        from .dreamon_evidence import unlinked_observations
+
+        for observation in unlinked_observations(store, state, dispositions):
+            if before_write is not None:
+                before_write()
+            source = dict(id=observation["id"], kind="failure", refs=[], observations=[observation],
+                          text=observation["statement"], evidence=observation["evidence"], scope=observation["scope"],
+                          observation_gaps=[dict(observation_id=observation["id"], log_ref=None,
+                                                 reason="no matching owned capture and project log reference")])
+            try:
+                row = local_source(store, state, area, source)
+                trace(row, row, "unresolved")
+                yield row
+            except FAULTS as exc:
+                errors.append(f"journal observation {observation['id']}: {exc}")
+        if observation_trace is not None:
+            observation_trace.update(dispositions)
 
 
 def work_revision(source):
@@ -1320,7 +1430,7 @@ def present_finding(store, area, ident, *, state=None, db=None, last=None):
     return rows.get((area, ident))
 
 
-def evidence(store, areas, state, compact, errors, permission=None, tools=None, mark=None):
+def evidence(store, areas, state, compact, errors, permission=None, tools=None, mark=None, observation_trace=None):
     """Read the findings of each area. `mark` receives the `input_mark` of the area with the project log, from before the read."""
     common = []
     owner_area = owner_area_of(store)
@@ -1368,7 +1478,8 @@ def evidence(store, areas, state, compact, errors, permission=None, tools=None, 
         try:
             for source in sources(store, area, state, common, errors, compact,
                                   before_write=before_write if permission is not None else None, ended=ended,
-                                  log_incomplete=area == owner_area and coverage.get("incomplete", False)):
+                                  log_incomplete=area == owner_area and coverage.get("incomplete", False),
+                                  observation_trace=observation_trace):
                 try:
                     ident = str(source["id"])
                     if source.get("investigation_error"):
@@ -1513,6 +1624,12 @@ def group_occurrences(store, db, area, rows, state):
             bug = members[0]
             db.execute("UPDATE work SET position=1, trigger_seen=0, body=json_remove(body,'$.occurrence_of') "
                        "WHERE area=? AND id=?", (area, bug))
+        if len(members) > 1:
+            membership = dict(representative=bug, members=[
+                dict(finding=ident, revision=found[ident]["revision"]) for ident in members],
+                reason="common reported cause and component")
+            db.execute("INSERT OR IGNORE INTO finding_groups VALUES(?,?,?,?)",
+                       (area, bug, digest(membership), encode(membership)))
         names = dict.fromkeys(name for ident in members if ident != bug and stored[ident] != 4 and ident not in held
                               for name in search.report_refs(found[ident]) or found[ident].get("refs")
                               or found[ident].get("evidence") or ()
@@ -1521,7 +1638,8 @@ def group_occurrences(store, db, area, rows, state):
             reports[bug] = list(names)
         for ident in members:
             if ident != bug and stored[ident] != 4 and ident not in held:
-                db.execute("UPDATE work SET position=?, trigger_seen=1, body=json_set(body,'$.occurrence_of',?) "
+                db.execute("UPDATE work SET position=?, trigger_seen=1, body=json_set(body,'$.occurrence_of',?,"
+                           "'$.occurrence_previous_position',coalesce(json_extract(body,'$.occurrence_previous_position'),position)) "
                            "WHERE area=? AND id=? AND (position<>? OR json_extract(body,'$.occurrence_of') IS NOT ?)",
                            (OCCURRENCE, bug, area, ident, OCCURRENCE, bug))
     earlier = dict(db.execute(
@@ -1541,6 +1659,22 @@ def group_occurrences(store, db, area, rows, state):
         else:
             row.pop("same_bug", None)
         db.execute("UPDATE work SET body=? WHERE area=? AND id=?", (encode(row), area, ident))
+
+
+def settle_group(db, row):
+    """Keep members with no applicable proof in the queue after the representative closes."""
+    for ident, body in db.execute(
+            "SELECT id,body FROM work WHERE area=? AND position=? AND json_valid(body) "
+            "AND json_extract(body,'$.occurrence_of')=?", (row["area"], OCCURRENCE, row["id"])).fetchall():
+        member = json.loads(body)
+        dispositions = member.get("observation_dispositions") or ()
+        verified = bool(dispositions) and all(item.get("disposition") == "VERIFIED_REMEDY" for item in dispositions)
+        position = 4 if verified and not member.get("observation_gaps") else 1
+        member["previous_representative"] = dict(finding=row["id"], revision=row["revision"],
+                                                 result="verified" if position == 4 else "own proof required")
+        member.pop("occurrence_of", None)
+        member.pop("occurrence_previous_position", None)
+        save_work(db, member, position, position == 4)
 
 
 def reopen_unproved(db, area):
@@ -1628,7 +1762,8 @@ def read_inputs(db, store, areas, compact, errors, permission=None, tools=None, 
     from .dreamon_evidence import documented_kind
 
     state, mark = store.snapshot(), {} if mark is None else mark
-    rows = evidence(store, areas, state, compact, errors, permission, tools, mark)
+    trace = {} if compact else None
+    rows = evidence(store, areas, state, compact, errors, permission, tools, mark, observation_trace=trace)
     if permission is not None:
         areas = [area for area in areas if permission(area) is None]
         rows = {key: row for key, row in rows.items() if key[0] in areas}
@@ -1670,6 +1805,9 @@ def read_inputs(db, store, areas, compact, errors, permission=None, tools=None, 
                            "WHERE cursor<>excluded.cursor", (area, cursor))
                 if area == owner_area_of(store):
                     save_mark(db, area, rows, {} if errors else mark)
+                    receiver = digest([store.key, store.actor, store.session])
+                    db.executemany("INSERT OR IGNORE INTO observation_trace VALUES(?,?,?,?)", (
+                        (receiver, ident, digest(item), encode(item)) for ident, item in trace.items()))
                 new.extend(area_new)
             else:
                 db.execute("ROLLBACK TO area_progress")
@@ -1916,7 +2054,8 @@ def collect_once(store, *, before_write=None):
     return reply, stage
 
 
-def prior_receipt(db, action, areas, claim, auto, budget, store=None, selected=None, *, damaged=None):
+def prior_receipt(db, action, areas, claim, auto, budget, store=None, selected=None, *, damaged=None,
+                  selected_revision=None):
     """Select only evidence that can affect this invocation, without reusing stale state."""
     if claim:
         return next(_runs(db, ident=claim["runner"]), None) if claim["runner"] else None
@@ -1930,6 +2069,7 @@ def prior_receipt(db, action, areas, claim, auto, budget, store=None, selected=N
     settings = store.snapshot() if store else {}
     return next((row for row in _open_runs(db, "interrupted", "effect_ready", "assistance_pending", damaged=damaged)
                  if _resumable(row, settings, receiver, action, areas)
+                 and (selected_revision is None or row.get("revision") == selected_revision)
                  and (selected is None or row.get("item") in selected)), None)
 
 
@@ -1945,14 +2085,15 @@ def _resumable(run, state, receiver, action, areas):
 
 @run_reader()
 def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, captured, claim=None, ticket=None,
-            selected=None, host_available=False, helpers=HELPERS, summary=None, fixes=0, wait_seconds=0, focus=(),
+            selected=None, selected_revision=None, host_available=False, helpers=HELPERS, summary=None, fixes=0, wait_seconds=0, focus=(),
             helper_mode="packet", helper_setting="default"):
     from kb.dreamon_analysis import analyse, propose
     from kb.dreamon_report import render
-    from .dreamon_evidence import documented_kind
+    from .dreamon_evidence import KNOWLEDGE_SECONDS, documented_kind, local_search
 
     start, clock = usage(store), time.time()
     errors, stages, results = [], [], []
+    scheduled = deque()
     damaged_runs = {}
     last = dict(mark={}, rows={})       # The last read of the findings with the mark of its inputs, for the corrections of this run.
     dispatches, wave_known = {}, set()
@@ -1965,8 +2106,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     tools = summary["tools"]
     stop_counts, started, live, reconnect, early = summary["stops"], 0, {}, [], []
     from . import dreamon_effect
-    from .dreamon_evidence import local_search
     from .dreamon_levels import focused
+    local_search(store).knowledge_left = budget.get("seconds", KNOWLEDGE_SECONDS)
 
     # The findings that this run can take. None permits each one.
     focus_rows, unmatched, focus_stops = [], [], {}
@@ -1977,7 +2118,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     if permitted_fixes:
         summary["permission"] = dict(run=summary["id"], started_by=summary.get("started_by"), at=summary["started_at"],
                                      project=str(store.project), scope=SCOPE, fixes=permitted_fixes)
-    head_attempts, answers_mark, levels_mark, held_place = Counter(), None, None, None
+    head_attempts, answers_mark, levels_mark, held_place = set(), None, None, None
 
     def record_dispatch(receipt):
         if isinstance(receipt, dict) and isinstance(receipt.get("id"), str):
@@ -2263,6 +2404,10 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         if focus:
             summary["focus"] = focus_result(db, focus, focus_rows, unmatched, focus_stops, summary.get("fixes", ()))
             reply["focus"] = summary["focus"]
+        summary["unexamined"] = [dict(area=row["area"], finding=row["id"], revision=row["revision"],
+                                     operation=STAGES[min(row["position"] + 1, 4)]) for row in scheduled if row is not None]
+        if summary["unexamined"]:
+            summary["resume_from"] = dict(summary["unexamined"][0], reason=ended, invocation=action)
         summary.update(finished_at=time.time(), ended_by=ended, helpers_started=started)
         summary.pop("waits_for", None)
         with db:
@@ -2284,6 +2429,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         return dict(reply, batch_id=summary["id"], ended_by=ended, examined=summary["examined"], total=summary["total"], stops=dict(stop_counts),
                     fixes=summary.get("fixes", []), **{key: summary[key] for key in ("already_corrected", "log_warnings") if key in summary},
                     incomplete=gaps, helpers_started=started, helpers_waiting=counts["waiting"], helpers_open=counts["open"],
+                    resume_from=summary.get("resume_from"), deferred=summary.get("deferred", []),
                     continuation=[dict(reason=name, count=number, action=ACTIONS[name])
                                   for name, number in waiting.items() if name in ACTIONS])
 
@@ -2296,6 +2442,11 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         source_event_id=digest([summary["id"], row["area"], row["id"], reason])[:32])
 
     anchored = True
+    with db:
+        quarantined = list(damaged_work(db, areas))
+        if quarantined:
+            summary.setdefault("damaged_queue", []).extend(quarantined)
+            errors.extend(f"queue {item['area']}/{item['id']}: {item['reason']}" for item in quarantined)
     if claim:
         milestone.guard(db, claim)
     else:
@@ -2309,7 +2460,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             if pinned and not prior.get("reservation") and documented_kind(store, json.loads(pinned[0])):
                 deactivate(prior, "documented")
     try:
-        previous = prior_receipt(db, action, areas, claim, auto, budget, store, wanted, damaged=damaged_runs)
+        previous = prior_receipt(db, action, areas, claim, auto, budget, store, wanted, damaged=damaged_runs,
+                                 selected_revision=selected_revision)
     except FAULTS as exc:
         if not auto or not budget.get("interval_seconds"):
             raise
@@ -2412,6 +2564,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             note_tool(tools, stages[-1])
     last["rows"] = live
     receiver = digest([store.key, store.actor, store.session])
+    summary.setdefault("receiver", receiver)
     if focus:
         # DreamOn consolidate can add a finding of the focus or join two findings.
         focus_rows, unmatched = focused(store, db, areas, focus)
@@ -2460,6 +2613,11 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 deactivate(prior, "user_stop")
             elif current is not None and current["revision"] != prior["revision"]:
                 deactivate(prior, "stale_assistance_input")
+            elif (current is not None and prior.get("receiver") == receiver
+                  and not any(packet.get("helper_mode") == "group" or "dispatching" in packet.get("host_events", {})
+                              for packet in prior.get("pending_assignments", ()))
+                  and (pinned := pinned_work(db, prior)) and assistance.lost_source(store, snapshot, pinned)):
+                deactivate(prior, "stale_assistance_evidence")
             elif (action in ("run", "implement") and current is not None
                   and dreamon_effect.owner_grant(store, current)):
                 deactivate(prior, "assignment_released")        # The owner authorized a correction of this finding.
@@ -2474,14 +2632,11 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             elif ((previous is None or complete) and prior.get("action") == action
                   and (wanted is None or prior["item"] in wanted) and current is not None):
                 reconnect.append(prior)
-    if selected:
-        # The work on one occurrence is the work on its bug.
-        selected = next((bug for (_, bug), others in occurrences(db, areas).items() if selected in others), selected)
-        wanted = {selected}
-    saved_rows = pending(db, areas, reconsider=not claim and action in ("run", "propose"))
+    saved_rows = (selected_work(db, areas, selected) if selected else
+                  pending(db, areas, reconsider=not claim and action in ("run", "propose")))
     protected = set(db.execute("SELECT area,id,revision FROM run_work WHERE active=1"))
     queue = [row for row in saved_rows if key_of(row) not in protected
-             and (row["area"], row["id"]) not in damaged_owners]
+             or row["position"] < 3 and (row["area"], row["id"]) in damaged_owners]
     queue[:0] = [*([original] if original is not None else []), *others]
     if claim and claim["runner"]:
         require(resumed and resumed["id"] == claim["runner"] and resumed["stop"] == "interrupted"
@@ -2502,8 +2657,10 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             return True     # An earlier program version stored no list of missing items.
         if answers and assistance.has_return(store, row, state=snapshot):
             return True
+        if local and assistance.lost_source(store, snapshot, row):
+            return True
         searches = ((row.get("investigation") or {}).get("local_search") or {}).get("searches", ())
-        if any(search.get("continues") for search in searches):
+        if any(search.get("continuation") for search in searches):
             return True     # The time of an earlier run ended before this search.
         refused = _request_of(row, "policy_off")
         return bool(refused and local and helper_modes[row["area"]][refused["stage"]]["mode"] != "off")
@@ -2514,6 +2671,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         if digest([row["area"], row["id"], row["revision"]]) in stops:
             continue
         if wanted is not None and row["id"] not in wanted:
+            continue
+        if selected_revision is not None and row["revision"] != selected_revision:
+            stale.append(dict(area=row["area"], id=row["id"], revision=selected_revision, actual_revision=row["revision"]))
             continue
         if claim and claim["runner"] and prior is None:
             continue
@@ -2531,7 +2691,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 row = dict(updated, position=2, reviewed_report_refs=reviewed)
         if row["position"] == 4 and prior is None:
             continue
-        if row["position"] == 3 and not _repair(row) and prior is None:
+        ready_correction = (action == "run" and permitted_fixes and current is not None
+                            and not current.get("log_coverage_incomplete") and assistance.returned_correction(store, row))
+        if row["position"] == 3 and not _repair(row) and prior is None and not ready_correction:
             if (unread(row) if complete else not resumed and not auto and action in ("run", "propose")
                     and (selected or assistance.has_return(store, row, state=snapshot))):
                 row = dict(row, position=2)
@@ -2599,6 +2761,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         state = store.snapshot()
         # Prefer the least selected eligible iteration. Break ties in original queue order.
         for prior in sorted(reversed(reconnect), key=lambda run: run.get("reconnect_selections", 0)):
+            if selected_revision is not None and prior.get("revision") != selected_revision:
+                continue
             packets = packets_of(prior, state)
             if packets:
                 if host_available and not selected:
@@ -2610,7 +2774,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 reply = dict(status="PARTIAL", stop="assistance_pending", iterations=[], iteration=prior["id"],
                              pending_assignments=packets, remaining=remaining_count(db, areas), missing=errors)
                 return conclude(reply["stop"], reply) if counted else reply
-    if action == "implement" and not candidates and not resumed:
+    if action == "implement" and not candidates and not resumed and not selected:
         earlier = next((prior for prior in _runs(db, newest=True)
                         if prior["stop"] == "assistance_pending" and prior.get("receiver") == receiver
                         and prior["area"] in areas and prior.get("action") in ("run", "propose")), None)
@@ -2622,7 +2786,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         if db.in_transaction:
             db.commit()
         reply = dict(status="PARTIAL" if errors else "IDLE", stop="selected_finding_unavailable",
-                     iterations=[], missing=errors, stages=stages, remaining=len(queue))
+                     iterations=[], missing=errors, stages=stages, remaining=len(queue),
+                     selection=dict(finding=selected, revision=selected_revision, areas=areas, operation=action))
         return conclude(reply["stop"], reply) if counted else reply
     if action == "capture" and not reply.get("collected"):
         return dict(status="PARTIAL" if errors else "IDLE", iterations=[], stages=stages,
@@ -2659,6 +2824,12 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     order = {key: place for place, key in enumerate(revived)}
     candidates = deque(sorted(candidates, key=lambda row: (
         order.get(key_of(row), len(order) + (key_of(row) not in returned)))))
+    scheduled = candidates
+    summary["selection"] = dict(operation=action, areas=areas, finding=selected, revision=selected_revision, focus=focus)
+    selection = summary.setdefault("selected_inputs", [])
+    original_keys = {(item["area"], item["finding"], item["revision"]) for item in selection}
+    selection.extend(dict(area=row["area"], finding=row["id"], revision=row["revision"])
+                     for row in candidates if row is not None and key_of(row) not in original_keys)
     if missing_input:
         candidates.appendleft(None)
     summary["total"] = sum(row is not None for row in candidates)
@@ -2679,12 +2850,33 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                        operation=action, outcome=outcome, stages=[stage["stage"] for stage in run["stages"]],
                        proposal_action=proposal.get("action"), proposal_reason=proposal.get("action_reason"),
                        requests=requests, answers_read=(row.get("investigation") or {}).get("answers_read", []),
-                       answer_checks=row.get("assistance_receipts", []))
+                       answer_checks=row.get("assistance_receipts", []),
+                       source_evidence=row.get("evidence"), ordinary_records=sum(
+                           stage.get("ordinary_outputs", 0) or 0 for stage in run["stages"]),
+                       position=row.get("position"))
+        if run.get("proof_retry"):
+            attempt["continuation"] = {key: run["proof_retry"][key] for key in ("operation", "next_stage", "assignment")}
+        if proposal.get("draft"):
+            attempt["draft_operation"] = proposal["draft"]["recommendation"]["operation"]
+            attempt["draft_observations"] = len(proposal["draft"]["observations"])
+            attempt["draft"] = proposal["draft"]
+        if proposal.get("assessment"):
+            attempt["assessment_revision"] = proposal["assessment"]["revision"]
+            attempt["assessment"] = proposal["assessment"]
+        membership = db.execute(
+            "SELECT revision,body FROM finding_groups WHERE area=? AND representative=? ORDER BY rowid DESC LIMIT 1",
+            (row["area"], row["id"])).fetchone()
+        if membership:
+            group_revision, group = membership
+            group = json.loads(group)
+            if any(item["finding"] == row["id"] and item["revision"] == row["revision"] for item in group["members"]):
+                attempt["group"] = dict(group, revision=group_revision)
         if anchored:
             attempt["iteration"] = run["id"]
         if error is not None:
             attempt["error"] = type(error).__name__
         db.execute("INSERT INTO pass_findings VALUES(?,?,?)", (summary["id"], sequence, encode(attempt)))
+        summary["last_attempt"] = dict(area=row["area"], finding=row["id"], revision=row["revision"], sequence=sequence)
 
     while True:
         row, shown, known_errors, run, anchored = None, None, errors, None, False
@@ -2764,7 +2956,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                     checkpoint(db, run)
                 anchored = True
 
-            depth, resource_stop, effect_pending = 0, None, False
+            depth, resource_stop, effect_pending, proof_failure = 0, None, False, None
             # A resumed iteration keeps its granted correction.
             resumed_fix = (run.get("correction") or {}).get("assignment") if run.get("scoped_effect") else None
             correction = (resumed_fix, {}) if resumed_fix else None
@@ -2781,6 +2973,11 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         if reason in ("unresolved_run_ownership", "incomplete_log_evidence"):
                             errors.append(reason)
                             effect_pending = bool(resumed_fix)
+                            break
+                        if (permitted_fixes and len(summary.get("fixes", ())) >= permitted_fixes
+                                and not run.get("scoped_effect") and not dreamon_effect.interrupted(store, row)
+                                and (_repair(row) or assistance.returned_correction(store, row))):
+                            reason = "fix_limit"
                             break
                     if action == AFTER_EVENT and pos > 2:
                         reason = "analysis_complete"
@@ -2802,10 +2999,13 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                                     row = dict(row, closure=dreamon_effect.verify_earlier(store, row, correction[0], earlier))
                                     reason = "already_corrected"
                                     break
+                                if correction[1].get("host_worker"):
+                                    row = dict(row, correction_author=correction[1]["host_worker"])
                                 run["correction"] = dreamon_effect.permit_correction(store, db, run, row, summary["permission"], *correction)
                                 run["scoped_effect"] = True
                                 checkpoint(db, run)
                             except FAULTS as exc:
+                                proof_failure = getattr(exc, "details", None)
                                 correction = correction[0], str(exc)
                                 errors.append(correction[1])
                                 reason = "correction_refused"
@@ -2849,31 +3049,36 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                             deadline = budget.get("seconds")
 
                             def remaining():
-                                return max(0, deadline - elapsed(store, start)["seconds"]) if deadline is not None else 2
+                                return max(0, deadline - elapsed(store, start)["seconds"]) if deadline is not None else KNOWLEDGE_SECONDS
 
                             questions = assistance.investigation_questions(row)
                             retrieval = {}
                             scope = row.get("scope") or {}
-                            ordinary = next((q["lookup"] for q in questions
-                                             if q["wake"] != "matching journal revision"), None)
-                            local_input = row
-                            if ordinary and not scope.get("knowledge"):
-                                local_input = dict(row, scope=dict(scope, knowledge=dict(recall=ordinary)))
-                            # Findings with the same cause text ask the same question. One lookup answers it.
-                            cause = digest([ordinary, scope]) if complete and local_input is not row else None
-                            if cause in recalls:
-                                local = dict(recalls[cause], finding_revision=row["revision"])
-                            else:
-                                try:
-                                    local = retrieve(store, local_input, seconds=remaining())
-                                except FAULTS as exc:
-                                    local = dict(status="local lookup failed", error=type(exc).__name__)
-                                if cause and local.get("status") == "checked":
-                                    recalls[cause] = {name: value for name, value in local.items()
-                                                       if name not in ("finding_revision", "request", "evidence_scope")}
-                            retrieval["local_retrieval"] = local
-
-                            original_query = (local_input.get("scope") or {}).get("knowledge")
+                            ordinary = list(dict.fromkeys(q["lookup"] for q in questions
+                                            if q["wake"] != "matching journal revision"))
+                            inputs = ([row] if scope.get("knowledge") or scope.get("software_inventory") else []) + [
+                                dict(row, scope=dict(scope, knowledge=dict(recall=query))) for query in ordinary]
+                            local_results = []
+                            for local_input in inputs or [row]:
+                                query = (local_input.get("scope") or {}).get("knowledge")
+                                cause = digest([query, scope]) if complete and local_input is not row else None
+                                if cause in recalls:
+                                    local = dict(recalls[cause], finding_revision=row["revision"])
+                                else:
+                                    try:
+                                        local = retrieve(store, local_input, seconds=remaining(),
+                                                         stop=lambda: permission(area, stage, check_budget=False) is not None)
+                                    except FAULTS as exc:
+                                        local = dict(status="local lookup failed", error=type(exc).__name__)
+                                    if cause and local.get("status") == "checked":
+                                        recalls[cause] = {name: value for name, value in local.items()
+                                                           if name not in ("finding_revision", "request", "evidence_scope")}
+                                local_results.append(dict(query=query, result=local,
+                                    continuation=dict(finding=row["id"], revision=row["revision"], query=query)
+                                    if local.get("status") != "checked" else (local.get("recall") or {}).get("next")))
+                            retrieval["local_retrieval"] = local_results[0]["result"]
+                            retrieval["local_queries"] = local_results
+                            original_query, local = local_results[0]["query"], local_results[0]["result"]
                             lookup_results = {}
                             events = row.get("unresolved_journal_events", {})
                             event_results = journal_event_scope(store, store.snapshot(), set(events.values())) if events else {}
@@ -2980,6 +3185,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                             # An implementation receipt supersedes the earlier proposal stop, even on refusal.
                             run.pop("readiness_stop", None)
                             if receipt["status"] != "applied":
+                                proof_failure = receipt.get("proof")
                                 try:
                                     private_effect = read_receipt(store, effect_input)
                                     effect_pending = (private_effect.get("runner") == run["id"]
@@ -3000,7 +3206,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         errors.append(denial)
                         break
                     ordinary = []
-                    if stage == "analyse" and anchored:
+                    if stage == "analyse":
                         from .dreamon_usage import observations
                         try:
                             ordinary = observations(store, row)
@@ -3061,16 +3267,29 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                     with db:
                         if not applied:
                             keep(row, 4)
-                        db.execute("UPDATE work SET position=4 WHERE area=? AND position=? AND "
-                                   "json_extract(body,'$.occurrence_of')=?", (row["area"], OCCURRENCE, row["id"]))
+                        settle_group(db, row)
+                elif refusal and proof_failure and proof_failure["code"] in dreamon_effect.RETRYABLE_PROOF:
+                    prior = row.get("proof_retry") or {}
+                    retry = dict(proof=proof_failure, assignment=ident, reason=refusal,
+                                 operation=proof_failure["operation"], run=summary["id"], next_stage="implement",
+                                 attempts=prior.get("attempts", 0) + 1)
+                    row = dict(row, proof_retry=retry)
+                    reason = "proof_retry"
+                    with db:
+                        keep(row, 3)
+                        run["proof_retry"] = retry
+                        checkpoint(db, run)
                 elif refusal:
-                    moved = "Git HEAD" in refusal or "checkpoint is stale" in refusal
-                    head_attempts[ident] += moved
-                    open_change = refusal.startswith(commit_service.OPEN_CHANGE)       # The answer waits for the next run.
-                    ends = not open_change and not (moved and head_attempts[ident] < HEAD_ATTEMPTS)
+                    failure_code = (proof_failure or {}).get("code")
+                    open_change = failure_code == "open_change"
+                    moved = failure_code == "checkpoint_changed"
+                    restart = (ident, dreamon_effect._git_head(store)) if moved else None
+                    ends = not open_change and (restart is None or restart in head_attempts)
+                    if restart:
+                        head_attempts.add(restart)
                     if ends:
                         row = dict(row, corrections=dict(row.get("corrections") or {}, **{ident: dict(
-                            status="REFUSED", reason=refusal, run=summary["id"])}))
+                            status="REFUSED", reason=refusal, run=summary["id"], proof=proof_failure)}))
                     reason = "file_with_open_change" if open_change else "correction_refused"
                     shared_groups.pop(row.get("assistance_group"), None)     # This finding asks the next question itself.
                     with db:
@@ -3147,7 +3366,11 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             if selected and reason == "correction_refused":
                 complete = True
             count += (row is not None or not complete) and not (selected and reason == "correction_refused")
-            if complete and reason not in ENDED and not reason.startswith("automatic_") and reason != "reconcile_effect":
+            if row and reason in LOCAL_DEFERRALS:
+                summary.setdefault("deferred", []).append(dict(area=row["area"], finding=row["id"],
+                    revision=row["revision"], operation=stage, reason=reason, recovery=ACTIONS[reason]))
+            if (complete and reason not in ENDED and reason not in LOCAL_DEFERRALS
+                    and not reason.startswith("automatic_") and reason != "reconcile_effect"):
                 ended = reason      # This stop concerns the run. The next run continues with this finding.
             elif row and counted:
                 summary["examined"] += 1
@@ -3239,7 +3462,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         checkpoint(db, run)
                 except FAULTS as exc:
                     errors.append("report delivery: " + str(exc))
-                    if complete and not deliver:
+                    if complete:
                         stop_counts["report_failed"] = stop_counts.get("report_failed", 0) + 1
                         if row:
                             block(row, exc)
@@ -3247,6 +3470,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         reason = ended = "report_failed"
                     if run.get("delivery", {}).get("state") == "dispatching":
                         run["delivery"]["state"] = "unknown"
+                    summary.setdefault("report_recovery", []).append(dict(iteration=run["id"],
+                        delivery=run.get("delivery"), operation="restore the report from the saved iteration",
+                        command=f"{COMMAND} recover-report {run['id']}"))
                     run.update(stop=reason, missing=list(errors))
                     checkpoint(db, run)
                     if results and results[-1]["id"] == run["id"]:
@@ -3256,9 +3482,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             if complete:
                 if ended:
                     break
-                if permitted_fixes and len(summary.get("fixes", ())) >= permitted_fixes:
-                    ended = "fix_limit"
-                elif not candidates:
+                if not candidates:
                     ended = "no_distinct_work" if auto else more_answers()
                 elif limit is not None and count >= limit:
                     ended = "iteration_limit"
@@ -3467,6 +3691,18 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
 
         require(not automatic and len(words) == 1, "use authorize PROPOSAL")
         return authorize(store, words[0], confirm)
+    if action == "recover-report":
+        from kb.dreamon_report import render
+
+        require(not automatic and len(words) == 1, "use recover-report ITERATION")
+        with dreamon.only_run(store, "project"), closing(database(store, False)) as db:
+            receiver = digest([store.key, store.actor, store.session])
+            run = next(_runs(db, ident=words[0]), None)
+            require(run and run.get("receiver") == receiver, "the report belongs to another receiver")
+            require(assistance.policy_allows(store, store.snapshot()), "current policy denies local report recovery")
+            result = render(store.project, [run], persist=True, selected=True)
+            return dict(status="OK", iteration=run["id"], paths=result["paths"],
+                        delivery=run.get("delivery"), effect_repeated=False)
     area = words.pop() if words and words[-1] in AREAS else None
     require((captured is None and ticket is None) or automatic, "only the collector supplies capture measurements")
     require(not automatic or action in ("run", AFTER_EVENT), "invalid automatic stage")
@@ -3482,8 +3718,23 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
         require(not words and area is None and not automatic, "use stop")
         return stop_run(store)
     if action == "review" and words[:1] == ["--assignment"]:
-        require(len(words) == 2 and area is None, "use review --assignment ASSIGNMENT_ID")
-        return assistance.read_assignment(store, words[1])
+        paginate = (len(words) == 5 and words[2] == "--material" and words[3].isascii() and words[3].isdecimal()
+                    and re.fullmatch(r"[a-f0-9]{64}", words[4]))
+        require(area is None and (len(words) == 2 or paginate),
+                "use review --assignment ASSIGNMENT_ID [--material OFFSET MATERIAL_REVISION]")
+        return assistance.read_assignment(store, words[1], material_offset=int(words[3]) if paginate else 0,
+                                          material_revision=words[4] if paginate else None)
+    if action == "review" and words[:1] == ["--finding"]:
+        require(len(words) in (2, 4) and (len(words) == 2 or words[2] == "--revision"),
+                "use review --finding FINDING_ID [--revision REVISION] [AREA]")
+        with closing(database(store, False)) as db:
+            rows = selected_work(db, [area] if area else AREAS, words[1])
+        selected_revision = words[3] if len(words) == 4 else None
+        available = [row for row in rows if selected_revision is None or row["revision"] == selected_revision]
+        return dict(status="OK" if available else "PARTIAL", pending=available,
+                    stale=[dict(area=row["area"], finding=row["id"], actual_revision=row["revision"],
+                                requested_revision=selected_revision) for row in rows if row not in available],
+                    operations=["analyse", "propose", "implement", "run"])
     if action == "level":
         from . import dreamon_levels
 
@@ -3504,7 +3755,7 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
     require(action in STAGES or action in ("run", AFTER_EVENT), "unknown DreamOn stage")
     # A plain run and the process after an event in full mode examine each eligible finding.
     limit = None if action == "run" else 1
-    selected, numbers = None, {}
+    selected, selected_revision, numbers = None, None, {}
     for name in ("--helpers", "--fixes"):
         if name in words:
             place = words.index(name)
@@ -3517,9 +3768,12 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
     helper_setting = ("terminal_unavailable" if terminal_limit else "explicit_zero" if helpers == 0 else
                       "explicit" if "--helpers" in numbers else "default")
     if words[:1] == ["--finding"]:
-        require(action == "run" and not automatic and len(words) == 2 and words[1].strip(),
-                "use run --finding FINDING_ID")
+        require(action in ("run", "analyse", "propose", "implement") and not automatic
+                and len(words) in (2, 4) and words[1].strip()
+                and (len(words) == 2 or words[2] == "--revision" and words[3].strip()),
+                "use run, analyse, propose or implement with --finding FINDING_ID [--revision REVISION]")
         selected, limit = words[1], 1
+        selected_revision = words[3] if len(words) == 4 else None
         words = []
     if words:
         require(host is None, "a host adapter requires a single iteration")
@@ -3582,7 +3836,8 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
                             helper_mode = ("automatic" if automatic else "host" if host is not None else
                                            "terminal" if terminal_limit else "group" if own_process else "packet")
                             result = execute(store, db, held, action, areas, automatic, config, deliver, limit, stop, captured,
-                                             ticket=ticket, selected=selected, host_available=host is not None, helpers=helpers,
+                                             ticket=ticket, selected=selected, selected_revision=selected_revision,
+                                             host_available=host is not None, helpers=helpers,
                                              summary=summary, fixes=numbers.get("--fixes", config.get("fixes", FIXES)),
                                              wait_seconds=wait_seconds, focus=focus, helper_mode=helper_mode,
                                              helper_setting=helper_setting)

@@ -77,7 +77,7 @@ class AnswerTest(Project):
         row, = self.call("review")["pending"]
         return row
 
-    def test_typed_answer_moves_a_log_finding_to_a_checked_proposal(self):
+    def test_typed_answer_preserves_the_claim_without_proof_of_predecessor_steps(self):
         run, packet = self.start()
         row = self.finding()
         self.assertFalse(row.get("observations") or row.get("scope"))
@@ -93,8 +93,9 @@ class AnswerTest(Project):
         row = self.finding()
         proposal = row["proposal"]
         self.assertEqual((proposal["status"], proposal["action"], proposal["missing"], proposal["information"]),
-                         ("REVIEW", "REPAIR", [], "COMPLETE"))
-        self.assertEqual(proposal["first_cause"], "calculation")
+                         ("OPEN", "NO_ACTION", ["first evidenced incorrect decision"], "INCOMPLETE"))
+        self.assertIsNone(proposal["first_cause"])
+        self.assertEqual(row["investigation"]["reported_first_failure"]["value"]["step"], "calculation")
         self.assertEqual(proposal["authority"], "NONE")
         self.assertEqual(proposal["sources"]["first_cause"], "log:1:1")
         self.assertEqual(proposal["sources"]["protected_behavior"], "pump/limit.py:2")
@@ -125,15 +126,16 @@ class AnswerTest(Project):
         reply = self.answer(packet, dict(recovery=dict(value=text, source="commit:" + self.git("rev-parse", "HEAD"), quote=text)))
         self.assertIn("newer than the assignment", {row["field"]: row["reason"] for row in reply["fields"]["missing"]}["recovery"])
 
-    def test_a_changed_source_returns_a_complete_proposal_to_its_check(self):
+    def test_a_changed_source_returns_a_checked_field_to_its_check(self):
         _, packet = self.start()
         self.answer(packet, self.fields())
-        self.assertEqual(self.call("run", "--fixes", "0")["stops"], {"authority_required": 1})
-        self.assertEqual(self.finding()["proposal"]["information"], "COMPLETE")
+        self.call("run", "--fixes", "0")
+        self.assertEqual(self.finding()["proposal"]["missing"], ["first evidenced incorrect decision"])
         (self.root / NOTE).write_text("The note lost its text.\n")
         self.call("run", "--fixes", "0")
         proposal = self.finding()["proposal"]
-        self.assertEqual((proposal["information"], proposal["missing"]), ("INCOMPLETE", ["counterexample"]))
+        self.assertEqual((proposal["information"], proposal["missing"]),
+                         ("INCOMPLETE", ["counterexample", "first evidenced incorrect decision"]))
 
     def test_assistance_off_uses_no_saved_answer_and_names_the_command_that_continues(self):
         _, packet = self.start()
@@ -144,7 +146,7 @@ class AnswerTest(Project):
         self.assertNotIn("helper_waiting", {row["reason"] for row in reply["continuation"]})
         self.call("on", "agents")
         self.call("run")
-        self.assertEqual(self.finding()["proposal"]["information"], "COMPLETE")
+        self.assertEqual(self.finding()["proposal"]["missing"], ["first evidenced incorrect decision"])
 
     def test_status_names_the_setting_when_it_holds_the_assignments(self):
         self.call("run", "--helpers", "0")
@@ -249,39 +251,53 @@ class AnswerTest(Project):
         self.assertIn("line 1", gap["reason"])
         self.assertEqual(len(reply["fields"]["accepted"]), 4)
         again, = self.call("run")["iterations"]
-        self.assertEqual(self.finding()["proposal"]["missing"], ["protected_behavior"])
+        self.assertEqual(self.finding()["proposal"]["missing"], ["protected_behavior", "first evidenced incorrect decision"])
         # The next question asks for the refused item only and gives the reason.
         following, = again["pending_assignments"]
-        item, = following["missing_items"]
+        item = next(item for item in following["missing_items"] if item.get("field") == "protected_behavior")
         self.assertEqual((item["field"], item["earlier_answer"]), ("protected_behavior", gap["reason"]))
         self.assertNotEqual(following["assignment"], packet["assignment"])
         self.answer(following, dict(protected_behavior=self.fields()["protected_behavior"]))
         self.call("run")
-        self.assertEqual(self.finding()["proposal"]["missing"], [])
+        self.assertEqual(self.finding()["proposal"]["missing"], ["first evidenced incorrect decision"])
 
-    def test_answer_without_sources_proves_nothing_and_the_questions_end(self):
+    def test_repeated_answer_without_sources_stops_after_the_correction_question(self):
         asked = set()
-        for _ in range(assistance.ANSWER_LIMIT):
+        for _ in range(2):
             _, packet = self.start()
             asked.add(packet["assignment"])
             reply = self.answer(packet, {name: dict(value=field["value"]) for name, field in self.fields().items()})
             self.assertEqual(reply["fields"]["accepted"], [])
             self.assertEqual({gap["reason"] for gap in reply["fields"]["missing"]}, {"the field names no source"})
-        self.assertEqual(len(asked), assistance.ANSWER_LIMIT)
+        self.assertEqual(len(asked), 2)
         last, = self.call("run")["iterations"]
         self.assertNotIn("pending_assignments", {key: value for key, value in last.items() if value})
         row = self.finding()
         self.assertEqual(set(row["proposal"]["missing"]),
                          {"protected_behavior", "counterexample", "independent_check", "recovery",
                           "first evidenced incorrect decision"})
-        self.assertIn("answer_limit", [request["outcome"] for request in row["assistance"]])
+        self.assertTrue(all(request["outcome"] != "awaiting_agent" for request in row["assistance"]))
+
+    def test_fourth_answer_supplies_new_verified_information(self):
+        _, packet = self.start()
+        fields = self.fields()
+        for name in ("protected_behavior", "counterexample", "independent_check", "recovery"):
+            result = self.answer(packet, {name: fields[name]})
+            self.assertEqual([entry["field"] for entry in result["fields"]["accepted"]], [name])
+            run, = self.call("run")["iterations"]
+            if name != "recovery":
+                packet, = run["pending_assignments"]
+        row = self.finding()
+        self.assertEqual(row["proposal"]["missing"], ["first evidenced incorrect decision"])
+        self.assertEqual(set(row["proposal"]["sources"]) - {"scope"},
+                         {"protected_behavior", "counterexample", "independent_check", "recovery"})
 
     def test_a_changed_source_reopens_the_item(self):
         _, packet = self.start()
         self.answer(packet, self.fields())
         self.write(NOTE, "The bench run stands elsewhere.\n")
         self.call("run")
-        self.assertEqual(self.finding()["proposal"]["missing"], ["counterexample"])
+        self.assertEqual(self.finding()["proposal"]["missing"], ["counterexample", "first evidenced incorrect decision"])
 
     def test_packet_holds_the_readable_evidence_and_the_searches(self):
         launched = []
@@ -400,6 +416,18 @@ class AnswerTest(Project):
         found, = search.material(dict(id="one", component="pump/limits.sqlite3", text="limit.limit is wrong", evidence=[]))["files"]
         self.assertEqual(found, dict(file="pump/limits.sqlite3", folder=False, reason="the file holds no text"))
 
+    def test_material_continuation_reaches_tests_after_the_first_page(self):
+        self.write("tests/test_more_limits.py", "from pump import limit\n\ndef test_more():\n    assert limit.limit(70)\n")
+        self.git("add", "tests/test_more_limits.py")
+        _, packet = self.start()
+        with mock.patch.object(evidence, "SHOWN", 1):
+            first = self.call("review", "--assignment", packet["assignment"])["packet"]["material"]
+            revision = first["page"]["revision"]
+            second = self.call("review", "--assignment", packet["assignment"], "--material", "1",
+                               revision)["packet"]["material"]
+        self.assertEqual(first["tests"]["total"], 2)
+        self.assertEqual(second["tests"]["shown"][0]["locator"], "tests/test_more_limits.py:1")
+
     def test_sources_outside_the_evidence_scope_fail(self):
         self.start()
         search, row = evidence.local_search(self.store), self.finding()
@@ -458,7 +486,7 @@ class AnswerTest(Project):
             state.setdefault("dreamon_advice", {})[request["assignment"]] = dict(checked, outcome="answer")
         self.assertTrue(assistance.has_return(self.store, follower))
         served = assistance.investigate(self.store, follower)
-        self.assertEqual(served["proposal"]["missing"], [])
+        self.assertEqual(served["proposal"]["missing"], ["first evidenced incorrect decision"])
         self.assertFalse(assistance.has_return(self.store, served))
         self.assertIn("counterexample", assistance.investigate(self.store, other)["proposal"]["missing"])
 
