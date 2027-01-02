@@ -518,6 +518,7 @@ A request can name several numbers. `Pumps 1, 2 and 3`, `bays 4/5`, `bays 04-06`
 The place of a name in the request changes the result:
 
 - **Separate restriction or stop order:** the sentence `Do not touch bay 4.` and the order `Stop the bay 4 correction.` name no subject. The command does not search their objects.
+- **Review before work starts:** `Do not start before you review bay 4.` lets recall find the evidence for bay 4. The command keeps `authority=NONE`, and the prerequisite still governs starting work.
 - **Restriction inside a sentence:** `Review bay 5, do not touch bay 4` and `Review bay 5 without touching bay 4` give both objects. Bay 4 comes last with the reason `the request names the object only in a restriction`. The restriction ends at the next comma or at the next action, such as `and review`. The command recognizes the verbs of a change, such as `touch`, `change`, `edit`, `move` and `remove`. After another verb, the object has the usual reason.
 - **Quotation:** `Review the drawing of "Bay 04"` gives Bay 04, because no other word names an object. In `Explain the label "Bay 04"` the quotation is data, and the command does not search it. Write the name without quotation marks to search it.
 

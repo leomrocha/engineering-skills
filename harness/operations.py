@@ -2886,6 +2886,10 @@ RESTRICTION = re.compile(
     r"(?:(?!\s+(?:and|then|but|et|puis)\s+" + ACTION + r")[^,]|,(?=\s*(?:(?:and|or|et|ou)\s+)?#?\d))*", re.I
 )
 RESTRICTION_END = re.compile(r"(?:,\s*(?:(?:and|then|but|et|puis)\s+)?|\s+(?:and|then|but|et|puis)\s+)(?=" + ACTION + ")", re.I)
+REVIEW_PREREQUISITE = re.compile(
+    r"^(?:please\s+)?(?:do\s+not|don['’]t)\s+(?:start|begin|proceed)\s+before\s+(?:you\s+)?"
+    r"(?=(?:review|check|verify|audit)\b)", re.I,
+)
 NUMBER_LIST = re.compile(r"(?=.*\d)(?:\b(?:and|or|to|et|ou|no)\b|[\s\d.,/#&+-])+", re.I)
 
 
@@ -2901,6 +2905,11 @@ def request_names(prompt):
     for constraint in constraints:
         if following := RESTRICTION_END.search(masked_text(constraint)):
             clauses, original = [*clauses, constraint[following.end():]], [*original, constraint[following.end():]]
+        elif prerequisite := REVIEW_PREREQUISITE.match(masked_text(constraint)):
+            # Recall can supply evidence for the review. The routing clauses retain the original restriction.
+            object_request = constraint[prerequisite.end():]
+            clauses.append(object_request)
+            original.append(object_request)
     for clause, raw in zip(clauses, original):
         if len(parts := stop_parts(clause)) > 1:
             clause = raw = parts[0]

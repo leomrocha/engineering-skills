@@ -1044,6 +1044,18 @@ class RelatedWorkTests(RecallProject):
         page = self.cli("recall", "Review fan 2 without changing fan 2.")
         self.assertEqual(page["objects"][0]["match"], "the request names the object")
 
+    def test_recall_finds_the_object_of_a_required_review_before_work_starts(self):
+        self.open("Bay 04", "Bay 05")
+        reminder = "Do not forget to review Bay 04."
+        prerequisite = "Do not start before you review Bay 04."
+        for request in (reminder, prerequisite):
+            with self.subTest(request=request):
+                reply = self.cli("recall", request)
+                self.assertEqual([row["object"] for row in reply["objects"]], ["Bay 04"])
+                self.assertEqual({row["authority"] for row in reply["references"]}, {"NONE"})
+        self.assertEqual(operations.active_clauses(prerequisite)[:2], ([], [prerequisite[:-1]]))
+        self.assertEqual(self.cli("recall", "Do not start before you replace Bay 04.")["status"], "EMPTY")
+
     def test_a_quotation_is_the_subject_when_no_other_word_names_one(self):
         self.open("Fan 1", "Fan 2")
         for prompt in ('Review the drawing of "Fan 1".', "Review the drawing of `Fan 1`.", '"fan 1"'):
