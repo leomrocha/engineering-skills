@@ -1,8 +1,10 @@
 """Bounded delivery of one pinned interpretation to local recall consumers."""
 
 import base64
+from collections.abc import Callable
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
+from dataclasses import dataclass
 import hashlib
 import hmac
 import json
@@ -29,6 +31,13 @@ _HOOK = ContextVar("scoped_prompt_delivery", default=(True, DEFAULT_HOOK_BYTES, 
 _UNNEGOTIATED = ContextVar("unnegotiated_prompt_delivery", default=False)
 _PENDING = ContextVar("scoped_prompt_candidates", default=None)
 _INITIAL_REFERENCES = ("goal_evidence", "skill_references", "recall", "goal_routes")
+
+
+@dataclass
+class _PendingContinuation:
+    path: Path | None
+    record: dict
+    storage_fallback: Callable[[dict], dict] | None = None
 
 
 @contextmanager
@@ -86,12 +95,15 @@ def _record_effect_holds(store, record):
         return current
 
 
-def _without_continuation(reply, token):
+def _without_continuation(reply, *tokens):
+    if not tokens:
+        return reply
+
     def remove(value):
         if isinstance(value, dict):
             copied = {key: remove(item) for key, item in value.items()}
             expand = value.get("expand")
-            if isinstance(expand, dict) and expand.get("arguments", {}).get("continuation") == token:
+            if isinstance(expand, dict) and expand.get("arguments", {}).get("continuation") in tokens:
                 copied.pop("expand", None)
                 if copied.get("status") == "resolution_required":
                     copied["status"] = "unavailable"
@@ -129,26 +141,64 @@ def _without_continuation(reply, token):
     return remove(reply)
 
 
+def _remember_storage_fallback(token, projection, render_unavailable, size, budget):
+    """Keep the renderer's context for the selected projection's storage failure."""
+    pending = _PENDING.get()
+    if pending is None or token not in pending:
+        return
+    context = copy_context()
+    context.run(_PENDING.set, None)
+
+    def fallback(reply):
+        replacement = context.run(render_unavailable)
+        if reply == projection:
+            return replacement or reply
+        before = projection.get("hookSpecificOutput", {}).get("additionalContext")
+        after = replacement.get("hookSpecificOutput", {}).get("additionalContext")
+        output = reply.get("hookSpecificOutput", {})
+        text = output.get("additionalContext", "")
+        if before and after is not None and before in text:
+            recovered = dict(reply, hookSpecificOutput=dict(output, additionalContext=text.replace(before, after, 1)))
+            if size(recovered) <= budget:
+                return recovered
+        return reply
+
+    pending[token].storage_fallback = fallback
+
+
 def publish_rendered(store, reply):
     """Install the returned continuation and keep its scoped gate recoverable."""
     pending = _PENDING.get()
     if not pending:
         return reply
     rendered = encode(reply)
-    selected = next((entry for token, entry in reversed(pending.items()) if token.encode() in rendered), None)
-    if selected is None:
+    present = [token for token in pending if token.encode() in rendered]
+    if present:
+        selected = pending[present[-1]]
+    else:
         # A reply without the handle can still need to hold a dependent effect.
-        selected = next(((None, row) for _, row in reversed(pending.values()) if row["scope"]["effects"]), None)
-    if selected is not None:
-        path, record = selected
-        if not _record_effect_holds(store, record):
-            return _without_continuation(reply, record["token"])
-        if path is not None:
+        selected = next((candidate for candidate in reversed(pending.values())
+                         if candidate.record["scope"]["effects"]), None)
+        if selected is not None:
+            _record_effect_holds(store, selected.record)
+        return reply
+    record = selected.record
+    if not _record_effect_holds(store, record):
+        return _without_continuation(reply, *present)
+    if selected.path is None:
+        return _without_continuation(reply, *present)
+    try:
+        save(selected.path, encode(record))
+    except (OSError, ValueError):
+        if selected.storage_fallback is not None:
             try:
-                save(path, encode(record))
-            except (OSError, ValueError):
-                return _without_continuation(reply, record["token"])
-    return reply
+                current = _binding(store, store.snapshot(), record["scope"]) == record["binding"]
+            except (OSError, ValueError, KeyError, TypeError):
+                current = False
+            if current:
+                reply = selected.storage_fallback(reply)
+        return _without_continuation(reply, *present)
+    return _without_continuation(reply, *present[:-1])
 
 
 def live_prompt():
@@ -280,7 +330,7 @@ def retain(store, state, payload, scope, *, required, token=None):
                     except (OSError, ValueError):
                         path = None
             else:
-                pending[token] = path, saved
+                pending[token] = _PendingContinuation(path, saved)
     token = token if path is not None else None
     summary = dict(continuation_status="resolution_required" if token else "unavailable",
                    required_before_dependent_action=required, operation_version=VERSION, task_revision=revision)
@@ -357,6 +407,147 @@ def _progressive_reply(store, state, payload, render_reply, scope):
     return render_reply(summary)
 
 
+def _render_public(store, payload, render_reply, budget, size, reference_limit, public, initial, fields):
+    """Fit the public projection for the current private access result."""
+    if initial is not None and "expand" in initial:
+        initial = {key: value for key, value in initial.items() if key not in {
+            "expand", "task_revision", "continuation_status", "required_before_dependent_action", "operation_version"}}
+        initial.update(fields)
+    access = dict(status="available" if "expand" in fields else
+                  "refused" if fields.get("continuation_status") == "refused" else "unavailable")
+    # A first response can defer optional history only when its exact continuation is available.
+    visible = dict(public)
+    if initial is not None and progressive(payload) and "expand" in fields:
+        visible = dict(initial)
+        if public.get("recall"):
+            from .operations import MANDATORY_KINDS
+
+            required = [row for row in public["recall"]
+                        if row.get("reference", {}).get("kind") in (*MANDATORY_KINDS, "decision")]
+            visible.update(recall=required, more_references=len(required) < len(public["recall"]))
+            for key in ("exclusions", "recall_exclusions_omitted"):
+                if key in public:
+                    visible[key] = public[key]
+    if fields.get("required_before_dependent_action"):
+        access["required_before_dependent_action"] = True
+    if "expand" in fields:
+        expansion = dict(fields["expand"])
+        if store.session is not None:
+            expansion.update(project=str(store.project), session=store.session,
+                instruction=("Use matching project and session. Otherwise run eng_sk --session SESSION recall "
+                             "--operation-version 1 --continuation HANDLE in expand.project. Use expand.session and "
+                             "expand.arguments.continuation. Keep scope and copy next.arguments.after."))
+        access["expand"] = expansion
+    source = payload.get("message_interpretation", {}).get("message", {})
+    if source:
+        access["text_characters"] = len(source.get("text", ""))
+        access["source_spans"] = source.get("spans", [])
+    compact_access = {key: access[key] for key in ("status", "expand", "required_before_dependent_action") if key in access}
+    reduced = {key: value for key, value in public.items() if key not in {
+        "detail", "package_version", "skill_references", "activity", "next_action", "reason",
+        "subject", "digest"}}
+    reduced_initial = {key: value for key, value in (initial or {}).items() if key not in {
+        "detail", "package_version", "skill_references", "activity", "next_action", "reason",
+        "subject", "digest"}}
+    reference_initial = {key: value for key, value in (initial or {}).items() if key not in {
+        "activity", "subject"}}
+    compact_work_initial = dict(reference_initial)
+    if isinstance(reference_initial.get("work"), dict):
+        work = dict(reference_initial["work"], obligations=[row for row in reference_initial["work"].get("obligations", ())
+                                                          if row.get("applies") != "route"])
+        work.setdefault("more", "eng_sk recall -")
+        if work["more"] == "eng_sk recall -":
+            work.setdefault("input", "supply the complete text of the request on standard input")
+        compact_work_initial["work"] = work
+    if "skill_references" in public:
+        reduced["skill_references_omitted"] = len(public["skill_references"])
+    summary_candidates = []
+    summary = public.get("summary")
+    if isinstance(summary, str) and "Earlier work: " in summary:
+        lead, raw = summary.split("Earlier work: ", 1)
+        try:
+            reading, end = json.JSONDecoder().raw_decode(raw)
+        except ValueError:
+            pass
+        else:
+            if isinstance(reading, dict):
+                reading = dict(reading)
+                for name in ("recall", "exclusions"):
+                    while reading.get(name):
+                        removed = reading[name][-1]
+                        reading[name] = reading[name][:-1]
+                        if name == "recall":
+                            reading["more_references"] = True
+                            kind = removed.get("reference", {}).get("kind")
+                            if kind == "decision-rule":
+                                reading["recall_rules_omitted"] = reading.get("recall_rules_omitted", 0) + 1
+                            elif kind == "conflict":
+                                reading["recall_conflicts_omitted"] = reading.get("recall_conflicts_omitted", 0) + 1
+                            if "runs" in removed:
+                                reading["recall_causes_omitted"] = reading.get("recall_causes_omitted", 0) + 1
+                        else:
+                            reading["recall_exclusions_omitted"] = reading.get("recall_exclusions_omitted", 0) + 1
+                        if "recall_next" not in reading and "recall_next" in public:
+                            reading["recall_next"] = public["recall_next"]
+                            if "recall_input" in public:
+                                reading["recall_input"] = public["recall_input"]
+                        candidate = dict(summary=lead + "Earlier work: " + encode(reading).decode() + raw[end:],
+                                         message_access=access)
+                        if "writer_instructions" in public:
+                            candidate["writer_instructions"] = public["writer_instructions"]
+                        summary_candidates.append(candidate)
+                        if _fits(candidate, render_reply, size, budget, reference_limit):
+                            break
+                    if summary_candidates and _fits(summary_candidates[-1], render_reply, size, budget, reference_limit):
+                        break
+    writer = public.get("writer_instructions")
+    for candidate in (dict(visible, message_access=access),
+                      dict(public, message_access=access),
+                      dict(initial or {}, message_access=access),
+                      dict(public, message_access=compact_access),
+                      dict(initial or {}, message_access=compact_access),
+                      *summary_candidates,
+                      dict(reference_initial, message_access=access),
+                      dict(reference_initial, message_access=compact_access),
+                      dict(compact_work_initial, message_access=access),
+                      dict(compact_work_initial, message_access=compact_access),
+                      dict(reduced_initial, message_access=access),
+                      dict(reduced, message_access=access)):
+        if (not writer or candidate.get("writer_instructions")) and _fits(
+                candidate, render_reply, size, budget, reference_limit):
+            return render_reply(candidate)
+    if writer:
+        from .instructions import limited_forms
+
+        no_handle = {key: value for key, value in compact_access.items() if key != "expand"}
+        if access["status"] == "available":
+            no_handle["status"] = "unavailable"
+        destinations = (compact_access, no_handle, {})
+        cause = {"refused": "The request refuses storage.", "unavailable": "The hook could not provide private access.",
+                 "available": "The host limit omits some guidance."}[access["status"]]
+        forms = (writer, *limited_forms(writer, cause))
+        for base in (reference_initial, compact_work_initial, visible, public):
+            if not base:
+                continue
+            for form in forms[1:-1]:
+                for destination in destinations[:-1]:
+                    candidate = dict(base, writer_instructions=form, message_access=destination)
+                    if _fits(candidate, render_reply, size, budget, reference_limit):
+                        return render_reply(candidate)
+        pairs = [(form, destination) for destination in destinations for form in forms[:-1]]
+        pairs.extend((forms[-1], destination) for destination in destinations)
+        for form, destination in pairs:
+            candidate = dict(writer_instructions=form)
+            if destination:
+                candidate["message_access"] = destination
+            elif access["status"] == "available":
+                candidate["writer_instructions"] = dict(form, continuation="Use the original request.")
+            if _fits(candidate, render_reply, size, budget, reference_limit):
+                return render_reply(candidate)
+    candidate = dict(message_access=compact_access)
+    return render_reply(candidate) if _fits(candidate, render_reply, size, budget, reference_limit) else {}
+
+
 def render(store, state, payload, render_reply, *, budget, size, initial=None, scope=None, private_groups=()):
     """Deliver a complete interpretation or a pinned, bounded continuation."""
     allowed_bytes, reference_limit = hook_limits()
@@ -366,145 +557,18 @@ def render(store, state, payload, render_reply, *, budget, size, initial=None, s
         public = {key: value for key, value in payload.items() if key not in private_groups}
         if initial is not None:
             initial = {key: value for key, value in initial.items() if key not in private_groups}
-        _, fields = retain(store, state, payload, scope, required=bool(
+        token, fields = retain(store, state, payload, scope, required=bool(
             scope["effects"] or isinstance(initial, dict) and initial.get("required_before_dependent_action")))
-        if initial is not None and "expand" in initial:
-            initial = {key: value for key, value in initial.items() if key not in {
-                "expand", "task_revision", "continuation_status", "required_before_dependent_action", "operation_version"}}
-            initial.update(fields)
-        access = dict(status="available" if "expand" in fields else
-                      "refused" if fields.get("continuation_status") == "refused" else "unavailable")
-        # A first response can defer optional history only when its exact continuation is available.
-        visible = dict(public)
-        if initial is not None and progressive(payload) and "expand" in fields:
-            visible = dict(initial)
-            if public.get("recall"):
-                from .operations import MANDATORY_KINDS
+        reply = _render_public(store, payload, render_reply, budget, size, reference_limit, public, initial, fields)
+        if token is not None and public.get("recall"):
+            def recover():
+                unavailable = dict(fields, continuation_status="unavailable")
+                unavailable.pop("expand", None)
+                return _render_public(store, payload, render_reply, budget, size, reference_limit,
+                                      public, initial, unavailable)
 
-                required = [row for row in public["recall"]
-                            if row.get("reference", {}).get("kind") in (*MANDATORY_KINDS, "decision")]
-                visible.update(recall=required, more_references=len(required) < len(public["recall"]))
-                for key in ("exclusions", "recall_exclusions_omitted"):
-                    if key in public:
-                        visible[key] = public[key]
-        if fields.get("required_before_dependent_action"):
-            access["required_before_dependent_action"] = True
-        if "expand" in fields:
-            expansion = dict(fields["expand"])
-            if store.session is not None:
-                expansion.update(project=str(store.project), session=store.session,
-                    instruction=("Use matching project and session. Otherwise run eng_sk --session SESSION recall "
-                                 "--operation-version 1 --continuation HANDLE in expand.project. Use expand.session and "
-                                 "expand.arguments.continuation. Keep scope and copy next.arguments.after."))
-            access["expand"] = expansion
-        source = payload.get("message_interpretation", {}).get("message", {})
-        if source:
-            access["text_characters"] = len(source.get("text", ""))
-            access["source_spans"] = source.get("spans", [])
-        compact_access = {key: access[key] for key in ("status", "expand", "required_before_dependent_action") if key in access}
-        reduced = {key: value for key, value in public.items() if key not in {
-            "detail", "package_version", "skill_references", "activity", "next_action", "reason",
-            "subject", "digest"}}
-        reduced_initial = {key: value for key, value in (initial or {}).items() if key not in {
-            "detail", "package_version", "skill_references", "activity", "next_action", "reason",
-            "subject", "digest"}}
-        reference_initial = {key: value for key, value in (initial or {}).items() if key not in {
-            "activity", "subject"}}
-        compact_work_initial = dict(reference_initial)
-        if isinstance(reference_initial.get("work"), dict):
-            work = dict(reference_initial["work"], obligations=[row for row in reference_initial["work"].get("obligations", ())
-                                                              if row.get("applies") != "route"])
-            work.setdefault("more", "eng_sk recall -")
-            if work["more"] == "eng_sk recall -":
-                work.setdefault("input", "supply the complete text of the request on standard input")
-            compact_work_initial["work"] = work
-        if "skill_references" in public:
-            reduced["skill_references_omitted"] = len(public["skill_references"])
-        summary_candidates = []
-        summary = public.get("summary")
-        if isinstance(summary, str) and "Earlier work: " in summary:
-            lead, raw = summary.split("Earlier work: ", 1)
-            try:
-                reading, end = json.JSONDecoder().raw_decode(raw)
-            except ValueError:
-                pass
-            else:
-                if isinstance(reading, dict):
-                    reading = dict(reading)
-                    for name in ("recall", "exclusions"):
-                        while reading.get(name):
-                            removed = reading[name][-1]
-                            reading[name] = reading[name][:-1]
-                            if name == "recall":
-                                reading["more_references"] = True
-                                kind = removed.get("reference", {}).get("kind")
-                                if kind == "decision-rule":
-                                    reading["recall_rules_omitted"] = reading.get("recall_rules_omitted", 0) + 1
-                                elif kind == "conflict":
-                                    reading["recall_conflicts_omitted"] = reading.get("recall_conflicts_omitted", 0) + 1
-                                if "runs" in removed:
-                                    reading["recall_causes_omitted"] = reading.get("recall_causes_omitted", 0) + 1
-                            else:
-                                reading["recall_exclusions_omitted"] = reading.get("recall_exclusions_omitted", 0) + 1
-                            if "recall_next" not in reading and "recall_next" in public:
-                                reading["recall_next"] = public["recall_next"]
-                                if "recall_input" in public:
-                                    reading["recall_input"] = public["recall_input"]
-                            candidate = dict(summary=lead + "Earlier work: " + encode(reading).decode() + raw[end:],
-                                             message_access=access)
-                            if "writer_instructions" in public:
-                                candidate["writer_instructions"] = public["writer_instructions"]
-                            summary_candidates.append(candidate)
-                            if _fits(candidate, render_reply, size, budget, reference_limit):
-                                break
-                        if summary_candidates and _fits(summary_candidates[-1], render_reply, size, budget, reference_limit):
-                            break
-        writer = public.get("writer_instructions")
-        for candidate in (dict(visible, message_access=access),
-                          dict(public, message_access=access),
-                          dict(initial or {}, message_access=access),
-                          dict(public, message_access=compact_access),
-                          dict(initial or {}, message_access=compact_access),
-                          *summary_candidates,
-                          dict(reference_initial, message_access=access),
-                          dict(reference_initial, message_access=compact_access),
-                          dict(compact_work_initial, message_access=access),
-                          dict(compact_work_initial, message_access=compact_access),
-                          dict(reduced_initial, message_access=access),
-                          dict(reduced, message_access=access)):
-            if (not writer or candidate.get("writer_instructions")) and _fits(
-                    candidate, render_reply, size, budget, reference_limit):
-                return render_reply(candidate)
-        if writer:
-            from .instructions import limited_forms
-
-            no_handle = {key: value for key, value in compact_access.items() if key != "expand"}
-            if access["status"] == "available":
-                no_handle["status"] = "unavailable"
-            destinations = (compact_access, no_handle, {})
-            cause = {"refused": "The request refuses storage.", "unavailable": "The hook could not provide private access.",
-                     "available": "The host limit omits some guidance."}[access["status"]]
-            forms = (writer, *limited_forms(writer, cause))
-            for base in (reference_initial, compact_work_initial, visible, public):
-                if not base:
-                    continue
-                for form in forms[1:-1]:
-                    for destination in destinations[:-1]:
-                        candidate = dict(base, writer_instructions=form, message_access=destination)
-                        if _fits(candidate, render_reply, size, budget, reference_limit):
-                            return render_reply(candidate)
-            pairs = [(form, destination) for destination in destinations for form in forms[:-1]]
-            pairs.extend((forms[-1], destination) for destination in destinations)
-            for form, destination in pairs:
-                candidate = dict(writer_instructions=form)
-                if destination:
-                    candidate["message_access"] = destination
-                elif access["status"] == "available":
-                    candidate["writer_instructions"] = dict(form, continuation="Use the original request.")
-                if _fits(candidate, render_reply, size, budget, reference_limit):
-                    return render_reply(candidate)
-        candidate = dict(message_access=compact_access)
-        return render_reply(candidate) if _fits(candidate, render_reply, size, budget, reference_limit) else {}
+            _remember_storage_fallback(token, reply, recover, size, budget)
+        return reply
     fits_full = _fits(payload, render_reply, size, budget, reference_limit)
     scope = decision_memory.continuation_scope(payload) if scope is None else scope
     if progressive(payload) and allowed_bytes == budget:

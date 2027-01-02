@@ -4612,27 +4612,27 @@ def suggestion_route(store, prompt, context=None, *, model_result=_UNCLASSIFIED,
     refused = [value for row in found["permissions"].values() for value in row["refused"]]
     limits = [value for value in request_parts(prompt)[1] if guidance or neutral_guidance or value not in refused]
     shorter = [f"{len(limits)} restrictions stand in the request; read them there"]
-    additions = {}
-    progressive_work = None
+    writer_projection = (all(hasattr(store, key) for key in ("key", "actor", "session"))
+                         and bool(active_clauses(prompt)[0]) and not CASUAL_ACKNOWLEDGMENT.fullmatch(prompt.strip()))
+    earlier_work = None
+    progressive_work = False
+    needs_history_continuation = False
     if matched:
-        complete = recall_fit(dict(constraints=[*limits, *refused]), related, dict, complete=True)
-        wire = hook_context("Earlier work: " + encode(complete).decode())
-        if disclosure.progressive(complete):
+        earlier_work = recall_fit(dict(constraints=[*limits, *refused]), related, dict, complete=True)
+        progressive_work = writer_projection and disclosure.progressive(earlier_work)
+        if progressive_work:
             if commands := related.get("commands"):
-                complete.setdefault("recall_next", commands[0])
+                earlier_work.setdefault("recall_next", commands[0])
                 if commands[0] == commands[-1]:
-                    complete.setdefault("recall_input", RECALL_INPUT)
-            progressive_work = complete
-        elif len(complete["recall"]) > references or hook_size(wire) > budget:
-            scope = prompt_continuation_scope(store, state, complete, [], None)
-            _, additions = disclosure.retain(store, state, complete, scope, required=bool(limits or refused))
+                    earlier_work.setdefault("recall_input", RECALL_INPUT)
+        elif limits or refused:
+            wire = hook_context("Earlier work: " + encode(earlier_work).decode())
+            needs_history_continuation = len(earlier_work["recall"]) > references or hook_size(wire) > budget
+    recall_summary = {name: earlier_work[name] for name in ("recall_total", "recall_next", "recall_input")
+                      if earlier_work is not None and name in earlier_work}
 
     def finalize(reply):
-        if not all(hasattr(store, key) for key in ("key", "actor", "session")):
-            return reply  # A text-only caller has no project scope for a private continuation.
-        if not active_clauses(prompt)[0]:
-            return reply
-        if CASUAL_ACKNOWLEDGMENT.fullmatch(prompt.strip()):
+        if not writer_projection:
             return reply
         snapshot = state if state is not None else store.snapshot()
         if not resolve(store, snapshot)["harness"] or not components.effective(store, snapshot, "hook", components.HOOK):
@@ -4649,10 +4649,15 @@ def suggestion_route(store, prompt, context=None, *, model_result=_UNCLASSIFIED,
             reply = hook_context("")
         current = reply["hookSpecificOutput"].get("additionalContext", "")
         payload["summary"] = current
+        initial = dict(summary=current, writer_instructions=payload["writer_instructions"], **recall_summary)
+        if earlier_work is not None:
+            payload.update(earlier_work)
+        if needs_history_continuation:
+            initial["required_before_dependent_action"] = True
         if matched and (commands := related.get("commands")):
-            payload["recall_next"] = commands[0]
+            payload.setdefault("recall_next", commands[0])
             if commands[0] == commands[-1]:
-                payload["recall_input"] = RECALL_INPUT
+                payload.setdefault("recall_input", RECALL_INPUT)
         def render(row):
             summary = row.get("summary", "")
             writer = ("Writer instructions: " + encode(row["writer_instructions"]).decode()
@@ -4664,6 +4669,10 @@ def suggestion_route(store, prompt, context=None, *, model_result=_UNCLASSIFIED,
                 except ValueError:
                     pass
                 else:
+                    if earlier_work is not None and "recall" in row:
+                        correction = {"store_correction": previous["store_correction"]} if "store_correction" in previous else {}
+                        previous = {key: row[key] for key in earlier_work if key in row}
+                        previous.update(correction)
                     summary = " ".join(filter(None, (lead.strip(), writer, "Earlier work: " +
                                        encode(dict(previous, message_access=row["message_access"])).decode() + raw[end:])))
                     return hook_context(summary)
@@ -4671,10 +4680,9 @@ def suggestion_route(store, prompt, context=None, *, model_result=_UNCLASSIFIED,
             return hook_context(summary + (
                 " Message access: " + encode(row["message_access"]).decode()
                 if "message_access" in row else ""))
-        scope = disclosure.decision_memory.continuation_scope(payload)
+        scope = prompt_continuation_scope(store, snapshot, payload, (), None)
         return disclosure.render(store, snapshot, payload, render, budget=budget, size=hook_size,
-                                 initial=dict(summary=current, writer_instructions=payload["writer_instructions"]), scope=scope,
-                                 private_groups=("message_interpretation",))
+                                 initial=initial, scope=scope, private_groups=("message_interpretation",))
 
     def answer(work=None, limits=limits):
         lead = "Restrictions of the request: " + encode(limits).decode() + "\n" if limits and (work or suggestion or matched) else ""
@@ -4685,12 +4693,9 @@ def suggestion_route(store, prompt, context=None, *, model_result=_UNCLASSIFIED,
             def render(payload):
                 return hook_context(lead + "Earlier work: " + encode({**payload, **HOOK_CORRECTION.get()}).decode())
 
-            if progressive_work is not None:
-                scope = prompt_continuation_scope(store, state, progressive_work, [], None)
-                response = disclosure.render(store, state, progressive_work, render, budget=budget,
-                                             size=hook_size, scope=scope)
-                return response, ()
-            return recall_fit(additions, related, render)
+            if progressive_work:
+                return render(recall_summary), ()
+            return recall_fit({}, related, render)
         response = hook_context(lead + (suggestion or "")) if lead or suggestion else {}
         return (response if hook_size(response) <= budget else None), ()
 

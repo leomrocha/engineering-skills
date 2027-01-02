@@ -4,13 +4,14 @@ import json
 import re
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from harness import checks, disclosure, operations, reported_work, session_start
+from harness import checks, cli, disclosure, operations, reported_work, session_start
 from test_session_recovery import Recovery
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,12 +49,40 @@ class Reported(Recovery):
         reply = self.cli("hook", event=dict(hook_event_name="UserPromptSubmit", prompt=f"Audit the {name}."))
         return reply["hookSpecificOutput"]["additionalContext"]
 
+    def callback(self, prompt, **event):
+        return cli.invoke(self.store, SimpleNamespace(action="hook", hook_event=dict(
+            hook_event_name="UserPromptSubmit", prompt=prompt, **event)))
+
+    def hook_projection(self, reply):
+        text = reply["hookSpecificOutput"]["additionalContext"]
+        for marker in ("Routing decision: ", "Earlier work: "):
+            if marker in text:
+                return json.JSONDecoder().raw_decode(text.split(marker, 1)[1])[0]
+        self.fail(text)
+
+    def expanded_hook(self, prompt):
+        with patch.object(disclosure, "_volatile_root", return_value=self.root):
+            reply = self.callback(prompt)
+            projection = self.hook_projection(reply)
+            expansion = projection.get("message_access", {}).get("expand") or projection["expand"]
+            page = disclosure.recall(self.store, self.store.snapshot(), group="recall", **expansion["arguments"])
+            interpretation = disclosure.recall(self.store, self.store.snapshot(), group="message_interpretation",
+                                               **expansion["arguments"])
+        self.assertEqual(page["status"], "FOUND", page)
+        self.assertFalse(page["has_more"])
+        self.assertEqual(interpretation["status"], "FOUND", interpretation)
+        self.assertEqual([row["value"]["message"]["text"] for row in interpretation["records"]], [prompt])
+        rows = [row["value"] for row in page["records"]]
+        self.assertEqual(len(rows), projection["recall_total"])
+        return reply, rows
+
     def handed(self, name):
         return self.cli("delegate", event=dict(request=f"Audit the {name}.", task="Read it.", inputs=[], outputs=[]))["assignment"]
 
     def replies(self, name):
         """Return each reply that another agent or a later session receives."""
-        return dict(recall=json.dumps(self.page(name)), every=json.dumps(self.page()), hook=self.prompt(name),
+        return dict(recall=json.dumps(self.page(name)), every=json.dumps(self.page()),
+                    hook=json.dumps(self.expanded_hook(f"Audit the {name}.")),
                     start=session_start.recorded_work(self.project), delegate=json.dumps(self.handed(name)))
 
 
@@ -91,7 +120,86 @@ class RecordTests(Reported):
         group, = context["failures"]["groups"]["items"]
         self.assertEqual((group["cause"], group["failures"]), (None, ["two dishes have no price"]))
         self.assertIn("holds no cause", next(row["reason"] for row in context["gaps"] if row["field"] == "failures.cause"))
-        self.assertIn("two dishes have no price", self.prompt(WORKS[1]["object"]))
+        _, rows = self.expanded_hook(f"Audit the {WORKS[1]['object']}.")
+        self.assertIn("two dishes have no price", [row.get("failure") for row in rows])
+
+    def test_hook_keeps_public_history_when_private_publication_fails(self):
+        name = WORKS[1]["object"]
+        self.record(WORKS[1], open_points=["api_key=ZEBRA"])
+        for prompt in (f"Audit the {name}.", f"{name}?", f"What happened with the {name}?"):
+            with self.subTest(prompt=prompt):
+                self.check_hook_storage_recovery(prompt)
+
+    def check_hook_storage_recovery(self, prompt):
+        reply, expected = self.expanded_hook(prompt)
+        first = self.hook_projection(reply)
+        self.assertEqual(first["recall"], [])
+        self.assertTrue(first["more_references"])
+        self.assertEqual({row["reference"]["id"] for row in expected}, {"reported:menu"})
+        self.assertNotIn("ZEBRA", json.dumps((reply, expected)))
+
+        with patch.object(disclosure, "_runtime", side_effect=OSError("no store")):
+            early = self.hook_projection(self.callback(prompt))
+        with patch.object(disclosure, "_volatile_root", return_value=self.root), patch.object(
+                disclosure, "save", side_effect=OSError("cannot write the selected continuation")) as save:
+            late = self.hook_projection(self.callback(prompt))
+        save.assert_called_once()
+        for projection in (early, late):
+            self.assertEqual(projection["recall"], expected)
+            self.assertEqual(projection["recall_total"], len(expected))
+            self.assertFalse(projection["more_references"])
+            self.assertEqual(projection["message_access"]["status"], "unavailable")
+            self.assertNotIn("expand", projection["message_access"])
+            self.assertNotIn("message_interpretation", projection)
+            self.assertNotIn("ZEBRA", json.dumps(projection))
+        command = shlex.split(first["recall_next"])[1:]
+        recovered, = self.cli(*command)["context"]["reported_work"]["items"]
+        self.assertEqual((recovered["task"], recovered["status"], recovered["authority"]),
+                         ("reported:menu", "REPORTED", "NONE"))
+
+    def test_hook_does_not_restore_history_from_a_stale_publication(self):
+        for change in ("record removed", "harness access revoked"):
+            self.record(WORKS[1])
+
+            def invalidate_scope(*_):
+                if change == "record removed":
+                    with self.store.transaction() as state:
+                        del state["reported_work"]["reported:menu"]
+                else:
+                    self.cli("control", "/eng_sk_harness off")
+                raise OSError("cannot write the selected continuation")
+
+            with self.subTest(change=change), patch.object(disclosure, "_volatile_root", return_value=self.root), \
+                    patch.object(disclosure, "save", side_effect=invalidate_scope):
+                reply = self.callback(f"Audit the {WORKS[1]['object']}.")
+                self.assertNotIn("reported:menu", json.dumps(reply))
+                projection = self.hook_projection(reply)
+                self.assertEqual(projection["message_access"]["status"], "unavailable")
+                self.assertNotIn("expand", projection["message_access"])
+
+    def test_bounded_question_keeps_recall_when_private_storage_fails(self):
+        self.record(WORKS[1], open_points=["api_key=ZEBRA"])
+        prompt = f"What happened with the {WORKS[1]['object']}?"
+        envelope = {"context_bytes": operations.MAX_HOOK_BYTES, "references": 1}
+        with patch.object(disclosure, "_volatile_root", return_value=self.root):
+            writable = self.callback(prompt, host_capabilities=envelope)
+            access = self.hook_projection(writable)["message_access"]
+            scoped = disclosure.recall(self.store, self.store.snapshot(), group="recall", **access["expand"]["arguments"])
+            self.assertEqual((scoped["status"], scoped["total"]), ("FOUND", 2))
+            with patch.object(disclosure, "save", side_effect=OSError("cannot write the selected continuation")):
+                unavailable = self.callback(prompt, host_capabilities=envelope)
+        for reply in (writable, unavailable):
+            self.assertLessEqual(operations.hook_size(reply), envelope["context_bytes"])
+            projection = self.hook_projection(reply)
+            self.assertLessEqual(len(projection["recall"]), envelope["references"])
+            self.assertEqual(projection["recall_total"], 2)
+            self.assertTrue(projection["more_references"])
+            self.assertNotIn("ZEBRA", json.dumps(reply))
+        projection = self.hook_projection(unavailable)
+        self.assertEqual(projection["message_access"]["status"], "unavailable")
+        self.assertNotIn('"expand"', json.dumps(projection))
+        recovered, = self.cli(*shlex.split(projection["recall_next"])[1:])["context"]["reported_work"]["items"]
+        self.assertEqual((recovered["task"], recovered["status"]), ("reported:menu", "REPORTED"))
 
     def test_each_absent_value_has_a_name_and_no_value_is_invented(self):
         cases = (
@@ -439,7 +547,7 @@ class ReplacedTests(Reported):
                 rows = self.page(title)["context"]["reported_work"]["items"]
                 self.assertEqual([(row["task"], row["result"], row.get("replaced_by")) for row in rows],
                                  [(f"reported:{name}-2", new + " Second reading.", None), (f"reported:{name}-1", old, mark)])
-                hook = json.JSONDecoder().raw_decode(self.prompt(title).split(": ", 1)[1])[0]["recall"]
+                _, hook = self.expanded_hook(f"Audit the {title}.")
                 self.assertEqual([(row["reference"]["id"], row.get("replaced_by")) for row in hook],
                                  [(f"reported:{name}-2", None), (f"reported:{name}-1", mark)])
                 handed = self.handed(title)["reported_work"]["items"]
@@ -530,7 +638,8 @@ class SameCauseTests(Reported):
         self.assertEqual(found, [("The seal is cold.", 3)])
         group, = context["failures"]["groups"]["items"]
         self.assertEqual((sorted(group["corrections"]), len(group["causes"])), (["c0", "c1", "c2"], 3))
-        self.assertIn('"runs":3', self.prompt("Kiln door"))
+        _, rows = self.expanded_hook("Audit the Kiln door.")
+        self.assertIn(3, [row.get("runs") for row in rows])
 
     def test_a_unit_with_another_capital_letter_is_another_cause(self):
         self.assertEqual(sorted(self.groups("the heater gives 5 mW", "the heater gives 5 MW")[0]),
@@ -600,17 +709,50 @@ class UserCorrectionTests(Reported):
         text = reply["hookSpecificOutput"]["additionalContext"]
         self.assertIn('"recall_next":', text)
         operation = (operations.classify_prompt(prompt) or {}).get("operation") or "review"
+        job = dict(self.job("winch-check", scope={"object": "Harbor gate winch"}), operation=operation)
+        with self.store.transaction() as state:
+            state["jobs"]["winch-check"] = job
+        conflict = operations.record_conflict(self.store, dict(
+            conflict=True, fingerprint="f" * 64, differing_fields=["angle.value"], alternatives=[
+                dict(outcome_digest=mark * 64, outcome={"angle": {"value": angle}}, sources=[dict(id=mark, digest=mark * 64)])
+                for mark, angle in (("a", 12), ("b", 90))]), job=job)["id"]
         for number in range(25):
             operations.record_conflict_decision(self.store, dict(
                 event_id=f"approve-{number}", action="rule_approve", rule_id=f"rule-{number}", rule=dict(
                     project=self.store.key, domain="engineering", operation=operation, field=f"result.{number}", purpose="unspecified",
                     conditions={}, exclusions=[], source_priority=["original"], continuation_limit="draft", revision=1, expiry=4102444800,
                     rationale="a rule", owner="operator")))
-        with_order = self.reply(prompt, host_capabilities=limit)["hookSpecificOutput"]["additionalContext"]
-        with disclosure.prompt_delivery(live=True, capabilities=limit):
-            plain = operations.prompt_route(self.store, prompt)["hookSpecificOutput"]["additionalContext"]
-        self.assertIn('"recall_rules_omitted":', plain)
-        self.assertEqual(with_order, plain)
+        limit["references"] = 8
+        with patch.object(disclosure, "_volatile_root", return_value=self.root):
+            with_order = self.callback(prompt, host_capabilities=limit)
+            with patch.object(operations, "with_correction", side_effect=lambda store, prompt, answer: answer()):
+                plain = self.callback(prompt, host_capabilities=limit)
+            with patch.object(disclosure, "save", side_effect=OSError("cannot write the selected continuation")):
+                unavailable = self.callback(prompt, host_capabilities=limit)
+        self.assertNotIn('"store_correction"', json.dumps(plain))
+        for reply in (with_order, plain, unavailable):
+            self.assertLessEqual(operations.hook_size(reply), limit["context_bytes"])
+
+        projected = [self.hook_projection(reply) for reply in (with_order, plain, unavailable)]
+        self.assertEqual(projected[2]["message_access"]["status"], "unavailable")
+        self.assertNotIn('"expand"', json.dumps(projected[2]))
+        command = shlex.split(projected[0]["recall_next"])[1:]
+        complete = self.cli(*command)
+        self.assertEqual({row["reference"]["id"] for row in complete["required"]},
+                         {f"rule-{number}" for number in range(25)} | {conflict})
+        for kind, field, total in (("decision-rule", "recall_rules_omitted", 25),
+                                   ("conflict", "recall_conflicts_omitted", 1)):
+            shown = []
+            for projection in projected:
+                self.assertEqual(projection["recall_next"], projected[0]["recall_next"])
+                self.assertEqual(projection["recall_total"], complete["total"])
+                self.assertLessEqual(len(projection["recall"]), limit["references"])
+                references = [row["reference"] for row in projection["recall"] if row["reference"]["kind"] == kind]
+                self.assertEqual(len(references) + projection.get(field, 0), total)
+                expected = [row["reference"] for row in complete["required"] if row["reference"]["kind"] == kind]
+                self.assertEqual(references, expected[:len(references)])
+                shown.append(references)
+            self.assertEqual(shown[0], shown[1])
 
     def test_a_hook_that_is_off_gives_no_order(self):
         self.cli("control", "/eng_sk_harness off")
