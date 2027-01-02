@@ -1057,6 +1057,8 @@ The return holds only `assignment_digest`, `read` (an object mapping each assign
 - `UNKNOWN` (exit code 1): a needed fact is absent. `missing` names an obligation without a row or evidence, a file that the receiver did not read, an absent output, a changed or new file in `outputs` that `written` does not name, a kept text without an object of the request, or an instruction file or owner rule that changed after the assignment.
 - `FAIL` (exit code 1): a fact contradicts the assignment, for example a digest that differs, a changed input, a change of a present file without permission, a file out of `outputs`, or a kept fact without a request to remember. `contradictions` names each one.
 
+When the memory request names a quantity dimension, the checker compares it with the dimensions of recognized units in the retained text. For `remember its voltage`, `E4: 24 V` can support a verified return. `E4: 20 kg` gives `UNKNOWN` because the text gives mass for that same panel.
+
 A malformed object gives exit code 2. The check does not prove that the work is correct. It finds no write and no kept fact that the receiver does not name, except a change of a file that the receipt pins and a new file in `outputs`. The words decide, in English and French: a synonym of a refused object stays unknown to both commands.
 
 Run the demonstration from a source checkout. It uses invented records in a disposable project:

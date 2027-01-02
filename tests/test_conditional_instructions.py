@@ -657,6 +657,20 @@ class DelegationLimits(test_functional_recall.RecallProject):
                 self.assertEqual(self.check(reply, ["report.md"], [kept])["result"], result)
                 (self.project / "report.md").unlink()
 
+    def test_a_retained_quantity_matches_the_requested_dimension(self):
+        request = "Audit panel E4 and remember its voltage."
+        reply = self.delegate(request, "Audit panel E4.", "report.md")
+        self.put("report.md", "24 V")
+        for kept, expected in (("E4: 24 V", "PASS"), ("E4: 20 kg", "UNKNOWN"),
+                               ("Panel E4 voltage 24 V and mass 20 kg.", "UNKNOWN")):
+            with self.subTest(kept=kept):
+                found = self.check(reply, ["report.md"], [kept])
+                self.assertEqual(found["result"], expected)
+                if expected == "UNKNOWN":
+                    effect = next(item for item in found["effects"] if item["permission"] == "memory")
+                    self.assertEqual(effect["state"], "not_verified")
+                    self.assertIn("mass while the request names voltage", effect["reason"])
+
     def test_a_refusal_of_new_files(self):
         for limit in ("Do not write any file.", "Do not create any file.", "No new files."):
             with self.subTest(limit=limit):

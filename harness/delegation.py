@@ -647,16 +647,27 @@ def check_delegation(store, value, *, live_current=None, observe_worker=None):
     memory = permissions["memory"]["state"]
     asked = request_parts(assignment["request"])[0]
     wanted = _words(". ".join(permissions["memory"]["requested"]))
+    requested_dimensions = set()
+    if retained and memory in ("requested", "limited"):
+        from kb.catalog_ranking import quantities
+        from kb.units import UNITS
+
+        dimensions = {dimension for dimension, _, _ in UNITS.values()}
+        requested_dimensions = {dimension for dimension in dimensions if set(dimension.split()) <= wanted}
     for kept in retained or ():
         limits = permissions["memory"]["refused"] if memory == "limited" else []
         limit = _refused_object(limits, kept, frozenset({"memory", "memoire"}))
         words, near = _words(kept), {word for row in limits for named in _objects(row) for word in named}
+        outside = ({UNITS[symbol][0] for _, symbol, _ in quantities(kept) if symbol in UNITS} - requested_dimensions
+                   if requested_dimensions else set())
         if memory in ("requested", "limited") and not limit and (
-                words & near - wanted - _words(". ".join(asked)) or not _subjects(kept) & _subjects(". ".join(asked))):
-            # The words connect the text with no object of the request, or with a part of a refused object.
-            effects.append(dict(path=None, permission="memory", state="not_verified", text=kept,
-                                reason="the words of the text do not show that the request asks to keep it"))
-            absent("retained", "the effects; the text names no object of the request, or a part of a refused one", id=shortened(kept, 200))
+                outside or words & near - wanted - _words(". ".join(asked))
+                or not _subjects(kept) & _subjects(". ".join(asked))):
+            reason = (f"the text gives {', '.join(sorted(outside))} while the request names "
+                      f"{', '.join(sorted(requested_dimensions))}" if outside else
+                      "the words of the text do not show that the request asks to keep it")
+            effects.append(dict(path=None, permission="memory", state="not_verified", text=kept, reason=reason))
+            absent("retained", "the effects; " + reason, id=shortened(kept, 200))
             continue
         effect(None, "memory", f"the request refuses it: {limit}" if limit else None if memory in ("requested", "limited") else
                f"the state of the permission memory is {memory}", "the request asks to keep a fact", text=kept)
