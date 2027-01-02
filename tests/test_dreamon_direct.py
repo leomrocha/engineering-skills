@@ -1,4 +1,5 @@
 """Exercise real journal submission through the guarded engine correction."""
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -231,6 +232,24 @@ class DirectCorrection(fixture.EngineCase):
         self.assertEqual([len(row["observations"]) for row in parents], [2, 2])
         self.assertFalse(self.command("implement")["iterations"])
         self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+
+    def test_current_projection_retires_only_complete_replaced_observation_links(self):
+        old, = [row for row in self.submit_and_review() if row.get("journal_links")]
+        incomplete = dict(old, id=digest([old["id"], "incomplete"]),
+                          revision=digest([old["revision"], "incomplete"]),
+                          journal_links=[{key: value for key, value in link.items() if key != "ref"}
+                                         for link in old["journal_links"]])
+        with closing(dreamon_run.database(self.store, True)) as db, db:
+            dreamon_run.save_work(db, incomplete, 1, False)
+
+        rows = self.submit_and_review(prefix="later", count=1)
+        current, = [row for row in rows if row.get("journal_links") and not row.get("source_unavailable")]
+        self.assertEqual(current["occurrences"], 3)
+        self.assertNotEqual(current["id"], old["id"])
+        tasks = {row["finding"]: row for row in dreamon_run.command(self.store, ["list", "tasks"])["tasks"]}
+        self.assertEqual(tasks[old["id"]]["proof"], dict(status="superseded", findings=[current["id"]]))
+        self.assertEqual((tasks[incomplete["id"]]["state"], tasks[incomplete["id"]]["proof"]), ("unknown", None))
+        self.assertIn("current source report", tasks[incomplete["id"]]["missing"])
 
     def test_grant_for_another_finding_and_checkpoint_drift(self):
         self.investigate(self.submit_and_review())

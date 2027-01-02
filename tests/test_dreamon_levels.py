@@ -206,8 +206,14 @@ class BugLog(_LoopTest):
         self.log(text + self.entry(5, "State", "entry 1 corrected"))
         self.assertEqual(self.call("run", "--helpers", "0")["incomplete"], 0)
         self.assertEqual(self.call("status")["remaining"], 0)
+        corrected, = self.call("list", "tasks")["tasks"]
+        self.assertEqual((corrected["state"], corrected["result"]), ("closed", "source_retirement"))
+        self.assertEqual(corrected["proof"]["status"], "corrected")
+        self.assertTrue(corrected["proof"]["source"].startswith(dreamon_levels.BUG_LOG + ":"))
         self.log(text + self.entry(5, "State", "entry 1 corrected") + self.entry(6, "State", "entry 1 open"))
         self.assertEqual(self.call("run", "--helpers", "0")["examined"], 1)
+        reopened, = self.call("list", "tasks")["tasks"]
+        self.assertEqual((reopened["id"], reopened["state"], reopened["proof"]), (corrected["id"], "pending", None))
 
     def test_a_long_number_in_a_status_line_holds_no_tool(self):
         started = time.monotonic()
@@ -245,6 +251,8 @@ class BugLog(_LoopTest):
         self.supply("a")
         self.call("run", "--helpers", "0")
         self.assertEqual((self.call("status")["incomplete"], self.call("status")["remaining"]), (1, 1))
+        missing, = [task for task in self.call("list", "tasks")["tasks"] if "current source report" in task["missing"]]
+        self.assertEqual((missing["state"], missing["proof"]), ("unknown", None))
         self.supply("b")
         self.assertEqual(self.call("run", "--helpers", "0")["examined"], 1)
 

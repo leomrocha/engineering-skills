@@ -78,7 +78,7 @@ class DreamOnIdentityTest(LoopTest):
         independent = self.path.read_text().splitlines(keepends=True)[3:]
         self.assertTrue(self.call("consolidate")["missing"])
         original, grown, third = self.groups()
-        self.assertEqual(original, first)
+        self.assertEqual(original, (*first[:3], None, *first[4:]))
         self.assertEqual(grown[:3], second[:3])
         self.assertNotEqual(grown[4], second[4])
         self.assertNotIn(third[0], (first[0], second[0]))
@@ -88,6 +88,46 @@ class DreamOnIdentityTest(LoopTest):
         self.path.write_text("".join(lines[:3] + independent))
         self.call("consolidate")
         self.assertEqual(self.groups(), [first, grown, third])
+
+    def test_missing_representative_retains_history_and_recovers_the_group(self):
+        self.supply("first", "second", cause="The report loses its unit", component="reader.py")
+        self.supply("third", "fourth", cause="The report loses its date", component="date.py")
+        self.call("consolidate")
+        group, independent = self.groups()
+        lines = self.path.read_text().splitlines(keepends=True)
+        original_tasks = self.tasks()
+        first = self.rows()["first"]["id"]
+
+        self.path.write_text("".join(lines[1:]))
+        self.supply("fifth", cause="The report loses its date", component="date.py")
+        self.call("consolidate")
+        unknown, grown = self.groups()
+        self.assertEqual(unknown, (*group[:3], None, *group[4:]))
+        self.assertEqual(grown[:3], independent[:3])
+        self.assertEqual(len(json.loads(grown[5])["members"]), 3)
+        task = next(row for row in self.call("list", "tasks")["tasks"] if row["finding"] == first)
+        self.assertEqual((task["state"], task["result"], task["proof"]), ("unknown", "unknown", None))
+        self.assertIn("current source report", task["missing"])
+        current = self.rows()["second"]
+        self.assertNotIn("occurrence_of", current)
+        repaired = self.call("run", "--group", f"id:group_{group[0]}")
+        self.assertEqual(repaired["selection"]["selectors"][0]["outcome"], "incomplete")
+        self.assertFalse(repaired["iterations"])
+
+        self.path.write_text(lines[0] + self.path.read_text())
+        self.call("consolidate")
+        recovered, _ = self.groups()
+        self.assertEqual(recovered[:2], group[:2])
+        self.assertEqual((recovered[3], len(json.loads(recovered[5])["members"])), (1, 2))
+        self.assertEqual(self.tasks()["first"], original_tasks["first"])
+
+        original = json.loads(lines[0])
+        self.path.write_text(self.path.read_text().replace(lines[0], json.dumps(dict(original, status="obsolete")) + "\n"))
+        self.call("consolidate")
+        retired, _ = self.groups()
+        self.assertEqual(retired[3], 0)
+        task = next(row for row in self.call("list", "tasks")["tasks"] if row["finding"] == first)
+        self.assertEqual((task["state"], task["result"], task["proof"]["status"]), ("closed", "source_retirement", "obsolete"))
 
     def test_existing_partitions_supply_group_ids_before_and_after_a_merge(self):
         self.supply("first", "second", cause="The sensor rejects an accumulated load", component="reader.py")

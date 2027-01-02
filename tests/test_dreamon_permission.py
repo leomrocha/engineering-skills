@@ -332,6 +332,41 @@ class RunPermission(effects.Grants):
         self.assertFalse([path.name for path in (self.root / "tmp").iterdir() if path.name.startswith(packet["assignment"])])
         self.assertEqual(self.run_again()["examined"], 0)
 
+    def test_one_run_proves_an_earlier_correction_and_repairs_a_current_failure(self):
+        self.update_baseline("harness/torque.py", engine_fixture.FIXED)
+        corrected = self.head
+        folder = self.root / dreamon.loop_folder(self.store, self.area)
+        with (folder / "findings.jsonl").open("a") as stream:
+            print(json.dumps(dict(item="search-value", check="limit", evidence=["kb/search.py"])), file=stream)
+        self.update_baseline("tests/test_search.py", (
+            "import unittest\nfrom pathlib import Path\n\n\nclass Search(unittest.TestCase):\n    def test_value(self):\n"
+            "        self.assertEqual((Path(__file__).parents[1] / 'kb/search.py').read_text(), 'x = 2\\n')\n"))
+        baseline = self.head
+        reply = runner.command(self.store, ["run", "project"])
+        packets = {runner.command(self.store, ["review", "--assignment", packet["assignment"]])["context"]["item"]: packet
+                   for run in reply["iterations"] for packet in run["pending_assignments"]}
+        old, current = packets["torque-limit"], packets["search-value"]
+        self.earlier_answer(old, corrected, effects.CHECKS["failure"])
+        failure = "test_search.Search.test_value"
+        self.patch_answer(current, engine_fixture.diff("kb/search.py", "x = 1\n", "x = 2\n"),
+                          source="kb/search.py", checks=dict(failure=failure))
+
+        reply = self.run_again("--fixes", "1")
+        self.assertEqual(reply["stops"], {"already_corrected": 1, "complete": 1}, reply)
+        earlier, = reply["already_corrected"]
+        fix, = reply["fixes"]
+        self.assertEqual((earlier["finding"], earlier["commit"]), (old["finding_id"], corrected))
+        self.assertEqual((fix["finding"], fix["commit"]), (current["finding_id"], self.git("rev-parse", "HEAD")))
+        self.assertEqual(self.git("rev-parse", "HEAD^"), baseline)
+        tasks = {item["finding"]: item for item in runner.command(self.store, ["list", "tasks"])["tasks"]}
+        previous = tasks[old["finding_id"]]["proof"]
+        effect = tasks[current["finding_id"]]["proof"]
+        self.assertEqual((previous["before"], previous["after"], previous["checked_head"]),
+                         ("failure", "passed", earlier["checked_head"]))
+        self.assertIn(previous["checked_head"], (baseline, fix["commit"]))
+        self.assertEqual((effect["verification"]["before"][failure], effect["verification"]["after"][failure]),
+                         ("failure", "passed"))
+
     def test_a_common_test_closes_only_the_finding_of_its_answer(self):
         findings = self.root / dreamon.loop_folder(self.store, self.area) / "findings.jsonl"
         findings.write_text(findings.read_text() + json.dumps(dict(item="torque-text", check="text", evidence=["harness/torque.py"])) + "\n")
@@ -667,6 +702,37 @@ class RunPermission(effects.Grants):
                 mock.patch.object(runner, "evidence", wraps=runner.evidence) as read:
             reply = self.run_again()
         self.assertEqual((len(reply["fixes"]), read.call_count), (2, 2))
+
+    def test_pre_apply_check_rejects_a_lost_source_and_continues_the_other_repair(self):
+        self.log_area()
+        self.two_patches()
+        findings = self.root / dreamon.loop_folder(self.store, "project") / "findings.jsonl"
+        original = self.improve.trial_in_place
+        tried = []
+
+        def trial(root, patch, files, *args, **options):
+            result = original(root, patch, files, *args, **options)
+            tried.extend(files)
+            if "harness/torque.py" in files:
+                lines = findings.read_text().splitlines(keepends=True)
+                findings.write_text("".join(line for line in lines if json.loads(line)["item"] != "torque-limit"))
+                self.assertEqual(result["before"][effects.CHECKS["failure"]], "failure")
+                self.assertEqual(result["after"][effects.CHECKS["failure"]], "passed")
+            return result
+
+        with mock.patch.object(self.improve, "trial_in_place", side_effect=trial):
+            reply = self.run_again()
+        self.assertCountEqual(tried, ["harness/torque.py", "kb/search.py"])
+        self.assertEqual(len(reply["fixes"]), 1, reply["fixes"])
+        fix, = reply["fixes"]
+        self.assertEqual(self.git("rev-parse", "HEAD^"), self.head)
+        self.assertEqual(self.git("show", "--format=", "--name-only", fix["commit"]), "kb/search.py")
+        self.assertIn("the finding revision differs from the current input", reply["missing"])
+        self.assertEqual((self.root / "harness/torque.py").read_text(), engine_fixture.CODE)
+        runner.command(self.store, ["consolidate", "project"])
+        tasks = runner.command(self.store, ["list", "tasks"])["tasks"]
+        withdrawn, = [task for task in tasks if "current source report" in task["missing"]]
+        self.assertEqual((withdrawn["state"], withdrawn["proof"]), ("unknown", None))
 
     def test_one_correction_names_both_reports_and_keeps_unproved_member_open(self):
         path = self.root / dreamon.loop_folder(self.store, self.area) / "findings.jsonl"

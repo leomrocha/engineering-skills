@@ -358,7 +358,8 @@ def verify_earlier(store, row, ident, earlier):
     # A commit that only weakens the test gives the same two outcomes. The program can still hold the bug.
     warnings = [] if back or not improve.tests_only(files) else [
         dict(file=name, reason="the commit changes tests only, so it proves no change of a program") for name in files]
-    return dict(**(dict(patch=back) if back else dict(commit=commit)), test=test, **outcomes, **({"warnings": warnings} if warnings else {}))
+    return dict(**(dict(patch=back) if back else dict(commit=commit)), test=test, checked_head=head,
+                **outcomes, **({"warnings": warnings} if warnings else {}))
 
 
 def take_back_open(store, *, owns=None):
@@ -593,6 +594,12 @@ def _current_finding(store, area, row, *, scoped=False, last=None):
                                                      if key != "previous"})
             saved = dict(saved, assessment={key: value for key, value in saved["assessment"].items()
                                             if key != "previous"})
+        # Explicit dependency checks come from a JSON object. Its key order can change when DreamOn saves the finding.
+        # Compare each complete check while keeping exact comparisons of the selected cause and the remaining proposal.
+        if (reviewed and isinstance((reviewed[0].get("investigation") or {}).get("dependencies"), dict)
+                and isinstance(comparable.get("cause_checks"), list) and isinstance(saved.get("cause_checks"), list)):
+            comparable = dict(comparable, cause_checks=sorted(map(encode, comparable["cause_checks"])))
+            saved = dict(saved, cause_checks=sorted(map(encode, saved["cause_checks"])))
         require(current.get("eligible") is not False and proposal.get("status") == "REVIEW"
                 and proposal.get("action") == "REPAIR" and proposal.get("implementation_candidate") is True
                 and comparable == saved,
@@ -998,11 +1005,9 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
             require(_grant(store, area, row, automatic) == grant, "implementation grant changed during verification")
             if _git_head(store) != baseline:
                 raise improve.ProofFailure("Git HEAD changed during verification", "checkpoint_changed", "checkpoint")
-            if "permission" not in grant:
-                # A second report of the bug during the trial of a permitted run makes no proven correction wrong.
-                latest = _current_finding(store, area, row, scoped=scoped, last=last)
-                if scoped:
-                    _assess_operation(latest, "implement", scoped=True, files=files)
+            latest = _current_finding(store, area, row, scoped=scoped, last=last)
+            if scoped:
+                _assess_operation(latest, "implement", scoped=True, files=files)
             _proposal(store, area, row, grant, improve, custody)
             _assess_operation(row, "implement", scoped=scoped, files=files)
             _verify_checks(proof, grant["checks"])

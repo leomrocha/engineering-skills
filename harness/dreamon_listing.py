@@ -230,7 +230,10 @@ def snapshot(db, areas, *, store=None):
         result, proof = "unknown", None
         if body:
             proposal = body.get("proposal") if isinstance(body.get("proposal"), dict) else {}
-            if body.get("source_gone"):
+            if body.get("source_unavailable"):
+                state = "unknown"
+                missing.append("current source report")
+            elif body.get("source_gone"):
                 result, proof = "source_retirement", body["source_gone"]
             elif position == 6 and body.get("occurrence_of"):
                 result, proof = "duplicate", dict(representative=body["occurrence_of"])
@@ -337,9 +340,9 @@ def snapshot(db, areas, *, store=None):
             task = by_key.get((area, finding))
             members.append(dict(finding=finding, revision=member_revision, task_id=task["id"] if task else None,
                                 current_revision=task["revision"] if task else None))
-            if not task or task["revision"] != member_revision:
+            if not task or task["revision"] != member_revision or "current source report" in task["missing"]:
                 missing.append(f"member:{finding}@{member_revision}")
-            if task and number is not None and current != 0:
+            if task and number is not None and current == 1:
                 task["group_ids"].append(f"group_{number}")
         group = dict(id=f"group_{number}" if number is not None else None, object_hash=objhash, name=name,
                      area=area, representative=representative, revision=revision,

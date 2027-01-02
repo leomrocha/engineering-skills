@@ -286,7 +286,9 @@ def damaged_run_ownership(db, damaged, errors):
 
 def remaining_count(db, areas):
     marks = ",".join("?" * len(areas))
-    return db.execute(f"SELECT count(*) FROM work WHERE position<4 AND area IN ({marks})", tuple(areas)).fetchone()[0]
+    return db.execute(f"SELECT count(*) FROM work WHERE position<4 AND area IN ({marks}) "
+                      "AND CASE WHEN json_valid(body) THEN json_extract(body,'$.source_unavailable') IS NOT 1 ELSE 1 END",
+                      tuple(areas)).fetchone()[0]
 
 
 def save_pass(db, summary):
@@ -540,7 +542,8 @@ def _request_of(row, *outcomes):
 
 
 _AWAITING = """FROM work w, json_each(CASE WHEN json_valid(w.body) THEN w.body ELSE '{}' END,'$.assistance') r
-               WHERE w.position=3 AND json_extract(r.value,'$.outcome')='awaiting_agent'"""
+               WHERE w.position=3 AND json_extract(r.value,'$.outcome')='awaiting_agent'
+               AND CASE WHEN json_valid(w.body) THEN json_extract(w.body,'$.source_unavailable') IS NOT 1 ELSE 0 END"""
 
 
 def _waiting_rows(db, state):
@@ -585,7 +588,8 @@ def queue_counts(db, areas):
                     AND json_extract(body,'$.proposal.status')='REVIEW' AND json_extract(body,'$.proposal.action')='REPAIR'
                     AND NOT coalesce(json_extract(body,'$.follow_up.reuse_invalidated'),0) THEN 'implement'
                    ELSE 'review' END"""
-    queued = f"FROM work WHERE json_valid(body) AND position<4 AND area IN ({marks})"
+    queued = (f"FROM work WHERE position<4 AND area IN ({marks}) "
+              "AND CASE WHEN json_valid(body) THEN json_extract(body,'$.source_unavailable') IS NOT 1 ELSE 0 END")
     for following_stage, gap, count in db.execute(
             f"SELECT {following}, json_extract(body,'$.proposal.information')='INCOMPLETE', count(*) {queued} GROUP BY 1,2",
             tuple(areas)):
@@ -596,7 +600,8 @@ def queue_counts(db, areas):
         f"SELECT id, {following} {queued} ORDER BY rowid LIMIT {STATUS_ROWS}", tuple(areas))]
     result["requests"] = dict(db.execute(
         f"""SELECT json_extract(r.value,'$.outcome'), count(*) FROM work, json_each(work.body,'$.assistance') r
-            WHERE position<4 AND area IN ({marks}) AND json_extract(r.value,'$.outcome') IS NOT NULL GROUP BY 1""", tuple(areas)))
+            WHERE position<4 AND area IN ({marks}) AND json_extract(body,'$.source_unavailable') IS NOT 1
+            AND json_extract(r.value,'$.outcome') IS NOT NULL GROUP BY 1""", tuple(areas)))
     return result
 
 
@@ -1237,7 +1242,7 @@ def local_source(store, state, area, row):
 
 
 def sources(store, area, state, common, errors, compact=False, before_write=None, ended=frozenset(),
-            log_incomplete=False, observation_trace=None):
+            log_incomplete=False, observation_trace=None, retired=None):
     """Use saved evidence only. A malformed row does not discard its neighbours. ended: the log references of ended groups. A
     row of the loop file that names only such references has ended too, also when the file still says not fixed."""
     if area == "knowledge":
@@ -1254,6 +1259,8 @@ def sources(store, area, state, common, errors, compact=False, before_write=None
                     yield local_source(store, state, area, dict(row, evidence=row["tasks"], occurrences=row["count"]))
                 except FAULTS as exc:
                     errors.append(f"memory source {row['id']}: {exc}")
+            elif retired is not None:
+                retired[row["id"]] = dict(status="decided", decision=row["decided"])
         return
     folder = store.project / dreamon.loop_folder(store, area)
     path = folder / "findings.jsonl"
@@ -1296,11 +1303,16 @@ def sources(store, area, state, common, errors, compact=False, before_write=None
                     try:
                         row = json.loads(line, object_pairs_hook=unique_object)
                         require(type(row) is dict and row.get("item") is not None, "missing finding item")
-                        if row.get("status") in dreamon.ENDED or row.get("origin") == "dreamon":
+                        if row.get("origin") == "dreamon":
+                            continue
+                        ident = digest([row.get("kb"), row.get("check"), row["item"]])
+                        if row.get("status") in dreamon.ENDED:
+                            if retired is not None and not row.get("journal_links"):
+                                retired[ident] = dict(source=dreamon.relative(store, path) + "#" + str(n),
+                                                      status=row["status"], revision=digest(row))
                             continue
                         if row.get("refs") and ended.issuperset(row["refs"]) and "journal_links" not in row:
                             continue
-                        ident = digest([row.get("kb"), row.get("check"), row["item"]])
                         source = dict(row, id=ident, kind=row.get("kind", "failure"), finding_revision=digest(row),
                                       evidence=row.get("evidence") or [dreamon.relative(store, path) + "#" + str(n)])
                         for reserved in ("observations", "observation_dispositions", "investigation_id",
@@ -1334,7 +1346,7 @@ def sources(store, area, state, common, errors, compact=False, before_write=None
     if owned_area:
         from .dreamon_levels import bug_log
         try:
-            for row in bug_log(store):
+            for row in bug_log(store, retired=retired):
                 yield local_source(store, state, area, row)
         except FAULTS as exc:
             errors.append(f"bug log: {exc}")
@@ -1444,7 +1456,8 @@ def present_finding(store, area, ident, *, state=None, db=None, last=None):
     return rows.get((area, ident))
 
 
-def evidence(store, areas, state, compact, errors, permission=None, tools=None, mark=None, observation_trace=None):
+def evidence(store, areas, state, compact, errors, permission=None, tools=None, mark=None, observation_trace=None,
+             source_states=None):
     """Read the findings of each area. `mark` receives the `input_mark` of the area with the project log, from before the read."""
     common = []
     owner_area = owner_area_of(store)
@@ -1489,11 +1502,12 @@ def evidence(store, areas, state, compact, errors, permission=None, tools=None, 
 
         if permission is not None and permission(area) is not None:
             continue
+        area_retired, errors_before = {}, len(errors)
         try:
             for source in sources(store, area, state, common, errors, compact,
                                   before_write=before_write if permission is not None else None, ended=ended,
                                   log_incomplete=area == owner_area and coverage.get("incomplete", False),
-                                  observation_trace=observation_trace):
+                                  observation_trace=observation_trace, retired=area_retired if source_states is not None else None):
                 try:
                     ident = str(source["id"])
                     if source.get("investigation_error"):
@@ -1502,7 +1516,8 @@ def evidence(store, areas, state, compact, errors, permission=None, tools=None, 
                         errors.append(f"source {ident}: observation review {gap['review_index']}: {gap['reason']}")
                     # Imported evidence can never supply an effect receipt or stage position.
                     for field in ("follow_up", "interrupted_effect", "effect_state", "assistance", "agent_response",
-                                  "bug_level", "bug_findings", "same_bug", "reviewed_report_refs"):
+                                  "bug_level", "bug_findings", "same_bug", "reviewed_report_refs", "source_gone",
+                                  "source_unavailable", "previous_source_gone"):
                         source.pop(field, None)
                     if "effect_review" in source:
                         from .dreamon_usage import follow_up
@@ -1521,6 +1536,9 @@ def evidence(store, areas, state, compact, errors, permission=None, tools=None, 
                     errors.append(str(exc))
         except FAULTS as exc:
             errors.append(str(exc))
+        if source_states is not None:
+            complete = len(errors) == errors_before and (area != owner_area or not coverage.get("incomplete"))
+            source_states[area] = dict(complete=complete, retired=area_retired if complete else {}, ended=ended)
     return {k: v for k, v in rows.items() if v}
 
 
@@ -1603,7 +1621,7 @@ def reported_cause_pairs(state, area, found, search):
             yield 1, one["id"], other["id"]
 
 
-def group_occurrences(store, db, area, rows, state, *, complete):
+def group_occurrences(store, db, area, rows, state, *, complete, unavailable):
     """Keep one finding of each cause in the queue. Each other finding of this cause becomes an occurrence of this bug.
 
     Two findings of one report or one program with equal words from `SAME_BUG` report one bug in other words, so their causes
@@ -1640,7 +1658,8 @@ def group_occurrences(store, db, area, rows, state, *, complete):
             (ident for ident in members if stored[ident] == 4), None)
         if bug is None:
             bug = members[0]
-            db.execute("UPDATE work SET position=1, trigger_seen=0, body=json_remove(body,'$.occurrence_of') "
+            db.execute("UPDATE work SET position=coalesce(json_extract(body,'$.occurrence_previous_position'),1), "
+                       "trigger_seen=0, body=json_remove(body,'$.occurrence_of','$.occurrence_previous_position') "
                        "WHERE area=? AND id=?", (area, bug))
         if len(members) > 1:
             membership = dict(representative=bug, members=[
@@ -1679,7 +1698,7 @@ def group_occurrences(store, db, area, rows, state, *, complete):
         else:
             row.pop("same_bug", None)
         db.execute("UPDATE work SET body=? WHERE area=? AND id=?", (encode(row), area, ident))
-    dreamon_identity.save_groups(db, area, memberships, found, cause_of, complete=complete)
+    dreamon_identity.save_groups(db, area, memberships, found, cause_of, complete=complete, unavailable=unavailable)
 
 
 def settle_group(db, row, accepts=None):
@@ -1710,23 +1729,55 @@ def reopen_unproved(db, area):
                    (OCCURRENCE, area, ident))
 
 
-def retire_findings(db, area, rows):
-    """Close each finding whose source is gone, for example a case that the log marks as fixed. A finding that returns
-    opens again. `rows` is None after an incomplete read, and an absent finding then proves nothing."""
-    present = {row["id"] for row in rows or ()}
+def retire_findings(db, area, rows, source_state):
+    """Retain unavailable reports and retire findings whose source supplies a disposition or replacement."""
+    present = {row["id"] for row in rows}
+    link_fields = ("id", "event", "ref", "revision", "index")
+    projections = {digest([link[field] for field in link_fields]): row["id"]
+                   for row in rows for link in row.get("journal_links", ())}
+    unavailable = set()
     # A correction holds its finding. An open question to a helper does not.
     held = {ident for ident, in db.execute(
         "SELECT w.id FROM run_work w LEFT JOIN runs r ON r.id=w.runner WHERE w.active=1 AND w.area=? "
         "AND coalesce(CASE WHEN json_valid(r.body) THEN json_extract(r.body,'$.stop') END,'')<>'assistance_pending'", (area,))}
-    for ident, position, retired in db.execute(
-            "SELECT id,position,json_extract(body,'$.source_gone') FROM work WHERE area=?", (area,)).fetchall():
-        if retired and ident in present:
-            db.execute("UPDATE work SET position=1, trigger_seen=0, body=json_remove(body,'$.source_gone') "
-                       "WHERE area=? AND id=?", (area, ident))
-        elif rows is not None and ident not in present and position not in (4, DOCUMENTED) and ident not in held:
-            db.execute("UPDATE work SET position=4, trigger_seen=1, body=json_set(body,'$.source_gone',?) "
-                       "WHERE area=? AND id=?", (time.time(), area, ident))
+    for ident, position, raw in db.execute("SELECT id,position,body FROM work WHERE area=? AND json_valid(body)", (area,)):
+        row = json.loads(raw)
+        if not isinstance(row, dict):
+            continue
+        retired = row.get("source_gone")
+        if ident in present:
+            if retired is not None or row.get("source_unavailable"):
+                db.execute("UPDATE work SET position=1, trigger_seen=0, "
+                           "body=json_remove(body,'$.source_gone','$.source_unavailable',"
+                           "'$.occurrence_of','$.occurrence_previous_position') WHERE area=? AND id=?", (area, ident))
+            continue
+        if position == DOCUMENTED or isinstance(retired, dict) or position == 4 and retired is None:
+            continue
+        proof = source_state["retired"].get(ident)
+        links, refs = row.get("journal_links"), row.get("refs")
+        if isinstance(links, list) and links:
+            replacements = [projections.get(digest([link[field] for field in link_fields])) for link in links
+                            if isinstance(link, dict) and type(link.get("index")) is int
+                            and type(link.get("revision")) is int
+                            and all(isinstance(link.get(field), str) and link[field] for field in link_fields[:3])]
+            if replacements and len(replacements) == len(links) and all(replacements):
+                proof = dict(status="superseded", findings=list(dict.fromkeys(replacements)))
+        elif isinstance(refs, list) and refs and all(isinstance(ref, str) and ref in source_state["ended"] for ref in refs):
+            proof = dict(status="ended", refs=refs)
+        if proof and ident not in held:
+            db.execute("UPDATE work SET position=4, trigger_seen=1, "
+                       "body=json_set(json_remove(body,'$.source_unavailable'),'$.source_gone',json(?)) WHERE area=? AND id=?",
+                       (encode(proof).decode(), area, ident))
             db.execute("UPDATE run_work SET active=0 WHERE area=? AND id=?", (area, ident))
+        else:
+            unavailable.add(ident)
+            if retired is not None:
+                row["previous_source_gone"] = row.pop("source_gone")
+            if retired is not None or not row.get("source_unavailable"):
+                row["source_unavailable"] = True
+                db.execute("UPDATE work SET position=?,trigger_seen=1,body=? WHERE area=? AND id=?",
+                           (1 if retired is not None else position, encode(row), area, ident))
+    return unavailable
 
 
 def occurrences(db, areas=AREAS):
@@ -1734,7 +1785,8 @@ def occurrences(db, areas=AREAS):
     found = {}
     if _table(db, "work"):
         for area, ident, bug in db.execute(
-                "SELECT area,id,json_extract(body,'$.occurrence_of') FROM work WHERE position=? ORDER BY rowid", (OCCURRENCE,)):
+                "SELECT area,id,json_extract(body,'$.occurrence_of') FROM work WHERE position=? "
+                "AND json_extract(body,'$.source_unavailable') IS NOT 1 ORDER BY rowid", (OCCURRENCE,)):
             if area in areas:
                 found.setdefault((area, bug), []).append(ident)
     return found
@@ -1785,8 +1837,9 @@ def read_inputs(db, store, areas, compact, errors, permission=None, tools=None, 
     from .dreamon_evidence import documented_kind
 
     state, mark = store.snapshot(), {} if mark is None else mark
-    trace = {} if compact else None
-    rows = evidence(store, areas, state, compact, errors, permission, tools, mark, observation_trace=trace)
+    trace, source_states = ({}, {}) if compact else (None, None)
+    rows = evidence(store, areas, state, compact, errors, permission, tools, mark, observation_trace=trace,
+                    source_states=source_states)
     if permission is not None:
         areas = [area for area in areas if permission(area) is None]
         rows = {key: row for key, row in rows.items() if key[0] in areas}
@@ -1795,6 +1848,8 @@ def read_inputs(db, store, areas, compact, errors, permission=None, tools=None, 
         if not db.in_transaction:
             db.execute("BEGIN")
         for area in areas:
+            if area not in source_states:
+                continue
             area_rows = [row for key, row in rows.items() if key[0] == area]
             area_new = []
             db.execute("SAVEPOINT area_progress")
@@ -1820,8 +1875,9 @@ def read_inputs(db, store, areas, compact, errors, permission=None, tools=None, 
                     if not consumed:
                         area_new.append(row)
             reopen_unproved(db, area)
-            group_occurrences(store, db, area, area_rows, state, complete=not errors)
-            retire_findings(db, area, None if errors else area_rows)
+            source_state = source_states[area]
+            unavailable = retire_findings(db, area, area_rows, source_state)
+            group_occurrences(store, db, area, area_rows, state, complete=source_state["complete"], unavailable=unavailable)
             if permission is None or permission(area) is None:
                 cursor = digest([row["revision"] for row in area_rows])
                 db.execute("INSERT INTO progress VALUES(?,?) ON CONFLICT(area) DO UPDATE SET cursor=excluded.cursor "
@@ -3135,7 +3191,10 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                                 anchor()
                             try:
                                 if earlier := correction[1].get("already_corrected"):
-                                    row = dict(row, closure=dreamon_effect.verify_earlier(store, row, correction[0], earlier))
+                                    dreamon_effect._current_finding(store, row["area"], row, scoped=True, last=last)
+                                    proof = dreamon_effect.verify_earlier(store, row, correction[0], earlier)
+                                    dreamon_effect._current_finding(store, row["area"], row, scoped=True, last=last)
+                                    row = dict(row, closure=proof)
                                     reason = "already_corrected"
                                     break
                                 if correction[1].get("host_worker"):
@@ -3413,15 +3472,18 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 if applied or reason == "already_corrected":
                     if not applied:
                         summary.setdefault("already_corrected", []).append(dict(finding=row["id"], **also, **{
-                            key: row["closure"][key] for key in ("commit", "test", "warnings") if key in row["closure"]}))
+                            key: row["closure"][key] for key in ("commit", "test", "checked_head", "warnings")
+                            if key in row["closure"]}))
                     with db:
                         if not applied:
                             keep(row, 4)
-                        def selected_member(area, finding, revision):
-                            current = last["rows"].get((area, finding), {})
-                            return (area, finding, revision) in exact_members and current.get("revision") == revision
+                        def current_member(area, finding, revision):
+                            if exact is not None and (area, finding, revision) not in exact_members:
+                                return False
+                            current = present_finding(store, area, finding, last=last)
+                            return current is not None and current["revision"] == revision
 
-                        settle_group(db, row, selected_member if exact is not None else None)
+                        settle_group(db, row, current_member)
                 elif refusal and proof_failure and proof_failure["code"] in dreamon_effect.RETRYABLE_PROOF:
                     prior = row.get("proof_retry") or {}
                     retry = dict(proof=proof_failure, assignment=ident, reason=refusal,

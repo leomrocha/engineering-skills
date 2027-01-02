@@ -52,8 +52,8 @@ def level_of(state, key, row):
     return None
 
 
-def bug_log(store):
-    """Return one finding for each open entry of the bug log of the project."""
+def bug_log(store, *, retired=None):
+    """Read open entries and optionally collect explicit dispositions with their source lines."""
     path = store.project / BUG_LOG
     if not path.is_file():
         return []
@@ -65,12 +65,17 @@ def bug_log(store):
         elif entries:
             entries[-1]["body"].append(line)
             if line.startswith("Status:"):
-                states[entries[-1]["ident"]] = line.removeprefix("Status:").strip().lower().startswith("open")
+                status = line.removeprefix("Status:").strip().lower()
+                known = re.match(r"(corrected|fixed|obsolete)\b", status)
+                states[entries[-1]["ident"]] = ("open" if status.startswith("open") else known[1] if known else None, number)
                 for names, change in CHANGE.findall(line):
-                    states.update(dict.fromkeys(map(int, re.findall("[0-9]+", names)), change == "open"))
+                    states.update(dict.fromkeys(map(int, re.findall("[0-9]+", names)), (change, number)))
     rows = []
     for entry in entries:
-        if not states.get(entry["ident"]):
+        status, line = states.get(entry["ident"], (None, None))
+        if status != "open":
+            if retired is not None and status:
+                retired[f"bug-log-{entry['ident']}"] = dict(source=f"{BUG_LOG}:{line}", status=status)
             continue
         body = "\n".join(entry["body"]).strip()
         named = [name for name, _ in NAMED_FILE.findall(body) if (store.project / name).is_file()]

@@ -16,9 +16,10 @@ def key(row):
 def _queue(db, areas):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='work'").fetchone():
         return {}
-    return {(area, ident): (revision, position, representative) for area, ident, revision, position, representative
+    return {(area, ident): (revision, position, representative, unavailable)
+            for area, ident, revision, position, representative, unavailable
             in db.execute("""SELECT area,id,revision,position,
-                              json_extract(body,'$.occurrence_of')
+                              json_extract(body,'$.occurrence_of'),json_extract(body,'$.source_unavailable')
                               FROM work WHERE CASE WHEN json_valid(body) THEN
                               json_type(body)='object' AND json_extract(body,'$.id')=id
                               AND json_extract(body,'$.revision')=revision ELSE 0 END""") if area in areas}
@@ -47,7 +48,7 @@ def start(store, db, areas, selectors, pass_id):
             outcome["group"] = dict(id=selected["id"], revision=selected["revision"],
                                     membership_revision=selected["membership_revision"],
                                     representative=selected["representative"], missing=selected["missing"])
-            if selected["current"] == 0 or not selected["membership_revision"] or not selected["members"]:
+            if selected["current"] != 1 or not selected["membership_revision"] or not selected["members"]:
                 outcome["outcome"] = "historical" if selected["current"] == 0 else "incomplete"
                 continue
             pins = selected["members"]
@@ -106,10 +107,14 @@ def refresh(db, scope, sources=None):
             reason = "unavailable"
         elif own[0] != revision:
             reason = "changed_revision"
+        elif own[3]:
+            reason = "missing_current_source"
         elif own[1] == 4:
             reason = "closed"
         elif own[1] == 5:
             reason = "documented"
+        elif target and target[3]:
+            reason = "missing_current_source"
         elif not target or target[0] != rep_revision or _representative(queue, area, finding) != representative:
             reason = "changed_representative"
         elif sources is not None and any(sources.get((area, ident), {}).get("revision") != expected

@@ -149,7 +149,7 @@ def migrate(db):
                 by_members[area, membership].add(number)
 
 
-def save_groups(db, area, groups, rows, cause_keys, *, complete):
+def save_groups(db, area, groups, rows, cause_keys, *, complete, unavailable=frozenset()):
     """Annotate the scheduler's partition using the previous saved membership evidence."""
     by_member, by_cause, previous = defaultdict(set), defaultdict(set), {}
     for number, body, causes in db.execute(
@@ -168,6 +168,7 @@ def save_groups(db, area, groups, rows, cause_keys, *, complete):
 
     snapshots = {}
     links = Counter()
+    unresolved = {number for number, members in previous.items() if members & unavailable}
     for key, membership in groups.items():
         pins = _members(membership, key[0])
         candidates = set()
@@ -184,9 +185,10 @@ def save_groups(db, area, groups, rows, cause_keys, *, complete):
                            (area, representative, revision)).fetchone()
         number = known[0] if known else None
         candidate = next(iter(candidates)) if len(candidates) == 1 else None
-        continuity = candidate is not None and links[candidate] == 1 and (complete or (
+        continuity = candidate is not None and links[candidate] == 1 and (complete and candidate not in unresolved or (
             bool(previous[candidate]) and previous[candidate] <= {ident for ident, _ in pins}))
-        can_update = complete or not candidates or (continuity and number in (None, candidate))
+        can_update = (complete and not candidates & unresolved or not candidates or
+                      continuity and number in (None, candidate))
         if number is None and can_update:
             number = candidate if continuity else _new_group(db, area, representative, revision, True)
         _store_group_evidence(db, area, (representative, revision), pins, rows, number, causes)
@@ -195,6 +197,8 @@ def save_groups(db, area, groups, rows, cause_keys, *, complete):
             db.execute("""UPDATE group_identities SET representative=?,revision=?,current=1 WHERE number=?
                           AND (representative<>? OR revision<>? OR current IS NOT 1)""",
                        (representative, revision, number, representative, revision))
+    db.executemany("UPDATE group_identities SET current=NULL WHERE number=? AND current IS NOT NULL",
+                   ((number,) for number in unresolved - observed))
     if complete:
         db.executemany("UPDATE group_identities SET current=0 WHERE number=?",
-                       ((number,) for number in previous.keys() - observed))
+                       ((number,) for number in previous.keys() - observed - unresolved))
