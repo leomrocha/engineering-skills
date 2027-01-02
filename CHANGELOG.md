@@ -34,7 +34,7 @@
 
 - The capture collector recovers earlier failure report links by exact event ID and continues independent collection while unavailable or conflicting evidence keeps a report link pending.
 
-- Add an interruption report for failed, blocked and stopped work.
+- Add an interruption report for failed, blocked and stopped work. Include the decision row only when a decision is necessary.
 
 - Update execution-status reports to use one eight-column task table, with separate completed work, remaining work and problems.
 

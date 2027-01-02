@@ -63,7 +63,7 @@ Use `render.py report RECORD.json` for the typed report path through the same bo
 
 ## Report interrupted work
 
-For an agent-initiated report of failed, blocked or stopped work, including a short chat notice, use the [interruption report template](templates/interruption-report.md). Follow its six rules and use its eight fields. The [worked example](examples/interruption-report.md) illustrates the report. Keep this report separate from the overall execution-status table.
+For an agent-initiated report of failed, blocked or stopped work, including a short chat notice, use the [interruption report template](templates/interruption-report.md). Follow its six rules and use its seven required fields. Include the `Decision needed` row only when a decision is necessary. Omit the entire row when no decision is necessary. The [worked example](examples/interruption-report.md) illustrates the report. Keep this report separate from the overall execution-status table.
 
 ## Review the rendered record
 

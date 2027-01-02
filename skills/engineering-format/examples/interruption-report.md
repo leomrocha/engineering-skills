@@ -11,4 +11,3 @@
 | Work continuing | - |
 | Recovery attempts | A retry met the same error. |
 | Solution | Proposition: isolate the damaged segment and process readable records. |
-| Decision needed | - |
