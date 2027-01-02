@@ -211,15 +211,30 @@ def _found(pattern, text):
     return {match[0].casefold() for match in pattern.finditer(text)}
 
 
-def disciplines(text):
-    """The disciplines with at least two points, the highest first: ID, score and the terms found."""
-    rows = []
+def discipline_matches(text):
+    """Collect distinct normalized terms per discipline and match tier before scoring."""
+    matches = []
     for role, (strong, weak) in _DISCIPLINES.items():
-        firm = _found(strong, text)
-        loose = {term for term in _found(weak, text) if not any(term in other for other in firm)}
-        rows.append((2 * len(firm) + len(loose), role, sorted(firm) + sorted(loose), bool(firm)))
+        firm, loose = _found(strong, text), _found(weak, text)
+        if firm or loose:
+            matches.append(dict(id=role, strong=sorted(firm), weak=sorted(loose)))
+    return matches
+
+
+def rank_discipline_matches(matches):
+    """Rank disciplines with at least two points after weak substring suppression."""
+    rows = []
+    for match in matches:
+        firm = match["strong"]
+        loose = [term for term in match["weak"] if not any(term in other for other in firm)]
+        rows.append((2 * len(firm) + len(loose), match["id"], firm + loose, bool(firm)))
     rows.sort(key=lambda row: (-row[0], row[1]))
     return [dict(id=role, score=score, terms=terms, strong=firm) for score, role, terms, firm in rows if score >= THRESHOLD]
+
+
+def disciplines(text):
+    """The disciplines with at least two points, the highest first: ID, score and the terms found."""
+    return rank_discipline_matches(discipline_matches(text))
 
 
 def _alternative(text):
@@ -263,15 +278,16 @@ def suggest(text, limit=MAX_TEXT, *, complete=False):
 
 def _suggest(text, *, complete=False):
     text = text.replace("’", "'")
-    found = disciplines(text)
-    if _ORDINARY.search(text):
+    matches = discipline_matches(text)
+    found = rank_discipline_matches(matches)
+    ordinary = _ORDINARY.search(text)
+    if ordinary:
         found = [row for row in found if row["strong"] and row["score"] >= 2 * THRESHOLD]
-    other = not _ORDINARY.search(text) and bool(_OTHER.search(text))
+    other = not ordinary and bool(_OTHER.search(text))
     kind = question_type(text)
     # One weak term or one measured quantity opens a question of a known type, but names no discipline.
-    if kind and not _ORDINARY.search(text):
-        other = other or bool(re.search(r"\d\s?(?:%|°|[a-zµΩ/]{1,6}\b)", text, re.I)) or any(
-            weak.search(text) or strong.search(text) for strong, weak in _DISCIPLINES.values())
+    if kind and not ordinary:
+        other = other or bool(matches) or bool(re.search(r"\d\s?(?:%|°|[a-zµΩ/]{1,6}\b)", text, re.I))
     if not found and not other:
         return None
     close = (found if complete else [row for row in found if row["score"] >= found[0]["score"] - 1][:2]) if found else []

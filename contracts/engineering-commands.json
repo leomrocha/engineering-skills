@@ -1587,13 +1587,16 @@
           }
         }
       },
-      "summary": "prepare or verify a part of a request for another agent from JSON on stdin",
+      "summary": "prepare an assignment, build a worker return or verify a return from JSON on stdin",
       "effect": "read",
       "authorization": "The local user who owns the project state. The harness must be on. It starts no agent.",
       "inputs": [
-        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "request and task with optional inputs, outputs, handoff, discussion or evidence_lookup. The evidence_lookup names a query and distinct local document, helper or procedure sources. The verify object takes receipt, phase, worker, read and effect for before_effect. With --check, pass receipt, result and a bound delivery, worker_checks for issued work and the applicable review"},
-        {"name": "check", "type": "flag", "required": false, "option": "--check", "help": "compare the return of the agent with its receipt from JSON on stdin"}
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "request and task with optional inputs, outputs, handoff, discussion or evidence_lookup. The evidence_lookup names a query and distinct local document, helper or procedure sources. The verify object takes receipt, phase, worker, read and effect for before_effect. With --build-return, pass assignment and worker observations in read, obligations, written and retained. Obligation evidence can name a project path with its observed SHA-256 or an exact chat span. A path-only reference requires independent readback authority. With --check, pass receipt, result and a bound delivery, worker_checks for issued work and the applicable review"},
+        {"name": "build_return", "type": "flag", "required": false, "option": "--build-return", "exclusive": "delegate-mode", "help": "build a return and diagnose missing worker evidence without using the coordinator receipt"},
+        {"name": "check", "type": "flag", "required": false, "option": "--check", "exclusive": "delegate-mode", "help": "compare the return of the agent with its receipt from JSON on stdin"}
       ],
+      "exclusive_reasons": {"delegate-mode": "Select either --build-return or --check for delegate."},
+      "reply": {"varies": "Preparation returns the assignment and receipt. --build-return emits BUILT, a six-field result and separate diagnostics, including for incomplete evidence. --check reports the comparison with the receipt."},
       "refusals": [
         {"when": "the harness is off", "reason": "harness off"}
       ],

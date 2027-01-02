@@ -1,9 +1,11 @@
 """Prepare, verify and check delegated work. Record separate confirmed owner decisions."""
 
 from fnmatch import fnmatch
+from hashlib import file_digest
 import os
 from pathlib import Path, PurePosixPath
 import re
+import stat
 
 from .checks import check_warning
 from .flags import flags
@@ -15,6 +17,10 @@ from .state import FUNCTION_WORDS, digest, object_terms, printable, require
 
 VERSION = 1
 SHA256 = re.compile("[0-9a-f]{64}")
+RETURN_READ = re.compile(r"(?:read\w*|open\w*|access\w*|inspect\w*|consult\w*|view\w*|lis(?:e[sz]|tre)|ouvr\w*|acc[eé]d\w*)\b", re.I)
+RETURN_READ_ALL = re.compile(r"(?:anything|(?:any\s+|all\s+|the\s+)?files?(?:\s+at all)?)[.!]?", re.I)
+
+
 def return_protocol():
     from .interface import find
 
@@ -405,7 +411,14 @@ def delegate(store, value):
         exclusions=dict(exclusions, total=exclusions["total"] + len(own), items=[*own, *exclusions["items"]]),
         instructions=dict(context["instructions"], items=rows),
         **{name: context[name] for name in ("decisions", "failures", "counterexamples", "unfinished", "earlier_work", "reported_work")},
-        inputs=given, outputs=places, returns={name: row["description"] for name, row in protocol["fields"].items()})
+        inputs=given, outputs=places, returns={name: row["description"] for name, row in protocol["fields"].items()},
+        return_builder={"command": "eng_sk delegate --build-return", "instructions": [
+            "Before reading each file, check its issued path, the current host permission and the assignment exclusions.",
+            "Record the SHA-256 of the bytes you actually read. Keep that value if the file later changes.",
+            "Write permitted evidence first. Send the assignment, read observations, obligation states, evidence references, written paths and retained text to the builder on standard input.",
+            "Supply the SHA-256 you observed for each evidence file. The builder opens files only under an independently trusted assignment. A path alone requires that authority.",
+            "Keep the builder diagnostics with the attempt. Send its result to the coordinator for checking against the separate receipt.",
+        ]})
     if handoff:
         assignment["handoff"] = handoff
     if evidence_lookup is not None:
@@ -476,13 +489,18 @@ def verify_worker(store, value, *, live_current=None, host_worker=None):
                 if value["phase"] == "before_effect" else "NOT_APPLICABLE")
 
 
+def _assignment_digest(assignment, field):
+    require(type(assignment) is dict and assignment.get("digest") == digest(
+        {key: item for key, item in assignment.items() if key != "digest"}), f"{field}: the assignment differs from its digest")
+    return assignment["digest"]
+
+
 def _receipt(store, value):
     _fields(value, ("version", "project", "assignment", "files", "existing_outputs"), ("rules",), "receipt")
     assignment = value["assignment"]
     require(value["version"] == VERSION, "receipt: unknown version")
     require(value["project"] == store.key, "receipt: it belongs to another project")
-    require(type(assignment) is dict and assignment.get("digest") == digest(
-        {key: item for key, item in assignment.items() if key != "digest"}), "receipt: the assignment differs from its digest")
+    _assignment_digest(assignment, "receipt")
     for name in ("files", "existing_outputs"):
         require(type(value[name]) is dict and all(type(pin) is str and SHA256.fullmatch(pin) for pin in value[name].values()),
                 f"receipt.{name}: expected a SHA-256 for each path")
@@ -525,6 +543,175 @@ def _result(value, assignment):
         kept = value.get(name)
         require(kept is None or type(kept) is list and all(type(item) is str for item in kept), f"result.{name}: expected a list of texts")
     return read, found, value.get("written"), value.get("retained")
+
+
+def _return_file_digest(store, path):
+    """Hash the permitted regular file without following a link in any path component."""
+    from .incidents import _secure_open
+
+    direct = project_file(store, path)
+    require(direct.stat().st_nlink == 1, "expected a direct project file with one name")
+    with os.fdopen(_secure_open(store.project, path, os.O_RDONLY), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "expected a direct project file with one name")
+        pin = file_digest(stream, "sha256").hexdigest()
+        after = os.fstat(stream.fileno())
+        require((info.st_size, info.st_mtime_ns, info.st_ctime_ns) == (after.st_size, after.st_mtime_ns, after.st_ctime_ns),
+                "the project file changed during readback")
+        return pin
+
+
+def _return_read_refusals(assignment):
+    """Collect file-access exclusions separately from edit and retention restrictions."""
+    rows = assignment["exclusions"]["items"]
+    require(type(rows) is list and all(type(row) is dict and type(row.get("text")) is str for row in rows),
+            "assignment.exclusions.items: expected a list of exclusions with text")
+    return [body for row in rows if RETURN_READ.match(body := restriction_body(row["text"]).strip())]
+
+
+def _return_read_refusal(store, path, restrictions):
+    """Identify protected paths without consulting the filesystem."""
+    from .project_graph import _protected, relative
+
+    try:
+        parts = relative(path).parts
+    except ValueError:
+        return "protected_path", "the path is not a direct project-relative locator"
+    if _protected(parts):
+        return "protected_path", "project protection excludes this path"
+    if _refused_file(restrictions, path, store.project):
+        return "protected_path", "the assignment excludes reading this path"
+    for refusal in restrictions:
+        head, *exception = _EXCEPTION.split(refusal, maxsplit=1)
+        if RETURN_READ_ALL.fullmatch(head[RETURN_READ.match(head).end():].strip()) and not (
+                exception and _names_file(exception[0], path, store.project, False)):
+            return "protected_path", "the assignment excludes reading this path"
+    return None
+
+
+def build_return(store, value, *, trusted_assignment_digest=None):
+    """Build a worker draft. Only the current trusted host may supply the separate digest."""
+    from .handoffs import return_read_authority
+
+    _fields(value, ("assignment",), ("return_version", "read", "obligations", "written", "retained"),
+            "delegate --build-return")
+    assignment = value["assignment"]
+    assignment_digest = _assignment_digest(assignment, "assignment")
+    state = store.snapshot()
+    effective = resolve(store, state)
+    require(effective["harness"], "harness off")
+    inputs = set(_paths(assignment["inputs"], "assignment.inputs")) | {
+        row["path"] for row in assignment["instructions"]["items"] if "path" in row}
+    outputs = _paths(assignment["outputs"], "assignment.outputs")
+    ids = [row["id"] for row in assignment["work"]["obligations"]]
+    restrictions = _return_read_refusals(assignment)
+    result = dict(assignment_digest=assignment_digest, return_version=value.get("return_version", VERSION),
+                  read=value.get("read", {}), obligations=value.get("obligations", []),
+                  written=value.get("written", []), retained=value.get("retained", []))
+    require(type(result["read"]) is dict and all(type(path) is str and type(pin) is str and SHA256.fullmatch(pin)
+                                                for path, pin in result["read"].items()),
+            "result.read: expected a SHA-256 for each path")
+    # Validate the entire packet before touching any submitted path. File evidence
+    # may omit its digest because the builder computes that digest below.
+    normalized = []
+    for row in result["obligations"] if type(result["obligations"]) is list else []:
+        require(type(row) is dict, "result.obligations: expected an object for each obligation")
+        evidence = row.get("evidence", [])
+        require(type(evidence) is list, "result.obligations.evidence: expected a list")
+        proofs = []
+        for item in evidence:
+            if type(item) is dict and "path" in item:
+                _fields(item, ("path",), ("sha256",), "result.obligations.evidence")
+                require("sha256" not in item or type(item["sha256"]) is str and SHA256.fullmatch(item["sha256"]),
+                        "result.obligations.evidence.sha256: expected a SHA-256 digest")
+                proofs.append(dict(sha256="", **item) if "sha256" not in item else item)
+            elif type(item) is dict and "chat" in item:
+                span = _fields(item["chat"], ("start", "end", "sha256"), (), "result.obligations.evidence.chat")
+                require(type(span["start"]) is int and type(span["end"]) is int and 0 <= span["start"] < span["end"]
+                        and type(span["sha256"]) is str and SHA256.fullmatch(span["sha256"]),
+                        "result.obligations.evidence.chat: expected byte offsets and a SHA-256 digest")
+                proofs.append(item)
+            else:
+                proofs.append(item)
+        normalized.append(dict(row, evidence=proofs))
+    read, claims, _, _ = _result(dict(result, obligations=normalized if type(result["obligations"]) is list
+                                     else result["obligations"]), assignment)
+    require(result["written"] is not None and result["retained"] is not None,
+            "result.written and result.retained: expected lists")
+
+    authority = return_read_authority(store, state, assignment, effective,
+                                      trusted_assignment_digest=trusted_assignment_digest)
+    diagnostics = []
+    pins = {}
+
+    def diagnose(field, code, reason, **location):
+        diagnostics.append(dict(field=field, code=code, reason=reason, **location))
+
+    def readback(field, path, named, *, output_child=False, **location):
+        refusal = _return_read_refusal(store, path, restrictions)
+        if refusal:
+            diagnose(field, *refusal, path=path, **location)
+            return None, False
+        # Without readback authority, check a reported child path lexically and
+        # leave the output directory check to the coordinator.
+        if not (named or output_child and (authority is not None or _in_outputs(store, path, outputs))):
+            diagnose(field, "unissued_path", "the assignment does not name this file as an input, instruction or evidence output",
+                     path=path, **location)
+            return None, False
+        if authority:
+            diagnose(field, "readback_authority_unavailable", authority, path=path, **location)
+            return None, True
+        if path not in pins:
+            try:
+                pins[path] = _return_file_digest(store, path)
+            except (OSError, RuntimeError, ValueError):
+                pins[path] = None
+        if pins[path] is None:
+            diagnose(field, "inaccessible_path", "the builder cannot read a direct project file at this path", path=path, **location)
+        return pins[path], True
+
+    for path in sorted(inputs - read.keys()):
+        diagnose("read", "missing_read", "the worker supplies no observation of the input bytes", path=path)
+    result["read"] = {path: pin for path, pin in read.items() if path in inputs}
+    for path, observed in read.items():
+        now, _ = readback("read", path, path in inputs)
+        if now and now != observed:
+            diagnose("read", "changed_path", "current bytes differ from the worker's observation",
+                     path=path, observed_sha256=observed, current_sha256=now)
+
+    result["obligations"] = []
+    for ident in dict.fromkeys([*ids, *claims]):
+        if ident not in claims:
+            diagnose("obligations", "missing_decision", "the worker supplies no state for this obligation", id=ident)
+            continue
+        row = claims[ident]
+        if ident not in ids:
+            diagnose("obligations", "unissued_obligation", "the assignment does not issue this obligation", id=ident)
+            result["obligations"].append(dict(row, evidence=[]))
+            continue
+        if not row["evidence"]:
+            diagnose("obligations.evidence", "missing_evidence", "the worker supplies no evidence for this obligation", id=ident)
+        evidence = []
+        for proof in row["evidence"]:
+            if "chat" in proof:
+                evidence.append(proof)
+                continue
+            path = proof["path"]
+            now, permitted_claim = readback("obligations.evidence", path, path in inputs or path in outputs,
+                                            output_child=any(path.startswith(place + "/") for place in outputs), id=ident)
+            observed = proof["sha256"]
+            if now and observed and observed != now:
+                diagnose("obligations.evidence", "changed_path", "current bytes differ from the worker's evidence digest",
+                         id=ident, path=path, observed_sha256=observed, current_sha256=now)
+            if permitted_claim and (observed or now):
+                evidence.append(dict(path=path, sha256=observed or now))
+        if len(evidence) != len(row["evidence"]) and evidence:
+            diagnose("obligations.evidence", "incomplete_evidence", "only these evidence references are available",
+                     id=ident, evidence=evidence)
+            evidence = []
+        result["obligations"].append(dict(row, evidence=evidence))
+    _result(result, assignment)
+    return dict(status="BUILT", result=result, diagnostics=diagnostics, authority="NONE")
 
 
 def _in_outputs(store, name, outputs):

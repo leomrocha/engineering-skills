@@ -37,6 +37,184 @@ class InstructionScopeTests(test_functional_recall.RecallProject):
             event["concurrent_writes"] = concurrent_writes
         return self.cli("delegate", "--check", event=event, success=success)
 
+    def test_worker_builds_incomplete_return_then_corrects_it_on_the_same_receipt(self):
+        prepared = self.cli("delegate", event=dict(request="Audit parser.py and write report.md.",
+                            task="Audit parser.py and write report.md.", inputs=["parser.py"], outputs=["report.md"]))
+        assignment = prepared["assignment"]
+        self.assertEqual(assignment["return_builder"]["command"], "eng_sk delegate --build-return")
+        self.assertNotIn("files", assignment)
+        inputs = {path: digest((self.project / path).read_bytes()) for path in ("AGENTS.md", "parser.py")}
+        report = self.project / "report.md"
+        report.write_text("The audit records its observed syntax and test results.\n")
+        ids = [row["id"] for row in assignment["work"]["obligations"]]
+        proof = dict(path="report.md", sha256=digest(report.read_bytes()))
+        claims = [dict(id=ids[0], state="used", evidence=[proof], reason="The report explains the check."),
+                  dict(id=ids[1], state="used", reason="The report cites the project instruction.")]
+        data = dict(assignment=assignment, read=inputs, obligations=claims, written=[report.name], retained=[])
+        built = self.cli("delegate", "--build-return", event=data)
+        first = json.dumps(built, sort_keys=True)
+        result = built["result"]
+        self.assertEqual((built["status"], built["authority"]), ("BUILT", "NONE"))
+        self.assertEqual(set(result), {"return_version", "assignment_digest", "read", "obligations", "written", "retained"})
+        self.assertEqual(type(result["return_version"]), int)
+        self.assertEqual(result["return_version"], 1)
+        self.assertEqual(result["read"], inputs)
+        self.assertEqual(result["obligations"][0]["evidence"], [proof])
+        self.assertEqual(result["obligations"][1]["reason"], claims[1]["reason"])
+        gaps = {(row["id"], row["code"]) for row in built["diagnostics"] if row["code"] != "readback_authority_unavailable"}
+        self.assertEqual(gaps, {(ids[1], "missing_evidence"), *((ident, "missing_decision") for ident in ids[2:])})
+        self.assertEqual({row["path"] for row in built["diagnostics"] if row["code"] == "readback_authority_unavailable"},
+                         {*inputs, report.name})
+
+        outcome = self.cli("delegate", "--check", event=dict(receipt=prepared["receipt"], result=result), success=False)
+        self.assertEqual((outcome["result"], outcome["information"]), ("UNKNOWN", "INCOMPLETE"))
+        self.assertEqual(outcome["obligations"][0]["state"], "verified")
+        self.assertEqual(outcome["obligations"][1]["state"], "not_verified")
+
+        claims[1]["evidence"] = [proof]
+        claims.extend(dict(id=ident, state="used", evidence=[proof]) for ident in ids[2:])
+        corrected = self.cli("delegate", "--build-return", event=data)
+        self.assertTrue(all(row["code"] == "readback_authority_unavailable" for row in corrected["diagnostics"]))
+        checked = self.cli("delegate", "--check", event=dict(receipt=prepared["receipt"], result=corrected["result"]))
+        self.assertEqual((checked["result"], checked["information"]), ("PASS", "COMPLETE"))
+        self.assertEqual(json.dumps(built, sort_keys=True), first)
+        legacy = dict(corrected["result"])
+        legacy.pop("return_version")
+        self.assertEqual(self.cli("delegate", "--check", event=dict(receipt=prepared["receipt"], result=legacy))["result"], "PASS")
+
+    def test_self_pinned_ordinary_assignment_cannot_open_an_undelegated_file(self):
+        prepared = delegation.delegate(self.store, dict(request="Audit parser.py.", task="Audit parser.py.",
+                                       inputs=["parser.py"], outputs=["reports"]))
+        issued = prepared["assignment"]
+        parent = self.project / "reports"
+        parent.mkdir()
+        report = parent / "evidence.md"
+        report.write_text("Synthetic evidence.\n")
+        tampered = dict(issued, inputs=["parser.py", "unissued.txt"])
+        tampered.pop("digest")
+        tampered["digest"] = digest(tampered)
+        (self.project / "unissued.txt").write_text("Synthetic and outside the issued input set.\n")
+        proof = dict(path="reports/evidence.md", sha256=digest(report.read_bytes()))
+        obs = {"parser.py": digest((self.project / "parser.py").read_bytes()), "unissued.txt": "a" * 64}
+        claims = [dict(id=tampered["work"]["obligations"][0]["id"], state="used", evidence=[proof]),
+                  dict(id=tampered["work"]["obligations"][1]["id"], state="used", evidence=[dict(path="unissued.txt")])]
+        packet = dict(assignment=tampered, obligations=claims, read=obs)
+        with (patch.object(delegation, "_return_file_digest") as opened,
+              patch.object(delegation, "_in_outputs") as output_scope):
+            draft = delegation.build_return(self.store, packet)
+            self.assertEqual(delegation.build_return(self.store, packet, trusted_assignment_digest=issued["digest"]), draft)
+            opened.assert_not_called()
+            output_scope.assert_not_called()
+        self.assertEqual(draft["result"]["read"], obs)
+        self.assertEqual(draft["result"]["obligations"], [claims[0], dict(claims[1], evidence=[])])
+        self.assertIn("readback_authority_unavailable", {row["code"] for row in draft["diagnostics"]})
+        with patch.object(delegation, "_return_file_digest", wraps=delegation._return_file_digest) as opened:
+            allowed = delegation.build_return(self.store, dict(assignment=issued, obligations=[
+                dict(claims[0], evidence=[dict(path=proof["path"])])]), trusted_assignment_digest=issued["digest"])
+            self.assertEqual([call.args[1] for call in opened.call_args_list], [proof["path"]])
+        self.assertEqual(allowed["result"]["obligations"][0]["evidence"], [proof])
+
+    def test_worker_checks_read_scope_before_open_and_preserves_a_changed_observation(self):
+        for path in ("protected.txt", "vanished.txt", "unissued.txt"):
+            (self.project / path).write_text(path)
+        prepared = self.cli("delegate", event=dict(
+            request="Audit parser.py. Do not read protected.txt.", task="Audit parser.py.",
+            inputs=["parser.py", "protected.txt", "vanished.txt"], outputs=["report.md"]))
+        assignment = prepared["assignment"]
+        observed = digest((self.project / "parser.py").read_bytes())
+        vanished = digest((self.project / "vanished.txt").read_bytes())
+        (self.project / "parser.py").write_text("value = 2\n")
+        (self.project / "vanished.txt").unlink()
+        (self.project / "report.md").write_text("Independent report.\n")
+        ids = [row["id"] for row in assignment["work"]["obligations"]]
+        claims = [dict(id=ids[0], state="used", evidence=[dict(path="report.md")]),
+                  dict(id=ids[1], state="used", evidence=[dict(path="protected.txt"), dict(path=".env"), dict(path="report.md")])]
+        with patch.object(delegation, "_return_file_digest", wraps=delegation._return_file_digest) as readback:
+            built = delegation.build_return(self.store, dict(assignment=assignment, obligations=claims,
+                read={"parser.py": observed, "vanished.txt": vanished, "protected.txt": "a" * 64, "unissued.txt": "b" * 64}),
+                trusted_assignment_digest=assignment["digest"])
+        self.assertEqual([call.args[1] for call in readback.call_args_list], ["parser.py", "vanished.txt", "report.md"])
+        result = built["result"]
+        self.assertEqual(result["read"]["parser.py"], observed)
+        self.assertNotIn("unissued.txt", result["read"])
+        self.assertTrue(result["obligations"][0]["evidence"])
+        self.assertEqual(result["obligations"][1]["evidence"], [])
+        diagnostics = {(item.get("path"), item["code"]) for item in built["diagnostics"]}
+        self.assertTrue({("AGENTS.md", "missing_read"), ("parser.py", "changed_path"), ("vanished.txt", "inaccessible_path"),
+                         ("protected.txt", "protected_path"), ("unissued.txt", "unissued_path"), (".env", "protected_path")} <= diagnostics)
+        changed = next(item for item in built["diagnostics"] if item["code"] == "changed_path")
+        self.assertEqual((changed["observed_sha256"], changed["current_sha256"]),
+                         (observed, digest((self.project / "parser.py").read_bytes())))
+        checked = self.cli("delegate", "--check", event=dict(receipt=prepared["receipt"], result=result), success=False)
+        self.assertEqual(checked["obligations"][0]["state"], "verified")
+        self.assertEqual(checked["obligations"][1]["state"], "not_verified")
+
+    def test_builder_keeps_chat_spans_and_checks_an_owner_issue_before_open(self):
+        import base64
+
+        store = Store(self.project, session="coordinator-session")
+        raw = "The case measures clearance. The plan names the part.".encode()
+        end = raw.index(b".") + 1
+        span = {"chat": dict(start=0, end=end, sha256=digest(raw[:end]))}
+        seen = {name: digest((self.project / name).read_bytes()) for name in ("AGENTS.md", "parser.py")}
+        plan = dict(path="parser.py", revision="R1", sha256=seen["parser.py"])
+        workflow = dict(id="clearance-review", revision=1, worker="reviewer", role="engineer", activity="audit",
+                        scope="clearance", format="chat", plan=plan, budget=dict(seconds=180, calls=0))
+        legacy = delegation.delegate(store, dict(request="Audit the fixture.", task="Audit the fixture.", handoff=workflow))
+        workflow = dict(workflow, requirements=dict(case="clearance", discipline="mechanical", artifact_revision="R1",
+                        input_digest=digest("fixture"), sources={"plan": dict(path="parser.py", sha256=seen["parser.py"])},
+                        duties=[], reviewer=None))
+        issued = delegation.delegate(store, dict(request="Audit the fixture.", task="Audit the fixture.", handoff=workflow))
+        for ready, owner_issue in ((legacy, False), (issued, True)):
+            assignment, receipt = ready["assignment"], ready["receipt"]
+            claims = [dict(id=row["id"], state="used", evidence=[span]) for row in assignment["work"]["obligations"]]
+            data = dict(assignment=assignment, read=seen, obligations=claims)
+            if owner_issue:
+                with patch.object(delegation, "_return_file_digest") as readback:
+                    draft = delegation.build_return(store, data)
+                    readback.assert_not_called()
+                self.assertTrue(all(row["code"] == "readback_authority_unavailable" for row in draft["diagnostics"]))
+                decision = delegation.record_handoff(store, dict(action="handoff_issue", event_id="issue", receipt=receipt))
+                self.assertEqual(decision["assignment_digest"], assignment["digest"])
+            if not owner_issue:
+                with patch.object(delegation, "_return_file_digest") as readback:
+                    draft = delegation.build_return(store, data)
+                    readback.assert_not_called()
+                self.assertEqual(draft["result"]["read"], seen)
+            built = self.cli("--session", store.session, "delegate", "--build-return", event=data)
+            if owner_issue:
+                self.assertEqual(built["diagnostics"], [])
+            else:
+                self.assertEqual({row["code"] for row in built["diagnostics"]}, {"readback_authority_unavailable"})
+            self.assertEqual(built["result"]["obligations"], claims)
+            delivery = dict(assignment_id=workflow["id"], revision=workflow["revision"], worker=workflow["worker"],
+                            scope=workflow["scope"], transport_receipt="fixture-delivery", body=base64.b64encode(raw).decode(),
+                            sha256=digest(raw))
+            packet = dict(receipt=receipt, result=built["result"], delivery=delivery)
+            if owner_issue:
+                check = self.cli("--session", store.session, "delegate", event=dict(verify=dict(
+                    receipt=receipt, phase="start", worker=workflow["worker"], read=seen)))
+                packet["worker_checks"] = [check]
+            checked = self.cli("--session", store.session, "delegate", "--check", event=packet)
+            self.assertEqual(checked["result"], "PASS")
+
+        # A self-consistent changed packet and a legacy owner record cannot open worker files.
+        modified = dict(issued["assignment"], task="Audit another fixture.")
+        modified.pop("digest")
+        modified["digest"] = digest(modified)
+        with patch.object(delegation, "_return_file_digest") as readback:
+            self.assertTrue(delegation.build_return(store, dict(data, assignment=modified))["diagnostics"])
+            with store.transaction() as state:
+                del state["decision_events"]["issue"]["assignment_digest"]
+            self.assertTrue(delegation.build_return(store, data)["diagnostics"])
+            self.assertEqual(delegation.check_delegation(store, packet)["result"], "PASS")
+            delegation.record_handoff(store, dict(action="handoff_withdraw", event_id="withdraw",
+                                                  assignment_id=workflow["id"], revision=workflow["revision"]))
+            draft = delegation.build_return(store, data)
+            self.assertTrue(all(row["code"] == "readback_authority_unavailable" for row in draft["diagnostics"]))
+            self.assertEqual(draft["result"]["obligations"], claims)
+            readback.assert_not_called()
+
     def test_coordinator_recovers_a_return_after_verifying_sibling_outputs(self):
         existing, added = "notes.md", "out/sibling.md"
         (self.project / existing).write_text("Original notes.\n")

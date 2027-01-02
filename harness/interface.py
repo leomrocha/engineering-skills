@@ -209,10 +209,11 @@ def inputs(name, given, side="library"):
         if held not in [set(group) for group in choices]:
             problems.append(row.get("one_of_reason") or "give " + ", or ".join(" and ".join(group) for group in choices))
     exclusive = {}
-    for key in given:
-        if key in accepted and "exclusive" in accepted[key]:
+    for key, value in given.items():
+        if key in accepted and "exclusive" in accepted[key] and value is not False:
             exclusive.setdefault(accepted[key]["exclusive"], []).append(key)
-    problems += [f"give only one of {', '.join(keys)}" for keys in exclusive.values() if len(keys) > 1]
+    problems += [row.get("exclusive_reasons", {}).get(group, f"give only one of {', '.join(keys)}")
+                 for group, keys in exclusive.items() if len(keys) > 1]
     problems += _version_inputs(row, given)
     require(not problems, "; ".join(problems))
     defaults = {key: item["default"] for key, item in accepted.items() if "default" in item}
@@ -400,7 +401,7 @@ def failed(name, value):
     if name == "recall" and "operation_version" in value:
         return status == "UNAVAILABLE"
     if name == "delegate":
-        return status != "READY" and value.get("result") != "PASS"
+        return status not in {"READY", "BUILT"} and value.get("result") != "PASS"
     if name == "recover" and status == "INTERRUPTED":
         return False  # The command reached its goal.
     return bool(operations.lacks_result(value) or value.get("claim_state") == "ENDED"
@@ -673,8 +674,10 @@ def _project_roadmap_refresh(store, given, side):
 
 
 def _delegate(store, given, side):
-    from .delegation import check_delegation, delegate
+    from .delegation import build_return, check_delegation, delegate
 
+    if given.get("build_return"):
+        return build_return(store, given["data"])
     return (check_delegation if given.get("check") else delegate)(store, given["data"])
 
 

@@ -3048,8 +3048,8 @@ def scope_statements(clause):
     return spans, whole
 
 
-def request_parts(prompt):
-    """Return the clauses that state the goal and the restrictions of a request, both in the source spelling."""
+def request_parts(prompt, *, include_scope_statements=True):
+    """Return goals and restrictions in source spelling, with optional inclusion of mixed scope statements as goals."""
     clauses, constraints, original = active_clauses(prompt)
     goals, limits = [], []
 
@@ -3066,7 +3066,7 @@ def request_parts(prompt):
             restriction(raw)
             continue
         stated, whole = scope_statements(clause)
-        if whole:
+        if whole and include_scope_statements:
             limits.append(raw)
             goals.append(raw)
             continue
@@ -4033,7 +4033,7 @@ def scoped_hook_fallback(store, state, selected, reason, *, permitted, prompt, c
     base = hook_fallback(selected, reason, permitted=permitted)
     payload = writer_payload(store, state, prompt, dict(selected, mode="blocked", reason=reason), context,
                              model_result, source_offsets, source_length)
-    scope = disclosure.decision_memory.continuation_scope(payload)
+    scope = prompt_continuation_scope(store, state, payload, (), context)
 
     def render(row):
         instructions = row.get("writer_instructions")
@@ -4162,6 +4162,9 @@ def prompt_continuation_scope(store, state, payload, route_rows, context):
             refused = edits_target and bool(permissions["edit"]["refused"])
             tasks.append(dict(request_id=ident, refused=refused, dependent_effect=job.get("status") != "VERIFIED"))
     scope = continuation_scope(payload, tasks=tasks, requirements=requirements)
+    for response in payload.get("message_interpretation", {}).get("responses", ()):
+        if plan := response.get("execution_status", {}).get("plan_reference"):
+            scope["artifacts"][plan["path"]] = plan["sha256"]
     for collection, ident in scope["records"]:
         if collection != "jobs":
             continue
@@ -4645,11 +4648,16 @@ def suggestion_route(store, prompt, context=None, *, model_result=_UNCLASSIFIED,
                                  unresolved="current advisory task or goal" if scoped_question and not advisory else None)
         if "hookSpecificOutput" not in reply:
             if not payload["writer_instructions"].get("responses"):
-                return reply
+                if (not disclosure.live_prompt()
+                        or not payload["message_interpretation"]["classification"]["word_discipline_matches"]):
+                    return reply
+                payload.pop("writer_instructions")
             reply = hook_context("")
         current = reply["hookSpecificOutput"].get("additionalContext", "")
         payload["summary"] = current
-        initial = dict(summary=current, writer_instructions=payload["writer_instructions"], **recall_summary)
+        initial = dict(summary=current, **recall_summary)
+        if "writer_instructions" in payload:
+            initial["writer_instructions"] = payload["writer_instructions"]
         if earlier_work is not None:
             payload.update(earlier_work)
         if needs_history_continuation:
@@ -4676,10 +4684,9 @@ def suggestion_route(store, prompt, context=None, *, model_result=_UNCLASSIFIED,
                     summary = " ".join(filter(None, (lead.strip(), writer, "Earlier work: " +
                                        encode(dict(previous, message_access=row["message_access"])).decode() + raw[end:])))
                     return hook_context(summary)
-            summary = " ".join(filter(None, (summary, writer)))
-            return hook_context(summary + (
-                " Message access: " + encode(row["message_access"]).decode()
-                if "message_access" in row else ""))
+            access = ("Message access: " + encode(row["message_access"]).decode()
+                      if "message_access" in row else "")
+            return hook_context(" ".join(filter(None, (summary, writer, access))))
         scope = prompt_continuation_scope(store, snapshot, payload, (), None)
         return disclosure.render(store, snapshot, payload, render, budget=budget, size=hook_size,
                                  initial=initial, scope=scope, private_groups=("message_interpretation",))
@@ -4728,6 +4735,44 @@ LANGUAGE_NOTICE = ("The stop patterns read English and French. They know no firs
                    "request, so a stop order in it has no route.")
 CAPABILITY_INVENTORY = re.compile(r"^\s*(?:register|list|catalog(?:ue)?|inventory)\b[^.!?\n]*\b(?:existing|current)\b[^.!?\n]*\b(?:capabilit\w*|features?|functions?)\b", re.I)
 STATUS_REPORT = re.compile(r"^\s*(?:report|summari[sz]e|describe)\b[^.!?\n]*\b(?:status|state)\b", re.I)
+TASK_STATUS_REQUEST = re.compile(
+    r"\b(?:execution[- ]status|(?:plan|task|assignment|work)[- ](?:status|progress)|"
+    r"(?:status|progress)\s+(?:of|on|for)\s+(?:(?:the|this|my|current|all)\s+)*(?:plan|tasks|assignments)\b)\b",
+    re.I,
+)
+STATUS_TABLE_REQUEST = re.compile(
+    r"\b(?:task\s+(?:status\s+)?table|(?:execution|plan)[- ]status\s+table)\b", re.I,
+)
+STATUS_PERIOD_QUALIFIER = re.compile(
+    r"\b(?:as\s+of|for|during|since|from|across|over|between|after|before|until|through|within|in|on)\s+", re.I,
+)
+STATUS_SCOPE_NAME = (r"(?:(?:the|this|my|a|an|current|previous|last|named)\s+)*"
+                     r"(?:plans?|tasks?|assignments?|projects?|goals?|files?)\b")
+STATUS_PERIOD_SCOPE = re.compile(rf"\s+(?:for|of|on|from)\s+{STATUS_SCOPE_NAME}", re.I)
+STATUS_MONTH = (r"(?:January|February|March|April|May|June|July|August|September|October|November|December|"
+                r"Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)")
+STATUS_WEEKDAY = (r"(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|"
+                  r"Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri|Sat|Sun)")
+STATUS_RELATIVE_DAY = (rf"(?:yesterday|today|tomorrow|(?:(?:the\s+)?(?:this|last|previous|next)\s+)?"
+                       rf"{STATUS_WEEKDAY}(?:\s+(?:morning|afternoon|evening|night))?)")
+STATUS_DATE = r"\d{4}(?:[-/]\d{1,2}(?:[-/]\d{1,2})?)?"
+STATUS_DURATION = r"(?:hours?|days?|weeks?|months?|quarters?|years?|sessions?)"
+STATUS_PERIOD_VALUE = (
+    rf"(?:{STATUS_RELATIVE_DAY}|{STATUS_DATE}|{STATUS_MONTH}(?:\s+(?:\d{{4}}|\d{{1,2}}"
+    rf"(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?))?|Q[1-4](?:\s+\d{{4}})?|"
+    rf"(?:(?:the\s+)?(?:this|current|last|previous|next)\s+)?(?:\d+\s+)?{STATUS_DURATION}|"
+    r"(?:this|last)\s+(?:morning|afternoon|evening|night))"
+)
+STATUS_PERIOD_RANGE = re.compile(
+    rf"{STATUS_PERIOD_VALUE}(?:\s+(?:to|and|through|until)\s+(?P<end>{STATUS_PERIOD_VALUE}))?", re.I,
+)
+STATUS_TIME_WORDS = re.compile(
+    rf"\b(?:time|period|calendar|fiscal|{STATUS_DURATION}|{STATUS_MONTH}|{STATUS_RELATIVE_DAY}|\d{{4}})\b", re.I,
+)
+GOAL_CLOSURE_QUESTION = re.compile(
+    r"\b(?:why|explain)\b(?=[^!?\n]*\bgoal\b)"
+    r"(?=[^!?\n]*\b(?:clos(?:e|ed|ure)|stop(?:ped)?|complet(?:e|ed|ion)|end(?:ed)?)\b)", re.I,
+)
 RESULT_REQUEST = re.compile(r"^(?:please\s+)?(?:give|show|provide|report)\s+(?:me\s+)?(?:the\s+)?(?:results?|outcomes?|findings?)\b", re.I)
 DISCUSSION_REQUEST = re.compile(r"^(?:(?:please|we|let['’]s|let us)\s+)?discuss\s+(?P<subject>.+)", re.I)
 DISPLAY_REQUEST = re.compile(
@@ -4800,10 +4845,33 @@ def _original_spans(offsets, begin, end):
     return spans
 
 
+def execution_status_period(fragment):
+    """Return the requested period verbatim and mark a qualifier with unresolved bounds."""
+    active = masked_text(fragment)
+    for qualifier in STATUS_PERIOD_QUALIFIER.finditer(active):
+        body = active[qualifier.end():].rstrip(" .!?")
+        kind = qualifier.group().strip().casefold()
+        if not body or re.match(STATUS_SCOPE_NAME, body, re.I):
+            continue
+        if scope := STATUS_PERIOD_SCOPE.search(body):
+            body = body[:scope.start()].rstrip(" ,")
+        parsed = STATUS_PERIOD_RANGE.fullmatch(body)
+        period = fragment[qualifier.start():qualifier.end() + len(body)]
+        if parsed and (kind != "between" or parsed["end"]):
+            return period, False
+        if (kind not in {"for", "in", "on"} and not FILE_NAME.fullmatch(body)
+                or STATUS_TIME_WORDS.search(body)):
+            return period, True
+    relative_day = re.search(rf"\b(?:status|progress)\s+({STATUS_RELATIVE_DAY})[.!?]?$", active, re.I)
+    if relative_day:
+        return fragment[relative_day.start(1):relative_day.end(1)], False
+    return None, False
+
+
 def message_interpretation(store, state, prompt, selected, context, model_result,
                            source_offsets=None, source_length=None, *, use_templates=True):
     """Describe the full visible request without exposing removed client blocks or granting rights."""
-    from .requests import disciplines, question_type
+    from .requests import discipline_matches, question_type, rank_discipline_matches
     from .instructions import table_correction
 
     offsets = range(len(prompt)) if source_offsets is None or len(source_offsets) != len(prompt) else source_offsets
@@ -4889,6 +4957,13 @@ def message_interpretation(store, state, prompt, selected, context, model_result
                 intents.append("inventory")
             if STATUS_REPORT.match(fragment):
                 intents.append("status")
+            if STATUS_TABLE_REQUEST.search(active) and (re.match(
+                    r"(?:please\s+)?(?:include|add|give|provide|show|use|put|keep|report)\b", active, re.I)
+                    or GOAL_CLOSURE_QUESTION.search(active)):
+                intents.append("task status table")
+            elif TASK_STATUS_REQUEST.search(active) and not re.match(
+                    r"(?:please\s+)?(?:do not|don't|never|omit|skip)\b", active, re.I):
+                intents.append("task status")
             if REASON_FIRST.match(fragment):
                 intents.append("question")
             if KEEP_OTHERS_RUNNING.search(fragment):
@@ -4933,7 +5008,10 @@ def message_interpretation(store, state, prompt, selected, context, model_result
                                   r"\b(?:consent|agree|allow|permit)\b[^.!?;\n]*\btrain(?:ing)?\b"),
         implementation=found["permissions"]["edit"]["state"])
     words = ". ".join(active_clauses(prompt)[0])
-    word_scores = disciplines(words) if words else []
+    eligible, _ = request_parts(prompt, include_scope_statements=False)
+    match_text = ". ".join(INACTIVE_TEXT.sub(_mask_instruction, clause) for clause in eligible)
+    word_matches = discipline_matches(match_text.replace("’", "'")) if match_text else []
+    word_scores = rank_discipline_matches(word_matches)
     word_question = question_type(words) if words else None
     model = model_result if isinstance(model_result, dict) else None
     model_kinds = {}
@@ -4971,6 +5049,7 @@ def message_interpretation(store, state, prompt, selected, context, model_result
         fragment = prompt[part_start:part_end].strip()
         route = next((row for begin, end, row in routes if begin < part_end and part_start < end), None)
         attach = (responses and (part["intents"] == ["instruction"] or
+                  "task status table" in part["intents"] and "question" in responses[-1] or
                   part["intents"] == ["presentation"] and table_correction(masked_text(fragment))
                   and "question" in responses[-1]
                   and not any(table_correction(masked_text(text)) for text in responses[-1].get("presentation", ()))))
@@ -5055,12 +5134,41 @@ def message_interpretation(store, state, prompt, selected, context, model_result
         if "uncertainty" in part["intents"]:
             response.update(purpose="uncertainty", evidence=fragment)
         if "status" in part["intents"]:
-            response.update(purpose="execution status" if re.search(r"\bexecution\b", fragment, re.I) else "status",
-                            action=fragment)
-            if response["purpose"] == "execution status":
-                period = re.search(r"\b(?:for|during|since|from|across|over)\s+(.+?)[.!?]?$", fragment, re.I)
-                response["period"] = period[1] if period else "current session"
+            response.update(purpose="status", action=fragment)
+        task_status = "task status" in part["intents"]
+        status_table = "task status table" in part["intents"]
+        closure = GOAL_CLOSURE_QUESTION.search(masked_text(fragment))
+        if task_status or status_table or closure:
+            if (task_status or status_table) and not (attach or closure):
+                response.update(purpose="execution status", action=fragment)
+            if task_status or status_table:
                 response.setdefault("required_content", []).extend(["execution evidence", "task states"])
+            period, unresolved_period = execution_status_period(fragment)
+            response["period"] = period or response.get("period", "current session")
+            status = dict(mode="required" if task_status or status_table else "if answer contains task status")
+            current_plan = context.get("current_plan") if isinstance(context, dict) else None
+            named_plan = re.search(r"(?<![\w/.-])[\w./-]+\.md\b", fragment, re.I)
+            needs_plan = named_plan or re.search(r"\bplan\b", masked_text(fragment), re.I)
+            if needs_plan or (closure or status_table) and current_plan is not None:
+                # The supplied current plan never stands in for a different file named by the request.
+                candidate = current_plan if isinstance(current_plan, dict) else None
+                if named_plan and (not candidate or candidate.get("path") != named_plan[0]):
+                    candidate = None
+                plan = checked_plan_reference(store, candidate)
+                if plan:
+                    status["plan_reference"] = plan
+                else:
+                    status["inventory_gap"] = "current plan identity or revision"
+            previous_status = response.get("execution_status", {})
+            if "plan_reference" not in status and "inventory_gap" not in status:
+                status = {**previous_status, **status}
+            if unresolved_period:
+                status["period_gap"] = "Verify the reporting period using the original request and its source records."
+            elif period:
+                status.pop("period_gap", None)
+            elif "period_gap" in previous_status:
+                status["period_gap"] = previous_status["period_gap"]
+            response["execution_status"] = status
         if "results" in part["intents"]:
             response.update(purpose="results", action=fragment)
         if "document" in part["intents"]:
@@ -5121,6 +5229,7 @@ def message_interpretation(store, state, prompt, selected, context, model_result
                                     available_model_labels=["question_type", "discipline"],
                                     activity_model_label=None,
                                     word_question=word_question, word_disciplines=word_scores,
+                                    word_discipline_matches=word_matches,
                                     classifier=model, contradictions=conflicts),
                 parts=parts,
                 authority=dict(existing_task=task, current_task="verified" if task else "invalid" if supplied_task else "absent",
@@ -5260,8 +5369,7 @@ def request_suggestion(store, prompt, state=None, *, context=None, model_result=
     if names:
         parts.append(f"Possible disciplines: {names}.")
     if omitted_disciplines:
-        parts.append(f"The display shows {display_count} of {len(suggestion['disciplines'])} matching disciplines; "
-                     "the message interpretation retains every match.")
+        parts.append(f"The suggestion shows {display_count} of {len(suggestion['disciplines'])} candidate disciplines.")
     if kind:
         parts.append(f"Question type: {kind}. For two or more possible answers, use the section 'Weigh options, values and causes' "
                      "of the skill engineering-discussion: keep every claim, also the claims that disagree. The owner decides.")

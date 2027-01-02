@@ -116,6 +116,35 @@ class Host(unittest.TestCase):
 
 
 class SameOperationTests(Host):
+    def test_delegate_builder_modes_and_malformed_worker_claims(self):
+        prepare = dict(request="Audit the fixture.", task="Audit the fixture.", outputs=["report.md"])
+        code, ready = self.terminal("delegate", data=prepare)
+        self.assertEqual(code, 0)
+        assignment = ready["assignment"]
+        data = dict(assignment=assignment)
+        code, built = self.terminal("delegate", "--build-return", data=data)
+        self.assertEqual((code, built["status"]), (0, "BUILT"))
+        self.assertEqual(built, self.call("delegate", build_return=True, data=data))
+        self.assertTrue(all(row["code"] == "missing_decision" for row in built["diagnostics"]))
+        self.assertEqual(self.refused("delegate", check=True, build_return=True, data=data),
+                         "Select either --build-return or --check for delegate.")
+        with self.assertRaises(SystemExit) as conflict, patch("sys.stderr", io.StringIO()) as errors:
+            cli.main(["delegate", "--build-return", "--check"])
+        self.assertEqual(conflict.exception.code, 2)
+        self.assertIn("not allowed with argument", errors.getvalue())
+        obligation = assignment["work"]["obligations"][0]["id"]
+        for patch_data, field in (
+            (dict(read=[]), "result.read"),
+            (dict(return_version="1"), "unknown or unadvertised return version"),
+            (dict(trusted_assignment_digest=assignment["digest"]), "delegate --build-return"),
+            *((dict(obligations=[dict(id=obligation, state="used", evidence=evidence)]), "result.obligations.evidence")
+              for evidence in ("report.md", False, None, {}, 0)),
+        ):
+            with self.subTest(patch_data=patch_data):
+                code, malformed = self.terminal("delegate", "--build-return", data=dict(data, **patch_data))
+                self.assertEqual((code, malformed["status"]), (2, "BLOCKED"))
+                self.assertIn(field, malformed["reason"])
+
     def test_three_disciplines_give_one_object_on_three_interfaces(self):
         for work in WORK:
             with self.subTest(work[0]):

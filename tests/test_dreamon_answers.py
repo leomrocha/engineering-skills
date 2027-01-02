@@ -18,6 +18,7 @@ except ImportError:
 from harness import capture, dreamon_assistance as assistance, dreamon_evidence as evidence
 from harness import dreamon_run as runner, operations
 from harness.state import Store
+from kb.dreamon_analysis import operation_assessment
 
 # Fixture files of the temporary project below its private folder.
 PRIVATE = "_local"
@@ -106,6 +107,26 @@ class AnswerTest(Project):
         packet, = continued["pending_assignments"]
         self.assertTrue(packet["question"].startswith("Write the smallest correction and one test"))
         self.assertEqual((self.root / "pump/limit.py").read_text(), "def limit(torque):\n    return torque > 60\n")
+
+    def test_distinct_first_cause_explanations_require_an_effect_comparison(self):
+        _, packet = self.start()
+        row = self.finding()
+        target = dict(finding=row["id"], revision=row["revision"])
+        claims = [
+            dict(target=target, field="first_cause", conditions={},
+                 value=dict(step="interpretation", text="The finding shows that the exact input gives the wrong result."),
+                 source="log:1:1", quote="leaves out the exact limit"),
+            dict(target=target, field="first_cause", conditions={},
+                 value=dict(step="interpretation", text="The implementation uses a strict comparison."),
+                 source="pump/limit.py:2", quote="return torque > 60"),
+        ]
+        self.answer(packet, {}, claim_version=1, role=packet["role"], claims=claims)
+        self.call("run", "--fixes", "0")
+        row = self.finding()
+        self.assertEqual(len(row["investigation"]["field_candidates"]["first_cause"]), 2)
+        assessment = operation_assessment(row, row["proposal"], "permit_correction", scoped=True,
+                                          files=["pump/limit.py"])
+        self.assertEqual(assessment["result"], "UNKNOWN")
 
     def test_no_text_that_a_helper_writes_proves_its_answer(self):
         _, packet = self.start()

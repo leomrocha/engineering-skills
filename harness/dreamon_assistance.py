@@ -2,7 +2,7 @@
 import json
 from . import policy
 from .engineering_review import project_evidence
-from .state import digest, require
+from .state import digest, require, unique_object
 from contextlib import contextmanager
 
 
@@ -204,7 +204,8 @@ def answer_format(items, role=None):
         claim_format=dict(version=1, role=role, claims=[dict(
             target="finding ID and revision", field="one requested field", value="source-supported candidate",
             source="permitted locator", quote="exact source text", conditions="applicable conditions",
-            competing_interpretation="alternative explanation or null")]),
+            competing_interpretation="alternative explanation or null",
+            comparison_check="optional owner-registered failure check ID for a first-cause claim")]),
         locators=["log:SEGMENT:LINE", "PROJECT/RELATIVE/FILE:LINE", "commit:HASH", "knowledge:KB:TOOL:ID"],
         rules=["Give one source and one quoted text for each field.",
                "The quoted text starts on the named line of a file.",
@@ -251,6 +252,21 @@ def delivery(store, row, pending, *, state=None, include_received=False, materia
                   answer_format=answer_format(items, role),
                   return_operation=dict(command="eng_sk record", envelope="dreamon_advice"),
                   read_operation=f"eng_sk /eng_sk_dreamon review --assignment {ident}")
+    if "first_cause_comparison" in result["answer_format"]["fields"]:
+        comparison = proposal.get("first_cause_comparison") or {}
+        context = dict(target=comparison.get("target"),
+                       claims={key: claim["source"] for key, claim in (comparison.get("claims") or {}).items()})
+        if candidate := returned_correction(store, row, state):
+            context.update({field: value for field, value in (candidate[1].get("correction")
+                           or candidate[1].get("already_corrected") or {}).items() if field in ("patch_sha256", "commit")})
+            if commit := context.get("commit"):
+                from .dreamon_evidence import local_search
+
+                parent = local_search(store).git("rev-parse", "--verify", commit + "^")
+                if parent:
+                    context["checkpoint"] = parent.strip()
+        if project_evidence(context, texts=False) == context:
+            result["first_cause_comparison"] = context
     if material:
         from .dreamon_evidence import local_search
         result["material"] = dict(local_search(store).material(row, offset=material_offset, expected=material_revision),
@@ -437,13 +453,16 @@ def check_answer(store, row, typed, issued=None):
                 results[name] = dict(result="UNKNOWN", reason="the finding does not name this source file")
                 continue
             results[name] = search.check(row, locator, field.get("quote"), named=named, issued=issued)
-        elif name not in ANSWER_FIELDS or name not in asked:
-            label = name if name in ANSWER_FIELDS else "unknown field"
+        elif name not in (*ANSWER_FIELDS, "first_cause_comparison") or name not in asked:
+            label = name if name in (*ANSWER_FIELDS, "first_cause_comparison") else "unknown field"
             results[label] = dict(result="UNKNOWN", reason="the assignment does not ask for this field")
             continue
         else:
             named = search.named_files(row) if named is None else named
-            results[name] = check_field(search, row, name, typed[name], named=named, issued=issued)
+            if name == "first_cause_comparison":
+                results[name] = check_comparison_source(search, row, typed[name], named=named, issued=issued)
+            else:
+                results[name] = check_field(search, row, name, typed[name], named=named, issued=issued)
         if results[name]["result"] == "PASS":
             kept[name] = {key: typed[name][key] for key in ("value", "source", "quote")}
             kept[name]["source"] = results[name]["locator"]
@@ -531,6 +550,8 @@ def proposal_state(row, proposal, dispositions, questions):
         inputs.append(proposal["checked_sources"])
     if proposal.get("sources"):
         inputs.append(proposal["sources"])
+    if comparison := proposal.get("first_cause_comparison"):
+        inputs.append(comparison["revision"])
     if (draft := proposal.get("draft")) and draft.get("recommendation"):
         inputs.append([draft["recommendation"], draft["remedy"], draft["candidate_cause"]])
     proposal["wake_on"] = digest(inputs)
@@ -556,7 +577,7 @@ def supplied_investigation(row):
         for name in DERIVED:
             investigation.pop(name, None)
         investigation.update(base)
-    for name in ("fields", "refused_fields", "field_candidates", "field_conflicts"):
+    for name in ("fields", "refused_fields", "field_candidates", "field_conflicts", "first_cause_comparison"):
         investigation.pop(name, None)
     return investigation
 
@@ -580,7 +601,7 @@ def add_fields(investigation, fields):
             step = field["value"]["step"]
             investigation["reported_first_failure"] = field
             if step not in checks:
-                checks[step] = dict(result="FAIL", evidence=[field["source"]], applicability="required",
+                checks[step] = dict(result="FAIL", evidence=field.get("source_evidence", [field["source"]]), applicability="required",
                                     reason=field["value"]["text"])
                 if step in CAUSE_STEPS and CAUSE_STEPS.index(step) > 0:
                     dependencies[step] = list(CAUSE_STEPS[:CAUSE_STEPS.index(step)])
@@ -589,39 +610,194 @@ def add_fields(investigation, fields):
     investigation.update(remedy=remedy, checks=checks, dependencies=dependencies, fields=fields)
 
 
-def checked_fields(store, state, row, missing, facts, investigation):
+def check_comparison_source(search, row, field, *, named=None, issued=None):
+    """Reopen the exact structured comparison at its permitted source."""
+    try:
+        value = json.loads(field["quote"], object_pairs_hook=unique_object)
+        if type(value) is not dict or digest(value) != digest(field["value"]):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        return dict(result="UNKNOWN", reason="the quotation needs the exact JSON comparison")
+    if project_evidence(value, texts=False) != value:
+        return dict(result="UNKNOWN", reason="the comparison source contains restricted evidence")
+    return search.check(row, field.get("source"), field["quote"], named=named, issued=issued)
+
+
+def _named_comparison(search, row, locator):
+    """Read the current comparison from a file locator that the finding or companion names."""
+    from .dreamon_evidence import FILE_REF
+
+    match = FILE_REF.fullmatch(locator) if isinstance(locator, str) else None
+    if match is None or not (line := int(match[2] or match[3] or 0)):
+        return dict(result="UNKNOWN", locator=locator, reason="the comparison needs a project file and line")
+    name = match[1]
+    named = search.named_files(row)
+    if locator in (row.get("comparison_companion_sources") or ()):
+        named.setdefault(name, [])
+    if reason := search.allowed_file(row, name, named):
+        return dict(result="UNKNOWN", locator=locator, reason=reason)
+    text = search.text(name)
+    lines = text.splitlines() if text else []
+    if line > len(lines):
+        return dict(result="UNKNOWN", locator=locator, reason="the comparison source holds no record at this line")
+    quote = lines[line - 1]
+    try:
+        value = json.loads(quote, object_pairs_hook=unique_object)
+    except ValueError:
+        return dict(result="UNKNOWN", locator=locator, reason="the source line holds no JSON comparison",
+                    source_digest=digest(text.encode()))
+    field = dict(source=locator, quote=quote, value=value)
+    found = check_comparison_source(search, row, field, named=named)
+    return dict(found, locator=locator, **({"value": value} if found["result"] == "PASS" else {}))
+
+
+def _observed_cause_cases(store, state, row, scope, claims):
+    """Read the recorded operation and outcome from current owner-registered checks."""
+    from .dreamon_evidence import registered_checks
+
+    named = {claim.get("comparison_check") for claim in claims.values()
+             if isinstance(claim.get("comparison_check"), str)}
+    if not named:
+        return {}
+    observations = {row["id"], *(item["id"] for item in row.get("observations", ())
+                                 if item.get("scope") == scope and not item.get("unknown_scope_constraints"))}
+    checks = {}
+    for key, entry in registered_checks(store, state):
+        run = entry.get("execution") or {}
+        if (entry["observation"] in observations and entry["scope"] == scope
+                and run.get("state") == "ran" and "actual" in run):
+            checks[key] = dict(operation=entry["operation"], input=scope["conditions"],
+                               required_output=entry["expected"], observed_result=run["actual"],
+                               receipt=run["receipt"], passed=digest(entry["expected"]) == digest(run["actual"]))
+    matched = [checks.get(claim.get("comparison_check")) for claim in claims.values()
+               if isinstance(claim.get("comparison_check"), str)
+               and claim.get("target") == dict(finding=row["id"], revision=row["revision"])]
+    covered = len(matched) == len(claims) and all(matched)
+    if not covered:
+        return dict(result="UNKNOWN", checks=checks)
+    cases = [{key: value for key, value in case.items() if key != "receipt"} for case in matched]
+    same_operation = len({digest([case["operation"], case["input"]]) for case in cases}) == 1
+    agrees = len({digest(case) for case in cases}) == 1
+    failed = digest(cases[0]["required_output"]) != digest(cases[0]["observed_result"])
+    result = "PASS" if agrees and failed else "CONFLICT" if same_operation and not agrees else "UNKNOWN"
+    return dict(result=result, operation=cases[0]["operation"] if same_operation else None, checks=checks)
+
+
+def _compare_first_causes(store, state, row, scope, claims, sources, checks):
+    """Compare evidence about the effect without comparing explanation text for equality."""
+    from kb.dreamon_analysis import RECORDED_CAUSE, first_cause_effect_key
+
+    applicable = [item for item in claims if all(scope.get(key) in (value, None)
+                                                for key, value in item["conditions"].items())]
+    if len({digest(item["value"]) for item in applicable}) < 2:
+        # A single current explanation still uses the ordinary cause prerequisites.
+        return None
+    precise = {digest(item["value"]) for item in applicable if item["value"]["step"] != RECORDED_CAUSE}
+    steps = {item["value"]["step"] for item in applicable if item["value"]["step"] != RECORDED_CAUSE}
+    recorded = [item for item in applicable if item["value"]["step"] == RECORDED_CAUSE]
+    own_refs = {item for item in (*(row.get("refs") or ()), *(row.get("evidence") or ())) if isinstance(item, str)}
+    contrary = [checks[step] for step in steps if isinstance(checks.get(step), dict)
+                and checks[step].get("result") == "PASS" and checks[step].get("evidence")
+                and (checks[step].get("applicability", "required") == "required"
+                     or checks[step].get("applicability") == "conditional" and checks[step].get("applies") is True)]
+    # A recorded failing operation preserves its observation. A single precise claim can explain it.
+    if not contrary and len(precise) == 1 and len({digest(item["value"]) for item in recorded}) == 1 and all(
+            item["origin"] == "project log" and item["source"].removeprefix("log:") in own_refs
+            and not item.get("source_error") and all(scope.get(name) == value for name, value in item["conditions"].items())
+            for item in recorded):
+        return None
+    target = dict(finding=row["id"], revision=row.get("finding_revision", row["revision"]), scope=scope)
+    identified = {}
+    for claim in applicable:
+        pin = {name: claim.get(name) for name in ("value", "source", "quote", "source_digest", "conditions")}
+        if "comparison_check" in claim:
+            pin["comparison_check"] = claim["comparison_check"]
+        key = digest(pin)
+        identified[key] = claim
+    checked_cases = {}
+    complete_scope = all(key in scope and scope[key] == value for item in applicable
+                         for key, value in item["conditions"].items())
+    available = all("source_error" not in item for item in applicable)
+    fields = ("operation", "input", "required_output", "observed_result", "protected_behavior", "effect")
+    if complete_scope and available:
+        for source in sources:
+            value = source.get("value")
+            if (source["result"] != "PASS" or type(value) is not dict or value.get("target") != target
+                    or not (effect := first_cause_effect_key(patch_sha256=value.get("patch_sha256"),
+                                                             commit=value.get("commit"), checkpoint=value.get("checkpoint")))
+                    or type(cases := value.get("cases")) is not dict or not cases or not cases.keys() <= identified.keys()
+                    or any(type(case) is not dict or set(case) != set(fields) or any(
+                        item is None for item in case.values())
+                           for case in cases.values())):
+                continue
+            for key, case in cases.items():
+                checked_cases.setdefault(effect, {}).setdefault(key, []).append(case)
+    comparisons = {}
+    for effect, cases in checked_cases.items():
+        compared = [case for readings in cases.values() for case in readings]
+        same_operation = len({digest([case["operation"], case["input"]]) for case in compared}) == 1
+        agrees = len({digest(case) for case in compared}) == 1
+        fields_agree = agrees and cases.keys() == identified.keys()
+        comparisons[effect] = "CONFLICT" if same_operation and not agrees else "PASS" if fields_agree else "UNKNOWN"
+    observed = _observed_cause_cases(store, state, row, scope, identified) if complete_scope and available else {}
+    result = dict(target=target, claims=identified, sources=sources, effects=comparisons, observed=observed,
+                  precise_steps=sorted(steps), contrary_checks=contrary,
+                  conflict=bool(contrary and complete_scope and available))
+    return dict(result, revision=digest(result))
+
+
+def checked_fields(store, state, row, missing, facts, investigation, *, search=None):
     """Join the recorded facts and the typed answers whose sources still hold the quoted text."""
-    from kb.dreamon_analysis import describe_missing
+    from kb.dreamon_analysis import RECORDED_CAUSE, describe_missing
     from .dreamon_evidence import local_search
 
     asked = {item["field"] for item in describe_missing(missing) if item.get("field")}
     fields, refused, candidates = {}, {}, {}
-    search, named = local_search(store), None
-    present = {step for step, check in (investigation.get("checks") or {}).items()
-               if isinstance(check, dict) and check.get("result") is not None}
+    search, named = search if search is not None else local_search(store), None
+    comparison_sources = []
     for fact in facts:
-        if fact["field"] in asked and search.check(row, fact["source"], fact["quote"])["result"] == "PASS":
+        name = fact["field"]
+        if name != "first_cause" and name not in asked:
+            continue
+        found = search.check(row, fact["source"], fact["quote"])
+        if found["result"] == "PASS" or name == "first_cause":
             candidates.setdefault(fact["field"], []).append(dict(
                 {key: fact[key] for key in ("value", "source", "quote")}, origin="project log",
-                conditions=fact.get("conditions") or {}))
+                conditions=fact.get("conditions") or {},
+                **(dict(source_digest=found["source_digest"]) if found["result"] == "PASS"
+                   else dict(source_error=found["reason"]))))
     for ident, saved in typed_answers(state, row):
         for name, check in saved["field_checks"].items():
             if check["result"] != "PASS" and name in asked and saved["finding"] == finding_key(row):
                 refused[name] = check["reason"]
-        checked_claims = [(entry["claim"]["field"], dict(entry["claim"], source=entry["check"]["locator"]))
+        checked_claims = [(entry["claim"]["field"], dict(
+            entry["claim"], source=entry["check"]["locator"], source_digest=entry["check"].get("source_digest")))
                           for entry in saved.get("claim_checks", ()) if entry["check"]["result"] == "PASS"]
         for name, field in [*saved["fields"].items(), *checked_claims]:
-            if name not in asked:
-                continue
-            if name == "first_cause" and field["value"]["step"] in present:
-                refused[name] = "the investigation already holds a result for the step " + field["value"]["step"]
+            if name not in asked and name not in ("first_cause", "first_cause_comparison"):
                 continue
             if named is None:
                 named = search.named_files(row)
             # Each source stands open again here, because a file can change after the answer.
-            found = search.check(row, field["source"], field["quote"],
-                                 named={**named, **dict.fromkeys(saved.get("evidence_files", ()), [])},
-                                 issued=saved.get("issued", {}))
+            available = {**named, **dict.fromkeys(saved.get("evidence_files", ()), [])}
+            issued = saved.get("issued", {})
+            if name == "first_cause_comparison":
+                if saved["finding"] == finding_key(row):
+                    found = check_comparison_source(search, row, field, named=available, issued=issued)
+                    comparison_sources.append(dict(found, locator=field["source"],
+                                                   **({"value": field["value"]} if found["result"] == "PASS" else {})))
+                continue
+            found = search.check(row, field["source"], field["quote"], named=available, issued=issued)
+            if name == "first_cause":
+                prior = field.get("source_digest") or saved["field_checks"].get(name, {}).get("source_digest")
+                if found["result"] == "PASS" and prior and prior != found.get("source_digest"):
+                    found = dict(result="UNKNOWN", reason="the first-cause source revision changed")
+                source = dict(source_digest=prior or found.get("source_digest"))
+                if found["result"] != "PASS":
+                    source["source_error"] = found["reason"]
+                candidates.setdefault(name, []).append(dict(field, origin="helper answer", assignment=ident,
+                                                           conditions=field.get("conditions") or {}, **source))
+                continue
             if found["result"] == "PASS":
                 candidates.setdefault(name, []).append(dict(field, origin="helper answer", assignment=ident,
                                                            conditions=field.get("conditions") or {}))
@@ -630,6 +806,8 @@ def checked_fields(store, state, row, missing, facts, investigation):
     contradictions = []
     scope = row.get("scope") or investigation.get("scope") or {}
     for name, options in candidates.items():
+        if name == "first_cause":
+            continue
         applicable = [item for item in options if all(scope.get(key) in (value, None)
                                                      for key, value in item["conditions"].items())]
         groups = {}
@@ -643,9 +821,80 @@ def checked_fields(store, state, row, missing, facts, investigation):
             fields[name] = applicable[0]
         elif applicable:
             refused[name] = "the candidate claims disagree or require different conditions"
+    if claims := candidates.get("first_cause"):
+        scope = scope or fields.get("scope", {}).get("value") or {}
+        locators = investigation.get("cause_comparison_sources") or ()
+        if isinstance(locators, list):
+            comparison_sources.extend(_named_comparison(search, row, locator) for locator in locators)
+        comparison = _compare_first_causes(store, state, row, scope, claims, comparison_sources,
+                                           investigation.get("checks") or {})
+        if comparison is not None:
+            investigation["first_cause_comparison"] = comparison
+            if (not comparison["conflict"] and len(comparison["precise_steps"]) <= 1
+                    and ("PASS" in comparison["effects"].values() or comparison["observed"].get("result") == "PASS")):
+                preferred = next((claim for claim in comparison["claims"].values()
+                                  if claim["value"]["step"] != RECORDED_CAUSE), next(iter(comparison["claims"].values())))
+                fields["first_cause"] = dict(preferred, source_evidence=[
+                    dict(source=claim["source"], source_digest=claim["source_digest"])
+                    for claim in comparison["claims"].values()])
+            else:
+                refused["first_cause"] = "the applicable first-cause claims need a source comparison for this effect"
+        elif field := next((item for item in sorted(claims, key=lambda item: item["value"]["step"] == RECORDED_CAUSE)
+                            if not item.get("source_error") and all(
+                                scope.get(key) in (value, None) for key, value in item["conditions"].items())), None):
+            fields["first_cause"] = field
     investigation["field_candidates"] = candidates
     investigation["field_conflicts"] = contradictions
     return fields, {name: reason for name, reason in refused.items() if name not in fields}
+
+
+def refresh_cause_comparison(store, state, row, *, trial_sources=None):
+    """Reopen the evidence that a patch assessment and its continuation depend on."""
+    old = row.get("investigation") or {}
+    proposal = row.get("proposal") or {}
+    supplied = supplied_investigation(row)
+    if scope := old.get("scope"):
+        supplied.setdefault("scope", scope)
+    if {"area", "id", "revision"} <= row.keys() and policy_allows(store, state):
+        from .dreamon_evidence import local_search
+
+        search = None
+        if trial_sources:
+            from .dreamon_evidence import LocalSearch
+
+            class BaselineSearch(LocalSearch):
+                def text(self, name):
+                    # The guarded in-place trial checks that only the exact patch changed these files.
+                    return trial_sources[name] if name in trial_sources else super().text(name)
+
+            search = BaselineSearch(store)
+        facts = own_cause_facts(search or local_search(store), row)
+        current = {fact["source"] for fact in facts}
+        facts.extend(dict(claim, field="first_cause") for claim in (old.get("field_candidates") or {}).get("first_cause", ())
+                     if claim["origin"] == "project log" and claim["source"] not in current)
+        checked_fields(store, state, row, (), facts, supplied, search=search)
+    comparison = supplied.get("first_cause_comparison")
+    if comparison is None and (comparison := old.get("first_cause_comparison")):
+        # Loss of access or current sources cannot clear an existing comparison requirement.
+        comparison = dict(comparison, conflict=False, effects={}, sources=[], observed={})
+        comparison["revision"] = digest({key: value for key, value in comparison.items() if key != "revision"})
+    return dict(row, investigation=dict(old, first_cause_comparison=comparison),
+                **(dict(proposal=dict(proposal, first_cause_comparison=comparison)) if proposal else {}))
+
+
+def own_cause_facts(search, row):
+    """Reopen only a finding's own log references, including when its ordinary proposal is complete."""
+    from .dreamon_evidence import recorded_facts
+
+    refs = search.own_refs(row)
+    if not refs:
+        return []
+    try:
+        records = search.log().records
+    except (OSError, ValueError):
+        return []
+    return [fact for fact in recorded_facts(row, {ref: records[ref] for ref in refs if ref in records},
+                                            all_candidates=True) if fact["field"] == "first_cause"]
 
 
 def lost_source(store, state, row):
@@ -679,9 +928,11 @@ def returned_correction(store, row, state=None):
     """Return the assignment ID and the answer of the newest returned patch or earlier correction that no run tried, or None."""
     state = store.snapshot() if state is None else state
     tried, advice, modes = row.get("corrections") or {}, state.get("dreamon_advice", {}), settings(state, row["area"])
+    waiting = (row.get("comparison_wait") or {}).get("assignment")
     for req in reversed(row.get("assistance") or ()):
         saved = advice.get(ident := req.get("assignment")) or {}
-        if (saved.get("correction") or saved.get("already_corrected")) and ident not in tried and modes[req["stage"]]["mode"] == "on":
+        if ((waiting is None or waiting == ident) and (saved.get("correction") or saved.get("already_corrected"))
+                and ident not in tried and modes[req["stage"]]["mode"] == "on"):
             return ident, saved
     return None
 
@@ -756,14 +1007,18 @@ def investigate(store, row, *, retrieval=None, groups=None, correct=None):
             investigation["earlier_remedies"] = leads
     first, = propose([dict(row, investigation=investigation)])
     fields = {}
-    if (first["proposal"]["missing"] and row.get("valid_exception") is not True
-            and policy_allows(store, state)):
+    if row.get("valid_exception") is not True and policy_allows(store, state):
+        facts = []
         # Code reads the local sources before any helper receives a question.
-        search_input = dict(investigation)
-        if old_search := (given.get("investigation") or {}).get("local_search"):
-            search_input["local_search"] = old_search
-        investigation["local_search"], facts = local_search(store).search(dict(row, investigation=search_input))
-        fields, refused = checked_fields(store, state, row, first["proposal"]["missing"], facts, investigation)
+        if first["proposal"]["missing"]:
+            search_input = dict(investigation)
+            if old_search := (given.get("investigation") or {}).get("local_search"):
+                search_input["local_search"] = old_search
+            investigation["local_search"], facts = local_search(store).search(dict(row, investigation=search_input))
+        else:
+            facts = own_cause_facts(local_search(store), row)
+        asked = first["proposal"]["missing"]
+        fields, refused = checked_fields(store, state, row, asked, facts, investigation)
         if refused:
             investigation["refused_fields"] = refused
         if fields:
@@ -781,7 +1036,9 @@ def investigate(store, row, *, retrieval=None, groups=None, correct=None):
     needs = wait in ("resolve_conflict", "evidence_required")
     gap_question = next((q["lookup"] for q in questions if q["wake"] == "matching journal revision"), None)
     question = gap_question or item_question(proposal)
-    if correct and (wait == "evidence_required" or wait == "check_grant" and correct == "run"):
+    waiting_for_comparison = ("first-cause effect comparison" in proposal["missing"]
+                              and returned_correction(store, given, state))
+    if correct and not waiting_for_comparison and (wait == "evidence_required" or wait == "check_grant" and correct == "run"):
         patch = correction_question(store, row)
         question, needs = f"{patch} {question}" if wait == "evidence_required" else patch, True
     stage = "investigate" if gap_question or not proposal["first_cause"] else "propose"
@@ -1301,7 +1558,8 @@ def has_return(store, row, *, state=None):
     state = store.snapshot() if state is None else state
     read = (row.get("investigation") or {}).get("answers_read") or ()
     # The answer can come from another session or for another finding of the group.
-    if any(saved["fields"] and ident not in read for ident, saved in typed_answers(state, row)):
+    if any((saved["fields"] or saved.get("claim_checks")) and ident not in read
+           for ident, saved in typed_answers(state, row)):
         return bool((row.get("proposal") or {}).get("missing"))
     return any(req.get("confirmation") in state.get("dreamon_confirmations", {}) or
                req.get("assignment") in state.get("dreamon_advice", {}) and

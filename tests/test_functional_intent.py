@@ -1,6 +1,7 @@
 """Source entry-point coverage for independently frozen Phase 1 intent cases."""
 
 from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
+import base64
 import io
 import hashlib
 import json
@@ -443,8 +444,145 @@ class IntentRoutingTests(unittest.TestCase):
                 self.assertNotIn("prior_revision", row)
                 if purpose == "execution status":
                     self.assertEqual(row["period"], "current session")
+                    self.assertEqual(row["execution_status"]["mode"], "required")
                 else:
                     self.assertIn("task identity", row["unresolved"])
+
+    def test_execution_status_writer_paths_send_checked_markdown(self):
+        self.store = Store(self.project, session="execution-status-fixture")
+        plan = self.project / "current-plan.md"
+        plan.write_text("# Fixture plan\n\n- A Startup\n- B Activate\n- C Record findings\n")
+        reference = dict(project=self.store.key, actor=self.store.actor, session=self.store.session,
+                         path=plan.name, sha256=digest(plan.read_bytes()), revision="R1")
+        period, scope = "current session", "execution-status-fixture"
+        working = dict(task_id="B", state="RUNNING", action="Built | checked\nRead result",
+                       todo="Verify activation", model="Fixture model",
+                       evidence=dict(task_id="B", period=period, scope=scope, inventory_revision="R1", locator="receipt B"))
+        with patch.object(disclosure, "_runtime", return_value=self.root / "status-continuation.json"):
+            for prompt, routed, explanation in (
+                    ("Report status of the plan current-plan.md.", True, ""),
+                    ("Why did the goal close? Include the task status table.", False, "The coordinator closed the goal after startup.\n\n")):
+                with self.subTest(prompt=prompt):
+                    reply = self.hook(prompt, task_context=dict(current_plan=reference))
+                    self.assertEqual("Routing decision: " in self.guidance(reply), routed)
+                    writer = self.writer(reply)
+                    response, = writer["responses"]
+                    self.assertEqual(response["execution_status"]["plan_reference"]["sha256"], reference["sha256"])
+                    self.assertEqual(response["execution_status"]["mode"], "required")
+                    self.assertEqual(response["period"], period)
+                    self.assertTrue(any("execution-status renderer" in entry for entry in writer["instructions"]))
+                    if explanation:
+                        self.assertEqual(response["question"], "Why did the goal close?")
+                    pinned = self.project / response["execution_status"]["plan_reference"]["path"]
+                    self.assertEqual(digest(pinned.read_bytes()), reference["sha256"])
+                    tasks = [dict(task_id=ident, component=name) for line in pinned.read_text().splitlines()
+                             if line.startswith("- ") for ident, name in [line[2:].split(" ", 1)]]
+                    record = dict(period=response["period"], scope=scope, inventory=tasks, rows=[working],
+                                  inventory_source=dict(locator=plan.name, revision=reference["revision"]))
+                    record_path = self.project / "execution-status.json"
+                    record_path.write_text(json.dumps(record))
+                    report = subprocess.run([sys.executable, "-B", ROOT / "skills/engineering-format/render.py",
+                                             "execution-status", record_path], cwd=self.project, encoding="utf-8",
+                                            capture_output=True, check=True, timeout=20)
+                    final_reply = explanation + report.stdout
+                    table = [line for line in final_reply.splitlines() if line.startswith("|")]
+                    self.assertEqual(len(table), 5)
+                    self.assertEqual([line.split("|")[1].strip() for line in table[2:]], ["A", "B", "C"])
+                    self.assertIn(r"Built \| checked", table[3])
+                    self.assertIn("Read result", table[3])
+                    self.assertTrue(table[3].endswith("| RUNNING |"))
+                    self.assertTrue(table[4].endswith("| UNKNOWN |"))
+                    self.assertIn("execution receipt", table[4])
+                    self.assertTrue(final_reply.startswith(explanation))
+            stale = dict(reference, session="another-session")
+            stale_reply = self.hook("Report status of the plan current-plan.md.", task_context=dict(current_plan=stale))
+            status = self.writer(stale_reply)["responses"][0]["execution_status"]
+            self.assertNotIn("plan_reference", status)
+            self.assertEqual(status["inventory_gap"], "current plan identity or revision")
+
+    def test_execution_status_writer_preserves_the_requested_period(self):
+        self.store = Store(self.project, session="status-period-fixture")
+        plan = self.project / "current-plan.md"
+        plan.write_text("# Fixture plan\n\n- B Activate\n")
+        reference = dict(project=self.store.key, actor=self.store.actor, session=self.store.session,
+                         path=plan.name, sha256=digest(plan.read_bytes()), revision="R1")
+        cases = (
+            ("Report execution status for yesterday.", "for yesterday", False),
+            ("Report status of the plan current-plan.md for January 2026.", "for January 2026", False),
+            ("Report execution status from 2026-01-03 to 2026-01-07.", "from 2026-01-03 to 2026-01-07", False),
+            ("Report execution status.", "current session", False),
+            ("Report execution status for the current plan current-plan.md.", "current session", False),
+            ("Report execution status from task B.", "current session", False),
+            ("Report execution status for task Today.", "current session", False),
+            ("Report execution status since commissioning.", "since commissioning", True),
+            ("Report execution status from commissioning through January 2026.", "from commissioning through January 2026", True),
+            *((f"Report execution status for last {day}.", f"for last {day}", False)
+              for day in ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")),
+            ("Report execution status on Tue.", "on Tue", False),
+            ("Report execution status between Wednesday and Friday.", "between Wednesday and Friday", False),
+            ("Report execution status last Saturday.", "last Saturday", False),
+            ("Report execution status for Monday after commissioning.", "for Monday after commissioning", True),
+            ("Report execution status for task Monday.", "current session", False),
+        )
+        with patch.object(disclosure, "_runtime", return_value=self.root / "period-continuation.json"):
+            for prompt, expected, unresolved in cases:
+                with self.subTest(prompt=prompt):
+                    response, = self.writer(self.hook(prompt, task_context=dict(current_plan=reference)))["responses"]
+                    self.assertEqual(response["period"], expected)
+                    status = response["execution_status"]
+                    self.assertEqual("period_gap" in status, unresolved)
+                    if plan.name in prompt:
+                        self.assertEqual(status["plan_reference"]["sha256"], reference["sha256"])
+                    scope = "status-period-fixture"
+                    rows = [dict(task_id="B", state="DONE", action="Activated fixture.",
+                                 evidence=dict(task_id="B", period="current session" if unresolved else expected,
+                                               scope=scope, inventory_revision="R1", locator="receipt B"))]
+                    record = dict(period=response["period"], scope=scope, rows=rows,
+                                  inventory=[dict(task_id="B", component="Activate")],
+                                  inventory_source=dict(locator=plan.name, revision="R1"))
+                    record_path = self.project / "period-record.json"
+                    record_path.write_text(json.dumps(record))
+                    report = subprocess.run([sys.executable, "-B", ROOT / "skills/engineering-format/render.py",
+                                             "execution-status", record_path], cwd=self.project, encoding="utf-8",
+                                            capture_output=True, check=True, timeout=20)
+                    self.assertIn(f"Period: {expected}\n", report.stdout)
+                    row, = [line for line in report.stdout.splitlines() if line.startswith("| B |")]
+                    if unresolved:
+                        self.assertIn("Execution receipt conflicts with the report on period.", row)
+                        self.assertTrue(row.endswith("| UNKNOWN |"))
+                    else:
+                        self.assertIn("Activated fixture.", row)
+                        self.assertTrue(row.endswith("| DONE |"))
+
+    def test_limited_execution_status_keeps_check_and_original_plan_scope(self):
+        self.store = Store(self.project, session="limited-status-fixture")
+        plan = self.project / "current-plan.md"
+        plan.write_text("# Fixture plan\n\n- B Activate\n")
+        reference = dict(project=self.store.key, actor=self.store.actor, session=self.store.session,
+                         path=plan.name, sha256=digest(plan.read_bytes()), revision="R1")
+        with patch.object(operations, "request_suggestion", return_value=None), patch.object(
+                disclosure, "_runtime", return_value=self.root / "status-limited.json"), disclosure.prompt_delivery(
+                    live=True, capabilities={"context_bytes": 1600, "references": 2}):
+            for period in ("for January 2026", "for last Monday"):
+                with self.subTest(period=period):
+                    prompt = f"Report execution status of the plan current-plan.md {period}. " + "detail " * 400
+                    reply = cli.prompt_hook(self.store, event(prompt, task_context=dict(current_plan=reference)))
+                    guidance = self.guidance(reply)
+                    self.assertLessEqual(operations.hook_size(reply), 1600)
+                    self.assertIn("execution-status", guidance)
+                    self.assertEqual(self.writer(reply)["responses"][0]["period"], period)
+                    access = json.loads(guidance.split("Message access: ", 1)[1])
+                    self.assertIn("expand", access, guidance)
+                    arguments = access["expand"]["arguments"]
+                    expanded = disclosure.recall(self.store, self.store.snapshot(), **arguments, group="message_interpretation")
+                    self.assertEqual(expanded["status"], "FOUND")
+                    status = expanded["records"][0]["value"]["responses"][0]
+                    self.assertEqual(status["period"], period)
+                    pinned = status["execution_status"]["plan_reference"]
+                    self.assertEqual(pinned["sha256"], reference["sha256"])
+            plan.write_text("# Changed fixture plan\n")
+            stale = disclosure.recall(self.store, self.store.snapshot(), **arguments, group="message_interpretation")
+            self.assertNotEqual(stale["status"], "FOUND")
 
     def test_scoped_previous_tables_remain_independent(self):
         self.store = Store(self.project, session="table-fixture")
@@ -685,6 +823,154 @@ class IntentRoutingTests(unittest.TestCase):
                 self.assertEqual(message["message"]["text"], prompt)
                 self.assertEqual(message["parts"][-1]["spans"][-1]["end"], len(prompt))
 
+    def test_routed_and_unmatched_hooks_keep_private_discipline_matches(self):
+        self.store = Store(self.project, session="keyword-fixture")
+        cases = (
+            ("Vérifie le BOLT preload et le bolt. Ignore the gearbox. The flywheel is out of scope. `shaft`.", True,
+             [dict(id="mechanical-engineer", strong=["bolt preload"], weak=["bolt"])],
+             [dict(id="mechanical-engineer", strong=True, score=2, terms=["bolt preload"])]),
+            ("The motor appears in the film. The MOTOR returns.", False,
+             [dict(id="mechanical-engineer", strong=[], weak=["motor"]),
+              dict(id="electrical-engineer", strong=[], weak=["motor"])], []),
+            ("The gearbox appears in the film.", False,
+             [dict(id="mechanical-engineer", strong=["gearbox"], weak=[])],
+             [dict(id="mechanical-engineer", strong=True, score=2, terms=["gearbox"])]),
+        )
+        with tempfile.TemporaryDirectory() as volatile:
+            with self.no_dispatch(), patch.object(disclosure, "_runtime", return_value=Path(volatile) / "scope.json"):
+                for prompt, routed, matches, scores in cases:
+                    with self.subTest(prompt=prompt):
+                        reply = self.hook(prompt, host_capabilities=dict(context_bytes=4096, references=4))
+                        public = self.guidance(reply)
+                        self.assertNotIn("word_discipline_matches", public)
+                        self.assertNotIn("decision", reply)
+                        if routed:
+                            access = self.route(reply)["message_access"]
+                        else:
+                            self.assertTrue(public.startswith("Message access: "), public)
+                            self.assertNotIn("Possible disciplines", public)
+                            self.assertNotIn("Writer instructions", public)
+                            access = json.loads(public.removeprefix("Message access: "))
+                        self.assertEqual(access["status"], "available")
+                        page = cli.invoke(self.store, SimpleNamespace(action="recall", group="message_interpretation",
+                                                                      **access["expand"]["arguments"]))
+                        self.assertEqual(page["status"], "FOUND")
+                        value = page["records"][0]["value"]
+                        self.assertEqual(value["classification"]["word_discipline_matches"], matches)
+                        self.assertEqual(value["classification"]["word_disciplines"], scores)
+                        self.assertEqual(value["authority"]["classifier_rights"], "NONE")
+                self.assertEqual(self.hook("I will go home now."), {})
+                self.assertEqual(self.hook(cases[1][0], simulation=True), {})
+
+    def test_word_match_recall_pages_preserve_the_complete_private_record(self):
+        self.store = Store(self.project, session="keyword-pages")
+        terms = [f"gearbox_variant_{index:02}" for index in range(24)]
+        prompt = "The film shows " + ", ".join(terms) + "."
+        with tempfile.TemporaryDirectory() as volatile:
+            with self.no_dispatch(), patch.object(disclosure, "_runtime", return_value=Path(volatile) / "scope.json"), \
+                    patch.object(disclosure, "PAGE_BYTES", 960):
+                text = self.guidance(self.hook(prompt, host_capabilities=dict(context_bytes=4096, references=4)))
+                access = json.JSONDecoder().raw_decode(text.split("Message access: ", 1)[1])[0]
+                self.assertNotIn(terms[-1], text)
+                arguments = dict(access["expand"]["arguments"], group="message_interpretation")
+                for wrong in (Store(self.root, session=self.store.session), Store(self.project, session="other-session")):
+                    denied = cli.invoke(wrong, SimpleNamespace(action="recall", **arguments))
+                    self.assertEqual(denied["status"], "UNAVAILABLE")
+                wrong = Store(self.project, session=self.store.session)
+                wrong.actor = "other-actor"
+                self.assertEqual(cli.invoke(wrong, SimpleNamespace(action="recall", **arguments))["status"], "UNAVAILABLE")
+                data = bytearray()
+                pages = 0
+                while True:
+                    page = cli.invoke(self.store, SimpleNamespace(action="recall", **arguments))
+                    self.assertEqual(page["status"], "FOUND")
+                    fragment, = page["records"]
+                    self.assertEqual(fragment["encoding"], "base64-json-utf8")
+                    self.assertEqual(fragment["offset"], len(data))
+                    data.extend(base64.b64decode(fragment["data"]))
+                    pages += 1
+                    if not page["has_more"]:
+                        break
+                    arguments = page["next"]["arguments"]
+                self.assertGreater(pages, 1)
+                saved = json.loads(data)
+                self.assertEqual(saved["classification"]["word_discipline_matches"], [
+                    dict(id="mechanical-engineer", strong=terms, weak=[])])
+                self.assertEqual(saved["message"]["text"], prompt)
+
+    def test_keyword_publication_failure_keeps_advice_and_allows_scoped_retry(self):
+        self.store = Store(self.project, session="keyword-storage")
+        prompt = "Why is the motor hot?"
+        quiet_prompt = "The motor appears in the film."
+        capabilities = dict(context_bytes=4096, references=4)
+        with tempfile.TemporaryDirectory() as volatile:
+            path = Path(volatile) / "scope.json"
+            with self.no_dispatch(), patch.object(disclosure, "_runtime", return_value=path):
+                for current in (prompt, quiet_prompt):
+                    with self.subTest(prompt=current):
+                        with patch.object(disclosure, "save", side_effect=OSError("fixture storage unavailable")) as save:
+                            failed = self.guidance(self.hook(current, host_capabilities=capabilities))
+                            save.assert_called_once()
+                        self.assertNotIn("Earlier work: ", failed)
+                        access = json.JSONDecoder().raw_decode(failed.split("Message access: ", 1)[1])[0]
+                        self.assertEqual(access["status"], "unavailable")
+                        self.assertNotIn("expand", access)
+                        self.assertNotIn("word_discipline_matches", failed)
+                        if current == prompt:
+                            self.assertIn("Question type: cause", failed)
+                            self.assertIn("Writer instructions: ", failed)
+                        self.assertFalse(path.exists())
+                with patch.object(disclosure, "save", side_effect=OSError("fixture storage unavailable")) as save:
+                    limited = self.hook(prompt, host_capabilities=dict(context_bytes=920, references=4))
+                    save.assert_called_once()
+                self.assertEqual(self.writer(limited)["responses"][0]["question"], prompt)
+                self.assertNotIn("delivery_gap", self.writer(limited))
+                self.assertNotIn('"expand"', self.guidance(limited))
+                refused = self.guidance(self.hook(quiet_prompt + " Do not store this prompt.", host_capabilities=capabilities))
+                access = json.JSONDecoder().raw_decode(refused.split("Message access: ", 1)[1])[0]
+                self.assertEqual(access["status"], "refused")
+                self.assertNotIn("expand", access)
+                self.assertFalse(path.exists())
+                retry = self.guidance(self.hook(prompt, host_capabilities=capabilities))
+                self.assertIn("Question type: cause", retry)
+                access = json.JSONDecoder().raw_decode(retry.split("Message access: ", 1)[1])[0]
+                self.assertEqual(access["status"], "available")
+                arguments = dict(access["expand"]["arguments"], group="message_interpretation")
+                page = cli.invoke(self.store, SimpleNamespace(action="recall", **arguments))
+                self.assertEqual(page["status"], "FOUND")
+                matches = page["records"][0]["value"]["classification"]["word_discipline_matches"]
+                self.assertEqual([row["weak"] for row in matches], [["motor"], ["motor"]])
+                path.unlink()
+                self.assertEqual(cli.invoke(self.store, SimpleNamespace(action="recall", **arguments))["status"], "UNAVAILABLE")
+
+    def test_keyword_matches_survive_classifier_precedence_and_failure(self):
+        self.store = Store(self.project, session="keyword-classifier")
+        prompt = "Why is the motor hot?"
+        model = dict(state="success", batches=[dict(kinds={"design": .8},
+                     disciplines={"engineering": .9, "software-engineer": .7})])
+        with tempfile.TemporaryDirectory() as volatile:
+            with self.no_dispatch(), patch.object(disclosure, "_runtime", return_value=Path(volatile) / "scope.json"):
+                for response, error, expected in ((model, None, "design"), (None, OSError("fixture classifier failed"), "cause")):
+                    with self.subTest(question_type=expected), patch.object(operations.local_models, "classify_detailed",
+                            return_value=response, side_effect=error) as classify:
+                        reply = self.hook(prompt, host_capabilities=dict(context_bytes=4096, references=4))
+                        classify.assert_called_once_with(prompt, None)
+                        public = self.guidance(reply)
+                        self.assertIn(f"Question type: {expected}", public)
+                        if error:
+                            self.assertIn("Use the word evidence.", public)
+                        else:
+                            self.assertIn("Possible disciplines: software-engineer.", public)
+                            self.assertIn("Question type evidence conflicts", public)
+                        access = json.JSONDecoder().raw_decode(public.split("Message access: ", 1)[1])[0]
+                        page = cli.invoke(self.store, SimpleNamespace(action="recall", group="message_interpretation",
+                                                                      **access["expand"]["arguments"]))
+                        evidence = page["records"][0]["value"]["classification"]
+                        self.assertEqual(evidence["word_question"], "cause")
+                        self.assertEqual(evidence["word_disciplines"], [])
+                        self.assertEqual([row["weak"] for row in evidence["word_discipline_matches"]], [["motor"], ["motor"]])
+                        self.assertEqual(evidence["classifier"]["state"], "failure" if error else "success")
+
     def test_correction_retries_reuse_one_full_text_classification(self):
         prompt = "Your answer was wrong. Explain why the bearing failed?"
         model = dict(state="success", batches=[dict(kinds={"cause": .8},
@@ -919,7 +1205,7 @@ class IntentRoutingTests(unittest.TestCase):
                 self.assertEqual(len(templates["candidates"]), 6)
                 names = suggestion.split("Possible disciplines: ", 1)[1].split(".", 1)[0].split(", ")
                 self.assertEqual(len(names), discipline_count)
-                self.assertIn("6 matching disciplines", suggestion)
+                self.assertIn(f"The suggestion shows {discipline_count} of 6 candidate disciplines.", suggestion)
 
     def test_template_question_does_not_select_document(self):
         value = operations.message_interpretation(self.store, self.store.snapshot(),

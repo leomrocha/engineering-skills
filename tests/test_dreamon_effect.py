@@ -3,11 +3,13 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import runpy
 import shutil
 import unittest
 from unittest.mock import patch
 
-from harness import commit_service, dreamon, dreamon_effect, dreamon_run
+from harness import commit_service, dreamon, dreamon_assistance, dreamon_effect, dreamon_run
+from harness.dreamon_evidence import observe_check
 from harness.state import Store, digest, encode, save
 import test_engine_loop as engine_fixture
 
@@ -25,6 +27,51 @@ CHECKS = dict(
     counterexample="test_torque.TorqueTest.test_counterexample",
     caller="test_torque.TorqueTest.test_caller",
 )
+LOGBOOK_COMPONENT = "harness/fixture_logbook.py"
+LOGBOOK_CODE = """def storable(event):
+    allowed = {"event_id", "outcome"}
+    return {name: value for name, value in event.items() if name in allowed}, []
+
+
+def append(event):
+    stored, wrong = storable(event)
+    return {"event_id": stored["event_id"], "fields": wrong}, stored
+"""
+LOGBOOK_FIXED = LOGBOOK_CODE.replace(
+    '    return {"event_id": stored["event_id"], "fields": wrong}, stored',
+    '''    if stored["outcome"] not in ("fixed", "not fixed"):
+        wrong.append("unsupported outcome")
+    return {"event_id": stored["event_id"], "fields": wrong}, stored''')
+LOGBOOK_PATCH = engine_fixture.diff(LOGBOOK_COMPONENT, LOGBOOK_CODE, LOGBOOK_FIXED)
+LOGBOOK_TESTS = """import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
+from fixture_logbook import append
+
+
+class LogbookTest(unittest.TestCase):
+    def test_unknown_diagnostic(self):
+        receipt, _ = append({"event_id": "original-event", "outcome": "unknown"})
+        self.assertEqual(receipt["fields"], ["unsupported outcome"])
+
+    def test_known_outcome(self):
+        receipt, _ = append({"event_id": "original-event", "outcome": "fixed"})
+        self.assertEqual(receipt["fields"], [])
+
+    def test_original_event(self):
+        event = {"event_id": "original-event", "outcome": "unknown"}
+        _, stored = append(event)
+        self.assertEqual(stored, event)
+
+    def test_event_id(self):
+        receipt, _ = append({"event_id": "original-event", "outcome": "unknown"})
+        self.assertEqual(receipt["event_id"], "original-event")
+"""
+LOGBOOK_CHECKS = {role: "test_fixture_logbook.LogbookTest." + method for role, method in (
+    ("failure", "test_unknown_diagnostic"), ("unaffected", "test_known_outcome"),
+    ("counterexample", "test_original_event"), ("caller", "test_event_id"))}
 
 
 class Grants(engine_fixture.EngineCase):
@@ -139,6 +186,426 @@ class Grants(engine_fixture.EngineCase):
         started = dreamon_run.command(self.store, ["run", "--fixes", "0", self.area], host=SimpleNamespace(launch=launch))
         self.assertEqual(started["host_progress"][0]["status"], "returned")
         return started["iterations"][0]
+
+    def comparison_fixture(self, mode, patch_text=LOGBOOK_PATCH, checks=LOGBOOK_CHECKS, *, disjoint=False):
+        self.project_finding()
+        folder = self.root / dreamon.loop_folder(self.store, self.area)
+        findings = folder / "findings.jsonl"
+        component = LOGBOOK_COMPONENT
+        self.update_baseline(component, LOGBOOK_CODE)
+        self.update_baseline("tests/test_fixture_logbook.py", LOGBOOK_TESTS)
+        checkpoint = self.head
+        earlier = mode == "earlier"
+        if earlier:
+            if disjoint:
+                self.update_baseline("harness/independent.py", "independent = True\n")
+            else:
+                self.update_baseline(component, LOGBOOK_FIXED)
+        paths = ["_local/interpretation-input.json", "_local/interpretation-output.json"]
+        refs = [name + ":1" for name in paths]
+        observed = mode in ("compatible", "conflict")
+        event = dict(event_id="original-event", outcome="unknown")
+        scope = dict(component=component, conditions=dict(input=event), revision=checkpoint,
+                     requirement="Append reports unsupported outcomes and preserves the original event.")
+        investigation = dict(cause_comparison_sources=refs) if mode in ("missing", "source", "earlier") else {}
+        findings.write_bytes(encode(dict(item="unknown-outcome", check="logbook-diagnostic", risk="safety", scope=scope,
+                                      evidence=[component, *investigation.get("cause_comparison_sources", ())],
+                                      investigation=investigation)) + b"\n")
+        row = self.current_row("unknown-outcome")
+        if mode == "companion":
+            directory = folder / "investigations"
+            directory.mkdir()
+            (directory / (row["id"] + ".json")).write_bytes(encode(dict(
+                finding_revision=row["finding_revision"], investigation=dict(cause_comparison_sources=refs))))
+            row = self.current_row("unknown-outcome")
+            self.assertEqual(row["evidence"], [component])
+        code = (self.root / component).read_bytes()
+        target = dict(finding=row["id"], revision=row["finding_revision"], scope=scope)
+        patch_sha256 = digest(patch_text.encode())
+        if observed:
+            append = runpy.run_path(str(self.root / component))["append"]
+            known = dict(event, outcome="fixed")
+            failure = self.register_comparison_check(row, "failure", ["unsupported outcome"],
+                                                     lambda: append(event)[0]["fields"])
+            if "unaffected" in checks:
+                self.register_comparison_check(row, "unaffected", [], lambda: append(known)[0]["fields"])
+            if "counterexample" in checks:
+                self.register_comparison_check(row, "counterexample", event, lambda: append(event)[1])
+            if "caller" in checks:
+                self.register_comparison_check(row, "caller", event["event_id"], lambda: append(event)[0]["event_id"])
+            other = failure if mode == "compatible" else self.register_comparison_check(
+                row, "failure", ["Outcome is rejected"], lambda: append(event)[0]["fields"], run="alternate")
+        claims, records = [], []
+        for index, (line, quote, explanation) in enumerate((
+                (2, 'allowed = {"event_id", "outcome"}', "The admission rule keeps the outcome key."),
+                (7, "stored, wrong = storable(event)", "The receipt only receives diagnostics from storable."))):
+            condition = dict(conditions=scope["conditions"]) if index else {}
+            value = dict(step=("selection" if index == 0 and mode == "compatible" else "interpretation"),
+                         text=explanation)
+            source = f"{component}:{line}"
+            claim = dict(value=value, source=source, quote=quote, conditions=condition)
+            claim.update(field="first_cause", target=dict(finding=row["id"], revision=row["revision"]))
+            if observed:
+                claim["comparison_check"] = (failure, other)[index]
+            else:
+                claim_id = digest({**{key: claim[key] for key in ("value", "source", "quote", "conditions")},
+                                   "source_digest": digest(code)})
+                case = dict(operation="append", input=event, required_output=["unsupported outcome"], observed_result=[],
+                            protected_behavior=dict(stored=event), effect=dict(fields=["unsupported outcome"]))
+                identity = dict(commit=self.head, checkpoint=checkpoint) if earlier else dict(patch_sha256=patch_sha256)
+                record = dict(target=target, cases={claim_id: case}, **identity)
+                evidence_path = self.root / paths[index]
+                evidence_path.parent.mkdir(exist_ok=True)
+                records.append((evidence_path, encode(record)))
+                if mode in ("source", "companion"):
+                    evidence_path.write_bytes(encode(record) + b"\n")
+                elif earlier:
+                    evidence_path.write_bytes(encode(dict(record, checkpoint=self.head)) + b"\n")
+            claims.append(claim)
+        started = dreamon_run.command(self.store, ["run", self.area])
+        first, = started["iterations"]
+        packet, = first["pending_assignments"]
+        ident = packet["assignment"]
+        patch_path = self.root / "tmp" / (ident + ".patch")
+        if earlier:
+            effect = dict(already_corrected=dict(commit=self.head, test=LOGBOOK_CHECKS["failure"],
+                                                 source=component + ":7", quote="stored, wrong = storable(event)"))
+        else:
+            patch_path.write_text(patch_text)
+            effect = dict(correction=dict(patch_sha256=patch_sha256, checkpoint=self.head, checks=checks))
+        answer = {key: packet[key] for key in ("assignment_version", "assignment", "revision", "receipt")}
+        dreamon_assistance.receive(self.store, dict(
+            answer, outcome="answer", source=component, text="Report an unsupported outcome in the append receipt.",
+            counterexample="A recognised outcome must retain its empty diagnostic list.",
+            claim_version=1, role=packet["role"], claims=claims, **effect))
+        return row, ident, patch_path, records, findings
+
+    def register_comparison_check(self, row, role, expected, operation, *, run="baseline"):
+        scope = row["scope"]
+        operation.__name__ = LOGBOOK_CHECKS[role]
+        ticket = dict(id=role, test=operation.__name__, expected=expected)
+        item = dict(discipline="software", subject=scope["component"], requirement=scope["requirement"],
+                    conditions=scope["conditions"], software=dict(revision=scope["revision"], tickets=[ticket]))
+        return observe_check(self.store, row["id"], scope, item, role, run, operation)
+
+    def comparison_selection(self, findings):
+        with findings.open("ab") as stream:
+            stream.write(encode(dict(item="independent", check="reports", valid_exception=True, evidence=["report"],
+                                     investigation=dict(reasoning="The report contains its required fields."))) + b"\n")
+        dreamon_run.command(self.store, ["consolidate", self.area])
+        tasks = [task for task in dreamon_run.command(self.store, ["list", "tasks"])["tasks"]
+                 if task["area"] == self.area]
+        self.assertEqual(len(tasks), 2)
+        return [arg for task in tasks for arg in ("--task", "id:" + task["id"])]
+
+    def test_comparison_uses_current_case_sources_before_guarded_trial(self):
+        row, ident, path, records, findings = self.comparison_fixture("compatible")
+        self.assertEqual(records, [])
+        selectors = self.comparison_selection(findings)
+        with patch.object(self.improve, "correct_in_place", wraps=self.improve.correct_in_place) as trial:
+            result = dreamon_run.command(self.store, ["run", *selectors, "--helpers", "0", "--fixes", "1", self.area])
+        self.assertEqual(result["stops"].get("justified_no_action"), 1, result)
+        trial.assert_called_once()
+        self.assertEqual(trial.call_args.args[2], [LOGBOOK_COMPONENT])
+        self.assertCountEqual(trial.call_args.args[3], LOGBOOK_CHECKS.values())
+        receipt = self.store.snapshot()["dreamon_advice"][ident]
+        self.assertEqual(len(receipt["claim_checks"]), 2)
+        self.assertTrue(all(entry["check"]["result"] == "PASS" for entry in receipt["claim_checks"]))
+        if "test sandbox is not available" in json.dumps(result):
+            self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+            self.assertTrue(path.is_file())
+            self.assertEqual(result["stops"].get("proof_retry"), 1, result)
+            return
+        fix, = result["fixes"]
+        self.assertEqual((fix["finding"], fix["tests"]), (row["id"], LOGBOOK_CHECKS))
+        self.assertEqual(self.git("rev-parse", "HEAD^"), self.head)
+        again = dreamon_run.command(self.store, ["run", "--resume", result["batch_id"]])
+        self.assertEqual(again["fixes"], [])
+        self.assertEqual(self.git("rev-parse", "HEAD"), fix["commit"])
+
+    def test_comparison_defers_only_its_patch_and_reopens_the_same_patch(self):
+        row, ident, path, records, findings = self.comparison_fixture("missing")
+        selectors = self.comparison_selection(findings)
+        with patch.object(self.improve, "correct_in_place", wraps=self.improve.correct_in_place) as trial:
+            deferred = dreamon_run.command(self.store, ["run", *selectors, "--helpers", "1", "--fixes", "1", self.area])
+            trial.assert_not_called()
+            self.assertEqual(deferred["stops"], dict(comparison_evidence_required=1, justified_no_action=1), deferred)
+            waiting, = deferred["deferred"]
+            comparison = waiting["comparison"]
+            self.assertEqual(waiting["finding"], row["id"])
+            self.assertEqual(comparison["assignment"], ident)
+            self.assertEqual(comparison["patch_sha256"], digest(path.read_bytes()))
+            self.assertEqual(comparison["dependency"]["result"], "UNKNOWN")
+            saved, = dreamon_run.command(self.store, ["review", self.area])["pending"]
+            self.assertNotIn(ident, saved.get("corrections") or {})
+            self.assertTrue(any(run.get("pending_assignments") for run in deferred["iterations"]))
+            retry = ["run", "--resume", deferred["batch_id"], "--helpers", "1", "--fixes", "1"]
+            idle = dreamon_run.command(self.store, retry)
+            self.assertEqual(idle["examined"], 0, idle)
+            trial.assert_not_called()
+            for file, record in records:
+                file.write_bytes(record + b"\n")
+            recovered = dreamon_run.command(self.store, retry)
+            trial.assert_called_once()
+        if recovered["fixes"]:
+            self.assertEqual(self.git("rev-parse", "HEAD^"), self.head)
+            self.assertEqual(recovered["fixes"][0]["finding"], row["id"])
+        else:
+            self.assertIn("test sandbox is not available", " ".join(recovered["missing"]))
+            self.assertEqual(digest(path.read_bytes()), comparison["patch_sha256"])
+            self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+
+    def test_comparison_uses_only_the_named_scoped_check_roles(self):
+        checks = {role: LOGBOOK_CHECKS[role] for role in ("failure", "counterexample")}
+        _, _, _, _, findings = self.comparison_fixture("compatible", checks=checks)
+        selectors = self.comparison_selection(findings)
+        with patch.object(self.improve, "correct_in_place", wraps=self.improve.correct_in_place) as trial:
+            result = dreamon_run.command(self.store, ["run", *selectors, "--helpers", "0", self.area])
+        trial.assert_called_once()
+        self.assertCountEqual(trial.call_args.args[3], checks.values())
+        self.assertEqual(result["stops"].get("justified_no_action"), 1)
+        if "test sandbox is not available" not in json.dumps(result):
+            fix, = result["fixes"]
+            self.assertEqual(fix["tests"], checks)
+
+    def test_comparison_conflict_prevents_only_the_affected_trial(self):
+        _, _, _, _, findings = self.comparison_fixture("conflict")
+        selectors = self.comparison_selection(findings)
+        with patch.object(self.improve, "correct_in_place", wraps=self.improve.correct_in_place) as trial:
+            result = dreamon_run.command(self.store, ["run", *selectors, "--helpers", "0", "--fixes", "1", self.area])
+        trial.assert_not_called()
+        self.assertIn("The first-cause evidence requires incompatible results or effects", json.dumps(result))
+        self.assertEqual(result["stops"].get("justified_no_action"), 1, result)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+
+    def test_comparison_loses_a_changed_source_before_trial(self):
+        row, _, _, records, findings = self.comparison_fixture("source")
+        selectors = self.comparison_selection(findings)
+        evidence, _ = records[0]
+        evidence.write_text("The former comparison source no longer holds the case.\n")
+        with patch.object(self.improve, "correct_in_place", wraps=self.improve.correct_in_place) as trial:
+            result = dreamon_run.command(self.store, ["run", *selectors, "--helpers", "0", self.area])
+            trial.assert_not_called()
+        deferred, = result["deferred"]
+        self.assertEqual((deferred["finding"], deferred["reason"]), (row["id"], "comparison_evidence_required"))
+        self.assertEqual(result["stops"].get("justified_no_action"), 1, result)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+
+    def test_comparison_rejects_a_changed_patch_before_trial(self):
+        _, _, path, _, findings = self.comparison_fixture("compatible")
+        selectors = self.comparison_selection(findings)
+        path.write_text(engine_fixture.TEST_PATCH)
+        with patch.object(self.improve, "correct_in_place", wraps=self.improve.correct_in_place) as trial:
+            result = dreamon_run.command(self.store, ["run", *selectors, "--helpers", "0", self.area])
+            trial.assert_not_called()
+        self.assertEqual(result["fixes"], [])
+        self.assertIn("the assignment patch changed", result["missing"])
+        self.assertEqual(result["stops"].get("justified_no_action"), 1)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+
+    def test_comparison_rechecks_a_source_before_the_git_effect(self):
+        row, ident, patch_path, records, findings = self.comparison_fixture("source")
+        selectors = self.comparison_selection(findings)
+        original_trial = self.improve.correct_in_place
+        evidence, original = records[0]
+        changed = []
+
+        def trial(*args, before_effect, **kwargs):
+            def recheck(proof):
+                evidence.write_text("The former comparison source changed after replay.\n")
+                changed.append(True)
+                before_effect(proof)
+            return original_trial(*args, before_effect=recheck, **kwargs)
+
+        with patch.object(self.improve, "correct_in_place", side_effect=trial):
+            result = dreamon_run.command(self.store, ["run", *selectors, "--helpers", "0", self.area])
+        self.assertEqual(result["fixes"], [])
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+        self.assertEqual((self.root / LOGBOOK_COMPONENT).read_text(), LOGBOOK_CODE)
+        self.assertEqual(result["stops"].get("justified_no_action"), 1)
+        if "test sandbox is not available" not in json.dumps(result):
+            self.assertEqual(changed, [True])
+            self.assertIn("The returned effect needs a current first-cause comparison", result["missing"])
+            deferred, = result["deferred"]
+            self.assertEqual((deferred["finding"], deferred["comparison"]["assignment"]), (row["id"], ident))
+            self.assertEqual(deferred["comparison"]["patch_sha256"], digest(patch_path.read_bytes()))
+            evidence.write_bytes(original + b"\n")
+            resumed = dreamon_run.command(self.store, ["run", "--resume", result["batch_id"], "--helpers", "0"])
+            fix, = resumed["fixes"]
+            self.assertEqual((fix["finding"], self.git("rev-parse", "HEAD^")), (row["id"], self.head))
+            self.assertEqual(dreamon_run.command(self.store, ["run", "--resume", result["batch_id"]])["fixes"], [])
+
+    def test_comparison_can_defer_after_permit_without_starting_trial(self):
+        row, ident, patch_path, records, findings = self.comparison_fixture("source")
+        selectors = self.comparison_selection(findings)
+        implement = dreamon_effect.implement
+        evidence, original = records[0]
+
+        def lose_comparison(*args, **kwargs):
+            evidence.unlink()
+            return implement(*args, **kwargs)
+
+        with patch.object(dreamon_effect, "implement", side_effect=lose_comparison), \
+                patch.object(self.improve, "correct_in_place", wraps=self.improve.correct_in_place) as trial:
+            result = dreamon_run.command(self.store, ["run", *selectors, "--helpers", "0", self.area])
+        trial.assert_not_called()
+        deferred, = result["deferred"]
+        self.assertEqual(deferred["finding"], row["id"])
+        self.assertEqual(deferred["comparison"]["assignment"], ident)
+        self.assertEqual(deferred["comparison"]["patch_sha256"], digest(patch_path.read_bytes()))
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+        evidence.write_bytes(original + b"\n")
+        with patch.object(self.improve, "correct_in_place", wraps=self.improve.correct_in_place) as trial:
+            resumed = dreamon_run.command(self.store, ["run", "--resume", result["batch_id"], "--helpers", "0"])
+        trial.assert_called_once()
+        if "test sandbox is not available" not in json.dumps(resumed):
+            fix, = resumed["fixes"]
+            self.assertEqual(fix["finding"], row["id"])
+
+    def test_comparison_uses_private_case_evidence_named_only_in_current_companion(self):
+        _, _, _, records, findings = self.comparison_fixture("companion")
+        self.assertTrue(all(path.is_file() for path, _ in records))
+        selectors = self.comparison_selection(findings)
+        with patch.object(self.improve, "correct_in_place", wraps=self.improve.correct_in_place) as trial:
+            result = dreamon_run.command(self.store, ["run", *selectors, "--helpers", "0", self.area])
+        trial.assert_called_once()
+        self.assertEqual(result["stops"].get("justified_no_action"), 1)
+
+    def test_comparison_reopens_own_log_evidence_on_complete_proposal(self):
+        self.project_finding()
+        folder = self.root / dreamon.loop_folder(self.store, self.area)
+        findings = folder / "findings.jsonl"
+        ref = self.add("Admission keeps the outcome key.", kind="failure", case="unknown-outcome",
+                       first_failing_step="Append gives no diagnostic for an unknown outcome.", outcome="not fixed")
+        investigation = dict(checks=dict(selection=dict(result="FAIL", evidence=["harness/torque.py:2"])),
+                             dependencies=dict(selection=[]),
+                             remedy=dict(protected_behavior="Preserve the original event.", counterexample="Known outcome.",
+                                         independent_check="Append check.", recovery="Restore the earlier revision."))
+        findings.write_bytes(encode(dict(item="complete", check="examples", evidence=["harness/torque.py"],
+                                        refs=[ref], scope=dict(component="harness/torque.py"),
+                                        investigation=investigation)) + b"\n")
+        for action in ("consolidate", "analyse", "propose"):
+            dreamon_run.command(self.store, [action, self.area])
+        row, = dreamon_run.command(self.store, ["review", self.area])["pending"]
+        self.assertEqual(row["proposal"]["missing"], [])
+        self.assertEqual([claim["source"] for claim in row["investigation"]["field_candidates"]["first_cause"]],
+                         ["log:" + ref])
+        self.assertNotIn("local_search", row["investigation"])
+
+    def test_comparison_keeps_the_protected_original_event_check(self):
+        broken = LOGBOOK_FIXED.replace(
+            '    return {"event_id": stored["event_id"], "fields": wrong}, stored',
+            '    stored.pop("outcome")\n    return {"event_id": stored["event_id"], "fields": wrong}, stored')
+        candidate = engine_fixture.diff(LOGBOOK_COMPONENT, LOGBOOK_CODE, broken)
+        _, _, _, _, findings = self.comparison_fixture("compatible", candidate)
+        selectors = self.comparison_selection(findings)
+        with patch.object(self.improve, "correct_in_place", wraps=self.improve.correct_in_place) as trial:
+            result = dreamon_run.command(self.store, ["run", *selectors, "--helpers", "0", self.area])
+        trial.assert_called_once()
+        self.assertEqual(result["fixes"], [])
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+        self.assertEqual((self.root / LOGBOOK_COMPONENT).read_text(), LOGBOOK_CODE)
+        if "test sandbox is not available" not in json.dumps(result):
+            self.assertIn("test_original_event", " ".join(result["missing"]))
+
+    def test_comparison_of_recorded_symptom_and_precise_claim_checks_earlier_commit(self):
+        self.project_finding()
+        self.update_baseline(LOGBOOK_COMPONENT, LOGBOOK_CODE)
+        self.update_baseline("tests/test_fixture_logbook.py", LOGBOOK_TESTS)
+        ref = self.add("Append returns an empty diagnostic for an unknown outcome.", kind="failure",
+                       case="unknown-outcome", component=LOGBOOK_COMPONENT, outcome="not fixed",
+                       first_failing_step="Append receives an unknown outcome and returns no field diagnostic.")
+        findings = self.root / dreamon.loop_folder(self.store, self.area) / "findings.jsonl"
+        findings.write_bytes(encode(dict(item="unknown-outcome", check="logbook-diagnostic",
+                                        evidence=[LOGBOOK_COMPONENT, ref], refs=[ref],
+                                        scope=dict(component=LOGBOOK_COMPONENT))) + b"\n")
+        self.update_baseline(LOGBOOK_COMPONENT, LOGBOOK_FIXED)
+        corrected = self.head
+        run, = dreamon_run.command(self.store, ["run", self.area])["iterations"]
+        packet, = run["pending_assignments"]
+        binding = {key: packet[key] for key in ("assignment_version", "assignment", "revision", "receipt")}
+        quotation = dict(source=LOGBOOK_COMPONENT + ":7", quote="stored, wrong = storable(event)")
+        dreamon_assistance.receive(self.store, dict(
+            binding, outcome="answer", source=LOGBOOK_COMPONENT, text="The current append adds the diagnostic.",
+            fields=dict(first_cause=dict(quotation, value=dict(
+                step="selection", text="Append previously relied on the storable diagnostics for every outcome."))),
+            already_corrected=dict(quotation, commit=corrected, test=LOGBOOK_CHECKS["failure"])))
+        with patch.object(self.improve, "run_tests", wraps=self.improve.run_tests) as trial:
+            result = dreamon_run.command(self.store, ["run", "--helpers", "0", self.area])
+        self.assertEqual(result["fixes"], [])
+        self.assertEqual(self.git("rev-parse", "HEAD"), corrected)
+        self.assertGreaterEqual(trial.call_count, 1)
+        if "test sandbox is not available" not in json.dumps(result):
+            proof, = result["already_corrected"]
+            self.assertEqual((proof["commit"], proof["test"]), (corrected, LOGBOOK_CHECKS["failure"]))
+
+    def test_comparison_requires_exact_commit_and_parent_for_an_earlier_correction(self):
+        row, ident, patch_path, records, findings = self.comparison_fixture("earlier")
+        selectors = self.comparison_selection(findings)
+        with patch.object(self.improve, "run_tests", wraps=self.improve.run_tests) as trial:
+            blocked = dreamon_run.command(self.store, ["run", *selectors, "--helpers", "0", self.area])
+            trial.assert_not_called()
+            deferred, = blocked["deferred"]
+            self.assertEqual(deferred["finding"], row["id"])
+            self.assertEqual(deferred["comparison"]["assignment"], ident)
+            self.assertEqual(deferred["comparison"]["commit"], self.head)
+            self.assertFalse(patch_path.exists())
+            for path, contents in records:
+                path.write_bytes(contents + b"\n")
+            restored = dreamon_run.command(self.store, ["run", "--resume", blocked["batch_id"], "--helpers", "0"])
+        self.assertGreaterEqual(trial.call_count, 1)
+        self.assertEqual(restored["fixes"], [])
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+        if "test sandbox is not available" not in json.dumps(restored):
+            proof, = restored["already_corrected"]
+            self.assertEqual((proof["commit"], proof["test"]), (self.head, LOGBOOK_CHECKS["failure"]))
+
+    def test_comparison_wait_does_not_hold_a_disjoint_earlier_commit(self):
+        _, _, _, _, findings = self.comparison_fixture("earlier", disjoint=True)
+        selectors = self.comparison_selection(findings)
+        with patch.object(self.improve, "run_tests", wraps=self.improve.run_tests) as trial:
+            result = dreamon_run.command(self.store, ["run", *selectors, "--helpers", "0", self.area])
+        trial.assert_not_called()
+        self.assertIn("the named commit changes no file that the finding names", result["missing"])
+        self.assertNotIn("comparison_evidence_required", result["stops"])
+        self.assertEqual(result["stops"].get("justified_no_action"), 1)
+
+    def test_comparison_loss_after_earlier_replay_preserves_both_test_results(self):
+        row, ident, _, records, findings = self.comparison_fixture("earlier")
+        for path, contents in records:
+            path.write_bytes(contents + b"\n")
+        selectors = self.comparison_selection(findings)
+        source, contents = records[0]
+        run_tests = self.improve.run_tests
+        replayed = []
+
+        def lose_comparison(tree, ids, output, *args, **kwargs):
+            proof = run_tests(tree, ids, output, *args, **kwargs)
+            replayed.append(proof)
+            if len(replayed) == 2:
+                source.unlink()
+            return proof
+
+        with patch.object(self.improve, "run_tests", side_effect=lose_comparison) as trial:
+            result = dreamon_run.command(self.store, ["run", *selectors, "--helpers", "0", self.area])
+        if "test sandbox is not available" in json.dumps(result):
+            self.skipTest("test sandbox is not available")
+        self.assertEqual(trial.call_count, 2)
+        self.assertFalse(result.get("already_corrected"))
+        deferred, = result["deferred"]
+        self.assertEqual(deferred["finding"], row["id"])
+        self.assertEqual(deferred["comparison"]["assignment"], ident)
+        self.assertEqual(deferred["comparison"]["proof"]["completed"], dict(before="failure", after="passed"))
+        self.assertEqual(result["stops"].get("justified_no_action"), 1)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+
+        source.write_bytes(contents + b"\n")
+        with patch.object(self.improve, "run_tests", wraps=run_tests) as trial:
+            resumed = dreamon_run.command(self.store, ["run", "--resume", result["batch_id"], "--helpers", "0"])
+        trial.assert_not_called()
+        proof, = resumed["already_corrected"]
+        self.assertEqual((proof["commit"], proof["test"]), (self.head, LOGBOOK_CHECKS["failure"]))
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
 
     def test_changed_worker_patch_cannot_create_a_draft(self):
         started = self.worker_patch()

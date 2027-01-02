@@ -215,17 +215,45 @@ class GeneratedCommandSkills(unittest.TestCase):
     def test_prompt_origin_controls_preview_and_discussion_stays_inert(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
-            with patch.dict(os.environ, XDG_STATE_HOME=str(root / "state"), HOME=str(root)):
+            with (patch.dict(os.environ, XDG_STATE_HOME=str(root / "state"), HOME=str(root)),
+                  patch("harness.operations.local_models.classify_detailed", return_value=None),
+                  patch("harness.disclosure._runtime", side_effect=ValueError("fixture has no private storage"))):
                 store = Store(root)
                 event = dict(hook_event_name="UserPromptSubmit")
+                original_state = store.snapshot()
                 for prompt in (
-                    "Show the example `/eng_sk_harness off`.",
                     '"/eng_sk_harness off"',
-                    "Example configuration:\n/eng_sk_harness off",
-                    "VPN check failed yesterday",
                     "LLM usage has increased",
                 ):
-                    self.assertEqual(prompt_hook(store, dict(event, prompt=prompt)), {})
+                    with self.subTest(prompt=prompt):
+                        self.assertEqual(prompt_hook(store, dict(event, prompt=prompt)), {})
+                for prompt, expected in (
+                    ("Show the example `/eng_sk_harness off`.",
+                     dict(purpose="display", access="read-only", action="Show the example `/eng_sk_harness off`.")),
+                    ("Example configuration:\n/eng_sk_harness off", None),
+                    ("VPN check failed yesterday",
+                     dict(purpose="answer question", question="VPN check failed yesterday", checks=["check failed yesterday"])),
+                ):
+                    with (self.subTest(prompt=prompt), patch("harness.cli.control") as apply_control,
+                          patch("harness.operations.run") as execute, patch("harness.providers.invoke") as model):
+                        reply = prompt_hook(store, dict(event, prompt=prompt))
+                        self.assertEqual(set(reply), {"hookSpecificOutput"})
+                        text = reply["hookSpecificOutput"]["additionalContext"]
+                        self.assertNotIn("Routing decision: ", text)
+                        if expected is None:
+                            self.assertTrue(text.startswith("Message access: "), text)
+                            access = json.loads(text.removeprefix("Message access: "))
+                            self.assertEqual(access["status"], "unavailable")
+                            self.assertNotIn("expand", access)
+                        else:
+                            self.assertTrue(text.startswith("Writer instructions: "), text)
+                            writer, _ = json.JSONDecoder().raw_decode(text.removeprefix("Writer instructions: "))
+                            response, = writer["responses"]
+                            self.assertEqual({key: response[key] for key in expected}, expected)
+                        apply_control.assert_not_called()
+                        execute.assert_not_called()
+                        model.assert_not_called()
+                        self.assertEqual(store.snapshot(), original_state)
                 for prompt, family in (
                     ("/eng_sk_harness unknown", "harness"),
                     ("ENGINEERING HARNESS UNKNOWN", "harness"),

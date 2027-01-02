@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from harness import cli, operations
-from harness.requests import disciplines, suggest
+from harness.requests import discipline_matches, disciplines, suggest
 from harness.state import Store
 
 
@@ -30,6 +30,22 @@ def process_seconds(read, text):
 
 
 class SuggestionTests(unittest.TestCase):
+    def test_keyword_matches_precede_rank_and_ordinary_language_suppression(self):
+        motor = "The MOTOR appears in the film. The motor appears again."
+        self.assertEqual(discipline_matches(motor), [
+            dict(id="mechanical-engineer", strong=[], weak=["motor"]),
+            dict(id="electrical-engineer", strong=[], weak=["motor"]),
+        ])
+        self.assertEqual(disciplines(motor), [])
+        self.assertIsNone(suggest(motor, limit=None, complete=True))
+        gearbox = "Why does the gearbox appear in the film?"
+        self.assertEqual(discipline_matches(gearbox), [dict(id="mechanical-engineer", strong=["gearbox"], weak=[])])
+        self.assertEqual(disciplines(gearbox), [dict(id="mechanical-engineer", score=2, terms=["gearbox"], strong=True)])
+        self.assertIsNone(suggest(gearbox, limit=None, complete=True))
+        preload = "The bolt preload and the separate BOLT."
+        self.assertEqual(discipline_matches(preload), [dict(id="mechanical-engineer", strong=["bolt preload"], weak=["bolt"])])
+        self.assertEqual(disciplines(preload), [dict(id="mechanical-engineer", score=2, terms=["bolt preload"], strong=True)])
+
     def test_question_types_and_disciplines_in_two_languages(self):
         for prompt, kind, role in (
             ("Why does the worker send the same Kafka message twice after a deploy?", "cause", "software-engineer"),

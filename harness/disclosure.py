@@ -560,7 +560,8 @@ def render(store, state, payload, render_reply, *, budget, size, initial=None, s
         token, fields = retain(store, state, payload, scope, required=bool(
             scope["effects"] or isinstance(initial, dict) and initial.get("required_before_dependent_action")))
         reply = _render_public(store, payload, render_reply, budget, size, reference_limit, public, initial, fields)
-        if token is not None and public.get("recall"):
+        matches = payload.get("message_interpretation", {}).get("classification", {}).get("word_discipline_matches")
+        if token is not None and (public.get("recall") or matches):
             def recover():
                 unavailable = dict(fields, continuation_status="unavailable")
                 unavailable.pop("expand", None)

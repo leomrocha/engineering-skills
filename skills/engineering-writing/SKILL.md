@@ -39,6 +39,10 @@ Put each supplied conflict notice before the result it qualifies. Keep its alter
 
 Keep evidence pins and material uncertainty with the claims they support. Use `required_lookup` only when a report section depends on an identified source. Retrieve that source in the authorized Knowledge Search workflow, read the exact provision and pass its matching pin as evidence. When the report blocks one section for missing evidence, keep the gap and render independent sections. Do not infer a physical verdict from a measurement, a visibility rule or a rendered status field.
 
+## Deliver a checked execution-status table
+
+Apply the [Engineering Format execution-status procedure](../engineering-format/SKILL.md#check-and-deliver-execution-status) when the author requests execution status or the answer includes a task status table. Read the applicable response's `period` and `execution_status` fields from the prompt hook or use the original request and project rules when the hook omits them. Verify the plan revision or independent task list before composing task rows. Verify work states against receipts for the same scope. Correct the reported row defects, then place the checked Markdown table in the reply and keep the requested explanation. Name missing receipts and unknown coverage. Use the current verified source to recover the affected rows.
+
 ## Draft and review in English
 
 When the client has not installed `engineering-controlled-language` and cannot resolve it from a verified project binding, use this standalone fallback:

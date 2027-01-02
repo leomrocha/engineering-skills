@@ -73,33 +73,36 @@ C4Container
     System_Ext(host, "Client", "Runs selected skills and trusted hooks")
     Container_Boundary(local, "Project environment") {
         Container(launcher, "Project launcher", "Python", "Resolves request context and authority, checks calculation inputs and evidence across decisions, and evaluates typed goal checks")
-        Container(delegate, "Delegation return checker", "Python", "Matches exact output targets, file pins and receipt fields; reports gaps without granting write authority")
+        Container(return_builder, "Worker return builder", "Python", "Constructs a six-field draft and separate diagnostics from the issued assignment and worker observations")
+        Container(delegate, "Coordinator return checker", "Python", "Matches exact output targets, file pins and receipt fields and reports gaps")
         Container(memory, "Associative Memory and Retrieval Module", "Scoped record lookup", "Returns candidates from five memory roles: working, episodic, semantic, procedural and decision, and the context of the request")
         Container(kb, "Knowledge reader", "MCP", "Reads permitted source records with revision and locator provenance")
         Container(models, "Local models", "Local process", "Classifies requests by default and encodes search text when the owner enables vector search")
         ContainerDb(vectors, "Vector index", "Local cache", "Stores vectors separately from the source database")
         ContainerDb(libraries, "Subject libraries", "Manifests and files", "State members, digests, rights and sources of one subject")
         ContainerDb(state, "Private task state", "Local records", "Holds request, decision, evidence, result and dependency references")
-        ContainerDb(prompt_scope, "Prompt interpretation continuation", "Owner-private volatile file", "Holds the original user text, part spans, classifier coverage and response requirements under project, actor and session scope")
+        ContainerDb(prompt_scope, "Prompt interpretation continuation", "Owner-private volatile file", "Stores the original user text, part spans, pre-ranking keyword matches, classifier coverage and response requirements under project, actor and session scope")
         ContainerDb(capture, "Optional incident log", "Owner-private Markdown", "Stores selected workflow events under _local")
         ContainerDb(projectlog, "Optional project log", "Owner-private JSON Lines segments", "Stores entries, segment adoption intents, verified compacted ranges and one contiguous pointer for each reader")
         ContainerDb(needs, "Knowledge requests", "Private SQLite", "Stores diagnoses, search receipts, reviewed passages and indexes")
         ContainerDb(rounds, "DreamOn progress", "Private SQLite", "Stores reader positions, ranked findings, task IDs, cause-group membership receipts, drafts, operation assessments, run receipts, batch attempts, helper decisions, run ownership and reservations")
         Container(worker, "Operation worker", "Local process", "Runs eligible registered operations")
         Container(decisions, "Decision checks", "Discipline procedures", "Reconciles each item against requirements and method evidence")
-        Container(report, "Report renderer", "Typed records", "Groups findings and selects visible fields before optional drafting")
+        Container(report, "Report renderer", "Typed records", "Groups findings, selects visible fields and checks execution-status task tables against an independent inventory")
         ContainerDb(findings, "Saved findings", "Private JSON", "Records one investigation revision for comparison")
     }
     System_Ext(service, "Optional model service", "Requires permission and configuration")
     Rel(owner, host, "Requests work")
     Rel(host, launcher, "Requests a prompt route with optional task and plan references, invokes project commands or calls the tools of the action service")
     Rel(host, launcher, "Supplies the chat assignment receipt and exact answer bytes for scoped passage checks")
-    Rel(host, delegate, "Sends terminal assignment and checked return JSON when authorized")
+    Rel(host, return_builder, "Worker sends its issued assignment and observed digests and receives a draft result and diagnostics")
+    Rel(return_builder, state, "Checks current owner issuance for modern and recorded handoffs before automatic file readback")
+    Rel(host, delegate, "Coordinator sends the six-field return and its separate receipt")
     Rel(delegate, launcher, "Reads current project binding and policy through the terminal caller")
     Rel(delegate, state, "Reads instruction and output pins; keeps owner authority separate")
     Rel(launcher, models, "Requests batched classification after deterministic stop checks and before word suggestions")
-    Rel(launcher, prompt_scope, "Retains the full interpretation and offers an access command when the scope and host allow it")
-    Rel(launcher, host, "Returns ordered writer instructions for each response within the host limits")
+    Rel(launcher, prompt_scope, "Retains private matches for routed and unmatched requests and offers scoped access")
+    Rel(launcher, host, "Returns ordered writer instructions and any status duty and period. Preserves eligible advice if private delivery fails")
     Rel(host, prompt_scope, "Requests scoped continuation through the launcher before a dependent effect")
     Rel(kb, models, "Encodes the query with each selected model")
     Rel(kb, vectors, "Reads vectors for each selected collection and model")
@@ -119,6 +122,7 @@ C4Container
     Rel(launcher, rounds, "Reads one snapshot for the private group and task lists without starting a run")
     Rel(rounds, host, "Returns unresolved questions through private review under current permissions")
     Rel(launcher, rounds, "Saves exact repair scope before scheduling and restores the original revision pins for a selected pass")
+    Rel(launcher, rounds, "Compares first-cause claims for the exact patch or earlier commit and stores evidence gaps and conflicts for dependent operations")
     Rel(host, state, "Records scoped advisory evidence separately from independent checks")
     Rel(launcher, capture, "Records detector receipts and grouped findings with each span when owner capture is enabled")
     Rel(launcher, needs, "Checks local coverage and applies current permissions for each effect")
@@ -131,6 +135,7 @@ C4Container
     Rel(capture, report, "Supplies timing and retry evidence with coverage gaps")
     Rel(launcher, worker, "Checks authority, selected protocol evidence and inputs before each local operation")
     Rel(launcher, report, "Supplies typed evidence for read-only rendering")
+    Rel(host, report, "Supplies the status period, independent task inventory and execution records for standalone or embedded status tables")
     Rel(host, findings, "Saves structured findings for comparison")
     Rel(decisions, needs, "Diagnoses missing evidence without a search or write")
     Rel(decisions, report, "Checks each inventory item against its own discipline method and records omissions")
@@ -146,6 +151,14 @@ C4Container
 ```
 
 **Figure 1.** The DreamOn listing reads one private SQLite snapshot without starting a run. The terminal delegation checker compares whole path components with natural-language exclusions, and literal paths with the named targets. A global new-file denial still covers every new file. The terminal `delegate --check` accepts only its advertised return fields. The coordinator [names exact installer outputs](../harness.md#name-installer-outputs-before-applying-a-preview) from the reviewed preview before apply. The Pi attachment and the terminal binding have separate trust checks. The current agent can answer a scoped question. The launcher checks the reply against owner settings and the input revision. It keeps agent advice separate from independent evidence and write authority. DreamOn checks private effect receipts first, links ordinary goal checks through [follow-up](../../kb/ordinary_review.py) to scoped findings and saves outcomes before report delivery. The [request classifier](../request-classification.md) examines the full user text after deterministic stop checks and before word suggestions; its scores grant no authority. The launcher keeps the complete versioned interpretation in owner-private volatile storage and gives the host a bounded access reference. The launcher checks permission before each [procedure step](../procedure.md). The launcher records permission checks with intermediate results. If authority changes, it stops dispatch. A new authorized request can reuse earlier steps with matching checks and dependencies. [Vector search](../kb-vector-search.md) reads local indexes. By default each collection uses one model. A caller can request additional models with `vector_models`. The reader combines their rankings and reports missing models alongside available results. Classification defaults on; vector search defaults off. The client can retrieve source evidence without starting an operation. The native Claude hook appends [recorded work](../harness.md#recover-the-work-of-an-earlier-session) after the router at session start. Other clients can use `eng_sk recall`. Neither path resumes tasks. The launcher composes request context from explicit conditions and applicable provenance-linked evidence, checks authority, reuses a calculation across decisions only when the procedure can omit the purpose and the inputs and required evidence still match, and evaluates typed goal checks. Associative Memory and Retrieval Module returns scoped references; references grant no authority. During comparison the caller saves the findings and runs the renderer alongside ordinary writing. Each path can finish independently. The renderer selects fields before the optional drafting step. The optional incident log records selected events when the owner enables capture; workflow review compares declared duties with current-session evidence even if the capture has no matching event. Inspect each entry of `goal_routes` and `unrouted_goals` separately. Preserve common constraints and retain the evidence for each decision.
+
+The [worker return builder](../harness.md#delegate-a-part-of-a-request-and-check-the-return) takes the issued assignment and worker observations. The builder checks current owner issuance for modern handoffs and handoffs with an issue record. A trusted in-process host can pin an ordinary request or a legacy transport handoff without an issue record. A withdrawal or supersession of a recorded issue blocks automatic readback even with a host pin. Without readback authority, the builder preserves permitted digests and exact chat spans and reports unavailable readback for affected files. The coordinator passes the six-field draft result and its separate receipt to the checker.
+
+For standalone or embedded status, the [execution-status renderer](../reporting.md#report-execution-status) compares execution records with the verified inventory for the requested period. The current session supplies the default period. The renderer identifies unknown work state and inventory coverage. Restore the affected source and rerun the check. Preserve supported rows and independent explanations.
+
+For routed and unmatched requests, the hook records [keyword matches before discipline ranking](../request-classification.md#retain-discipline-keyword-matches) in the private interpretation. The hook can offer an owner-scoped expansion without a visible suggestion. If private delivery fails, the hook reports unavailable access and preserves eligible advice.
+
+DreamOn [compares first-cause claims](../dreamon-effects.md#compare-first-cause-claims) for the exact patch or earlier commit and its parent. Incompatible evidence prevents the effect. Missing comparison evidence alone defers the dependent operation. DreamOn continues independent findings and can reopen the same saved operation when current evidence matches its scope. The guarded effect handler checks the exact grant, evidence and replay before a write.
 
 ## Trace a task
 

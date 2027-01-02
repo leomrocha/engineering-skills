@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from harness import commands, policy
-from harness.cli import control, handoff_receipt, main, menu, prompt_hook
+from harness import commands, interface, policy
+from harness.cli import command_parser, control, handoff_receipt, main, menu, prompt_hook
 from harness.state import Store
 from installers.native import activate_local
 
@@ -22,6 +22,18 @@ class CommandCatalogue(unittest.TestCase):
         self.root = Path(work.name).resolve()
         self.store = Store(self.root)
         self.store.base = self.root / "state"
+
+    def test_delegate_contract_registers_one_terminal_mode_and_keeps_version_one(self):
+        delegate = interface.find("delegate")
+        modes = {field["name"]: field for field in delegate["inputs"] if field.get("exclusive") == "delegate-mode"}
+        self.assertEqual({name: row["option"] for name, row in modes.items()},
+                         {"build_return": "--build-return", "check": "--check"})
+        self.assertEqual(delegate["worker_return"]["versions"], [1])
+        self.assertEqual(set(delegate["worker_return"]["fields"]), {"assignment_digest", "read", "obligations", "written", "retained"})
+        self.assertIn("query and distinct local document, helper or procedure sources", delegate["inputs"][0]["note"])
+        args = command_parser().parse_args(["delegate", "--build-return"])
+        self.assertTrue(args.build_return)
+        self.assertFalse(args.check)
 
     def test_every_example_round_trips_through_the_terminal_wrapper(self):
         alias = "import json,sys; print(json.dumps(sys.argv[1:]))"

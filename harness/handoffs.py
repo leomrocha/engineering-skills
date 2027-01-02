@@ -76,6 +76,26 @@ def current_assignment(store, state, receipt, read_file, *, live_current=None):
                 receipt_digest=latest["receipt_digest"])
 
 
+def return_read_authority(store, state, assignment, policy, *, trusted_assignment_digest=None):
+    """Check authority supplied by the owner issue or the current in-process host."""
+    host_verified = trusted_assignment_digest == assignment["digest"]
+    workflow = assignment.get("handoff")
+    if workflow is None:
+        return None if host_verified else "the builder has no trusted assignment pin for automatic readback"
+    require(type(workflow) is dict and _identity(workflow.get("id")), "assignment.handoff: expected an issued handoff identity")
+    if (workflow.get("project"), workflow.get("actor"), workflow.get("session"), workflow.get("policy")) != (
+            store.key, store.actor, store.session, policy["revision"]):
+        return "the handoff does not match the current project, owner, session and policy"
+    latest = _latest_issue(store, state, workflow["id"])
+    if latest is None and "requirements" not in workflow:
+        return None if host_verified else "the builder has no trusted assignment pin for this transport handoff"
+    if latest is None or latest["action"] != "handoff_issue" or latest["revision"] != workflow.get("revision"):
+        return "the current owner issue is unavailable, withdrawn or superseded"
+    if latest.get("assignment_digest") != assignment["digest"]:
+        return "the current owner issue does not verify this assignment digest"
+    return None
+
+
 def record_assignment(store, item, read_file):
     """Journal a confirmed issue or withdrawal and keep assignment content outside the journal."""
     action, event_id = item.get("action"), item.get("event_id")
@@ -122,6 +142,8 @@ def record_assignment(store, item, read_file):
                      project=store.key, actor=store.actor, session=store.session, sequence=len(events) + 1,
                      receipt_digest=digest(receipt) if issue else latest["receipt_digest"], fingerprint=fingerprint,
                      authority="owner decision", time=time.time())
+        if issue:
+            event["assignment_digest"] = receipt["assignment"]["digest"]
         events[event_id] = event
         return event
 

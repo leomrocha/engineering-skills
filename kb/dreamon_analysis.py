@@ -7,6 +7,7 @@ from collections import defaultdict
 from copy import deepcopy
 import json
 from math import isfinite
+import re
 
 if __package__:
     from . import goal_comparison
@@ -44,6 +45,10 @@ MISSING_ITEMS = {
     "first evidenced incorrect decision": dict(field="first_cause", definition=(
         "The earliest step whose result is wrong while the results of the steps before it are right."),
         value="an object with step, one of " + ", ".join(CAUSE_STEPS) + ", and text, the wrong decision"),
+    "first-cause effect comparison": dict(field="first_cause_comparison", definition=(
+        "Current source evidence comparing the failed operation, input, required output, observed result, "
+        "protected behavior and proposed effect for the applicable first-cause claims."),
+        value="the exact source JSON object with target, cases keyed by claim digest, and either patch_sha256 or commit and checkpoint"),
     "finding evidence": dict(producer="the program that writes the finding", definition=(
         "One record reference that shows the failure.")),
     "finding identifier": dict(producer="the program that writes the finding", definition="The ID of the finding."),
@@ -728,6 +733,16 @@ EFFECT_OPERATIONS = ("permit_correction", "authorize", "implement", "verify_earl
 ECONOMIC_FIELDS = {"cost", "price", "expense", "avoidable_expenditure", "intervention_cost", "currency", "billing_basis"}
 
 
+def first_cause_effect_key(*, patch_sha256=None, commit=None, checkpoint=None):
+    """Identify a candidate patch or an earlier commit and its actual parent."""
+    if commit is None and checkpoint is None and isinstance(patch_sha256, str) and re.fullmatch(r"[a-f0-9]{64}", patch_sha256):
+        return "patch:" + patch_sha256
+    git_id = r"[a-f0-9]{40}|[a-f0-9]{64}"
+    if patch_sha256 is None and all(isinstance(value, str) and re.fullmatch(git_id, value) for value in (commit, checkpoint)):
+        return f"commit:{commit}:{checkpoint}"
+    return None
+
+
 def _material_conflict(conflict, operation, row, files):
     if not isinstance(conflict, dict):
         return True
@@ -751,7 +766,8 @@ def _material_conflict(conflict, operation, row, files):
     return True
 
 
-def operation_assessment(row, proposal, operation, *, scoped=False, files=()):
+def operation_assessment(row, proposal, operation, *, scoped=False, files=(), patch_sha256=None, patch_checks=None,
+                         earlier_commit=None, earlier_base=None):
     """Assess one operation against the current finding without granting an effect."""
     scope = row.get("scope") or _mapping(row.get("investigation")).get("scope")
     component = _mapping(scope).get("component")
@@ -759,6 +775,10 @@ def operation_assessment(row, proposal, operation, *, scoped=False, files=()):
     target = dict(area=row.get("area"), finding=row.get("id"), revision=row.get("revision"), scope=scope,
                   files=list(files))
     checks = []
+    if patch_sha256:
+        target["patch_sha256"] = patch_sha256
+    if earlier_commit:
+        target.update(commit=earlier_commit, checkpoint=earlier_base)
 
     def check(prerequisite, result, source, consequence, recovery, missing=None):
         checks.append(dict(prerequisite=prerequisite, source=source, condition=target, result=result,
@@ -780,6 +800,34 @@ def operation_assessment(row, proposal, operation, *, scoped=False, files=()):
         check("applicable evidence agrees", "CONFLICT" if material else "PASS", material,
               "The finding contains a conflict that affects " + operation if material else None,
               "Compare the conflicting source conditions and repeat the affected check")
+    comparison = _mapping(proposal.get("first_cause_comparison") or investigation.get("first_cause_comparison"))
+    if comparison and (operation in EFFECT_OPERATIONS or operation == "compare_sources"):
+        effects = comparison["effects"]
+        effect = first_cause_effect_key(patch_sha256=patch_sha256, commit=earlier_commit, checkpoint=earlier_base)
+        outcome = effects.get(effect)
+        observed = comparison.get("observed") or {}
+        facts = observed.get("result")
+        status = {outcome}
+        if operation == "compare_sources":
+            status.update(effects.values())
+            status.add(facts)
+        if facts == "CONFLICT" or comparison["conflict"]:
+            status.add("CONFLICT")
+        if patch_sha256 and patch_checks and facts == "PASS" and patch_checks.get("failure") == observed["operation"]:
+            passed = {item["operation"] for item in observed["checks"].values() if item["passed"]}
+            protected = [patch_checks[role] for role in ("unaffected", "counterexample", "caller") if role in patch_checks]
+            if all(test in passed for test in protected):
+                status.add("PASS")
+        if (operation == "verify_earlier" and earlier_commit and facts == "PASS" and patch_checks
+                and patch_checks.get("failure") == observed["operation"]
+                and comparison["target"]["scope"].get("revision") == earlier_base):
+            status.add("PASS")
+        result = "CONFLICT" if "CONFLICT" in status else "PASS" if "PASS" in status else "UNKNOWN"
+        check("first-cause effect comparison", result, comparison,
+              {"CONFLICT": "The first-cause evidence requires incompatible results or effects",
+               "UNKNOWN": "The returned effect needs a current first-cause comparison"}.get(result),
+              "Compare the current source cases for the same finding, conditions and exact patch",
+              ["first-cause effect comparison"] if result == "UNKNOWN" else None)
     if operation in EFFECT_OPERATIONS:
         eligible = (row.get("eligible") is not False and not row.get("valid_exception")
                     and row.get("transfer") is None
@@ -832,6 +880,10 @@ def propose(findings: list[dict]) -> list[dict]:
                        or (isinstance(remedy.get(field), str) and not remedy[field].strip()))
         if not cause:
             missing.append("first evidenced incorrect decision")
+        comparison = _mapping(investigation.get("first_cause_comparison"))
+        if (comparison and "PASS" not in comparison["effects"].values()
+                and (comparison.get("observed") or {}).get("result") != "PASS"):
+            missing.append("first-cause effect comparison")
         if not row.get("evidence"):
             missing.append("finding evidence")
         if not row.get("id"):
@@ -878,6 +930,7 @@ def propose(findings: list[dict]) -> list[dict]:
             if "dependencies" in investigation else ([cause] if cause else []),
             open_causes=[] if cause else [check["step"] for check in checks if check["result"] != "PASS"],
             source_claims=investigation.get("source_claims"),
+            **({"first_cause_comparison": comparison} if comparison else {}),
             reasoning=investigation.get("reasoning"), contradictions=contradictions, transfer=transfer,
             reused_proposal=matches[0] if action == "REUSE" else None, remedy=remedy,
             alternatives=["leave behavior unchanged", *(investigation.get("alternatives") or [])]

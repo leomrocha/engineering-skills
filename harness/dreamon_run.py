@@ -57,7 +57,8 @@ ENDED = ("complete", "decision_required", "evidence_required", "resolve_conflict
          "review_controlled_research", "knowledge_pending", "independent_review_required", "authority_required",
          "answer_limit", "correction_refused", "file_with_open_change", "already_corrected", "recovered_effect",
          "reconcile_interruption", "analysis_complete")
-LOCAL_DEFERRALS = {"incomplete_log_evidence", "unresolved_run_ownership", "fix_limit", "proof_retry"}
+LOCAL_DEFERRALS = {"incomplete_log_evidence", "unresolved_run_ownership", "fix_limit", "proof_retry",
+                   "comparison_evidence_required"}
 _ANSWER = f"record each answer with `eng_sk record`, then type `{COMMAND} run`"
 _SUPPLY = f"add the missing evidence to the finding, then type `{COMMAND} run`"
 _REVIEW = f"read the proposal with `{COMMAND} review`"
@@ -81,6 +82,7 @@ ACTIONS = dict(
     incomplete_log_evidence="restore a verified copy of the pending log range before retrying the correction",
     fix_limit="resume the affected correction with an available correction allowance",
     proof_retry="restore the required test facility and retry the saved proof for this finding",
+    comparison_evidence_required="supply a current source comparison for the saved patch and run the same finding",
     unexamined=f"type `{COMMAND} run` to examine the next findings",
     focus_without_finding=f"type `{COMMAND} review --focus TEXT` with another file, folder, level, log reference or word",
 )
@@ -1216,6 +1218,9 @@ def attach_investigation(folder, source, ident):
             require(source.get("observations"), "no journal observation to review")
             apply_reviews(source, extra.pop("observation_reviews"), strict=False)
         source.update(extra)
+        investigation = extra.get("investigation")
+        if isinstance(investigation, dict) and isinstance(locators := investigation.get("cause_comparison_sources"), list):
+            source["comparison_companion_sources"] = [locator for locator in locators if isinstance(locator, str)]
 
 
 def local_source(store, state, area, row):
@@ -1316,6 +1321,7 @@ def sources(store, area, state, common, errors, compact=False, before_write=None
                         source = dict(row, id=ident, kind=row.get("kind", "failure"), finding_revision=digest(row),
                                       evidence=row.get("evidence") or [dreamon.relative(store, path) + "#" + str(n)])
                         for reserved in ("observations", "observation_dispositions", "investigation_id",
+                                         "comparison_companion_sources",
                                          "investigation_error", "journal", "journal_links", "unresolved_journal_events",
                                          "reservation", "journal_consumed", "log_coverage_incomplete"):
                             source.pop(reserved, None)
@@ -2440,6 +2446,16 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             candidates.clear()
             candidates.extend(sorted(rows, key=lambda row: key_of(row) not in revived))
 
+    def comparison_ready(row, state):
+        wait = row.get("comparison_wait")
+        if wait is None:
+            return True
+        if not permitted_fixes or not assistance.returned_correction(store, row, state):
+            return False
+        updated = assistance.refresh_cause_comparison(store, state, row)
+        comparison = updated["investigation"]["first_cause_comparison"]
+        return bool(comparison and comparison["revision"] != wait["dependency"]["source"]["revision"])
+
     def take_answers():
         """Return each answered finding to the queue of this run and start the next helpers."""
         nonlocal answers_mark
@@ -2462,6 +2478,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 row = pinned_work(db, prior)
                 if not assistance._matches_finding(row, live.get((row["area"], row["id"]))):
                     deactivate(prior, "stale_assistance_input")
+                    continue
+                if not comparison_ready(row, state):
+                    deactivate(prior, "comparison_evidence_required")
                     continue
                 continue_assignments(prior, row)
                 revived[key_of(row)] = prior
@@ -2791,6 +2810,12 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 deactivate(prior, "user_stop")
             elif current is not None and current["revision"] != prior["revision"]:
                 deactivate(prior, "stale_assistance_input")
+            elif (action == "run" and current is not None and prior.get("receiver") == receiver
+                  and accepts_run(prior) and prior.get("comparison_wait")
+                  and not any(packet.get("helper_mode") == "group" or "dispatching" in packet.get("host_events", {})
+                              for packet in prior.get("pending_assignments", ()))
+                  and comparison_ready(pinned_work(db, prior), snapshot)):
+                deactivate(prior, "assignment_released")
             elif (current is not None and prior.get("receiver") == receiver
                   and not any(packet.get("helper_mode") == "group" or "dispatching" in packet.get("host_events", {})
                               for packet in prior.get("pending_assignments", ()))
@@ -2871,6 +2896,16 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 row = dict(updated, position=2, reviewed_report_refs=reviewed)
         if row["position"] == 4 and prior is None:
             continue
+        if row.get("comparison_wait") and not dreamon_effect.interrupted(store, row):
+            if not comparison_ready(row, snapshot):
+                if prior is not None:
+                    deactivate(prior, "comparison_evidence_required")
+                    revived.pop(key_of(row), None)
+                    if prior is resumed:
+                        original = resumed = active_run = None
+                continue
+            row = dict(row, position=min(2, row["position"]))
+            returned.add(key_of(row))
         ready_correction = (action == "run" and permitted_fixes and current is not None
                             and not current.get("log_coverage_incomplete") and assistance.returned_correction(store, row))
         if row["position"] == 3 and not _repair(row) and prior is None and not ready_correction:
@@ -3037,6 +3072,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                        position=row.get("position"))
         if run.get("proof_retry"):
             attempt["continuation"] = {key: run["proof_retry"][key] for key in ("operation", "next_stage", "assignment")}
+        if run.get("comparison_wait"):
+            attempt["continuation"] = run["comparison_wait"]
         if proposal.get("draft"):
             attempt["draft_operation"] = proposal["draft"]["recommendation"]["operation"]
             attempt["draft_observations"] = len(proposal["draft"]["observations"])
@@ -3151,6 +3188,29 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                     checkpoint(db, run)
                 anchored = True
 
+            def defer_comparison(value, effect):
+                """Keep a returned effect untried while the comparison evidence is missing."""
+                dependency = effect["dependency"]
+                wait = {key: effect[key] for key in ("dependency", "assignment", "patch_sha256", "commit", "proof")
+                        if key in effect}
+                run["comparison_wait"] = wait
+                value = dict(value, comparison_wait=wait)
+                proposal = value.get("proposal") or {}
+                gap = "first-cause effect comparison"
+                if proposal.get("first_cause_comparison") != dependency["source"] or gap not in proposal.get("missing", ()):
+                    items = list(dict.fromkeys([*proposal.get("missing", ()), gap]))
+                    proposal = dict(proposal, missing=items, first_cause_comparison=dependency["source"],
+                                    wake_on=digest([proposal.get("wake_on"), dependency["source"]["revision"]]))
+                    value["proposal"] = proposal
+                    question = assistance.item_question(proposal) + f' Evidence revision {dependency["source"]["revision"]}.'
+                    request = assistance.request(store, value, "investigate", question)
+                    value["assistance"] = [*value.get("assistance", ()), request]
+                with db:
+                    keep(value, 3)
+                    pin_work(db, run, value, 3, claim)
+                    checkpoint(db, run)
+                return value
+
             depth, resource_stop, effect_pending, proof_failure = 0, None, False, None
             # A resumed iteration keeps its granted correction.
             resumed_fix = (run.get("correction") or {}).get("assignment") if run.get("scoped_effect") else None
@@ -3192,17 +3252,34 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                             try:
                                 if earlier := correction[1].get("already_corrected"):
                                     dreamon_effect._current_finding(store, row["area"], row, scoped=True, last=last)
-                                    proof = dreamon_effect.verify_earlier(store, row, correction[0], earlier)
+                                    permitted = dreamon_effect.verify_earlier(store, row, correction[0], earlier)
                                     dreamon_effect._current_finding(store, row["area"], row, scoped=True, last=last)
-                                    row = dict(row, closure=proof)
-                                    reason = "already_corrected"
+                                    if permitted.get("status") != "DEFERRED":
+                                        row = dict(row, closure=permitted)
+                                        row.pop("comparison_wait", None)
+                                        run.pop("comparison_wait", None)
+                                        reason = "already_corrected"
+                                        break
+                                    permitted["assignment"] = correction[0]
+                                else:
+                                    if correction[1].get("host_worker"):
+                                        row = dict(row, correction_author=correction[1]["host_worker"])
+                                    permitted = dreamon_effect.permit_correction(
+                                        store, db, run, row, summary["permission"], *correction, last=last)
+                                if permitted["status"] == "DEFERRED":
+                                    reason = "comparison_evidence_required"
+                                    row = defer_comparison(row, permitted)
+                                    correction = None
+                                    errors.append(permitted["dependency"]["consequence"])
                                     break
-                                if correction[1].get("host_worker"):
-                                    row = dict(row, correction_author=correction[1]["host_worker"])
-                                run["correction"] = dreamon_effect.permit_correction(store, db, run, row, summary["permission"], *correction)
+                                row.pop("comparison_wait", None)
+                                run.pop("comparison_wait", None)
+                                run["correction"] = permitted
                                 run["scoped_effect"] = True
                                 checkpoint(db, run)
                             except FAULTS as exc:
+                                row.pop("comparison_wait", None)
+                                run.pop("comparison_wait", None)
                                 proof_failure = getattr(exc, "details", None)
                                 correction = correction[0], str(exc)
                                 errors.append(correction[1])
@@ -3484,6 +3561,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                             return current is not None and current["revision"] == revision
 
                         settle_group(db, row, current_member)
+                elif refusal and proof_failure and proof_failure["code"] == "comparison_evidence_required":
+                    row = defer_comparison(row, dict(proof_failure, assignment=ident))
+                    reason = "comparison_evidence_required"
                 elif refusal and proof_failure and proof_failure["code"] in dreamon_effect.RETRYABLE_PROOF:
                     prior = row.get("proof_retry") or {}
                     retry = dict(proof=proof_failure, assignment=ident, reason=refusal,
@@ -3550,7 +3630,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 packets = []
                 skip_reason = ("automatic_operation" if auto else "host_required" if claim and not host_available else
                                reason if reason in ("knowledge_pending", "correction_refused", "file_with_open_change",
-                                                    "already_corrected") else
+                                                    "already_corrected", "proof_retry", "fix_limit") else
                                "already_applied" if (row.get("receipt") or {}).get("status") == "applied" else None)
                 for request in pending_requests:
                     disposition = request["outcome"] if request["outcome"] != "awaiting_agent" else skip_reason
@@ -3564,7 +3644,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         anchor()
                         unsaved = None
                     started += len(packets)
-                    if reason == "independent_review_required":
+                    if reason in ("independent_review_required", "comparison_evidence_required"):
                         shown = reason      # The helper request supplies no part of this wait.
                     reason = "assistance_pending"
                     run["receiver"] = receiver
@@ -3584,9 +3664,10 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             if selected and reason == "correction_refused":
                 complete = True
             count += (row is not None or not complete) and not (selected and reason == "correction_refused")
-            if row and reason in LOCAL_DEFERRALS:
+            if row and (deferral := shown or reason) in LOCAL_DEFERRALS:
                 summary.setdefault("deferred", []).append(dict(area=row["area"], finding=row["id"],
-                    revision=row["revision"], operation=stage, reason=reason, recovery=ACTIONS[reason]))
+                    revision=row["revision"], operation=stage, reason=deferral, recovery=ACTIONS[deferral],
+                    **({"comparison": run["comparison_wait"]} if deferral == "comparison_evidence_required" else {})))
             if (complete and reason not in ENDED and reason not in LOCAL_DEFERRALS
                     and not reason.startswith("automatic_") and reason != "reconcile_effect"):
                 ended = reason      # This stop concerns the run. The next run continues with this finding.

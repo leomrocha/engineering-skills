@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### 0.6.033
+
+- DreamOn compares first-cause claims for the exact patch or earlier commit and its parent. It preserves applicable explanations, refuses effects that conflict with the evidence and defers dependent operations when only comparison evidence is missing. Valid evidence can reopen the same saved operation.
+
+- Execution-status replies check the requested period, or the current session by default, against an independent task inventory. The writer uses the same checked table for standalone status reports and for status inside another answer.
+
+- Delegation workers can use `eng_sk delegate --build-return` to construct a six-field draft with separate diagnostics. The builder preserves observed evidence without automatic readback when it lacks an independent pin. Coordinators check the draft with their own receipt through `eng_sk delegate --check`.
+
+- Prompt routing retains normalized discipline keyword matches before ranking for owner-scoped retrieval. The hook preserves available advice when private continuation fails.
+
 ### 0.6.032
 
 - Logbook candidate can find committed entries by exact event ID and identify unreadable ranges.

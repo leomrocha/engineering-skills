@@ -31,6 +31,14 @@ PERMITTED_KEYS = SCOPED_KEYS | {"permission"}     # The ID of the DreamOn run wh
 HEX = re.compile(r"[a-f0-9]{64}")
 
 
+class ComparisonPending(ValueError):
+    """Keep the unresolved comparison dependency through an in-place rollback."""
+
+    def __init__(self, dependency):
+        super().__init__(dependency["consequence"])
+        self.dependency = dependency
+
+
 def _modules():
     # The existing apply programs share top-level imports when run as scripts.
     folder = str(Path(__file__).resolve().parents[1] / "kb")
@@ -194,16 +202,21 @@ def scope_error(store, files, text):
     return None
 
 
-def _assess_operation(row, operation, *, scoped, files=()):
+def _assess_operation(row, operation, *, scoped, files=(), patch_sha256=None, patch_checks=None,
+                      earlier_commit=None, earlier_base=None, defer=False):
     from kb.dreamon_analysis import operation_assessment
 
-    assessment = operation_assessment(row, row.get("proposal") or {}, operation, scoped=scoped, files=files)
-    blockers = [item["consequence"] for item in assessment["checks"] if item["result"] != "PASS"]
-    require(not blockers, ". ".join(blockers))
+    assessment = operation_assessment(row, row.get("proposal") or {}, operation, scoped=scoped, files=files,
+                                      patch_sha256=patch_sha256, patch_checks=patch_checks,
+                                      earlier_commit=earlier_commit, earlier_base=earlier_base)
+    blockers = [item for item in assessment["checks"] if item["result"] != "PASS"]
+    if not (defer and len(blockers) == 1 and blockers[0]["result"] == "UNKNOWN"
+            and blockers[0]["prerequisite"] == "first-cause effect comparison"):
+        require(not blockers, ". ".join(item["consequence"] for item in blockers))
     return assessment
 
 
-def permit_correction(store, db, run, row, permission, ident, answer):
+def permit_correction(store, db, run, row, permission, ident, answer, *, last=None):
     """Turn a returned patch into the exact grant that the start of this run permits. The replay stays the proof."""
     from .dreamon_assistance import reopen_return
 
@@ -215,10 +228,12 @@ def permit_correction(store, db, run, row, permission, ident, answer):
     patch = _worker_patch(store, custody, ident, candidate)
     text = patch.read_text(encoding="utf-8")
     files = improve.parse_patch(text)["files"]
-    _assess_operation(row, "permit_correction", scoped=True, files=files)
     require((reason := scope_error(store, files, text)) is None, reason)
+    current = _current_finding(store, row["area"], row, scoped=True, last=last)
     draft = _prepare_locked(store, db, run, str(patch.relative_to(store.project)), candidate["checks"], candidate=candidate,
-                            source=check["locator"], permitted=True, answer=answer)
+                            source=check["locator"], permitted=True, answer=answer, current=current)
+    if draft["status"] == "DEFERRED":
+        return dict(draft, assignment=ident, patch_sha256=candidate["patch_sha256"])
     grant = dict(_scoped_grant(store, row, run["id"], draft["proposal"]), permission=permission["run"])
     path = _scoped_authority(store, run["id"])
     private(path.parent)
@@ -265,6 +280,7 @@ def verify_earlier(store, row, ident, earlier):
 
     The first commit of a file or of a test can already hold the correction. A patch that puts the bug back then takes the
     place of the commit before the correction."""
+    from .dreamon_assistance import refresh_cause_comparison
     from .dreamon_evidence import NAMED_FILE, local_search, record_text
 
     _, improve, custody = _modules()
@@ -275,6 +291,7 @@ def verify_earlier(store, row, ident, earlier):
         custody.validate_test_id(store.project, test)
     except ValueError as error:
         raise improve.ProofFailure(str(error), "invalid_test", "test_locator") from error
+    parent = None
     if commit is None:
         try:
             patch = _worker_patch(store, custody, ident, earlier)
@@ -289,9 +306,10 @@ def verify_earlier(store, row, ident, earlier):
     else:
         require(dreamon.git(store, "merge-base", "--is-ancestor", commit, "HEAD").returncode == 0,
                 "the named commit does not belong to the present history")
-        require(dreamon.git(store, "rev-parse", "--verify", commit + "^").returncode == 0, "the named commit has no commit before it")
+        prior = dreamon.git(store, "rev-parse", "--verify", commit + "^")
+        require(prior.returncode == 0, "the named commit has no commit before it")
+        parent = prior.stdout.strip()
         files = improve.commit_files(store.project, commit)
-    _assess_operation(row, "verify_earlier", scoped=True, files=files)
     place_before = "with the patch that puts the bug back" if back else "on the commit before the correction"
     texts = [row.get(key) for key in ("component", "cause", "text")] + list(row.get("evidence") or ())
     # An earlier compaction result can hold a cut text. The log record holds the complete text.
@@ -307,13 +325,30 @@ def verify_earlier(store, row, ident, earlier):
     # A test of a new file always fails before its commit, so this failure shows no bug.
     require(back or any(dreamon.git(store, "cat-file", "-e", f"{commit}^:{name}").returncode == 0 for name in named & set(files)),
             "the named commit adds the file of the finding, so no earlier commit holds the bug. A patch that puts the bug back can prove the test")
+    criteria = dict(scoped=True, files=files, patch_sha256=earlier.get("patch_sha256"), patch_checks=dict(failure=test),
+                    earlier_commit=commit, earlier_base=parent)
+
+    def comparison_wait(outcomes):
+        reviewed = refresh_cause_comparison(store, store.snapshot(), row)
+        assessment = _assess_operation(reviewed, "verify_earlier", defer=True, **criteria)
+        if assessment["result"] == "UNKNOWN":
+            dependency = next(check for check in assessment["checks"] if check["result"] == "UNKNOWN")
+            return dict(status="DEFERRED", dependency=dependency, authority="NONE",
+                        **{name: earlier[name] for name in ("commit", "patch_sha256") if name in earlier},
+                        **({"proof": dict(trial_key=trial_key, completed=outcomes)} if outcomes else {}))
+        return None
+
+    saved_proof = next((proof for state in ("comparison_wait", "proof_retry")
+                        if (proof := (row.get(state) or {}).get("proof") or {}).get("trial_key") == trial_key), {})
+    outcomes = dict(saved_proof.get("completed") or {})
+    if waiting := comparison_wait(outcomes):
+        return waiting
+
     trial_root = custody.local_path(store.project, "tmp")
     trial_root.mkdir(exist_ok=True)
     # The commit before the correction gets the test files of the correction. A commit of test files only corrected a test, so its
     # test runs there as it was.
     tests = [] if improve.tests_only(files) else [name for name in files if any(improve.covers(place, name) for place in improve.TEST_FOLDERS)]
-    saved_proof = (row.get("proof_retry") or {}).get("proof") or {}
-    outcomes = dict(saved_proof.get("completed") or {}) if saved_proof.get("trial_key") == trial_key else {}
     folder = Path(tempfile.mkdtemp(prefix="dreamon-earlier-", dir=trial_root))
     try:
         for name, revision in (("before", head if back else commit + "^"), ("after", head)):
@@ -355,6 +390,10 @@ def verify_earlier(store, row, ident, earlier):
     if outcomes["after"] != "passed":
         raise improve.ProofFailure(f"the test {test} does not pass on the present commit ({outcomes['after']})",
                                    "correction_test_failed", "sandbox_after", completed=outcomes)
+    if back:
+        _worker_patch(store, custody, ident, earlier)
+    if waiting := comparison_wait(outcomes):
+        return waiting
     # A commit that only weakens the test gives the same two outcomes. The program can still hold the bug.
     warnings = [] if back or not improve.tests_only(files) else [
         dict(file=name, reason="the commit changes tests only, so it proves no change of a program") for name in files]
@@ -425,7 +464,8 @@ def _same_files(store, checkpoint, head, files):
             and dreamon.git(store, "diff", "--quiet", checkpoint, head, "--", *files).returncode == 0)
 
 
-def _prepare_locked(store, db, run, patch_path, checks, *, candidate=None, source=None, permitted=False, answer=None):
+def _prepare_locked(store, db, run, patch_path, checks, *, candidate=None, source=None, permitted=False, answer=None,
+                    current=None):
     _, improve, custody = _modules()
     iteration = run["id"]
     row = _scoped_row(store, db, run)
@@ -456,6 +496,17 @@ def _prepare_locked(store, db, run, patch_path, checks, *, candidate=None, sourc
     if candidate:
         require(source in files and (head == candidate["checkpoint"] or permitted and _same_files(
             store, candidate["checkpoint"], head, files)), "worker correction scope or checkpoint differs")
+    if permitted:
+        from .dreamon_assistance import refresh_cause_comparison
+
+        patch_sha256 = candidate["patch_sha256"]
+        criteria = dict(scoped=True, files=files, patch_sha256=patch_sha256, patch_checks=checks)
+        _assess_operation(current, "permit_correction", **criteria)
+        reviewed = refresh_cause_comparison(store, fresh, row)
+        assessment = _assess_operation(reviewed, "permit_correction", defer=True, **criteria)
+        if assessment["result"] == "UNKNOWN":
+            dependency = next(check for check in assessment["checks"] if check["result"] == "UNKNOWN")
+            return dict(status="DEFERRED", dependency=dependency, authority="NONE")
     directory = custody.local_path(store.project, dreamon.loop_folder(store, row["area"]))
     try:
         directory = improve.out_dir(store.project, directory)
@@ -502,6 +553,7 @@ def _scoped_grant(store, row, runner, proposal_path):
 def authorize(store, proposal_path, confirm):
     """Ask the trusted terminal owner to authorize exactly one current proposed patch."""
     from . import dreamon_run
+    from .dreamon_assistance import refresh_cause_comparison
     _, _, custody = _modules()
 
     def preview(db):
@@ -513,8 +565,9 @@ def authorize(store, proposal_path, confirm):
         row = _scoped_row(store, db, run)
         current = _current_finding(store, row["area"], row, scoped=True)
         grant = _scoped_grant(store, row, runner, proposal_path)
-        _assess_operation(current, "authorize", scoped=True, files=grant["files"])
-        _assess_operation(row, "authorize", scoped=True, files=grant["files"])
+        criteria = dict(scoped=True, files=grant["files"], patch_sha256=grant["patch_sha256"], patch_checks=grant["checks"])
+        _assess_operation(current, "authorize", **criteria)
+        _assess_operation(refresh_cause_comparison(store, store.snapshot(), row), "authorize", **criteria)
         return grant, run
 
     with closing(dreamon_run.database(store, False)) as db:
@@ -927,6 +980,9 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
               before_effect=None, recovery_check=None, last=None, trial_check=None):
     """Apply one authorized proposal, or reconcile its earlier effect within the same receipt. `last` is the last read of the
     findings of this run, so a second correction reads them again only after a change of their sources."""
+    from .dreamon_assistance import refresh_cause_comparison
+    from .dreamon_evidence import local_search
+
     started = monotonic()
     deadline = None
     blocked_resource = None
@@ -995,11 +1051,22 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
         if grant["head"] != baseline:
             raise improve.ProofFailure("current Git HEAD differs from the grant", "checkpoint_changed", "checkpoint")
         path, folder, proposal, patch, files = _proposal(store, area, row, grant, improve, custody)
+        criteria = dict(scoped=scoped, files=files, patch_sha256=grant["patch_sha256"], patch_checks=grant["checks"])
         if trial_check is not None:
             trial_check(files)
-        _assess_operation(row, "implement", scoped=scoped, files=files)
+
+        def assess_current(reopened):
+            assessment = _assess_operation(reopened, "implement", defer=scoped and "permission" in grant and earlier is None,
+                                           **criteria)
+            if assessment["result"] == "UNKNOWN":
+                raise ComparisonPending(next(check for check in assessment["checks"] if check["result"] == "UNKNOWN"))
+
+        reviewed = refresh_cause_comparison(store, store.snapshot(), row)
         if scoped:
-            _assess_operation(current, "implement", scoped=True, files=files)
+            _assess_operation(current, "implement", **criteria)
+        assess_current(reviewed)
+        comparison = reviewed["investigation"]["first_cause_comparison"]
+        trial_sources = {name: local_search(store).text(name) for name in files} if scoped and comparison else None
 
         def verify_before_effect(proof):
             require(_grant(store, area, row, automatic) == grant, "implementation grant changed during verification")
@@ -1007,10 +1074,14 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
                 raise improve.ProofFailure("Git HEAD changed during verification", "checkpoint_changed", "checkpoint")
             latest = _current_finding(store, area, row, scoped=scoped, last=last)
             if scoped:
-                _assess_operation(latest, "implement", scoped=True, files=files)
+                _assess_operation(latest, "implement", **criteria)
             _proposal(store, area, row, grant, improve, custody)
-            _assess_operation(row, "implement", scoped=scoped, files=files)
             _verify_checks(proof, grant["checks"])
+            check_resources()
+            reviewed = refresh_cause_comparison(store, store.snapshot(), row, trial_sources=trial_sources)
+            assess_current(reviewed)
+            require(reviewed["investigation"]["first_cause_comparison"] == comparison,
+                    "the first-cause comparison changed during verification")
             check_resources()
             if before_effect is not None:
                 before_effect(grant)
@@ -1071,6 +1142,17 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
             return dict(status="refused", commit=None, cause=cause, proof=proof)
         if blocked_resource is not None:
             return dict(status="refused", commit=None, cause=cause, resource=blocked_resource)
+        if isinstance(error, ComparisonPending):
+            try:
+                no_effect = (not interrupted(store, row) and _git_head(store) == baseline
+                             and _grant(store, area, row, automatic) == grant
+                             and improve.dirty_error(store.project, files) is None)
+            except (OSError, ValueError, TypeError, KeyError):
+                no_effect = False
+            if no_effect:
+                return dict(status="refused", commit=None, cause=cause,
+                            proof=dict(code="comparison_evidence_required", operation="first-cause effect comparison",
+                                       dependency=error.dependency, patch_sha256=grant["patch_sha256"]))
         moved = receipt_path and _end_without_effect(store, receipt_path)
         if moved:
             proof = dict(code="checkpoint_changed", operation="checkpoint", completed={})
