@@ -253,6 +253,154 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(retry["coverage"]["contiguous"], len(first + gap + last))
         self.assertCountEqual([row["event_id"] for row in self.entries()], ["first", "gap", "last"])
 
+    def test_collection_recovers_report_links_behind_a_legacy_cursor(self):
+        from contextlib import closing
+        import re
+        from unittest.mock import patch
+        from harness import capture, dreamon_run, reported_work
+        from harness.state import Store
+
+        with patch.dict(os.environ, self.env, clear=True):
+            store = Store(self.root)
+            capture.turn_on(store)
+            options = dict(private_text=re.compile(r"a^"), allowed=lambda state: None, command=str)
+            linked = reported_work.record(store, dict(id="linked", failures=["existing log entry"]), **options)
+            self.assertEqual(capture.collect(store, dispatch=False)["collected"], 1)
+            old_ref = self.entries()[0]["event_id"]
+            recovered = reported_work.record(store, dict(id="recover", failures=[
+                f"captured failure {index}" for index in range(8)]), **options)
+            recovered_event = reported_work.event_key(store, recovered["id"], 1)
+            capture.turn_off(store)
+            unmatched = reported_work.record(store, dict(id="unmatched", failures=["missing capture"]), **options)
+            capture.turn_on(store)
+            book = capture.logbook()
+            with book.directory(self.root / capture.LOG) as fd:
+                log = book.load(fd)
+                log.state.pop("capture_coverage", None)
+                log.state["collected"] = dict(path=self.events_file.name, bytes=self.events_file.stat().st_size)
+                log.save()
+            self.add(event_id="new", kind="operation", operation="measure", status="FAILED")
+            before = self.events_file.read_bytes()
+            counters = {}
+            first = capture.collect(store, dispatch=False, accounting=counters)
+            self.assertEqual((first["collected"], first["waiting"]), (2, 0))
+            self.assertEqual(first["recovered_report_links"], 1)
+            event_bytes = sum(len(line) for line in before.splitlines(keepends=True) if line.startswith(b"ENGSK-INCIDENT"))
+            self.assertEqual((counters["examined"], counters["outputs"], counters["bytes_read"]), (3, 2, event_bytes))
+            self.assertEqual(self.events_file.read_bytes(), before)
+            with patch.object(book.Store, "after", side_effect=AssertionError("normal collection rescanned the log")):
+                self.assertEqual(capture.collect(store, dispatch=False)["collected"], 0)
+            self.assertCountEqual([row["event_id"] for row in self.entries()], [old_ref, recovered_event, "new"])
+
+            errors = []
+            with closing(dreamon_run.database(store, write=True)) as db:
+                _, findings = dreamon_run.read_inputs(db, store, ("project",), True, errors)
+                self.assertEqual(errors, [])
+                db.commit()
+                self.assertEqual(dreamon_run.read_inputs(db, store, ("project",), True, errors)[1], [])
+            observations = [obs for finding in findings for obs in finding.get("observations", ())]
+            self.assertEqual(len(observations), 10)
+            self.assertEqual(len({obs["id"] for obs in observations}), 10)
+            by_report = {obs["source"]["record_id"]: obs for obs in observations}
+            self.assertEqual(by_report[linked["id"]]["evidence"], ["1:1", old_ref])
+            self.assertEqual(by_report[unmatched["id"]]["source_status"], "unresolved")
+            self.assertIsNone(by_report[unmatched["id"]]["source"]["log_ref"])
+            recovered_observations = [obs for obs in observations if obs["source"]["record_id"] == recovered["id"]]
+            self.assertEqual({obs["source"]["observation_index"] for obs in recovered_observations}, set(range(8)))
+            self.assertTrue(all(obs["evidence"] == ["1:3", recovered_event] for obs in recovered_observations))
+
+    def test_report_link_retry_preserves_new_collection_across_a_log_gap(self):
+        from unittest.mock import patch
+        from harness import capture
+        from harness.state import Store
+
+        self.launcher("capture", "on")
+        self.add(event_id="linked", kind="work.reported", status="REPORTED", revision=1, failures=1)
+        self.assertEqual(self.launcher("capture", "collect")["collected"], 1)
+        self.add(event_id="missing", kind="work.reported", status="REPORTED", revision=1, failures=2)
+        self.add(event_id="foreign", kind="work.reported", project="another", status="REPORTED", revision=1, failures=1)
+        with patch.dict(os.environ, self.env, clear=True):
+            store = Store(self.root)
+            book = capture.logbook()
+            folder = self.root / capture.LOG
+            with book.directory(folder) as fd:
+                log = book.load(fd)
+                log.new_segment()
+                log.state.pop("capture_coverage", None)
+                log.state["collected"] = dict(path=self.events_file.name, bytes=self.events_file.stat().st_size)
+                log.save()
+            closed = folder / book.seg(1)
+            original = closed.read_bytes()
+            closed.write_bytes(original.replace(b'"event_id": "linked"', b'"event_id": "broken"'))
+            self.assertNotEqual(closed.read_bytes(), original)
+            self.add(event_id="new", kind="operation", operation="measure", status="FAILED")
+            first = capture.collect(store, dispatch=False)
+            self.assertEqual(first["kinds"], {"failure": 1})
+            pending = first["coverage"]["pending"]
+            self.assertEqual([(item["event"], item["kind"], item["log_ranges"]) for item in pending], [
+                ("linked", "report_link", [{"first": "1:1", "last": "1:1"}]),
+                ("missing", "report_link", [{"first": "1:1", "last": "1:1"}]),
+            ])
+            self.assertEqual(first["waiting"], 2)
+            with patch.object(book.Store, "after", side_effect=AssertionError("unchanged log gap triggered a full scan")):
+                repeated = capture.collect(store, dispatch=False)
+                self.assertEqual((repeated["collected"], repeated["waiting"]), (0, 2))
+            closed.write_bytes(original)
+            with book.directory(folder) as fd:
+                book.load(fd).compress(1)
+            closed.write_bytes(original.replace(b'"event_id": "linked"', b'"event_id": "broken"'))
+            retry = capture.collect(store, dispatch=False)
+            self.assertEqual((retry["collected"], retry["recovered_report_links"], retry["waiting"]), (1, 1, 0))
+            self.assertEqual(capture.collect(store, dispatch=False)["collected"], 0)
+            self.assertCountEqual([row["event_id"] for row in self.entries()], ["linked", "missing", "new"])
+
+    def test_report_capture_conflict_waits_for_an_exact_frame(self):
+        self.launcher("capture", "on")
+        self.add(event_id="reported", kind="work.reported", status="REPORTED", revision=1, failures=1)
+        self.add(event_id="reported", kind="work.reported", status="REPORTED", revision=1, failures=2)
+        self.add(event_id="new", kind="operation", operation="measure", status="FAILED")
+        first_frame, conflicting_frame, sibling = self.events_file.read_bytes().splitlines(keepends=True)
+        first = self.launcher("capture", "collect")
+        self.assertEqual((first["kinds"], first["waiting"]), ({"failure": 1}, 2))
+        self.assertEqual([row["event_id"] for row in self.entries()], ["new"])
+        self.events_file.write_bytes(first_frame + first_frame + sibling)
+        self.assertEqual(len(first_frame), len(conflicting_frame))
+        retry = self.launcher("capture", "collect")
+        self.assertEqual((retry["recovered_report_links"], retry["waiting"]), (1, 0))
+        self.assertEqual(self.launcher("capture", "collect")["collected"], 0)
+        self.assertEqual([row["event_id"] for row in self.entries()], ["new", "reported"])
+
+    def test_collection_keeps_an_existing_report_when_the_retry_differs(self):
+        from unittest.mock import patch
+        from harness import capture
+        from harness.state import Store
+
+        self.launcher("capture", "on")
+        self.add(event_id="known", kind="work.reported", status="REPORTED", revision=1, failures=1)
+        self.assertEqual(self.launcher("capture", "collect")["collected"], 1)
+        original = self.events_file.read_bytes()
+        self.events_file.write_bytes(original.replace(b'"failures": 1', b'"failures": 2'))
+        self.add(event_id="sibling", kind="work.reported", status="REPORTED", revision=1, failures=1)
+        _, sibling = self.events_file.read_bytes().splitlines(keepends=True)
+        with patch.dict(os.environ, self.env, clear=True):
+            store = Store(self.root)
+            book = capture.logbook()
+            with book.directory(self.root / capture.LOG) as fd:
+                log = book.load(fd)
+                log.state.pop("capture_coverage", None)
+                log.state["collected"] = dict(path=self.events_file.name, bytes=self.events_file.stat().st_size)
+                log.save()
+            first = capture.collect(store, dispatch=False)
+            self.assertEqual((first["recovered_report_links"], first["waiting"], first["conflicts"]), (1, 1, ["known"]))
+            self.assertEqual(first["coverage"]["pending"][0]["log_ranges"], [{"first": "1:1", "last": "1:1"}])
+            with patch.object(book.Store, "after", side_effect=AssertionError("unchanged report conflict triggered a full scan")):
+                self.assertEqual(capture.collect(store, dispatch=False)["conflicts"], ["known"])
+            self.events_file.write_bytes(original + sibling)
+            retry = capture.collect(store, dispatch=False)
+            self.assertEqual((retry["collected"], retry["waiting"]), (0, 0))
+            self.assertNotIn("conflicts", retry)
+            self.assertEqual([row["event_id"] for row in self.entries()], ["known", "sibling"])
+
     def test_parallel_collections_add_each_entry_once(self):
         self.launcher("capture", "on")
         for number in range(30):

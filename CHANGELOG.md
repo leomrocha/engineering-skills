@@ -18,6 +18,8 @@
 
 - DreamOn continues with verified project-log ranges after a damaged segment, reuses compacted ranges on retry, and preserves unreadable run receipts and their effect ownership.
 
+- The capture collector recovers earlier failure report links by exact event ID and continues independent collection while unavailable or conflicting evidence keeps a report link pending.
+
 - Add an interruption report for failed, blocked and stopped work.
 
 - Update execution-status reports to use one eight-column task table, with separate completed work, remaining work and problems.

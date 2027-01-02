@@ -403,6 +403,43 @@ def _materialized(rows, project, message_text=False):
                        outcome="not confirmed" if event["rule"] == "settled-point" else "not fixed", text=text), end
 
 
+def _report_log_revision(log, paths):
+    """Detect restoration of a pending log range without rereading committed entries."""
+    facts = {}
+    for path in paths:
+        try:
+            details = log.info(path)
+            identity = (details.st_dev, details.st_ino, details.st_size, details.st_ctime_ns, details.st_mtime_ns)
+        except (OSError, ValueError):
+            identity = None
+        name = path.removesuffix(".gz")
+        facts[path] = (identity, log.state["cursors"].get(name), log.state["archives"].get(name),
+                       log.state.get("pending_archive", {}).get("name") == name)
+    return digest(facts)
+
+
+def _recover_report_links(book, log, candidates, gaps, before_write):
+    """Append earlier report events only after the committed log proves their absence."""
+    matches = {entry["event_id"]: [] for entry, _ in candidates}
+    for ref, row in log.after(None, diagnostics=gaps):
+        if row.get("event_id") in matches:
+            matches[row["event_id"]].append((ref, {key: value for key, value in row.items() if key != "date"}))
+    ranges = [{key: gap[key] for key in ("first", "last")} for gap in gaps if gap["state"] == "pending"]
+    for entry, end in candidates:
+        existing = matches[entry["event_id"]]
+        if existing:
+            if len(existing) != 1 or existing[0][1] != book.storable(entry)[0]:
+                yield entry, end, {}, "retry event differs", [dict(first=ref, last=ref) for ref, _ in existing]
+        elif ranges:
+            yield entry, end, {}, "unreadable project log range prevents checking the report event ID", ranges
+        else:
+            if before_write is not None:
+                before_write()
+            log.finish_boundary()
+            receipt = log.append(entry, book.tokenizer(log.state["reader"]))
+            yield entry, end, receipt, None, []
+
+
 def collect(store, *, dispatch=True, accounting=None, before_write=None):
     """Append one log entry for each new signal, failure, recovery and finding. A repeated call adds none."""
     setting = incidents.settings(store)
@@ -417,22 +454,27 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
     # The capture appends complete lines. A line without its end waits for the next call.
     raw = capture_bytes[:capture_bytes.rfind(b"\n") + 1]
     book, place = logbook(), setting["path"].name
-    rows, diagnostics, seen_events = [], {}, {}
+    rows, diagnostics, seen_events, report_conflicts = [], {}, {}, set()
 
-    def diagnose(end, reason, event=None, kind="frame"):
+    def diagnose(end, reason, event=None, kind="frame", **details):
         start = raw.rfind(b"\n", 0, end - 1) + 1
         diagnostics[end, kind] = dict(start=start, end=end, reason=reason, kind=kind, event=event,
-                                      sha256=digest(raw[start:end]))
+                                      sha256=digest(raw[start:end]), **details)
 
     for event, error, end in incidents.frames(raw):
         if error:
             diagnose(end, error)
         if event and event.get("project") == store.key:
             ident = event["event_id"]
-            if ident in seen_events and seen_events[ident] != event:
-                diagnose(end, "capture event ID has conflicting complete frames", ident, "conflict")
+            previous, first_end = seen_events.get(ident, (None, end))
+            if previous is not None and previous != event:
+                reason = "capture event ID has conflicting complete frames"
+                diagnose(end, reason, ident, "conflict")
+                if "work.reported" in (previous.get("kind"), event.get("kind")):
+                    report_conflicts.add(ident)
+                    diagnose(first_end, reason, ident, "conflict")
             else:
-                seen_events[ident] = event
+                seen_events.setdefault(ident, (event, end))
                 rows.append((event, end))
     def position(state):
         end = _position(state, setting, len(raw))
@@ -447,7 +489,10 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
                   if coverage.get("path") == place and item["end"] <= len(raw)}
     retry_ends.update(item["end"] for item in initial.get("capture_pending", {}).values()
                       if item["path"] == place and item["end"] <= len(raw))
-    added, conflicts, reached, due = {}, [], len(raw), False
+    report_scope = dict(project=store.key, path=str(setting["path"].relative_to(store.project)))
+    check_earlier_reports = coverage.get("report_links_checked") != report_scope
+    earlier_reports, recovered_reports = [], []
+    added, conflicts, reached, due = {}, sorted(report_conflicts), len(raw), False
     delivered, warnings = [], []
 
     def open_log(work):
@@ -469,6 +514,14 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
             log.state.setdefault("capture_pending", {}).update(records)
             log.save()
 
+    def received_entry(receipt, entry):
+        if ref := receipt.get("ref"):
+            warnings.extend(dict(ref=ref, **row) for row in receipt.get("warnings", ()))
+            if accounting is not None:
+                delivered.append((ref, entry))
+            added[entry["kind"]] = added.get(entry["kind"], 0) + 1
+        return ref
+
     entries_to_add = list(entries(rows, Path(store.project).name, setting["message_text"]))
     for entry, end in entries_to_add:
         if entry is None:
@@ -480,8 +533,15 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
     for entry, end in entries_to_add:
         slot = slot + 1 if last_end == end else 0
         last_end = end
-        if entry is None or ((end, slot) <= (start, start_slot) and end not in retry_ends):
+        if entry is None or entry["event_id"] in report_conflicts:
             continue
+        if (end, slot) <= (start, start_slot):
+            if entry["kind"] == "finding" and entry["component"] == "reported work":
+                if check_earlier_reports or end in retry_ends:
+                    earlier_reports.append((entry, end))
+                continue
+            if end not in retry_ends:
+                continue
 
         def add(log):
             previous = position(log.state) >= (end, slot)
@@ -510,13 +570,45 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
             open_log(save_diagnostics)
             continue
         due = due or due_now
-        if ref := receipt.get("ref"):
-            warnings.extend(dict(ref=ref, **row) for row in receipt.get("warnings", ()))
-            if accounting is not None:
-                delivered.append((ref, entry))
-            added[entry["kind"]] = added.get(entry["kind"], 0) + 1
+        received_entry(receipt, entry)
 
     def store_position(log):
+        nonlocal due
+        watch = coverage.get("report_link_watch", {}) if not check_earlier_reports else {}
+        unchanged = watch and watch["revision"] == _report_log_revision(log, watch["paths"])
+        if earlier_reports:
+            prior = {item["end"]: item for item in coverage.get("pending", ())
+                     if unchanged and item["kind"] == "report_link"}
+            candidates = []
+            for entry, end in earlier_reports:
+                previous = prior.get(end)
+                if previous and previous["event"] == entry["event_id"] and digest(raw[previous["start"]:end]) == previous["sha256"]:
+                    diagnostics[end, "report_link"] = previous
+                    if previous["reason"] == "retry event differs":
+                        conflicts.append(entry["event_id"])
+                else:
+                    candidates.append((entry, end))
+            if candidates:
+                gaps = []
+                for entry, end, receipt, error, ranges in _recover_report_links(book, log, candidates, gaps, before_write):
+                    if error:
+                        diagnose(end, error, entry["event_id"], "report_link", log_ranges=ranges)
+                        if error == "retry event differs":
+                            conflicts.append(entry["event_id"])
+                    elif ref := received_entry(receipt, entry):
+                        recovered_reports.append(ref)
+                ranges = [item["log_ranges"] for item in diagnostics.values() if item["kind"] == "report_link"]
+                if ranges:
+                    paths = set(watch.get("paths", ())) if unchanged else set()
+                    paths.update(failure["path"] for gap in gaps if gap["state"] == "pending" for failure in gap["failures"])
+                    segments = {book.seg(book.position(row["first"])[0]) for group in ranges for row in group}
+                    paths = sorted(paths | segments | {name + ".gz" for name in segments})
+                    watch = dict(paths=paths, revision=_report_log_revision(log, paths))
+            if recovered_reports:
+                due = due or book.compaction_due(log)
+            if before_write is not None:
+                before_write()
+            save_diagnostics(log)
         pending = sorted(diagnostics.values(), key=lambda item: (item["start"], item["end"], item["kind"]))
         verified, cursor = [], 0
         for item in pending:
@@ -527,7 +619,10 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
             verified.append([cursor, reached])
         latest = dict(path=place, pending=pending, verified_ranges=verified,
                       contiguous=pending[0]["start"] if pending else reached,
-                      partial_start=reached if len(capture_bytes) > reached else None)
+                      partial_start=reached if len(capture_bytes) > reached else None,
+                      report_links_checked=report_scope)
+        if any(item["kind"] == "report_link" for item in pending):
+            latest["report_link_watch"] = watch
         changed = log.state.get("capture_coverage") != latest
         if log.state.get("capture_pending"):
             log.state["capture_pending"] = {key: item for key, item in log.state["capture_pending"].items()
@@ -544,6 +639,8 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
     progress = open_log(store_position)
     result = dict(collected=sum(added.values()), kinds=added, log=str(setting["log"].relative_to(store.project)),
                   waiting=len(progress["pending"]) + (progress["partial_start"] is not None), coverage=progress)
+    if recovered_reports:
+        result["recovered_report_links"] = len(recovered_reports)
     try:
         if parts := incidents.compress_parts(store, progress["contiguous"]):
             result["compressed_parts"] = parts
@@ -558,13 +655,16 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
     if accounting is not None:
         from .state import encode
 
-        received = [event for event, end in rows if end <= reached and (start < end or end in retry_ends)]
+        earlier_ends = {end for _, end in earlier_reports}
+        examined_ends = retry_ends | earlier_ends
+        received = [event for event, end in rows if end <= reached and (start < end or end in examined_ends)]
         ids = [event["event_id"] for event in received]
+        source = b"".join(raw[raw.rfind(b"\n", 0, end - 1) + 1:end] for end in sorted(earlier_ends)) + raw[start:reached]
         accounting.update(inputs=len(ids), received=len(ids) + result["waiting"], examined=len(ids),
                           outputs=len(delivered), unique=len(set(ids)), duplicates=len(ids)-len(set(ids)),
-                          pending=result["waiting"], failed=len(progress["pending"]), revision=digest(raw[start:reached]),
+                          pending=result["waiting"], failed=len(progress["pending"]), revision=digest(source),
                           output_revision=digest(delivered), evidence=[ref for ref, _ in delivered],
-                          bytes_read=reached-start, bytes_written=sum(len(encode(row)) for _, row in delivered))
+                          bytes_read=len(source), bytes_written=sum(len(encode(row)) for _, row in delivered))
     if due and dispatch:
         if before_write is not None:
             before_write()

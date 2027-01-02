@@ -52,6 +52,8 @@ A capture failure changes no reply of an operation. `capture collect` repeats a 
 
 Use `eng_sk workflow-usage --request-id reported:ID` to match a journal record to its capture events. Compare `reported_links` with the event ID in the project log. Only the matching project, actor, session and revision can supply the link. An empty list gives no evidence about the cause or responsible file.
 
+After an upgrade, `capture collect` checks earlier captured failure reports against the committed project log, including its verified archives. It preserves an existing reference and appends a missing entry only when the capture identifies one event and the committed log can establish that the event has no entry. The result counts those entries in `recovered_report_links`. A missing log range or conflicting event leaves a diagnostic in `coverage.pending`. Collection continues with independent entries and checks the deferred event again after its capture frame or the affected log evidence changes. When the original capture event is missing, DreamOn can still analyse the owned journal observation and leaves its project-log reference unavailable.
+
 Read aggregate evidence with the installed command:
 
 ```sh
