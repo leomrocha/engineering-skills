@@ -1045,6 +1045,8 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
     except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError, engine.Stopped, improve.Refusal) as error:
         cause = "; ".join(error.messages) if isinstance(error, improve.Refusal) else str(error)
         proof = error.details if isinstance(error, improve.ProofFailure) else None
+        if proof and proof["code"] == "rollback_incomplete":
+            return dict(status="refused", commit=None, cause=cause, proof=proof)
         if blocked_resource is not None:
             return dict(status="refused", commit=None, cause=cause, resource=blocked_resource)
         moved = receipt_path and _end_without_effect(store, receipt_path)

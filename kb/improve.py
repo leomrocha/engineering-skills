@@ -3723,7 +3723,9 @@ def correct_in_place(root, patch, files, tests, folder, message, *, before_effec
             if record.is_file():
                 _, left = take_back_record(root, record)
                 if left:
-                    raise ValueError(f'{error}; DreamOn did not take the patch back in ' + '; '.join(f'{name}: {text}' for name, text in left.items())) from error
+                    reason = f'{error}; DreamOn did not take the patch back in ' + '; '.join(
+                        f'{name}: {text}' for name, text in left.items())
+                    raise ProofFailure(reason, 'rollback_incomplete', 'restore_trial', completed={'files_left': left}) from error
             raise
         record.unlink(missing_ok=True)
         return commit
