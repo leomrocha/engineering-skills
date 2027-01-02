@@ -177,11 +177,14 @@ def _prepare_receipts(db, write):
 def collector_status(store):
     """Read one project's launch and completion counts. A missing receipt may still arrive."""
     result = dict(requested=0, completed=0, failed=0, missing_receipts=0, unreadable=0,
-                  reply_checks={}, linguistic_detectors={}, triggers={}, last=None)
+                  project_identity_mismatch=False, reply_checks={}, linguistic_detectors={}, triggers={}, last=None)
     try:
         with _receipts(store) as db:
             if db is None:
                 return result
+            result["project_identity_mismatch"] = bool(db.execute(
+                "SELECT EXISTS (SELECT 1 FROM receipts WHERE project <> ?)", (store.key,)
+            ).fetchone()[0])
             for row in db.execute("""SELECT state, trigger, reply, count(*) AS n FROM receipts
                                      WHERE project=? GROUP BY state, trigger, reply""", (store.key,)):
                 result["requested"] += row["n"]

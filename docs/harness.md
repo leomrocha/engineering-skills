@@ -20,6 +20,8 @@ python -B .engineering-skills/run.py scripts/eng_sk.py capture off
 
 `capture on` creates each absent file with owner-only permissions: `.engineering-skills/capture.json`, `_local/workflow-evidence.md` and the project log `_local/project-log`. It keeps each existing file. `capture off` without a setting stores the setting off and creates no other file. `--log FOLDER` selects another project log below `_local/`. `capture off` keeps all files. `capture status` gives the count of `events`, the `log`, the events that `waiting` counts because no log entry step has read them, and the time of the `last_submission`. Without a submission, the prompt hook of the client sends no event.
 
+`capture status` reports `collector.project_identity_mismatch=true` when the local collector database holds receipts for a different project identity. A project folder move can cause this condition. The collector reports its counts and latest receipt for the current project identity and keeps the earlier receipts in the database.
+
 The setting `.engineering-skills/capture.json` holds four keys. `log` and `message_text` are optional:
 
 ```json

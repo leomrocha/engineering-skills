@@ -380,6 +380,21 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(len(self.entries()), 4)
         self.assertTrue(self.launcher("capture", "status")["collector"]["last"]["truncated"])
 
+    def test_capture_status_names_excluded_receipts_after_a_project_move(self):
+        self.launcher("capture", "on")
+        self.launcher("capture", "check", text="The pressure stays within the limit.")
+        original = self.launcher("capture", "status")["collector"]
+        self.assertEqual(original["completed"], 1)
+
+        self.root = self.root.rename(self.root.with_name("moved-plant"))
+        moved = self.launcher("capture", "status")["collector"]
+        self.assertEqual((moved.get("project_identity_mismatch"), moved["requested"], moved["last"]), (True, 0, None))
+
+        self.launcher("capture", "check", text="The next measurement stays within the limit.")
+        current = self.launcher("capture", "status")["collector"]
+        self.assertEqual((current["project_identity_mismatch"], current["completed"]), (True, 1))
+        self.assertNotEqual(current["last"]["id"], original["last"]["id"])
+
     def test_launch_without_a_receipt_and_failed_launch_keep_prompt_routing(self):
         from unittest.mock import patch
         from harness import capture, incidents
